@@ -75,11 +75,13 @@ def main():
             summary={'model':model,'status':record['status'],'seconds':record.get('seconds'),
                      'metrics':[{k:m[k] for k in ('name','value','reference','unit','passed')} for m in record.get('metrics',[])]}
             if 'error' in record:summary['error']=record['error']
+            if 'diagnostic' in record:summary['diagnostic']=record['diagnostic']
             records.append(summary)
             print(json.dumps(summary,ensure_ascii=False),flush=True)
             if summary['status']!='verified_template':
                 for command in record.get('commands',[]):
                     if command.get('status')!='ok':
+                        print('PROCESS '+json.dumps({k:command[k] for k in ('label','status','returncode','limits','scratch_last','diagnostic') if k in command},ensure_ascii=False),flush=True)
                         path=folder/'logs'/(command['label']+'.log')
                         if path.is_file():
                             print(command['label']+' log tail:\n'+path.read_bytes()[-1400:].decode('utf-8','replace'),flush=True)

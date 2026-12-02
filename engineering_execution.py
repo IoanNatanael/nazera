@@ -91,6 +91,7 @@ def run(action,folder,seconds=480):
         return record
     except runtime.EngineeringFailure as exc:
         record.update(status='failed',error=exc.code)
+        if exc.detail is not None:record['diagnostic']=exc.detail
         raise
     except (ValueError,KeyError,IndexError,OSError,UnicodeError,OverflowError,TypeError,AttributeError) as exc:
         record.update(status='failed',error='output')

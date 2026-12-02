@@ -201,6 +201,8 @@ class EngineeringParsersTests(unittest.TestCase):
         self.assertEqual(args[args.index('--pull')+1],'never')
         self.assertEqual(args[args.index('--user')+1],'65534:65534')
         self.assertNotIn('--privileged',args);self.assertNotIn('-v',args)
+        self.assertNotIn('--entrypoint',args)
+        self.assertEqual(args[-3:-1],['/bin/bash','-c'])
         self.assertEqual(runner.cleanup_container.call_count,2)
 
     def test_foam_cleanup_on_solver_error(self):
@@ -242,6 +244,17 @@ class RuntimeTests(unittest.TestCase):
                 self.runner.call(Path(sys.executable),['-c','print("x"*50000)'],self.scratch,'overflow')
         self.assertEqual(ctx.exception.code,'resource')
         self.assertLessEqual((self.root/'logs'/'overflow.log').stat().st_size,1024)
+
+    def test_scratch_diagnostics_and_compiler_specific_limits(self):
+        (self.scratch/'large').write_bytes(b'x'*100)
+        with self.assertRaises(rt.EngineeringFailure) as ctx:rt._check_scratch(self.scratch,50,10)
+        self.assertEqual(ctx.exception.detail['reason'],'scratch_bytes')
+        self.assertEqual(ctx.exception.detail['max_bytes'],50)
+        with self.assertRaises(rt.EngineeringFailure) as ctx:rt._check_scratch(self.scratch,1000,0)
+        self.assertEqual(ctx.exception.detail['reason'],'scratch_files')
+        self.assertEqual(rt._check_scratch(self.scratch,1000,10),{'bytes':100,'files':1})
+        self.assertGreater(rt.OM_MAX_SCRATCH,rt.MAX_SCRATCH)
+        self.assertGreater(rt.OM_MAX_FILES,rt.MAX_FILES)
 
     def test_scratch_limit_and_outside_cwd(self):
         (self.scratch/'large').write_bytes(b'x'*100)

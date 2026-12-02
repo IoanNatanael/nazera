@@ -13,6 +13,9 @@ OPENFOAM_IMAGE='opencfd/openfoam-run:2606'
 MAX_LOG=1024*1024
 MAX_SCRATCH=192*1024*1024
 MAX_FILES=3000
+# OpenModelica builds a native executable and may populate a fresh compiler cache.
+OM_MAX_SCRATCH=768*1024*1024
+OM_MAX_FILES=15000
 RUN_LOCK=threading.BoundedSemaphore(1)
 NAMES={
     'freecad':('FreeCADCmd.exe','freecadcmd','FreeCADCmd'),
@@ -39,8 +42,9 @@ class EngineeringFailure(RuntimeError):
         'cleanup':'Curățarea containerului nu a putut fi confirmată.',
         'internal':'Eroare internă a adaptorului; starea execuției necesită verificare.',
     }
-    def __init__(self,code):
+    def __init__(self,code,detail=None):
         self.code=code
+        self.detail=detail
         super().__init__(self.MESSAGES[code])
 
 def _candidate(tool,path):
@@ -130,18 +134,22 @@ def _kill_tree(p):
         try:p.kill()
         except OSError:pass
 
-def _check_scratch(root):
+def _check_scratch(root,max_bytes=None,max_files=None):
+    max_bytes=MAX_SCRATCH if max_bytes is None else max_bytes
+    max_files=MAX_FILES if max_files is None else max_files
     count=0;total=0
     for directory,dirs,files in os.walk(root,followlinks=False):
         for d in dirs:
-            if (Path(directory)/d).is_symlink():raise EngineeringFailure('resource')
+            if (Path(directory)/d).is_symlink():raise EngineeringFailure('resource',{'reason':'symlink_directory'})
         for n in files:
             p=Path(directory)/n
-            if p.is_symlink():raise EngineeringFailure('resource')
+            if p.is_symlink():raise EngineeringFailure('resource',{'reason':'symlink_file'})
             try:total+=p.stat().st_size
             except FileNotFoundError:continue
             count+=1
-            if total>MAX_SCRATCH or count>MAX_FILES:raise EngineeringFailure('resource')
+            if total>max_bytes or count>max_files:
+                raise EngineeringFailure('resource',{'reason':'scratch_bytes' if total>max_bytes else 'scratch_files','bytes_at_check':total,'files_at_check':count,'max_bytes':max_bytes,'max_files':max_files})
+    return {'bytes':total,'files':count}
 
 class Runner:
     def __init__(self,scratch,logs,deadline):
@@ -164,6 +172,12 @@ class Runner:
         started=time.monotonic();rec={'label':label,'executable':str(exe),'args':list(map(str,args)),'status':'running'}
         self.commands.append(rec)
         p=None;reader=None;overflow=threading.Event()
+        compiler_build=label=='openmodelica-decay' and exe.name.lower() in ('omc','omc.exe')
+        scratch_bytes=OM_MAX_SCRATCH if compiler_build else MAX_SCRATCH
+        scratch_files=OM_MAX_FILES if compiler_build else MAX_FILES
+        rec['limits']={'scratch_bytes':scratch_bytes,'scratch_files':scratch_files,'log_bytes':MAX_LOG}
+        def check_scratch():
+            rec['scratch_last']=_check_scratch(self.scratch,scratch_bytes,scratch_files)
         try:
             p=subprocess.Popen(command,cwd=str(cwd),env=_environment(exe,self.scratch,docker),
                                stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
@@ -188,13 +202,13 @@ class Runner:
             next_check=started
             while p.poll() is None:
                 now=time.monotonic()
-                if overflow.is_set():raise EngineeringFailure('resource')
+                if overflow.is_set():raise EngineeringFailure('resource',{'reason':'log_limit_or_io','max_log_bytes':MAX_LOG})
                 if now-started>=limit:raise EngineeringFailure('timeout')
-                if now>=next_check:_check_scratch(self.scratch);next_check=now+1
+                if now>=next_check:check_scratch();next_check=now+1
                 time.sleep(.05)
             reader.join(3)
-            if reader.is_alive() or overflow.is_set():raise EngineeringFailure('resource')
-            _check_scratch(self.scratch)
+            if reader.is_alive() or overflow.is_set():raise EngineeringFailure('resource',{'reason':'log_reader_not_closed' if reader.is_alive() else 'log_limit_or_io','max_log_bytes':MAX_LOG})
+            check_scratch()
             rec['returncode']=p.returncode
             rec['status']='ok' if p.returncode==0 else 'failed'
             if p.returncode and not allow_failure:raise EngineeringFailure('exit')
@@ -204,6 +218,7 @@ class Runner:
             raise EngineeringFailure('unavailable') from exc
         except EngineeringFailure as exc:
             rec['status']=exc.code
+            if exc.detail is not None:rec['diagnostic']=exc.detail
             raise
         finally:
             rec['seconds']=round(time.monotonic()-started,3)

@@ -437,7 +437,7 @@ def diffusion_1d(p,r,exe,d):
                           '--cpus','2','--pids-limit','128','--ipc','none','--log-driver','none',
                           '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777',
                           '--tmpfs','/work:rw,noexec,nosuid,nodev,size=128m,mode=1777',
-                          '--volumes-from',stage+':ro','-e','HOME=/tmp','--entrypoint','/openfoam/bash',image,'-c',FOAM_SCRIPT],
+                          '--volumes-from',stage+':ro','-e','HOME=/tmp',image,'/bin/bash','-c',FOAM_SCRIPT],
                       d,'foam-solve',docker=True,timeout=240)
     finally:
         try:r.cleanup_container(exe,host,job,d)

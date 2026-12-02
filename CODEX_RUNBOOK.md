@@ -1,0 +1,69 @@
+# Misiune Codex — evaluarea Research Studio AI
+
+Deschide directorul instalat v0.7.0. Nu modifica suita `engineering-advanced-1.0`, nu genera note fictive, nu activa billing și nu trimite cheile API către modele. Utilizează exact ID-urile de model autorizate din interfață, nu aliasuri sau presupuneri. Dacă ești Codex ca operator, nu include baremele în prompturile modelelor evaluate. Pentru evaluarea Codex ca subiect, execută testele din contexte noi; nu folosi conversația în care ai citit baremele.
+
+1. Rulează `py -3 -m unittest discover -s tests -v` și verifică Docker în UI (diagnostic fără API). Verifică `ollama list` și cotele AI Studio. Asigură-te că versiunea v0.7 folosește cheia persistentă; nu afișa cheia.
+2. Afișează suita (fără bareme): `py -3 intelligence_lab.py suite`. Înainte de orice consum, simulează comanda de mai jos fără `--execute`. Cere utilizatorului aprobarea bugetului efectiv, ținând cont de consumul anterior. Modele noi pot fi adăugate cu catalog/cote/allowlist.
+
+```powershell
+py -3 intelligence_lab.py run --provider gemini --model gemma-4-31b-it --tests E01 E02 E03 E04 E05 E06 E07 E08
+```
+
+3. După aprobare, execută aceeași comandă cu `--execute`. Maximum 8 cereri în acest exemplu. Nu relansa automat la eroare. Pentru modele cu cotă mică poți selecta o submulțime. Folosește `--pause 13` implicit sau mai mult conform cotei reale. Nu executa simultan instanțe cu același registru.
+
+```powershell
+py -3 intelligence_lab.py run --provider ollama --model qwen3:4b --tests E01 E02 E03 E04 E05 E06 E07 E08 --execute
+```
+
+4. Pentru GPT/Claude sau alt model extern, importă răspunsul separat (fără evaluare sau răspuns de referință atașat). Exemplu: `py -3 intelligence_lab.py import --model "Claude Sonnet exact-version" --test E02 --file answer.json`. Modelul manual primește aceeași suită. Parametrii și tokenurile necunoscute rămân necunoscute.
+5. Exportă pachetul de evaluare anonimă: `py -3 intelligence_lab.py export --format blind --file blind-review.json`. Evaluatorul independent notează numai punctele manuale permise și justifică fiecare. Nu trimite pachetul către modelul pe care îl evaluezi. Introdu notele cu `py -3 intelligence_lab.py grade ID PUNCTE --notes "Justificare"` sau în UI. Nu evalua automat pe baza lungimii textului. Nu acorda scor unui rezultat cu eroare API sau laborator neexecutat.
+6. Exportă `py -3 intelligence_lab.py export --format json --file benchmark-results.json` și `py -3 intelligence_lab.py export --format csv --file benchmark-results.csv`. Compară pe domeniu, disponibilitate, timp, consum și configurație; nu inventa metrici. Raportează rezultate incomplete ca atare. Recomandă roluri și fallback-uri, însă nu aplica profiluri fără aprobarea utilizatorului. În UI, Aprobă actualizează memoria și prioritatea routerului. `py -3 intelligence_lab.py status` permite inspectarea profilurilor și ID-urilor. Backup la directorul intelligence indicat în status.
+
+Criteriu de finalizare: toate rezultatele disponibile sunt salvate, iar pentru cele indisponibile există explicație verificabilă. Nu confunda trecerea benchmarkului cu validarea unui proiect real de inginerie.
+
+## v0.8 — inventarierea candidaților, fără campanie completă
+
+Folosește directorul instalat v0.8.0. Utilizatorul introduce cheile în UI; nu solicita afișarea lor și nu citi/decripta secretele. Nu activa billing. Nu modifica suita existentă și nu lansa automat benchmarkurile înainte de autorizarea utilizatorului.
+
+```powershell
+py -3 external_providers.py status
+py -3 external_providers.py discover --provider groq
+py -3 external_providers.py discover --provider nvidia
+py -3 external_providers.py discover --provider openrouter
+py -3 external_providers.py discover --provider cohere
+py -3 external_providers.py discover --provider cloudflare
+```
+
+Catalogurile pot fi sincronizate din UI; comenzile sunt opționale. Pentru planificarea unui test folosește ID-urile exacte autorizate (exemplu Groq):
+
+```powershell
+py -3 intelligence_lab.py run --provider groq --model openai/gpt-oss-120b --tests E01 E02 E03 E04 E05 E06 E07 E08
+```
+
+Fără `--execute` este dry-run. Nu lansa execuția completă înainte de suita finală de 12 teste. Noii furnizori sunt disponibili în benchmark, nu în routerul misiunilor încă. Cotele sunt locale, pe ferestre mobile; nu confunda disponibilitatea catalogului cu gratuitatea. Verifică disponibilitatea modelelor specializate separat și nu le evalua cu benchmarkul text dacă sunt incompatibile. Nu șterge rezultate istorice.
+
+### v0.8.2 — persistență și catalog
+Directorul implicit Windows este `%LOCALAPPDATA%\ResearchStudioAI\` (subdirectoare workspace, providers, intelligence); RSA_DATA explicit are prioritate pentru date. Nu modifica sau afișa secretele. Citește statusul și catalogul, filtrează modelele eligibile, cere confirmare înainte de autorizare, nu porni benchmark automat. Nu suprascrie datele vechi și nu combina automat bazele existente.
+
+## CURRENT: v0.9.0 — campaign instructions (supersede earlier v0.7/v0.8 examples)
+
+Work in the updated application directory. Preserve all Windows local app data. Do not read, print, extract or pass secrets to a model. Do not enable billing. Do not manually copy prompts to chat sites. Do not replace model endpoints within a benchmark. Keep the 12 frozen tests in `engineering-advanced-2.0` unchanged for comparisons. Old v1 results remain history only.
+
+```powershell
+py -3 -m unittest discover -s tests -v
+py -3 capacity.py plan
+```
+
+Inspect each model's `limits`, `shared`, `usage`, `telemetry`, `max_calls_budget`, `planned` and `reason`. `provider_plan` already deducts shared quotas once; `group_summary` is an exclusive-use capacity estimate, not guaranteed separate upstream quota. Confirm account caps when unknown, especially NVIDIA and Cloudflare. Do not increase limits to force tests through. Report planned vs pending per provider and ask user approval before actual generation. Make sure Docker diagnostic works; missing Docker means E01 can be generated but remains unevaluated.
+
+After explicit user authorization run a bounded batch:
+
+```powershell
+py -3 capacity.py run --execute --max-calls 20 --headroom 10
+```
+
+Only one runner at a time; don't run manual tests simultaneously. Resume with the same command after checking a new plan. Each exact endpoint remains an independent candidate even when its model family is shared with another provider. Never fill gaps with fabricated results. A failed API call is not a low intelligence score. Do not rerun repeatedly on 429/503. Keep the default reserve unless the user approves changes. Codex subscription itself is excluded from automatic quota forecasting; if requested, use individual `intelligence_lab.py run --provider codex --model default --tests E01 ... --execute` in a clean working directory. Do not let the evaluator see reference answers before responding as a test subject. Use blind export for independent grading. No automatic approval of roles before user review.
+
+## v0.10.0 follow-up
+
+Use the existing campaign protocol for Engineering Advanced 2.0; do not reset existing results or keys. `python capacity.py plan` is the dry-run capacity forecast. NVIDIA 100 RPD is migrated to unknown and a separate local safety budget (default 300 attempts/24h and 30 RPM) applies to text and specialists. Do not interpret that budget as NVIDIA's service entitlement or lift it without user approval. Register additional candidates in Laborator & memorie; do not authorize or call them without explicit free-tier confirmation. Specialist Smoke 1.0 is a separate synthetic test, not part of E01–E12. Local embedding model `embeddinggemma` is not a text benchmark candidate. Run offline tests before attempting real inference. Do not run full campaigns automatically.

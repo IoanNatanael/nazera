@@ -1,0 +1,163 @@
+"""Gemini REST adapter, explicit allowlist, local quota reservations, Windows DPAPI protected credentials."""
+import json, os, threading, time
+from urllib.parse import urlencode
+import model_registry as registry
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+import quotas, credentials
+LOCK=threading.RLock();KEY=os.environ.get('GEMINI_API_KEY','');MODEL='gemini-4-hydrogen';TESTED=False
+ENABLED=set(quotas.CONFIRMED);FREE=False;VERIFIED=set()
+PERSISTED=False; STORAGE_WARNING=""
+USAGE={'requests':0,'prompt_tokens':0,'output_tokens':0,'total_tokens':0}
+class ModelUnavailable(RuntimeError): pass
+
+def validate(key,model,enabled,free):
+    quotas.refresh_catalog()
+    if model not in quotas.LIMITS: raise ValueError('Model invalid')
+    if not isinstance(key,str) or not key or len(key)>500 or any(c.isspace() for c in key): raise ValueError('Cheie invalidă')
+    if not isinstance(enabled,list) or not enabled or any(x not in quotas.LIMITS for x in enabled) or model not in enabled: raise ValueError('Selectează modelele permise')
+    if free is not True: raise ValueError('Confirmă că proiectul este Free Tier, fără billing')
+
+
+def restore():
+    global KEY,MODEL,TESTED,ENABLED,FREE,PERSISTED,STORAGE_WARNING
+    with LOCK:
+        try:
+            record=credentials.load()
+            if record is None: return
+            key,model,enabled=record
+            validate(key,model,enabled,True)
+            KEY=key;MODEL=model;ENABLED=set(enabled);FREE=True;PERSISTED=True
+            VERIFIED.clear();TESTED=False;STORAGE_WARNING=''
+        except Exception:
+            STORAGE_WARNING='Configurația salvată nu poate fi citită. Reintrodu cheia API.'
+
+
+def configure(key,model,enabled=None,free=False):
+    global KEY,MODEL,TESTED,ENABLED,FREE,PERSISTED,STORAGE_WARNING
+    with LOCK:
+        if not isinstance(key,str): raise ValueError('Cheie invalidă')
+        key=key or KEY
+        validate(key,model,enabled,free)
+        try:
+            persisted=credentials.save(key,model,enabled)
+        except Exception:
+            raise RuntimeError('Nu s-a putut salva cheia în Windows. Configurația anterioară a fost păstrată.') from None
+        if key!=KEY: VERIFIED.clear()
+        KEY=key;MODEL=model;ENABLED=set(enabled);FREE=True;TESTED=model in VERIFIED
+        PERSISTED=persisted;STORAGE_WARNING='' if persisted else 'Stocarea DPAPI nu este disponibilă; cheia rămâne în sesiune.'
+    return status()
+
+
+def forget():
+    global KEY,MODEL,TESTED,ENABLED,FREE,PERSISTED,STORAGE_WARNING
+    with LOCK:
+        try: credentials.forget()
+        except Exception: raise RuntimeError('Nu s-a putut șterge configurația salvată.') from None
+        KEY='';MODEL='gemini-4-hydrogen';ENABLED=set(quotas.CONFIRMED);FREE=False
+        PERSISTED=False;TESTED=False;VERIFIED.clear();STORAGE_WARNING=''
+    return status()
+
+
+def status():
+    with LOCK: return {'configured':bool(KEY) and FREE,'model':MODEL,'tested':TESTED,'usage':dict(USAGE),'enabled':sorted(ENABLED),'verified':sorted(VERIFIED),'quotas':quotas.snapshot(),'free_confirmed':FREE,'persisted':PERSISTED,'storage_warning':STORAGE_WARNING,'registry':registry.load()}
+
+
+def discover():
+    with LOCK:key=KEY
+    if not key:raise ValueError('Configurează mai întâi cheia Gemini')
+    rows=[];page=None;seen=set()
+    for _ in range(50):
+        url='https://generativelanguage.googleapis.com/v1beta/models?'+urlencode({'pageSize':100,**({'pageToken':page} if page else {})})
+        try:
+            with urlopen(Request(url,headers={'x-goog-api-key':key}),timeout=30) as r:obj=json.load(r)
+        except HTTPError as exc:raise RuntimeError(f'Catalog API: HTTP {exc.code}') from None
+        rows.extend(obj.get('models',[]));page=obj.get('nextPageToken')
+        if not page:break
+        if page in seen:raise RuntimeError('Paginare catalog repetată')
+        seen.add(page)
+    else:raise RuntimeError('Catalog prea mare; reîncearcă')
+    registry.replace_catalog(rows);quotas.refresh_catalog();return status()
+
+def probe(model):
+    start=time.monotonic()
+    try:
+        metrics={};answer=generate('Reply only: CONNECTED',test=True,model=model,metrics=metrics)
+        ok=answer.strip()=='CONNECTED';registry.record_probe(model,time.monotonic()-start,ok,usage=metrics,error='' if ok else 'Răspuns diferit de CONNECTED')
+        return {'answer':answer,'status':status(),'probe':registry.load()['probes'][model]}
+    except Exception as exc:
+        if model in quotas.LIMITS:registry.record_probe(model,time.monotonic()-start,False,error=str(exc))
+        raise
+
+def benchmark(model,prompt):
+    if not isinstance(model,str) or model not in quotas.LIMITS:raise ValueError('Model invalid')
+    if not isinstance(prompt,str) or not 1<=len(prompt.strip())<=30000:raise ValueError('Prompt: 1–30.000 caractere')
+    start=time.monotonic();metrics={};answer=generate(prompt,model=model,metrics=metrics)
+    return registry.save_benchmark(model,prompt,answer,time.monotonic()-start,metrics)
+
+def generate(prompt,test=False,model=None,mission=None,cap=60,metrics=None,benchmark_settings=None):
+    global TESTED
+    with LOCK: key,model=KEY,model or MODEL;allowed=FREE and model in ENABLED
+    if not key or not allowed: raise RuntimeError('Configurează cheia și confirmă Free Tier / modelul permis')
+    catalog=registry.load();meta=catalog['catalog'].get(model,{})
+    if catalog['updated'] and not meta:raise ModelUnavailable(f'{model}: modelul nu apare în catalogul API sincronizat')
+    if meta and (not meta.get('present') or not meta.get('candidate') or meta.get('alias')):raise ModelUnavailable(f'{model}: model retras, specializat sau alias neautorizat')
+    # TPM is input only; settle with actual input usage when returned.
+    maxout=min((benchmark_settings or {}).get('max_output_tokens',4096),meta.get('output') or 4096); estimated=quotas.estimate_input(prompt)
+    if meta.get('input') and estimated>meta['input']:raise ModelUnavailable(f'{model}: context prea mare')
+    body={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'maxOutputTokens':maxout}}
+    if benchmark_settings is not None:body['generationConfig']['temperature']=benchmark_settings['temperature']
+    req=Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',data=json.dumps(body).encode(),headers={'Content-Type':'application/json','x-goog-api-key':key})
+    for i in range(1 if benchmark_settings is not None else 2):
+        call=quotas.reserve(model,estimated,mission,cap)
+        try:
+            with LOCK: USAGE['requests']+=1
+            if metrics is not None and benchmark_settings is not None:metrics['requests']=metrics.get('requests',0)+1
+            with urlopen(req,timeout=120) as r: obj=json.load(r)
+            break
+        except HTTPError as exc:
+            if exc.code in (500,502,503,504) and i==0 and benchmark_settings is None: time.sleep(2);continue
+            if exc.code in (429,500,502,503,504):
+                try: delay=max(1,min(3600,int(exc.headers.get('Retry-After',60 if exc.code==429 else 20))))
+                except (TypeError,ValueError,AttributeError): delay=60 if exc.code==429 else 20
+                quotas.cooldown(model,delay,f'HTTP {exc.code}');raise ModelUnavailable(f'{model}: HTTP {exc.code}; pauză {delay}s') from None
+            if exc.code==404:raise ModelUnavailable(f'{model}: HTTP 404; model indisponibil') from None
+            raise RuntimeError(f'{model}: HTTP {exc.code}; verifică accesul/configurația') from None
+        except (URLError,TimeoutError): raise ModelUnavailable(f'{model}: conexiune indisponibilă') from None
+    u=obj.get('usageMetadata',{})
+    if metrics is not None:metrics.update({k:v for k,v in u.items() if k in ('promptTokenCount','candidatesTokenCount','totalTokenCount','thoughtsTokenCount','cachedContentTokenCount') and type(v) is int})
+    quotas.settle(call,int(u.get('promptTokenCount',0)))
+    with LOCK:
+        for a,b in [('prompt_tokens','promptTokenCount'),('output_tokens','candidatesTokenCount'),('total_tokens','totalTokenCount')]:USAGE[a]+=int(u.get(b,0))
+    candidates=obj.get('candidates',[]);parts=candidates[0].get('content',{}).get('parts',[]) if candidates else []
+    if metrics is not None and benchmark_settings is not None:
+        if isinstance(obj.get('modelVersion'),str):metrics['modelVersion']=obj['modelVersion']
+        if candidates and isinstance(candidates[0].get('finishReason'),str):metrics['finishReason']=candidates[0]['finishReason']
+    output='\n'.join(p['text'] for p in parts if isinstance(p.get('text'),str) and not p.get('thought'))
+    if not output.strip(): raise ModelUnavailable(f'{model}: răspuns fără text final')
+    with LOCK:
+        if KEY==key:
+            VERIFIED.add(model);TESTED=MODEL in VERIFIED
+    return output
+
+def routed(prompt,role,profile,mission=None,cap=60,allowed=None):
+    with LOCK: enabled=set(ENABLED)
+    if allowed is not None: enabled &= set(allowed)
+    errors=[]; waits=[]
+    order=quotas.route(role,profile,enabled)
+    for model in order:
+        try: return generate(prompt,model=model,mission=mission,cap=cap),model,errors
+        except quotas.QuotaError as exc:
+            errors.append(str(exc))
+            if exc.wait is not None: waits.append((exc.wait,model))
+        except ModelUnavailable as exc: errors.append(str(exc))
+    # Only one bounded wait when every immediately available route was exhausted.
+    if waits:
+        wait,model=min(waits)
+        if wait<=65:
+            time.sleep(wait)
+            try: return generate(prompt,model=model,mission=mission,cap=cap),model,errors
+            except (quotas.QuotaError,ModelUnavailable) as exc: errors.append(str(exc))
+    raise RuntimeError('Niciun model autorizat disponibil: '+'; '.join(errors))
+
+restore()

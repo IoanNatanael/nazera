@@ -1,0 +1,137 @@
+import json, mimetypes, secrets, webbrowser, threading, traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse, unquote
+import engine as e
+import storage_paths
+import intelligence_lab as il
+import external_providers as xp
+import capacity
+import tool_ecosystem as te
+import specialist_tools as st
+import semantic_memory as sm
+import data_engine as de
+TOKEN=secrets.token_urlsafe(24)
+VERSION="0.10.0"
+PORT=8773
+class Handler(BaseHTTPRequestHandler):
+    def respond(self,status,data,mime='application/json; charset=utf-8',extra=None):
+        if isinstance(data,(dict,list)): data=json.dumps(data,ensure_ascii=False).encode()
+        if isinstance(data,str): data=data.encode()
+        self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer')
+        self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'")
+        for k,v in (extra or {}).items(): self.send_header(k,v)
+        self.end_headers(); self.wfile.write(data)
+    def guard(self):
+        if self.headers.get('Host') not in (f'127.0.0.1:{PORT}',f'localhost:{PORT}'): raise ValueError('Host invalid')
+    def do_GET(self):
+        try:
+            self.guard(); path=urlparse(self.path).path; parts=path.strip('/').split('/')
+            if path=='/': return self.respond(200,(e.ROOT/'static/index.html').read_bytes().replace(b'__TOKEN__',TOKEN.encode('ascii')),'text/html; charset=utf-8')
+            if path in ('/style.css','/ui.js'): return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
+            if path=='/api/intelligence/capacity':
+                from urllib.parse import parse_qs
+                reserve=int(parse_qs(urlparse(self.path).query).get('reserve',['10'])[0]);return self.respond(200,capacity.forecast(headroom=reserve))
+            if path=='/api/ecosystem':return self.respond(200,te.catalog())
+            if path=='/api/ecosystem/routes':return self.respond(200,te.route_preview())
+            if path=='/api/intelligence/suite':return self.respond(200,il.public())
+            if path=='/api/intelligence/status':return self.respond(200,il.summary())
+            if len(parts)==4 and parts[:3]==['api','intelligence','result']:return self.respond(200,il.detail(parts[3]))
+            if len(parts)==4 and parts[:3]==['api','intelligence','export'] and parts[3] in ('json','csv','md','blind'):
+                fmt=parts[3];return self.respond(200,il.export(fmt),'text/plain; charset=utf-8',{'Content-Disposition':'attachment; filename=engineering-benchmark.'+('blind.json' if fmt=='blind' else fmt)})
+            if path=='/api/health': return self.respond(200,{'version':VERSION,'port':PORT,'status':'ok'})
+            if path=='/api/external':return self.respond(200,xp.all_status())
+            if path=='/api/storage':return self.respond(200,{'workspace':str(e.DATA),'providers':str(xp.root()),'intelligence':str(il.storage()),'notice':storage_paths.NOTICE})
+            if path=='/api/providers': return self.respond(200,e.available())
+            if path=='/api/missions': return self.respond(200,e.all_missions())
+            if len(parts)>=3 and parts[:2]==['api','missions']:
+                m=e.get(parts[2]); mid=m['id']
+                if len(parts)==5 and parts[3]=='prompt': return self.respond(200,{'prompt':e.manual_prompt(mid,parts[4])})
+                if len(parts)==3: return self.respond(200,{**m,'artifacts':e.artifacts(mid)})
+                if len(parts)==5 and parts[3]=='files':
+                    name=unquote(parts[4]);
+                    if name not in e.artifacts(mid): raise ValueError('Fișier indisponibil')
+                    p=e.workspace(mid)/name
+                    return self.respond(200,p.read_bytes(),mimetypes.guess_type(p.name)[0] or 'application/octet-stream',{'Content-Disposition': 'attachment; filename="'+Path(name).name+'"'})
+            self.respond(404,{'error':'Rută necunoscută'})
+        except Exception as x:
+            traceback.print_exc()
+            self.respond(400,{'error':str(x)[:500],'version':VERSION})
+    def do_POST(self):
+        try:
+            self.guard()
+            if self.headers.get('X-Studio-Token')!=TOKEN: return self.respond(403,{'error':'Token invalid'})
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<=n<=(12*1024*1024 if urlparse(self.path).path.endswith('/dataset') else 1600000): raise ValueError('Cerere prea mare')
+            body=json.loads(self.rfile.read(n) or b'{}'); path=urlparse(self.path).path; parts=path.strip('/').split('/')
+            if path=='/api/ecosystem/register':return self.respond(200,xp.register_nvidia())
+            if path=='/api/ecosystem/safety':return self.respond(200,xp.set_nvidia_safety(body.get('calls')))
+            if path=='/api/ecosystem/authorize':
+                if body.get('confirmed') is not True:raise ValueError('Confirmă eligibilitatea gratuită')
+                return self.respond(200,xp.authorize_special(body.get('model'),body.get('enabled')))
+            if path=='/api/ecosystem/call':return self.respond(200,st.call(body.get('model'),body.get('args'),body.get('confirmed')))
+            if path=='/api/ecosystem/benchmark':return self.respond(200,te.benchmark(body.get('model'),body.get('confirmed')))
+            if path=='/api/ecosystem/memory/add':return self.respond(200,sm.add(body.get('source'),body.get('text')))
+            if path=='/api/ecosystem/memory/search':return self.respond(200,sm.search(body.get('query')))
+            if path=='/api/ecosystem/memory/delete':return self.respond(200,{'deleted':sm.delete(body.get('source'))})
+            if path=='/api/ecosystem/data/fetch':return self.respond(200,de.fetch(body.get('args'),body.get('confirmed')))
+            if path=='/api/ecosystem/data/verify':return self.respond(200,de.verify(body.get('id')))
+            if path=='/api/ecosystem/data/attach':
+                import base64
+                ident=body.get('id');verified=de.verify(ident)
+                if not verified['integrity']:raise ValueError('Integritatea datelor nu este validă')
+                return self.respond(200,e.upload_dataset(body.get('mission'),'nasa-'+ident[:12]+'.csv',base64.b64encode((de.root()/ident/'data.csv').read_bytes()).decode()))
+            if len(parts)==4 and parts[:2]==['api','missions'] and parts[3]=='config': return self.respond(200,e.configure_mission(parts[2],body.get('profile'),body.get('budget'),body.get('use_current_models',False)))
+            if len(parts)==4 and parts[:2]==['api','missions'] and parts[3]=='dataset': return self.respond(200,e.upload_dataset(parts[2],body.get('name'),body.get('content')))
+            if len(parts)==4 and parts[:2]==['api','external']:
+                p,action=parts[2:]
+                if action=='config':return self.respond(200,xp.configure(p,body.get('key',''),body.get('account',''),body.get('confirmed'),body.get('shared'),body.get('safety_calls')))
+                if action=='bulk':
+                    if body.get('confirmed') is not True:raise ValueError('Confirmă eligibilitatea gratuită a grupului')
+                    return self.respond(200,xp.bulk_authorize(p,body.get('models'),body.get('neuron_reserve',0)))
+                if action=='forget':return self.respond(200,xp.forget(p))
+                if action=='discover':return self.respond(200,xp.discover(p))
+                if action=='authorize':return self.respond(200,xp.authorize(p,body.get('model'),body.get('enabled'),body.get('limits'),body.get('neuron_reserve',0)))
+                if action=='probe':
+                    import time
+                    metrics={};start=time.monotonic();answer=xp.generate(p,body.get('model'),'Reply only: CONNECTED',metrics,{'max_output_tokens':256,'temperature':.1})
+                    return self.respond(200,{'answer':answer,'seconds':round(time.monotonic()-start,2),'usage':metrics})
+            if path=='/api/intelligence/run':return self.respond(200,il.run(body.get('provider'),body.get('model'),body.get('test')))
+            if path=='/api/intelligence/import':return self.respond(200,il.store(body.get('provider','manual'),body.get('model'),body.get('test'),body.get('answer'),settings={'source':'external/manual','parameters':'unreported'}))
+            if path=='/api/intelligence/grade':return self.respond(200,il.grade(body.get('id'),body.get('points'),body.get('notes')))
+            if path=='/api/intelligence/recheck':return self.respond(200,il.recheck(body.get('id')))
+            if path=='/api/intelligence/approve':return self.respond(200,il.approve(body.get('id')))
+            if path=='/api/intelligence/revoke':return self.respond(200,il.revoke(body.get('key')))
+            if path=='/api/lab/test': return self.respond(200,e.python_lab.diagnostic())
+            if path=='/api/quotas/config': return self.respond(200,e.quotas.configure_limits(body.get('rows')))
+            if len(parts)==5 and parts[:2]==['api','missions'] and parts[3]=='params': return self.respond(200,e.edit_task(parts[2],parts[4],body.get('params')))
+            if path=='/api/gemini/config': return self.respond(200,e.gemini_api.configure(body.get('key',''),body.get('model',''),body.get('enabled'),body.get('free')))
+            if path=='/api/gemini/forget': return self.respond(200,e.gemini_api.forget())
+            if path=='/api/gemini/discover': return self.respond(200,e.gemini_api.discover())
+            if path=='/api/gemini/benchmark': return self.respond(200,e.gemini_api.benchmark(body.get('model'),body.get('prompt')))
+            if path=='/api/gemini/profile':
+                model=body.get('model');e.quotas.refresh_catalog()
+                if model not in e.quotas.LIMITS:raise ValueError('Model necunoscut')
+                return self.respond(200,e.gemini_api.registry.set_profile(model,body.get('scores'),body.get('notes',''),body.get('samples',1)))
+            if path=='/api/gemini/test': return self.respond(200,e.gemini_api.probe(body.get('model')))
+            if len(parts)==5 and parts[:2]==['api','missions'] and parts[3]=='answer': return self.respond(200,e.submit_manual(parts[2],parts[4],body.get('answer')))
+            if path=='/api/missions': return self.respond(201,e.create(body.get('goal'),body.get('mode'),body.get('providers',[]),body.get('profile','balanced'),body.get('advisor',False),body.get('budget',60)))
+            if len(parts)==4 and parts[:2]==['api','missions'] and parts[3] in ('start','retry'): return self.respond(200,e.start(parts[2],parts[3]=='retry'))
+            self.respond(404,{'error':'Rută necunoscută'})
+        except Exception as x:
+            traceback.print_exc()
+            self.respond(400,{'error':str(x)[:500],'version':VERSION})
+    def log_message(self,*args): pass
+if __name__=='__main__':
+    print(f'Research Studio AI v{VERSION}', flush=True)
+    print(f'Folder: {e.ROOT}', flush=True)
+    print(f'Date: {e.DATA}', flush=True)
+    if storage_paths.NOTICE: print(storage_paths.NOTICE,flush=True)
+    try:
+        server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
+    except OSError as exc:
+        raise SystemExit(f'Port {PORT} unavailable. Close the other instance and try again. ({exc})')
+    e.recover(); print(f'http://127.0.0.1:{PORT} - Ctrl+C pentru oprire', flush=True)
+    threading.Timer(.5,lambda:webbrowser.open(f'http://127.0.0.1:{PORT}')).start()
+    try: server.serve_forever()
+    except KeyboardInterrupt: server.server_close()

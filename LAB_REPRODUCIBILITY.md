@@ -14,7 +14,7 @@ docker image inspect python:3.12-slim --format "{{json .RepoDigests}}"
 
 The first command prints only the local image ID, platform, Python version and normalized installed distribution names/versions. The second saves lab-lock.local.json (ignored by Git) and refuses to overwrite an existing lock. Review inventory before publishing only sanitized version pins. The third command may fail if the base tag is not present locally.
 
-The digest of a locally tagged base image is not necessarily the digest originally used to build the production image. Select and verify an official Python base digest explicitly; do not invent one. If it is absent, any download must be explicitly approved. Exact pins have not yet been captured from the validated Windows environment.
+The digest of a locally tagged base image is not necessarily the digest originally used to build the production image. Select and verify an official Python base digest explicitly; do not invent one. If it is absent, any download must be explicitly approved. The maintainer reported the inventory on 2026-12-03: 23 distributions, CPython 3.12.16, Linux/amd64. The sanitized version reference is recorded in [lab/requirements.lock](lab/requirements.lock). It is not a verified wheel-hash lock or a production replacement. The local capture file and the verified base digest are still required before building; do not infer base provenance from the inventory.
 
 ## 2. Build an isolated candidate (explicit; may download wheels)
 

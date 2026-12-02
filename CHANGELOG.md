@@ -6,9 +6,9 @@ Rezumat al etapelor documentate în README și istoricul Git. Nu este o listă e
 
 - CI Windows/Linux cu Quality gate, acțiuni pin-uite și Gitleaks verificat prin SHA-256; reguli read-only, fără inferențe.
 - README concis în engleză, istoric arhivat, SECURITY.md, BENCHMARKS.md și LAB_REPRODUCIBILITY.md.
-- Inventar real al distribuțiilor și build candidat separat; imaginea validată rămâne neschimbată. Lockul real și acceptarea candidatului sunt pendinte.
+- Inventar real raportat (23 distribuții, CPython 3.12.16, Linux/amd64) și referință de versiuni lab/requirements.lock; buildul candidat și acceptarea rămân pendinte, imaginea validată neschimbată.
 - Etichetare public-regression în API, export JSON/Markdown și UI; evaluări blind viitoare separate.
-- 7 teste offline noi; CI și validarea finală sunt pendinte la acest checkpoint.
+- 7 teste offline noi; CI la 373e292 a trecut pe toate cele trei configurații, cu 4 skip-uri Windows-only pe Linux. UI/profil și integrarea finală rămân pendinte.
 
 ## v0.12.0 — candidat (PR #4)
 

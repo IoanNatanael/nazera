@@ -22,8 +22,8 @@ Nu trata aceste limitări ca erori demonstrate în toate situațiile; unele sunt
 
 ## Infrastructură publică v0.12.1
 
-- CI-001: workflow implementat, rulări și Quality gate de confirmat; protecția main necesită configurare de maintainer.
-- LAB-001: inventarul real, digestul bazei și buildul candidatului sunt pendinte; producția rămâne intactă. Pin-urile de versiune nu echivalează cu hashuri de wheels sau reproducibilitate binară.
+- CI-001: Quality gate PASS la 373e292; protecția main necesită configurare de maintainer și verificarea noului HEAD.
+- LAB-001: inventarul real a fost raportat și versiunile înregistrate; captura locală, digestul bazei și buildul candidatului sunt pendinte; producția rămâne intactă. Pin-urile de versiune nu echivalează cu hashuri de wheels sau reproducibilitate binară.
 - BENCH-002: suita E01–E12 este publică, posibil contaminată. Repo privat și teste blind noi sunt pendinte; nu reutiliza referințele publicate drept secrete.
 - DB-001: checkpoint autonom are SCHEMA=1, dar migrarea complet versionată a bazelor rămâne pentru v0.13.
 - SEC-001: verifică activarea raportării private și a regulilor GitHub. Scanarea nu garantează absența tuturor secretelor.

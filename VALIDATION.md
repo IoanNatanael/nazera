@@ -1,6 +1,6 @@
 # Registru de validare
 
-Rezultatele de mai jos provin din rapoartele de execuție Windows comunicate de utilizator și comentariile PR-urilor. Nu reprezintă execuții independente în mediul GitHub/chat. Nu stocăm aici baze de date, loguri brute sau chei.
+Rezultatele disting execuțiile locale comunicate de utilizator de rulările CI efective verificate în GitHub Actions. Nu reprezintă execuții efectuate în chat. Nu stocăm aici baze de date, loguri brute sau chei.
 
 ## v0.12.0 — validare în curs
 
@@ -53,4 +53,8 @@ PR-uri: [#1](https://github.com/IoanNatanael/nazera/pull/1), [#2](https://github
 
 ## v0.12.1 — candidat
 
-Baza este candidatul v0.12.0 (PR #4), încă neintegrat. 189 teste Python așteptate (182 + 7), cu eventuale skip-uri specifice platformei; nu sunt încă rezultate executate pentru candidat. CI Windows/Linux, Node, Gitleaks și documentație: consultă GitHub Actions și PR-ul dependent. Înainte de publicare, utilizatorul a raportat scanare Gitleaks --all: 24 commituri, zero secrete; 14 comentarii și 11 documente verificate separat. Inventarul bibliotecilor, digestul bazei și buildul/acceptarea imaginii candidate nu sunt încă confirmate. Niciun benchmark privat și nicio inferență nu au fost executate.
+Baza este candidatul v0.12.0 (PR #4), încă neintegrat. [PR #5](https://github.com/IoanNatanael/nazera/pull/5) este dependent de acesta.
+
+CI efectiv la 373e292, [run 46994817602](https://github.com/IoanNatanael/nazera/actions/runs/46994817602): Windows Python 3.12 și 3.14: 189/189 fiecare; Ubuntu Python 3.12: 185 trecute și 4 skip-uri Windows-only; selftest autonom 8/8 pe fiecare, Node, documentație și Quality gate PASS. Gitleaks 26 commituri, zero secrete detectate. Înainte de publicare, utilizatorul a raportat scanare --all: 24 commituri, zero secrete; 14 comentarii și 11 documente verificate separat.
+
+Inventar local raportat pe 3 decembrie 2026: nazera-lab:0.5, Linux/amd64, Python 3.12.16, 23 distribuții; versiunile sunt în lab/requirements.lock. Captura locală în fișier, digestul bazei, buildul și acceptarea candidatului rămân pendinte. Nu am schimbat imaginea de producție. Nu s-au rulat inferențe sau benchmarkuri private.

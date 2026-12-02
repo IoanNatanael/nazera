@@ -1,5 +1,11 @@
 # Reguli de lucru pentru NAZERA
 
+## Context și predare
+
+- Începe cu [PROJECT_STATUS.md](PROJECT_STATUS.md), [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md), [VALIDATION.md](VALIDATION.md) și [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Verifică HEAD, PR-ul activ și modificările locale.
+- Terminalul implicit al utilizatorului este CMD pe Windows. Folosește sintaxa CMD (`%USERPROFILE%`, `cd /d`); marchează explicit orice excepție PowerShell.
+- La fiecare etapă actualizează statusul, changelogul, dovezile de test și limitările relevante. Nu marca un test drept trecut înainte de rezultat; nu confunda un plan sau o probă simulată cu o validare reală.
+
 ## Cod și date
 
 - Directorul permanent al aplicației este `%USERPROFILE%\Desktop\NAZERA`. Folosește `identity.py` ca sursă pentru numele ecosistemului NAZERA, agentul NAZENT, versiunea afișată și identificatorii aplicației.

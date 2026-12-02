@@ -1,8 +1,8 @@
 # Misiune Codex — evaluarea modelelor pentru NAZERA
 
-NAZERA este ecosistemul, iar NAZENT este agentul activ. Pentru o validare offline a aplicației urmează [CONTRIBUTING.md](CONTRIBUTING.md). Instrucțiunile de campanie de mai jos se aplică numai unei sarcini care autorizează explicit benchmarkurile și apelurile de inferență. Exemplele v0.7–v0.10.0 păstrează contextul versiunilor respective; pentru utilizarea curentă, secțiunea v0.10.2 de la final are prioritate.
+NAZERA este ecosistemul, iar NAZENT este agentul activ. Pentru o validare offline a aplicației urmează [CONTRIBUTING.md](CONTRIBUTING.md). Instrucțiunile de campanie de mai jos se aplică numai unei sarcini care autorizează explicit benchmarkurile și apelurile de inferență. Exemplele v0.7–v0.10.0 sunt istorice, nu instrucțiuni pentru downgrade. Pentru benchmarkuri curente folosește secțiunea v0.10.2, iar pentru validare și predare folosește secțiunea v0.12.0 de la final și PROJECT_STATUS.md. Terminal implicit CMD.
 
-Deschide directorul instalat v0.7.0. Nu modifica suita `engineering-advanced-1.0`, nu genera note fictive, nu activa billing și nu trimite cheile API către modele. Utilizează exact ID-urile de model autorizate din interfață, nu aliasuri sau presupuneri. Dacă ești Codex ca operator, nu include baremele în prompturile modelelor evaluate. Pentru evaluarea Codex ca subiect, execută testele din contexte noi; nu folosi conversația în care ai citit baremele.
+Context istoric v0.7.0 (nu aplica aceste instrucțiuni unei versiuni actuale): deschide directorul instalat v0.7.0. Nu modifica suita `engineering-advanced-1.0`, nu genera note fictive, nu activa billing și nu trimite cheile API către modele. Utilizează exact ID-urile de model autorizate din interfață, nu aliasuri sau presupuneri. Dacă ești Codex ca operator, nu include baremele în prompturile modelelor evaluate. Pentru evaluarea Codex ca subiect, execută testele din contexte noi; nu folosi conversația în care ai citit baremele.
 
 1. Rulează `py -3 -m unittest discover -s tests -v` și verifică Docker în UI (diagnostic fără API). Verifică `ollama list` și cotele AI Studio. Asigură-te că versiunea v0.7 folosește cheia persistentă; nu afișa cheia.
 2. Afișează suita (fără bareme): `py -3 intelligence_lab.py suite`. Înainte de orice consum, simulează comanda de mai jos fără `--execute`. Cere utilizatorului aprobarea bugetului efectiv, ținând cont de consumul anterior. Modele noi pot fi adăugate cu catalog/cote/allowlist.
@@ -91,3 +91,51 @@ Implicit se omit rezultatele livrate și probele blocate ale aceleiași configur
 Pentru E01/E10 cu outcome=needs_lab, folosește Reverifică în UI după diagnosticarea laboratorului. Același ID este actualizat fără inferență. Nu acorda scor unui rezultat trunchiat, fără text final, blocat sau invalid_format. Review-ul manual se face numai pe răspunsurile evaluate din suita curentă. Exporturile păstrează datele istorice și starea livrării.
 
 Înaintea campaniei complete, rulează testele software, verifică Gitleaks și efectuează patru probe Docker deterministe (referințe și controale negative, fără inferență) cu `py -3 -B -X utf8 benchmark_selftest.py --execute`. Nu se scriu rezultate în baza de benchmarkuri de producție. Apoi cere aprobarea unui lot pilot mic, ținând cont de cotele reale. Nicio campanie live nu este autorizată implicit prin instalarea actualizării.
+
+
+## v0.11.0 — Motor autonom
+
+Cu serverul oprit, rulează `py -3 -B -X utf8 autonomous_selftest.py --execute`. Sunt 8 verificări deterministe, fără inferență. Demo offline în UI: 3 decizii, 2 instrumente, 0 apeluri AI, raport fără review. Pentru o misiune live cere autorizare explicită, configurează bugetele și permisiunile; nu porni automat un pilot. Nu trata o acțiune incertă ca nereușită sigur de repetat.
+
+## v0.12.0 — Operații curente (CMD)
+
+Citește PROJECT_STATUS.md și PR-ul activ. Oprește serverul cu Ctrl+C. Nu continua dacă există modificări locale neclarificate.
+
+```cmd
+cd /d "%USERPROFILE%\Desktop\NAZERA"
+git status --short --branch
+git fetch origin
+git switch feature/engineering-execution-engine
+git pull --ff-only
+git log -1 --oneline
+```
+
+Pentru v0.12.0 candidat, rulează testele izolate din CONTRIBUTING.md (182 așteptate la acest checkpoint), apoi:
+
+```cmd
+node --check static/ui.js
+gitleaks git --redact .
+py -3 -B -X utf8 engineering_selftest.py
+```
+
+Ultima comandă doar detectează. Pentru validarea nativă explicită, cu Docker Desktop Linux pornit și serverul oprit:
+
+```cmd
+py -3 -B -X utf8 engineering_selftest.py --execute --keep --agent
+```
+
+Pentru rerulare punctuală: `py -3 -B -X utf8 engineering_selftest.py --execute --keep --models first_order_decay diffusion_1d`. Cele opt probe au trecut deja în două rulări pe e73ba6f și 719b12c; nu este necesară repetarea fără motiv. Nu modifica limitele sau izolarea doar pentru a obține PASS. Logurile și artefactele brute rămân local.
+
+Pornește `START.bat`, verifică UI, catalogul și în alt CMD:
+
+```cmd
+curl http://127.0.0.1:8773/api/health
+curl http://127.0.0.1:8773/api/storage
+py -3 -B -X utf8 -c "import intelligence_lab as il; print('Historical results:',len(il.records())); print('Active suite:',il.VERSION)"
+```
+
+Așteptat: versiunea 0.12.0, profil NAZERA, suita 2.1, istoricul existent păstrat (24 la ultimul checkpoint). Nu expune chei sau răspunsuri brute. Raportează rezultatele, actualizează VALIDATION.md și PROJECT_STATUS.md, apoi integrează PR-ul numai după acceptare. Tagul se publică numai de pe commitul main verificat. Instrucțiunile de branch de mai sus sunt specifice candidatului v0.12; după merge consultă statusul actualizat.
+
+## Predare pentru v0.13.0
+
+Nu începe prin a inventa un motor de învățare deja existent. Studiază jurnalul din autonomous_engine.py și indexul din semantic_memory.py; urmează propunerea din ROADMAP.md, proiectează schemele de persistență și criteriile de promovare a lecțiilor înainte de cod. Testează fără inferențe, apoi cere autorizare pentru comparația live memorie off/on.

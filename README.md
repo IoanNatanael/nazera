@@ -6,6 +6,22 @@
 
 NAZERA este ecosistemul de inteligență artificială autonomă pornit în Nazna. NAZENT este primul său agent, specializat în inginerie, cercetare, programare, proiectare și simulări. În această versiune, NAZENT este identitatea agentului activ în interfața și fluxul de lucru existent.
 
+## Documentație și predare
+
+Pentru a continua proiectul fără contextul unei conversații, începe cu [PROJECT_STATUS.md](PROJECT_STATUS.md) și [AGENTS.md](AGENTS.md).
+
+| Document | Scop |
+|---|---|
+| [VISION.md](VISION.md) | Viziune și principii |
+| [ROADMAP.md](ROADMAP.md) | Etape și criterii propuse |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Fluxuri, componente, persistență |
+| [CHANGELOG.md](CHANGELOG.md) | Evoluția versiunilor |
+| [VALIDATION.md](VALIDATION.md) | Dovezi, rezultate și verificări pendinte |
+| [KNOWN_ISSUES.md](KNOWN_ISSUES.md) | Limitări și probleme |
+| [CONTRIBUTING.md](CONTRIBUTING.md) / [CODEX_RUNBOOK.md](CODEX_RUNBOOK.md) | Colaborare și comenzi |
+
+Secțiunile de versiuni de mai jos sunt istorice; pentru starea curentă au prioritate PROJECT_STATUS.md, VALIDATION.md și Git/PR-ul activ.
+
 ## v0.12.0 — Engineering Execution Engine
 
 NAZENT poate alege acțiunea `simulate` în bucla autonomă, dacă utilizatorul autorizează simulatoarele locale. La creare se fixează lista șabloanelor detectate. Parametrii sunt numerici, cu unități în denumiri, intervale și ipoteze explicite; câmpurile omise folosesc valorile implicite. Nu există shell sau intrări arbitrare generate de model pentru simulatoarele native. Codul Python generat de AI rămâne exclusiv în laboratorul Docker existent.

@@ -23,7 +23,15 @@ Editează pe ramura de lucru și adaugă fiecare fișier intenționat cu `git ad
 - Când un agent are doar acces conversațional, oferă-i fișiere sau fragmente revizuite și baza Git corespunzătoare. Aplică propunerile în copia de lucru și verifică diff-ul rezultat.
 - Trimite cod și date sintetice. Păstrează datele contului, căile specifice calculatorului, cheile, misiunile și exporturile brute în stocarea locală.
 
-## Teste offline pe Windows
+## Teste offline pe Windows (CMD implicit)
+
+Comandă recomandată în Command Prompt, din directorul proiectului:
+
+```cmd
+py -3 -B -X utf8 -c "import os,subprocess,sys,tempfile; t=tempfile.TemporaryDirectory(); env=dict(os.environ,RSA_DATA=os.path.join(t.name,'data'),LOCALAPPDATA=t.name,GEMINI_API_KEY=''); r=subprocess.run([sys.executable,'-B','-X','utf8','-m','unittest','discover','-s','tests','-q'],env=env); t.cleanup(); sys.exit(r.returncode)"
+```
+
+Varianta PowerShell de mai jos este alternativă, nu terminalul implicit.
 
 Comanda folosește un director temporar pentru datele aplicației și pentru testele stocării de credențiale.
 
@@ -91,3 +99,7 @@ Testele offline rulează cu profil temporar și folosesc răspunsuri simulate. �
 
 Validează întâi suita Python offline, apoi rulează cu serverul oprit `py -3 -B -X utf8 engineering_selftest.py --execute --keep --agent`. Rezultatele native sunt date locale, nu se comit. `--models` permite rerularea strictă a probelor nereușite. Un executabil detectat nu reprezintă un solver verificat. La timeout sau restart, inspectează procesele/containerele și logurile înaintea reluării; nu reexecuta identic acțiuni incerte. `engineering-tools.json` rămâne registrul instalărilor și probelor locale, separat de catalogul dinamic al adaptoarelor. Nu instala biblioteci sau imagini automat și nu trimite chei sau date locale către simulatoare ori modele.
 
+
+## Documentație la predare
+
+Actualizează PROJECT_STATUS.md, VALIDATION.md, CHANGELOG.md și KNOWN_ISSUES.md în funcție de schimbări. Actualizează ARCHITECTURE.md când se schimbă contractele sau persistența; ROADMAP.md și VISION.md numai când se schimbă direcția. Rezultatele brute rămân locale. Include SHA-ul verificat, comenzile și blocajele în PR. Nu trece statusul la validat înaintea dovezilor.

@@ -1,0 +1,49 @@
+# Changelog NAZERA
+
+Rezumat al etapelor documentate în README și istoricul Git. Nu este o listă exhaustivă a fiecărui commit. Versiunile candidate sunt separate de cele integrate.
+
+## v0.12.0 — candidat (PR #4)
+
+- Acțiune simulate în motorul autonom; opt șabloane, șapte simulatoare.
+- Transfer Gmsh → CalculiX cu două discretizări și verificarea volumului, deplasării și echilibrului.
+- Intrări numerice validate, runtime fără shell arbitrar, limite de proces și log, manifest și identitatea executabilului.
+- Rezultate structurate, catalog detectat/neprobat, diagnostice separate, permisiuni lizibile.
+- Harness nativ și test RC prin motorul autonom cu director scriptat.
+- Corecții OpenModelica (scratch specific compilării, diagnostic detaliat) și OpenFOAM (entrypoint implicit al imaginii).
+- Documentație centralizată, runbook CMD și predare între agenți.
+- Acceptare: opt probe native trecute în două rulări; regresia finală și UI/profil încă pendinte.
+
+## v0.11.0 — Autonomous Agent Engine
+
+- Buclă autonomă serială separată de DAG; director local/auto/cloud explicit.
+- Permisiuni și rezervări persistente; pauză, restart, acțiuni incerte fără replay identic.
+- Jurnal SQLite, dovezi cu hash, review distinct și raport/abținere.
+- UI NAZENT · Autonom, demo offline, monitorizare și descărcări.
+- Validare offline: 150 teste, 8/8 selftest, demo UI, 24 rezultate istorice păstrate.
+
+## v0.10.2 — Benchmark Reliability
+
+- Engineering Advanced 2.1; E01 clarificat și echilibrat (32 cazuri); E10 cod verificat (20 cazuri).
+- Livrare, trunchiere, format și scor separate; bugete și timeouturi adaptate; reluare limitată.
+- Reevaluare Docker fără regenerare/duplicare; rezultate istorice păstrate, profiluri separate.
+- Validare: 131 teste și 4/4 probe Docker, 24 rezultate păstrate.
+
+## v0.10.1 — Identity & Foundation
+
+- NAZERA/NAZENT, identitate centralizată, rebranding UI, repository și profil permanent.
+- Migrare cu backup, selecție de profil fixă per sesiune, verificare și recuperare sigură.
+- Validare finală: 120 teste; profil, credențiale, rezultate istorice și server verificate.
+
+## v0.10.0 — Engineering Tool Ecosystem
+
+- Catalog multi-provider, specialiști NVIDIA experimentali, memorie semantică locală, NASA POWER cu manifest.
+- Integrare multi-provider în fluxul clasic; detecția simulatoarelor înainte de adaptoarele v0.12.
+- Validare Windows raportată: 103 teste; opt probe externe de instalare/funcționare.
+
+## v0.3–v0.9 — fundația Research Studio AI
+
+- Router multiagent, cote, persistență, ISA/Crossref, review; DPAPI.
+- Python Lab Docker, catalog, evaluări Engineering Advanced și Capacity Engine.
+- Extindere Groq, NVIDIA, OpenRouter, Cohere și Cloudflare; rezultate de benchmark persistente și aprobări.
+
+Pentru detaliile istorice consultă README, tagurile și PR-urile. Starea curentă nu se deduce din exemplele istorice.

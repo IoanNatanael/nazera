@@ -1,9 +1,20 @@
-import json, mimetypes, secrets, webbrowser, threading, traceback
+import json, mimetypes, os, secrets, socket, webbrowser, threading, traceback
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, unquote
-import engine as e
 import storage_paths
+
+# Resolve the session before engine/quotas imports can read the registry or
+# credentials. An ambiguous Windows profile must fail without a traceback
+# or initialization of a second workspace.
+if __name__ == '__main__':
+    try:
+        paths = storage_paths.session_paths()
+    except (storage_paths.ProfileError, OSError) as exc:
+        raise SystemExit(f'Pornirea NAZERA a fost oprită. {exc}') from None
+
+import engine as e
 import intelligence_lab as il
 import external_providers as xp
 import capacity
@@ -11,10 +22,41 @@ import tool_ecosystem as te
 import specialist_tools as st
 import semantic_memory as sm
 import data_engine as de
+from identity import (
+    AGENT_NAME, BENCHMARK_EXPORT, ORIGIN_SLOGAN, PORT, PROJECT_NAME,
+    RELEASE, SLOGAN, STARTUP_TITLE, USER_AGENT, VERSION,
+)
+
 TOKEN=secrets.token_urlsafe(24)
-VERSION="0.10.0"
-PORT=8773
+
+
+def render_index():
+    page = (e.ROOT / 'static/index.html').read_text(encoding='utf-8')
+    for key, value in {
+        'TOKEN': TOKEN,
+        'PROJECT_NAME': PROJECT_NAME,
+        'PROJECT_MARK': PROJECT_NAME[0],
+        'AGENT_NAME': AGENT_NAME,
+        'APP_VERSION': VERSION,
+        'SLOGAN': SLOGAN,
+        'ORIGIN_SLOGAN': ORIGIN_SLOGAN,
+    }.items():
+        page = page.replace(f'__{key}__', escape(value))
+    return page
+
+
+class LocalServer(ThreadingHTTPServer):
+    allow_reuse_address = os.name != 'nt'
+    allow_reuse_port = False
+
+    def server_bind(self):
+        if os.name == 'nt':
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 class Handler(BaseHTTPRequestHandler):
+    server_version = USER_AGENT
     def respond(self,status,data,mime='application/json; charset=utf-8',extra=None):
         if isinstance(data,(dict,list)): data=json.dumps(data,ensure_ascii=False).encode()
         if isinstance(data,str): data=data.encode()
@@ -27,7 +69,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             self.guard(); path=urlparse(self.path).path; parts=path.strip('/').split('/')
-            if path=='/': return self.respond(200,(e.ROOT/'static/index.html').read_bytes().replace(b'__TOKEN__',TOKEN.encode('ascii')),'text/html; charset=utf-8')
+            if path=='/': return self.respond(200,render_index(),'text/html; charset=utf-8')
             if path in ('/style.css','/ui.js'): return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
             if path=='/api/intelligence/capacity':
                 from urllib.parse import parse_qs
@@ -38,10 +80,18 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/intelligence/status':return self.respond(200,il.summary())
             if len(parts)==4 and parts[:3]==['api','intelligence','result']:return self.respond(200,il.detail(parts[3]))
             if len(parts)==4 and parts[:3]==['api','intelligence','export'] and parts[3] in ('json','csv','md','blind'):
-                fmt=parts[3];return self.respond(200,il.export(fmt),'text/plain; charset=utf-8',{'Content-Disposition':'attachment; filename=engineering-benchmark.'+('blind.json' if fmt=='blind' else fmt)})
-            if path=='/api/health': return self.respond(200,{'version':VERSION,'port':PORT,'status':'ok'})
+                fmt = parts[3]
+                suffix = 'blind.json' if fmt == 'blind' else fmt
+                return self.respond(200, il.export(fmt), 'text/plain; charset=utf-8', {
+                    'Content-Disposition': f'attachment; filename={BENCHMARK_EXPORT}.{suffix}',
+                })
+            if path=='/api/health':
+                return self.respond(200, {
+                    'project': PROJECT_NAME, 'agent': AGENT_NAME, 'version': VERSION,
+                    'release': RELEASE, 'port': PORT, 'status': 'ok',
+                })
             if path=='/api/external':return self.respond(200,xp.all_status())
-            if path=='/api/storage':return self.respond(200,{'workspace':str(e.DATA),'providers':str(xp.root()),'intelligence':str(il.storage()),'notice':storage_paths.NOTICE})
+            if path=='/api/storage':return self.respond(200,{'workspace':str(storage_paths.workspace_data()),'providers':str(xp.root()),'intelligence':str(il.storage()),'notice':storage_paths.NOTICE})
             if path=='/api/providers': return self.respond(200,e.available())
             if path=='/api/missions': return self.respond(200,e.all_missions())
             if len(parts)>=3 and parts[:2]==['api','missions']:
@@ -123,12 +173,12 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(400,{'error':str(x)[:500],'version':VERSION})
     def log_message(self,*args): pass
 if __name__=='__main__':
-    print(f'Research Studio AI v{VERSION}', flush=True)
+    print(f'{STARTUP_TITLE} · {RELEASE} · {AGENT_NAME}', flush=True)
     print(f'Folder: {e.ROOT}', flush=True)
-    print(f'Date: {e.DATA}', flush=True)
+    print(f'Date: {paths.workspace}', flush=True)
     if storage_paths.NOTICE: print(storage_paths.NOTICE,flush=True)
     try:
-        server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
+        server=LocalServer(('127.0.0.1',PORT),Handler)
     except OSError as exc:
         raise SystemExit(f'Port {PORT} unavailable. Close the other instance and try again. ({exc})')
     e.recover(); print(f'http://127.0.0.1:{PORT} - Ctrl+C pentru oprire', flush=True)

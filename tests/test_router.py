@@ -1,7 +1,8 @@
-import json, tempfile, time, unittest, os, io
+import json, tempfile, time, unittest, io
 from pathlib import Path
 from unittest.mock import patch
 import engine as e, gemini_api as g, quotas as q, research_tools as r
+from storage_fixtures import isolated_storage
 
 class RouterTest(unittest.TestCase):
     def test_router_preference_and_allowlist(self):
@@ -10,7 +11,7 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(q.route('critical','balanced',a)[0],'gemini-4-hydrogen')
         self.assertEqual(q.route('engineering','balanced',{'gemma-4-31b-it'}),['gemma-4-31b-it'])
     def test_persistent_rate_budget(self):
-        with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'RSA_DATA':d}):
+        with tempfile.TemporaryDirectory() as d,isolated_storage(d):
             model='gemini-4-hydrogen'
             for i in range(5): q.reserve(model,100,'test',60)
             with self.assertRaises(q.QuotaError): q.reserve(model,100,'test',60)

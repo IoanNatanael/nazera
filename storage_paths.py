@@ -1,17 +1,146 @@
-"""Persistent workspace location, with non-destructive first-run migration."""
-import os, shutil, tempfile, threading
+"""Resolve the storage profile once, before a session opens application data."""
+import json
+import os
+import shutil
+import sqlite3
+import tempfile
+import threading
+from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
+
+from identity import DATA_DIRECTORY, LEGACY_DATA_DIRECTORY
+
 LOCK=threading.RLock()
 ROOT=Path(__file__).resolve().parent
 NOTICE=''
+MIGRATION_MARKER = '.migration-complete.json'
+PROFILE_DATABASES = {
+    'workspace/studio.sqlite': 'missions',
+    'workspace/quota.sqlite': 'calls',
+    'providers/providers.sqlite': 'config',
+    'intelligence/benchmarks.sqlite': 'results',
+    'semantic/memory.sqlite': 'chunks',
+}
+
+
+class ProfileError(RuntimeError):
+    def __init__(self, message):
+        super().__init__(f'{message} Urmează „Recuperarea profilului” din CONTRIBUTING.md.')
+
+
+@dataclass(frozen=True)
+class StoragePaths:
+    profile: Path
+    workspace: Path
+
+
+_session_paths: StoragePaths | None = None
+
+
+def _contains_file(path):
+    if path.is_symlink() or not path.is_dir():
+        return True
+    return any(_contains_file(entry) for entry in path.iterdir())
+
+
+def _has_profile_data(root):
+    try:
+        entries = list(root.iterdir())
+    except FileNotFoundError:
+        return False
+    return any(
+        _contains_file(entry)
+        for entry in entries
+        if entry.name not in ('backups', MIGRATION_MARKER)
+    )
+
+
+def _present_databases(root):
+    return {
+        relative for relative in PROFILE_DATABASES
+        if any((root / (relative + suffix)).exists() for suffix in ('', '-wal', '-journal', '-shm'))
+    }
+
+
+def _validate_databases(root, names):
+    for relative in sorted(names):
+        database = root / relative
+        if not database.is_file() or database.stat().st_size == 0:
+            raise ProfileError(f'Profilul {root} este incomplet. Baza de date {relative} lipsește sau este goală.')
+        try:
+            with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=5)) as connection:
+                table = connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                    (PROFILE_DATABASES[relative],),
+                ).fetchone()
+                if not table or connection.execute('PRAGMA quick_check(1)').fetchall() != [('ok',)]:
+                    raise sqlite3.DatabaseError('Structură SQLite invalidă')
+        except sqlite3.Error as exc:
+            raise ProfileError(f'Baza de date {relative} din profilul {root} este invalidă sau inaccesibilă.') from exc
+
+
+def _select_windows_profile(base):
+    preferred = base / DATA_DIRECTORY
+    legacy = base / LEGACY_DATA_DIRECTORY
+    marker = preferred / MIGRATION_MARKER
+
+    try:
+        migration = json.loads(marker.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        legacy_has_data = _has_profile_data(legacy)
+        preferred_has_data = _has_profile_data(preferred)
+        if legacy_has_data and preferred_has_data:
+            raise ProfileError(
+                f'Profilurile {DATA_DIRECTORY} și {LEGACY_DATA_DIRECTORY} conțin date, '
+                f'iar marcajul {MIGRATION_MARKER} lipsește.'
+            ) from None
+        selected = legacy if legacy_has_data else preferred
+        _validate_databases(selected, _present_databases(selected))
+        return selected
+    except (OSError, ValueError) as exc:
+        raise ProfileError(f'Marcajul {marker} este invalid sau inaccesibil.') from exc
+
+    try:
+        databases = migration['databases']
+        if type(migration['schema']) is not int or migration['schema'] != 1 or not isinstance(databases, list):
+            raise ValueError('Format necunoscut')
+        if any(not isinstance(path, str) or path not in PROFILE_DATABASES for path in databases):
+            raise ValueError('Cale de bază invalidă')
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ProfileError(f'Marcajul {marker} este invalid.') from exc
+
+    required = set(databases) | _present_databases(legacy) | _present_databases(preferred)
+    _validate_databases(preferred, required)
+    return preferred
+
+
+def session_paths():
+    global _session_paths
+    with LOCK:
+        if _session_paths is None:
+            override = os.environ.get('RSA_DATA')
+            if override or os.name != 'nt':
+                profile = Path(override).resolve() if override else ROOT / 'data'
+                profile.mkdir(parents=True, exist_ok=True)
+                workspace = profile
+            else:
+                local_app_data = os.environ.get('LOCALAPPDATA')
+                if not local_app_data:
+                    raise OSError('LOCALAPPDATA indisponibil')
+                profile = _select_windows_profile(Path(local_app_data).resolve()).resolve()
+                workspace = migrate_workspace(profile / 'workspace', ROOT / 'data')
+            _session_paths = StoragePaths(profile, workspace)
+        return _session_paths
+
+
+def user_data_root():
+    return session_paths().profile
+
 
 def workspace_data():
-    global NOTICE
-    if os.environ.get('RSA_DATA'):
-        p=Path(os.environ['RSA_DATA']).resolve();p.mkdir(parents=True,exist_ok=True);return p
-    if os.name!='nt':
-        p=ROOT/'data';p.mkdir(parents=True,exist_ok=True);return p
-    return migrate_workspace(Path(os.environ['LOCALAPPDATA'])/'ResearchStudioAI'/'workspace',ROOT/'data')
+    return session_paths().workspace
+
 
 def migrate_workspace(target,legacy):
     global NOTICE

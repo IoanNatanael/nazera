@@ -1,12 +1,15 @@
 import io,json,time,unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
-import os,tempfile
-TMP=tempfile.TemporaryDirectory(); os.environ.setdefault("RSA_DATA",TMP.name)
+import tempfile
 import engine as e
 import gemini_api as g
+from storage_fixtures import isolated_storage
 
 class AgentTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(isolated_storage(self.enterContext(tempfile.TemporaryDirectory())))
+
     def test_api_retry_and_usage(self):
         fake={'candidates':[{'content':{'parts':[{'thought':True,'text':'hidden'},{'text':'CONNECTED'}]}}],'usageMetadata':{'promptTokenCount':4,'candidatesTokenCount':2,'totalTokenCount':8}}
         with patch.object(g,'FREE',True),patch.object(g,'ENABLED',{'gemini-4-hydrogen'}),patch.object(g,'VERIFIED',set()),patch.object(g,'KEY','fake-key'),patch.object(g,'MODEL','gemini-4-hydrogen'),patch.object(g,'TESTED',False),patch.object(g,'USAGE',dict.fromkeys(g.USAGE,0)),patch.object(g,'urlopen',side_effect=[HTTPError('https://example.invalid',503,'busy',{},None),io.BytesIO(json.dumps(fake).encode())]) as u,patch.object(g.time,'sleep'):

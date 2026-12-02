@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 import engine as e, python_lab as lab
 from lab.runner import run as runner
+from storage_fixtures import isolated_storage
 
 PROGRAM={'code':"import os, json\nfrom pathlib import Path\np=Path(os.environ['STUDIO_OUTPUT'])/'results.json'\np.write_text(json.dumps({'sum':sum(i*i for i in range(10))}))", 'tests':"import os, json\nfrom pathlib import Path\nassert json.loads((Path(os.environ['STUDIO_OUTPUT'])/'results.json').read_text())['sum']==285"}
 class LabTest(unittest.TestCase):
@@ -40,7 +41,7 @@ class LabTest(unittest.TestCase):
     def test_syntax_validation(self):
         with self.assertRaises(SyntaxError):lab.spec({'code':'def :','tests':'assert True'})
     def test_dataset_and_lab_retry_end_to_end(self):
-        with tempfile.TemporaryDirectory() as d,patch.object(e,'DATA',Path(d)),patch.object(lab,'status',return_value={'ready':True}),patch.object(e,'ollama',return_value=json.dumps(PROGRAM)),patch.object(lab,'run') as run:
+        with tempfile.TemporaryDirectory() as d,isolated_storage(d),patch.object(lab,'status',return_value={'ready':True}),patch.object(e,'ollama',return_value=json.dumps(PROGRAM)),patch.object(lab,'run') as run:
             def fake(program,inputs,attempt):
                 attempt.mkdir(parents=True);self.assertIn('measurements.csv',[n for n,_ in inputs]);self.assertEqual(next(p for n,p in inputs if n=='measurements.csv').read_bytes(),b'x,y\n1,2\n')
                 if run.call_count==1:return {'success':False,'stages':[{'stage':'main','exit_code':1,'log':'NameError'}],'files':[]}

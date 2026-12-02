@@ -1,6 +1,7 @@
-import json, os, tempfile, time, unittest
+import json, tempfile, time, unittest
 from unittest.mock import patch
 import capacity as c, external_providers as xp, engineering_suite as s, intelligence_lab as il
+from storage_fixtures import isolated_storage
 
 def row(provider,model,limits=None,shared=None,usage=None,shared_usage=None,neurons=0,reason='',telemetry=None):
     return dict(provider=provider,model=model,limits=limits or {},shared=shared or {},usage=usage or {},shared_usage=shared_usage or {},neurons=neurons,reason=reason,context=None,telemetry=telemetry or {})
@@ -32,7 +33,7 @@ class CapacityTests(unittest.TestCase):
         rows=[row('groq','canopylabs/orpheus-v1-english',limits={'rpd':100},reason='specializat'),row('nvidia','unknown'),row('groq','x',limits={'rpd':100},telemetry={'rpd':{'remaining':0}})]
         f=c.forecast(rows,headroom=0,completed=set());self.assertEqual(f['planned'],0)
     def test_header_tracking(self):
-        with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'RSA_DATA':d}):
+        with tempfile.TemporaryDirectory() as d,isolated_storage(d):
             h={'x-ratelimit-limit-requests':'1000','x-ratelimit-remaining-requests':'2','x-ratelimit-reset-requests':'1h2m3s','x-ratelimit-limit-tokens':'8000','x-ratelimit-remaining-tokens':'7500','x-ratelimit-reset-tokens':'12.5s'}
             xp.record_rate_headers('groq','m',h);self.assertEqual(xp.reset_seconds('2m59.56s'),179.56)
             with xp.db() as db:
@@ -43,7 +44,7 @@ class CapacityTests(unittest.TestCase):
         self.assertEqual(xp.model_limits('groq','openai/gpt-oss-120b',{'rpd':3000})['rpd'],1000)
     def test_cloudflare_settles_reported_usage(self):
         p='cloudflare';m='@cf/openai/gpt-oss-120b'
-        with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'RSA_DATA':d}):
+        with tempfile.TemporaryDirectory() as d,isolated_storage(d):
             try:
                 xp.configure(p,'fake-key',account='a'*32,confirmed=True)
                 with patch.object(xp,'request',return_value={'success':True,'result':[{'name':m,'task':{'name':'Text Generation'}}]}):xp.discover(p)

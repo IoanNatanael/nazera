@@ -2,6 +2,9 @@
 /data/
 /local-data/
 /ResearchStudioAI/
+/NAZERA/
+/NAZERA-migration-backups/
+.migration-complete.json
 /workspace/
 /providers/
 /intelligence/
@@ -20,6 +23,8 @@
 /benchmarks/
 /engineering-validation/
 benchmark-results*
+engineering-benchmark.*
+nazera-engineering-benchmark.*
 blind-review*.json
 engineering-tools.json
 *.sqlite*

@@ -1,13 +1,18 @@
-import os, tempfile, time, unittest
+import tempfile, time, unittest
 from pathlib import Path
-TMP=tempfile.TemporaryDirectory(); os.environ['RSA_DATA']=TMP.name
 import engine as e
 from wind_demo import simulate,verify
+from storage_fixtures import isolated_storage
+
 class EngineTest(unittest.TestCase):
+    def setUp(self):
+        self.data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(isolated_storage(self.data))
+
     def wait(self,mid,states):
         for _ in range(300):
             m=e.get(mid)
-            if m['status'] in states:return m
+            if m['status'] in states and mid not in e.ACTIVE:return m
             time.sleep(.02)
         self.fail('timeout')
     def test_demo_end_to_end(self):
@@ -17,7 +22,7 @@ class EngineTest(unittest.TestCase):
         for bad in [{**b,'deps':['two']},{**b,'provider':'codex'},{**b,'id':'../foo'},{**b,'id':'one'}]:
             with self.assertRaises(ValueError):e.validate_plan({'tasks':[a,bad]},[])
     def test_wind(self):
-        rows=simulate(Path(TMP.name)/'test.csv');self.assertEqual(len(rows),7);self.assertAlmostEqual(rows[0]['density_kg_m3'],1.2133,places=3);self.assertIn('7/7',verify(Path(TMP.name)/'test.csv'))
+        rows=simulate(self.data/'test.csv');self.assertEqual(len(rows),7);self.assertAlmostEqual(rows[0]['density_kg_m3'],1.2133,places=3);self.assertIn('7/7',verify(self.data/'test.csv'))
     def test_invalid_workspace(self):
         with self.assertRaises(ValueError):e.workspace('../secret')
     def test_invalid_goal(self):

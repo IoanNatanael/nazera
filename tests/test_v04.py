@@ -1,20 +1,21 @@
-import json, tempfile, time, unittest, os
+import json, tempfile, time, unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 import engine as e, quotas as q, research_tools as r
+from storage_fixtures import isolated_storage
 
 class Regression04(unittest.TestCase):
     def test_long_prompt_reservation(self):
         prompt='Misiune de cercetare: parametri și calcule. '*350
         tokens=q.estimate_input(prompt)
         self.assertLess(tokens,16000)
-        with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'RSA_DATA':d}):
+        with tempfile.TemporaryDirectory() as d,isolated_storage(d):
             c=q.reserve('gemma-4-31b-it',tokens)
             q.settle(c,2500)
             self.assertEqual(next(x for x in q.snapshot() if x['model']=='gemma-4-31b-it')['tpm'],2500)
     def test_editable_quota_and_external_usage(self):
-        with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'RSA_DATA':d}):
+        with tempfile.TemporaryDirectory() as d,isolated_storage(d):
             rows={m:dict(rpm=a,tpm=b,rpd=c,external=0) for m,(a,b,c) in q.DEFAULT_LIMITS.items()}
             rows['gemini-4-hydrogen'].update(rpd=2,external=1)
             q.configure_limits(rows)
@@ -42,7 +43,7 @@ class Regression04(unittest.TestCase):
         raw={'tasks':[dict(id='one',title='ISA',prompt='Compute',provider='python',deps=[],params={'altitudes_m':[30000]}),dict(id='two',title='Summary',prompt='p',provider='ollama',deps=['one'])]}
         with self.assertRaisesRegex(ValueError,'altitudes_m'):e.validate_plan(raw,['python'])
     def test_legacy_repair_and_retry_preserves_completed(self):
-        with tempfile.TemporaryDirectory() as d,patch.object(e,'DATA',Path(d)):
+        with tempfile.TemporaryDirectory() as d,isolated_storage(d):
             m={'id':'0123456789ab','mode':'live','goal':'Mission','status':'failed','events':[],'providers':['python'],'tasks':[dict(id='one',title='Bibliography',prompt='p',provider='research',deps=[],status='done',artifact='one.md'),dict(id='two',title='ISA',prompt='compute',provider='python',deps=['one'],status='failed',params={'altitudes_m':[30000]})]}
             (e.workspace(m['id'])/'one.md').write_text('existing evidence',encoding='utf-8');e.save(m)
             with self.assertRaisesRegex(ValueError,'editează'):e.start(m['id'],retry=True)
@@ -55,7 +56,7 @@ class Regression04(unittest.TestCase):
             self.assertEqual(done['status'],'done');self.assertEqual((e.workspace(m['id'])/'one.md').read_text(),'existing evidence')
             self.assertTrue((e.workspace(m['id'])/'two'/'wind.csv').exists())
     def test_long_goal_saved_intact(self):
-        with tempfile.TemporaryDirectory() as d,patch.object(e,'DATA',Path(d)):
+        with tempfile.TemporaryDirectory() as d,isolated_storage(d):
             goal='Misiune de cercetare\nCentrală eoliană\n'+'X'*14000+' FINAL MARKER'
             m=e.create(goal,'demo',[])
             for _ in range(200):

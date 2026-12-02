@@ -6,6 +6,8 @@ from urllib.request import Request, urlopen
 import engineering_suite as suite
 import quotas, gemini_api, python_lab
 import external_providers as xp
+from identity import AGENT_NAME, PROJECT_NAME, STARTUP_TITLE, VERSION as APP_VERSION
+from storage_paths import user_data_root
 VERSION=suite.VERSION
 TESTS={t['id']:t for t in suite.public()}
 MODEL_ID=re.compile(r'[A-Za-z0-9@][A-Za-z0-9_.:/@+ -]{0,149}')
@@ -14,9 +16,7 @@ MODEL_ID=re.compile(r'[A-Za-z0-9@][A-Za-z0-9_.:/@+ -]{0,149}')
 MEMORY_LOCK=threading.RLock()
 
 def storage():
-    if os.environ.get('RSA_DATA'):p=Path(os.environ['RSA_DATA'])/'intelligence'
-    elif os.name=='nt' and os.environ.get('LOCALAPPDATA'):p=Path(os.environ['LOCALAPPDATA'])/'ResearchStudioAI'/'intelligence'
-    else:p=quotas.data_path()/'intelligence'
+    p = user_data_root() / 'intelligence'
     p.mkdir(parents=True,exist_ok=True);return p
 
 @contextmanager
@@ -286,14 +286,16 @@ def blind_packet():
 def export(fmt):
     rows=records();data={'suite':VERSION,'profiles':profiles(rows),'approved':approved(),'results':rows}
     if fmt=='blind':return json.dumps(blind_packet(),ensure_ascii=False,indent=2)
-    if fmt=='json':return json.dumps(data,ensure_ascii=False,indent=2)
+    if fmt=='json':
+        data['application'] = {'name': PROJECT_NAME, 'agent': AGENT_NAME, 'version': APP_VERSION}
+        return json.dumps(data, ensure_ascii=False, indent=2)
     if fmt=='csv':
         b=io.StringIO();w=csv.writer(b);w.writerow(['model','version','test','score','automatic','manual','seconds','input_tokens','output_tokens','reasoning_tokens','requests','error','id'])
         for r in rows:
             u=r['usage'];g=r['grade'];ev=r['evaluation'] or {};w.writerow([r['model_key'],u.get('modelVersion'),r['test'],r['score'],ev.get('automatic'),g['points'] if g else None,r['seconds'],u.get('promptTokenCount'),u.get('candidatesTokenCount'),u.get('thoughtsTokenCount'),u.get('requests'),r['error'],r['id']])
         return b.getvalue()
     if fmt=='md':
-        return '# '+VERSION+'\n\n'+ '\n\n'.join('## '+p['model_key']+' · '+p['version']+'\n\nOverall: '+str(p['overall'])+'\n\n'+', '.join(k+': '+str(v) for k,v in p['scores'].items()) for p in data['profiles'])+'\n'
+        return f'# {VERSION}\n\n{STARTUP_TITLE}\n\n'+ '\n\n'.join('## '+p['model_key']+' · '+p['version']+'\n\nOverall: '+str(p['overall'])+'\n\n'+', '.join(k+': '+str(v) for k,v in p['scores'].items()) for p in data['profiles'])+'\n'
     raise ValueError('Format necunoscut')
 
 

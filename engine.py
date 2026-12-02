@@ -4,11 +4,10 @@ import csv, json, os, re, shutil, sqlite3, subprocess, sys, threading, time, uui
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.request import Request, urlopen
+from identity import AGENT_NAME, STARTUP_TITLE
+from storage_paths import workspace_data
 
 ROOT = Path(__file__).resolve().parent
-from storage_paths import workspace_data
-DATA = workspace_data()
-DATA.mkdir(parents=True, exist_ok=True)
 MODEL = os.environ.get('RSA_MODEL', 'qwen3:4b')
 import gemini_api, research_tools, quotas, python_lab, external_providers as xp
 import tool_ecosystem as te, data_engine as de, semantic_memory as sm
@@ -18,7 +17,7 @@ ACTIVE = set()
 
 @contextmanager
 def conn():
-    c=sqlite3.connect(DATA/'studio.sqlite', timeout=20)
+    c=sqlite3.connect(workspace_data()/'studio.sqlite', timeout=20)
     c.execute('CREATE TABLE IF NOT EXISTS missions (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
     try:
         with c: yield c
@@ -39,7 +38,7 @@ def all_missions():
 
 def workspace(mid):
     if not re.fullmatch(r'[0-9a-f]{12}',mid): raise ValueError('ID invalid')
-    p=DATA/'workspaces'/mid; p.mkdir(parents=True,exist_ok=True); return p
+    p=workspace_data()/'workspaces'/mid; p.mkdir(parents=True,exist_ok=True); return p
 
 def log(m,msg):
     with LOCK:
@@ -403,7 +402,14 @@ def start(mid,retry=False,resume=False):
                                     log(m,'Revizuire automată unică: '+t['title'])
             m['status']='done' if all(t['status']=='done' for t in m['tasks']) else 'waiting' if any(t['status']=='waiting' for t in m['tasks']) else 'failed'
             if m['status']=='done':
-                b=workspace(mid); (b/'mission.md').write_text(m['goal'],encoding='utf-8'); sections=['# '+m.get('title',mission_title(m['goal'])), 'Obiectiv complet: mission.md','Mod: '+m['mode']+' — rezultatele AI necesită verificare.']
+                b = workspace(mid)
+                (b/'mission.md').write_text(m['goal'], encoding='utf-8')
+                sections = [
+                    '# ' + m.get('title', mission_title(m['goal'])),
+                    f'{STARTUP_TITLE} · {AGENT_NAME}',
+                    'Obiectiv complet: mission.md',
+                    'Mod: ' + m['mode'] + ' — rezultatele AI necesită verificare.',
+                ]
                 for t in m['tasks']: sections += ['## '+t['title'],(b/t['artifact']).read_text(encoding='utf-8')]
                 (b/'report.md').write_text('\n\n'.join(sections),encoding='utf-8') if not any(t['artifact']=='report.md' for t in m['tasks']) else (b/'final_report.md').write_text('\n\n'.join(sections),encoding='utf-8')
             log(m,'Stare finală: '+m['status'])

@@ -1,12 +1,15 @@
-import json, tempfile, os, unittest
+import json, tempfile, unittest
 from unittest.mock import patch, MagicMock
 from pathlib import Path
 import external_providers as xp, semantic_memory as sm, specialist_tools as st, data_engine as de, tool_ecosystem as te, quotas
+from storage_fixtures import isolated_storage
 
 class EcosystemTest(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.env=patch.dict(os.environ,{'RSA_DATA':self.tmp.name});self.env.start();xp.SESSION.clear()
-    def tearDown(self):xp.SESSION.clear();self.env.stop();self.tmp.cleanup()
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(isolated_storage(directory))
+        xp.SESSION.clear()
+        self.addCleanup(xp.SESSION.clear)
     def test_migration_preserves_other_settings(self):
         with xp.db() as c:xp.write(c,'nvidia',{'models':{'a':{'limits':{'rpd':100}},'b':{'limits':{'rpd':50}}},'shared':{'rpd':100,'rpm':12},'confirmed':True,'account':'','updated':None,'encrypted_key':'old'})
         with xp.db() as c:x=xp.read(c,'nvidia')

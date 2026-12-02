@@ -1,6 +1,6 @@
-# Colaborare la NaZnAI
+# Colaborare la NAZERA
 
-`main` este ramura stabilă. Repository-ul privat `NaZnAI` distribuie codul și documentația. Directorul local de date și instalările instrumentelor aparțin fiecărui calculator. Citește [AGENTS.md](AGENTS.md) înainte de orice modificare.
+`main` este ramura stabilă. Repository-ul privat `IoanNatanael/nazera` distribuie codul și documentația. Directorul local de date și instalările instrumentelor aparțin fiecărui calculator. Citește [AGENTS.md](AGENTS.md) înainte de orice modificare.
 
 ## Ramuri și versiuni
 
@@ -13,7 +13,7 @@ git pull --ff-only
 git switch -c feature/nume-scurt
 ```
 
-Editează pe ramura de lucru și adaugă fiecare fișier intenționat cu `git add -- <fișier>`. Revizuiește `git diff --cached` și scanează conținutul înainte de publicare. Integrează pe `main` după testare și revizuire, de preferat printr-un pull request. Folosește un tag adnotat `vX.Y.Z` pe commitul care conține versiunea respectivă în `app.py`.
+Editează pe ramura de lucru și adaugă fiecare fișier intenționat cu `git add -- <fișier>`. Revizuiește `git diff --cached` și scanează conținutul înainte de publicare. Integrează pe `main` după testare și revizuire, de preferat printr-un pull request. Folosește un tag adnotat `vX.Y.Z` pe commitul care conține versiunea respectivă în `identity.py`, după validarea finală.
 
 ## Predarea între ChatGPT, Codex și alți agenți
 
@@ -34,7 +34,7 @@ import subprocess
 import sys
 import tempfile
 
-with tempfile.TemporaryDirectory(prefix='naznai-tests-') as tmp:
+with tempfile.TemporaryDirectory(prefix='nazera-tests-') as tmp:
     env = dict(os.environ, RSA_DATA=os.path.join(tmp, 'data'),
                LOCALAPPDATA=tmp, GEMINI_API_KEY='')
     result = subprocess.run(
@@ -48,8 +48,31 @@ with tempfile.TemporaryDirectory(prefix='naznai-tests-') as tmp:
 
 Pentru interfața web rulează `node --check static/ui.js`. [CODEX_RUNBOOK.md](CODEX_RUNBOOK.md) descrie separat benchmarkurile AI și bugetele lor.
 
+
+## Migrarea profilului Windows
+
+1. Oprește toate instanțele aplicației. Verifică existența profilului actual, a directoarelor cu misiuni și artefacte și orice valoare `RSA_DATA`. Începând cu această revizie v0.10.1, `RSA_DATA` selectează un profil complet izolat, inclusiv configurația Gemini protejată DPAPI pe Windows. Workspace-ul este chiar directorul indicat de `RSA_DATA`, nu un subdirector. Alegerea se fixează pentru întreaga sesiune. Nu seta `RSA_DATA` pentru profilul normal migrat; un override existent nu primește automat credențialele Gemini din profilul implicit anterior.
+2. Fă backup local separat pentru checkout și pentru profil. Compară inventarul și hashurile SHA-256 ale copiilor cu sursele și rulează `PRAGMA integrity_check` pe bazele SQLite din backup. Păstrează fișierele în același cont utilizator Windows pentru decriptare.
+3. Copiază profilul verificat la `%LOCALAPPDATA%\NAZERA`, păstrând structura și toate fișierele. Actualizează în registrul local numai căile instrumentelor portabile și ale dovezilor copiate. FreeCAD și OpenModelica rămân la locațiile lor de instalare.
+4. Adaugă în noul profil `.migration-complete.json` numai după validarea copiei, cu `schema` egal cu `1` și lista `databases` a bazelor prezente dintre `workspace/studio.sqlite`, `workspace/quota.sqlite`, `providers/providers.sqlite`, `intelligence/benchmarks.sqlite` și `semantic/memory.sqlite`. Dacă marcajul lipsește și ambele profiluri conțin date, pornirea se oprește. Dacă numai unul conține date, acesta poate fi selectat. Bazele active declarate în marcaj sau găsite în profiluri sunt verificate prin existență, tabelul așteptat și `PRAGMA quick_check(1)`; o bază lipsă, goală, invalidă sau inaccesibilă oprește pornirea. Cele cinci căi sunt bazele active ale aplicației; copiile istorice se păstrează în backupuri, nu se declară drept baze active.
+5. După pornire, verifică starea credențialelor fără inferență, cotele, memoria, benchmarkurile existente și accesul la artefacte. Păstrează sursa și backupul pentru revenire. La revenire, oprește aplicația curentă și salvează întâi datele noi. Cele două profiluri nu se sincronizează.
+
+## Recuperarea profilului
+
+Un mesaj de profil ambiguu sau incomplet este o protecție împotriva folosirii unor date învechite. Nu recrea automat marcajul și nu porni versiunea veche pentru a ocoli eroarea.
+
+1. Oprește toate instanțele NAZERA și Research Studio AI, inclusiv procesele de lucru. Verifică dacă există un override `RSA_DATA`. Nu modifica bazele în timp ce alte procese le folosesc.
+2. Salvează separat copii complete ale ambelor profiluri și, dacă este cazul, ale directorului indicat de override. Include artefactele, credențialele criptate, fișierele SQLite și eventualele fișiere WAL/journal. Compară inventarul și hashurile SHA-256; rulează `PRAGMA integrity_check` pe copii. Nu încărca aceste backupuri în Git.
+3. Identifică profilul care conține cele mai recente date folosind manifestul migrării, misiunile, rezultatele benchmarkurilor, cotele și artefactele. Nu alege numai după numele directorului sau data unui singur fișier. Dacă nu poți determina profilul autoritativ, oprește recuperarea și cere verificare manuală.
+4. Dacă profilul NAZERA este autoritativ, restaurează componentele lipsă exclusiv dintr-o copie verificată a acestuia, preferabil ulterioară migrării. Verifică cele cinci baze active și credențialele DPAPI pe același cont Windows. Creează din nou `.migration-complete.json` numai după validarea inventarului complet și a tuturor bazelor necesare; folosește schema 1 și căile active din secțiunea Migrarea profilului Windows. Păstrează profilul vechi și copiile de siguranță.
+5. Pornește o singură instanță. Confirmă că workspace-ul, furnizorii, Intelligence Lab și memoria indică profilul ales. Verifică misiunile, cotele, credențialele și artefactele fără apeluri de inferență. Nu șterge backupurile până la validarea completă.
+
+### Revenire la v0.10.0
+
+Revenirea codului nu înseamnă revenirea datelor. v0.10.0 folosește implicit `%LOCALAPPDATA%\ResearchStudioAI`. Dacă este necesară revenirea, oprește toate instanțele și fă mai întâi o copie verificată a profilului NAZERA actual, inclusiv datele acumulate după migrare. Verifică compatibilitatea formatului cu versiunea țintă. Arhivează separat vechiul profil, apoi pregătește o copie completă a profilului autoritativ în locația cerută de versiunea țintă; nu suprascrie în loc fișiere active și nu amesteca manual baze sau cote. Păstrează toate sursele și backupurile intacte. Înainte de întoarcerea la NAZERA, migrează din nou profilul care a fost efectiv utilizat după rollback; nu reutiliza automat un marcaj mai vechi. Dacă întregul profil nou a dispărut, identifică și recuperează ultima copie verificată înainte de pornire, deoarece un profil vechi rămas singur nu dovedește că este cel mai recent.
+
 ## Instrumente inginerești pe fiecare calculator
 
-Păstrează căile absolute și versiunile efective în `%LOCALAPPDATA%\ResearchStudioAI\engineering-tools.json`. Registrul local indică executabilul sau imaginea, comanda programatică, formatele, resursele necesare, starea și rezultatul probei minime. Directorul indicat de registru păstrează intrările și ieșirile sintetice ale verificării.
+Păstrează căile absolute și versiunile efective în `engineering-tools.json` din profilul Windows activ. Pentru un profil migrat, acesta este `%LOCALAPPDATA%\NAZERA\engineering-tools.json`. Registrul local indică executabilul sau imaginea, comanda programatică, formatele, resursele necesare, starea și rezultatul probei minime. Directorul indicat de registru păstrează intrările și ieșirile sintetice ale verificării.
 
 În documentația și testele din repository folosește comenzi parametrizate și fișiere sintetice. Binarul simulatorului, datele de execuție și imaginea Docker se gestionează la nivelul calculatorului care le folosește.

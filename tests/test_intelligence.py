@@ -1,12 +1,13 @@
-import json,os,tempfile,unittest,io
+import json,tempfile,unittest,io
 from pathlib import Path
 from unittest.mock import patch
 import engineering_suite as s, intelligence_lab as il, model_registry as registry, quotas, gemini_api as g
+from storage_fixtures import isolated_storage
 
 class Intelligence(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
-        p=patch.dict(os.environ,{'RSA_DATA':self.tmp.name});p.start();self.addCleanup(p.stop)
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(isolated_storage(directory))
     def test_numeric_references(self):
         self.assertAlmostEqual(s.REFS['E02']['q_ls'],24**.5)
         self.assertAlmostEqual(s.REFS['E03']['energy_kwh'],(24.5+56+162+24)/60)

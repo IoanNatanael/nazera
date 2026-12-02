@@ -10,7 +10,7 @@ NAZERA este ecosistemul de inteligență artificială autonomă pornit în Nazna
 
 - Numele, versiunea și identificatorii aplicației provin din [identity.py](identity.py). Versiunea păstrează fluxul de lucru de la v0.10.0 și pregătește baza pentru etapa viitoare a motorului agentic autonom.
 - Pe Windows, pornește `START.bat` din `%USERPROFILE%\Desktop\NAZERA` și deschide `http://127.0.0.1:8773`. Folosește o singură instanță. Actualizările stabile se fac prin Git pe `main`, după revizuire.
-- Profilul permanent folosește `%LOCALAPPDATA%\NAZERA`. Un profil anterior în `%LOCALAPPDATA%\ResearchStudioAI` rămâne activ până la finalizarea migrării verificate. Păstrează backupurile local și folosește același cont Windows pentru cheile DPAPI.
+- Profilul permanent folosește `%LOCALAPPDATA%\NAZERA`. Un profil anterior în `%LOCALAPPDATA%\ResearchStudioAI` poate fi utilizat dacă este singurul profil cu date și migrarea nu a fost validată. Profilul este fixat pentru întreaga sesiune; dacă ambele profiluri conțin date și marcajul de migrare lipsește, pornirea se oprește. Vezi Recuperarea profilului în CONTRIBUTING.md. Păstrează backupurile local și folosește același cont Windows pentru cheile DPAPI.
 - Laboratorul Python folosește `nazera-lab:0.5`. `SETUP_LAB.bat` reutilizează imaginea disponibilă și poate adăuga tagul dacă există imaginea anterioară `research-studio-lab:0.5`. Modelele Ollama, inclusiv EmbeddingGemma, sunt gestionate de Ollama.
 - NAZCORE, NAZIUM, NAZFORGE, NAZMIND, NAZVISION și NAZLAB sunt nume rezervate, fără alocări de componente sau agenți în această versiune.
 

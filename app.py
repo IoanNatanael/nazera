@@ -3,8 +3,18 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, unquote
-import engine as e
 import storage_paths
+
+# Resolve the session before engine/quotas imports can read the registry or
+# credentials. An ambiguous Windows profile must fail without a traceback
+# or initialization of a second workspace.
+if __name__ == '__main__':
+    try:
+        paths = storage_paths.session_paths()
+    except (storage_paths.ProfileError, OSError) as exc:
+        raise SystemExit(f'Pornirea NAZERA a fost oprită. {exc}') from None
+
+import engine as e
 import intelligence_lab as il
 import external_providers as xp
 import capacity
@@ -81,7 +91,7 @@ class Handler(BaseHTTPRequestHandler):
                     'release': RELEASE, 'port': PORT, 'status': 'ok',
                 })
             if path=='/api/external':return self.respond(200,xp.all_status())
-            if path=='/api/storage':return self.respond(200,{'workspace':str(e.DATA),'providers':str(xp.root()),'intelligence':str(il.storage()),'notice':storage_paths.NOTICE})
+            if path=='/api/storage':return self.respond(200,{'workspace':str(storage_paths.workspace_data()),'providers':str(xp.root()),'intelligence':str(il.storage()),'notice':storage_paths.NOTICE})
             if path=='/api/providers': return self.respond(200,e.available())
             if path=='/api/missions': return self.respond(200,e.all_missions())
             if len(parts)>=3 and parts[:2]==['api','missions']:
@@ -165,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__=='__main__':
     print(f'{STARTUP_TITLE} · {RELEASE} · {AGENT_NAME}', flush=True)
     print(f'Folder: {e.ROOT}', flush=True)
-    print(f'Date: {e.DATA}', flush=True)
+    print(f'Date: {paths.workspace}', flush=True)
     if storage_paths.NOTICE: print(storage_paths.NOTICE,flush=True)
     try:
         server=LocalServer(('127.0.0.1',PORT),Handler)

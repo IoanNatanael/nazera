@@ -1,13 +1,12 @@
 """Local vector memory. Explicit ingestion; no cloud by default. Separate embedding spaces."""
-import json, math, hashlib, sqlite3, time, os, re
+import json, math, hashlib, sqlite3, time, re
 from contextlib import contextmanager
 from urllib.request import Request, urlopen
 import storage_paths
 MODEL='embeddinggemma'
 
 def root():
-    base = storage_paths.user_data_root() if os.name=='nt' and not os.getenv('RSA_DATA') else storage_paths.workspace_data()
-    p = base / 'semantic'
+    p = storage_paths.user_data_root() / 'semantic'
     p.mkdir(parents=True, exist_ok=True)
     return p
 

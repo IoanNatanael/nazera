@@ -16,9 +16,7 @@ MODEL_ID=re.compile(r'[A-Za-z0-9@][A-Za-z0-9_.:/@+ -]{0,149}')
 MEMORY_LOCK=threading.RLock()
 
 def storage():
-    if os.environ.get('RSA_DATA'):p=Path(os.environ['RSA_DATA'])/'intelligence'
-    elif os.name=='nt' and os.environ.get('LOCALAPPDATA'):p=user_data_root()/'intelligence'
-    else:p=quotas.data_path()/'intelligence'
+    p = user_data_root() / 'intelligence'
     p.mkdir(parents=True,exist_ok=True);return p
 
 @contextmanager

@@ -3,7 +3,6 @@ Free eligibility is user attested except OpenRouter catalog price checks. Local 
 are conservative rolling windows, not provider billing/account telemetry.
 """
 import base64, json, os, re, sqlite3, time
-from pathlib import Path
 from contextlib import contextmanager
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import urlencode
@@ -39,9 +38,7 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*a,**kw):return None
 
 def root():
-    if os.environ.get('RSA_DATA'):p=Path(os.environ['RSA_DATA'])/'providers'
-    elif os.name=='nt':p=user_data_root()/'providers'
-    else:p=quotas.data_path()/'providers'
+    p = user_data_root() / 'providers'
     p.mkdir(parents=True,exist_ok=True);return p
 
 @contextmanager

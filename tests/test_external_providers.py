@@ -1,13 +1,16 @@
-import json, tempfile, unittest, os
+import json, tempfile, unittest
 from unittest.mock import patch
 import external_providers as xp
 import intelligence_lab as il
 from identity import USER_AGENT
+from storage_fixtures import isolated_storage
 
 class ExternalTest(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.env=patch.dict(os.environ,{'RSA_DATA':self.tmp.name});self.env.start();xp.SESSION.clear()
-    def tearDown(self):xp.SESSION.clear();self.env.stop();self.tmp.cleanup()
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(isolated_storage(directory))
+        xp.SESSION.clear()
+        self.addCleanup(xp.SESSION.clear)
     def setup_model(self,p='groq',model='openai/gpt-oss-120b',shared=None):
         xp.configure(p,'test-secret',confirmed=True,shared=shared)
         row={'id':model,'architecture':{'input_modalities':['text'],'output_modalities':['text']},'pricing':{'prompt':'0','completion':'0','request':'0'}}

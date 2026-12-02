@@ -3,7 +3,7 @@
 ## Cod și date
 
 - Directorul permanent al aplicației este `%USERPROFILE%\Desktop\NAZERA`. Folosește `identity.py` ca sursă pentru numele ecosistemului NAZERA, agentul NAZENT, versiunea afișată și identificatorii aplicației.
-- Profilul Windows și registrul simulatoarelor sunt locale, în `%LOCALAPPDATA%\NAZERA`. Instalațiile cu profil nemigrat folosesc `%LOCALAPPDATA%\ResearchStudioAI`. Respectă `RSA_DATA` și verifică profilul efectiv înainte de o modificare de stocare.
+- Profilul Windows și registrul simulatoarelor sunt locale, în `%LOCALAPPDATA%\NAZERA`. Instalațiile cu profil nemigrat folosesc `%LOCALAPPDATA%\ResearchStudioAI`. Respectă `RSA_DATA` (profil complet izolat, inclusiv credențialele Gemini pe Windows) și verifică profilul efectiv înainte de o modificare de stocare. Alegerea profilului este fixată la începutul sesiunii; nu o schimba dinamic. Nu reconstitui marcajul de migrare fără verificarea datelor curente și a backupurilor.
 - În Git intră codul, documentația și exemplele sintetice necesare testelor. Păstrează cheile, credențialele, bazele de date, datele personale, misiunile și rezultatele brute ale benchmarkurilor exclusiv local. Aceeași regulă se aplică folderului `tools/`, modelelor Ollama și imaginilor Docker.
 - Folosește date sintetice în teste și în materialele trimise agenților sau furnizorilor. Exclude valorile secrete din loguri, prompturi, diff-uri, commituri, rapoarte, issue-uri și PR-uri.
 

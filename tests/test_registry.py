@@ -1,15 +1,17 @@
-import io,json,os,tempfile,unittest
+import io,json,tempfile,unittest
 from unittest.mock import patch
 import model_registry as r, quotas as q, gemini_api as g
+from storage_fixtures import isolated_storage
 
 def metadata(name,methods=('generateContent',),version='1'):
     return {'name':'models/'+name,'displayName':name,'supportedGenerationMethods':list(methods),'inputTokenLimit':32000,'outputTokenLimit':2000,'version':version}
 
 class RegistryTest(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
-        for p in (patch.dict(os.environ,{'RSA_DATA':self.tmp.name}),patch.object(q,'DEFAULT_LIMITS',dict(q.DEFAULT_LIMITS)),patch.object(q,'LIMITS',dict(q.LIMITS))):
-            p.start();self.addCleanup(p.stop)
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(isolated_storage(directory))
+        self.enterContext(patch.object(q, 'DEFAULT_LIMITS', dict(q.DEFAULT_LIMITS)))
+        self.enterContext(patch.object(q, 'LIMITS', dict(q.LIMITS)))
     def test_paginated_discovery_and_safety(self):
         first={'models':[metadata('gemini-3.7-flash'),metadata('gemini-image-test')],'nextPageToken':'p2'}
         second={'models':[metadata('gemini-flash-latest'),metadata('gemini-embedding-x',('embedContent',))]}

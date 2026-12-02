@@ -46,6 +46,7 @@ def energy_stats(t, p):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--execute', action='store_true', help='Run four isolated Docker fixtures')
+    parser.add_argument('--candidate', action='store_true', help='Test only the fixed locked candidate tag, not production')
     args = parser.parse_args()
     if not args.execute:
         print('Dry-run: E01 reference/constant OFF and E10 reference/always reject. Add --execute. No inference.')
@@ -57,6 +58,9 @@ def main():
         # Imports after selecting the isolated profile. No calls to il.run/store.
         import intelligence_lab as il
         import engineering_suite as suite
+        if args.candidate:
+            from lab_reproducibility import CANDIDATE
+            il.python_lab.IMAGE = CANDIDATE  # This standalone process only; never retag production.
         state = il.python_lab.status()
         if not state['ready']:
             print(json.dumps({'status':'Docker unavailable','reason':state['reason']},ensure_ascii=False))

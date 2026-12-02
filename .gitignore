@@ -136,3 +136,9 @@ Thumbs.db
 .vscode/
 .codex/
 .claude/
+
+# Private evaluator materials and local lab reproduction inventory
+/private-benchmarks/
+/nazera-benchmarks/
+/lab-lock.local.json
+/engineering-diagnostics/

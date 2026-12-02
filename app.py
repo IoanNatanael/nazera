@@ -32,11 +32,11 @@ TOKEN=secrets.token_urlsafe(24)
 MISSION_GATE=threading.RLock()
 
 def check_legacy_idle():
-    if any(m['status'] in ('planning','running') for m in e.all_missions()):
+    if e.ACTIVE or any(m['status'] in ('planning','running') for m in e.all_missions()):
         raise ValueError('O misiune clasică este activă; așteaptă înainte de NAZENT')
 
 def check_agent_idle():
-    if any(m['status']=='running' for m in ae.list_missions()):
+    if ae.ACTIVE or any(m['status']=='running' for m in ae.list_missions()):
         raise ValueError('NAZENT este activ; oprește sau așteaptă misiunea autonomă')
 
 

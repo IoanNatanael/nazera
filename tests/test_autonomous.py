@@ -196,7 +196,7 @@ class AutonomousTests(unittest.TestCase):
         self.assertEqual(m['used']['cloud'],2)
         self.assertEqual(len(m['reviews']),1)
         self.assertEqual(m['reviews'][0]['route'],'nvidia:reviewer')
-        self.assertIn('review AI',ae.download(mid,m['report']['path']).decode().lower())
+        self.assertIn('review ai',ae.download(mid,m['report']['path']).decode().lower())
 
     def test_review_excludes_transitive_known_families(self):
         rows=[route('groq','openai/gpt-oss-120b'),route('cloudflare','@cf/openai/gpt-oss-120b'),route('nvidia','independent')]
@@ -207,6 +207,29 @@ class AutonomousTests(unittest.TestCase):
             self.assertEqual(ae.validate(m,raw)['route'],'nvidia:independent')
             with self.assertRaises(ValueError):ae.validate(m,action('review',{'claim':'Claim','route':'cloudflare:@cf/openai/gpt-oss-120b'},['two']))
             with self.assertRaises(ValueError):ae.validate(m,action('finish',{'claim':'Claim'},['two']))
+
+    def test_live_director_observes_failure_and_inspects_evidence(self):
+        m=ae.create('Correct a failed calculation and read its artifact.')
+        def director(state):
+            step=state['used']['steps']
+            if step==1:return action('calculate',{'expression':'1/0','unit':'1'}),{}
+            if step==2:
+                self.assertEqual(state['observations'][-1]['kind'],'action_failed')
+                return action('calculate',{'expression':'sqrt(16)','unit':'1'}),{}
+            if step==3:
+                item=state['evidence'][0]
+                path=next(r['path'] for r in item['files'] if r['path'].endswith('/result.txt'))
+                return action('inspect',{'path':path,'offset':0,'count':1200},[item['id']]),{}
+            self.assertEqual(state['evidence'][-1]['kind'],'inspect')
+            return action('finish',{'claim':'Synthetic correction returned 4.'},[state['evidence'][-1]['id']]),{}
+        with patch.object(ae,'decide',side_effect=director):
+            ae.claim(m['id']);ae.run_loop(m['id'])
+        m=ae.get(m['id'])
+        self.assertEqual(m['status'],'completed_unreviewed')
+        self.assertEqual(m['used']['steps'],4)
+        self.assertEqual(m['used']['tool'],3)
+        self.assertEqual([x['kind'] for x in m['evidence']],['calculate','inspect'])
+        self.assertEqual(m['evidence'][1]['evidence'],[m['evidence'][0]['id']])
 
     def test_external_failure_reserved_and_no_identical_replay(self):
         rows=[route('groq','a')]

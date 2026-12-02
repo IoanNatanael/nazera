@@ -60,9 +60,11 @@
             <div class="seg agent-mode" role="group" aria-label="Director">
               <label><input type="radio" name="agent-director" value="local" checked><span>Director local</span></label>
               <label><input type="radio" name="agent-director" value="auto"><span>Auto · profil aprobat</span></label>
+              <label><input type="radio" name="agent-director" value="explicit"><span>Director cloud ales</span></label>
             </div>
             <div class="sectionhead"><h2>Rute autorizate</h2><button id="agent-routes-refresh" class="quiet" type="button">Actualizează</button></div>
             <div id="agent-routes"></div>
+            <label id="agent-explicit-wrap" class="intel-controls" hidden>Director cloud (din rutele bifate)<select id="agent-explicit"></select></label>
           </details>
         </div>
         <details id="agent-advanced">

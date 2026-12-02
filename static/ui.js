@@ -191,7 +191,17 @@ function agentMode(){
   $('agent-goal').required=live;
 }
 document.querySelectorAll('[name=agent-mode]').forEach(x=>x.onchange=agentMode);
-function agentNew(){agentSelected=null;agentCurrent=null;$('agent-form').hidden=false;$('agent-detail').hidden=true;agentMode()}
+function agentNew(){agentSelected=null;agentCurrent=null;$('agent-form').reset();$('agent-form').hidden=false;$('agent-detail').hidden=true;agentMode();agentDirectorOptions()}
+function agentDirectorOptions(){
+  const explicit=document.querySelector('[name=agent-director]:checked').value==='explicit';
+  $('agent-explicit-wrap').hidden=!explicit;
+  let root=$('agent-explicit'),previous=root.value;root.replaceChildren();
+  root.append(new Option('Alege explicit ruta',''));
+  for(let input of $('agent-routes').querySelectorAll('input:checked'))root.append(new Option(input.value,input.value));
+  if([...root.options].some(o=>o.value===previous))root.value=previous;
+}
+document.querySelectorAll('[name=agent-director]').forEach(x=>x.onchange=agentDirectorOptions);
+$('agent-routes').addEventListener('change',agentDirectorOptions);
 async function agentRoutes(){
   let chosen=new Set([...$('agent-routes').querySelectorAll('input:checked')].map(x=>x.value));
   let o=await api('/api/autonomous/options');$('agent-local-model').textContent='Manager local: '+o.local_model+' · Ollama trebuie pornit pentru modul live.';
@@ -202,6 +212,7 @@ async function agentRoutes(){
     text.append(meta);label.append(input,text);root.append(label);
   }
   if(!o.routes.length)root.append(el('p','Nicio rută cloud disponibilă în acest moment. Modul local rămâne disponibil.','muted'));
+  agentDirectorOptions();
 }
 async function agentList(){
   let rows=await api('/api/autonomous'),root=$('agent-list');root.replaceChildren();
@@ -272,12 +283,13 @@ $('agent-form').onsubmit=async ev=>{
       routes:live?[...$('agent-routes').querySelectorAll('input:checked')].map(x=>x.value):[],
       director:live?document.querySelector('[name=agent-director]:checked').value:'local',
       cloud_confirmed:live&&$('agent-cloud-confirm').checked,public_network:live&&$('agent-network').checked,lab:live&&$('agent-lab').checked,require_review:live&&$('agent-review').checked};
+    if(body.director==='explicit'){body.director=$('agent-explicit').value;if(!body.director)throw Error('Alege ruta directorului cloud.');}
     let m=await api('/api/autonomous',body);await agentOpen(m.id);
   }catch(e){err(e)}finally{agentBusy=false;$('agent-create').disabled=false}
 };
 $('agent-start').onclick=async()=>{
   let m=agentCurrent;if(!m||agentBusy)return;
-  let note=m.mode==='demo'?'Demo offline, fără inferențe.':'Autorizezi execuția în limitele salvate? Maximum '+m.limits.local+' apeluri locale și '+m.limits.cloud+' tentative cloud în total.';
+  let note=m.mode==='demo'?'Demo offline, fără inferențe.':'Autorizezi execuția în limitele salvate? Rămân '+(m.limits.local-m.used.local)+' apeluri locale și '+(m.limits.cloud-m.used.cloud)+' tentative cloud.';
   if(m.status==='interrupted')note+=' Operațiunile incerte nu se vor relua identic.';
   if(!confirm(note))return;
   agentBusy=true;$('agent-start').disabled=true;

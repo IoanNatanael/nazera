@@ -206,7 +206,7 @@ def begin_decision(mid):
 def decision_prompt(m):
     permissions=[k for k in ACTIONS if k not in ('research','data','lab') or (m['lab'] if k=='lab' else m['public_network'])]
     state={'remaining':{k:m['limits'][k]-v for k,v in m['used'].items()},'require_review':m['require_review'],
-           'allowed_actions':sorted(permissions),'cloud_routes':m['routes'],
+           'allowed_actions':sorted(permissions),'cloud_routes_sample':m['routes'][:8],'cloud_route_count':len(m['routes']),
            'evidence':[{'id':x['id'],'kind':x['kind'],'route':x.get('route'),'summary':x['summary'][:500],'paths':[f['path'] for f in x['files'][:5]]} for x in m['evidence'][-4:]],
            'older_evidence_ids':[x['id'] for x in m['evidence'][:-4]],'reviews':[{k:r[k] for k in ('verdict','claim','evidence','route')}|{'findings':r['findings'][:500]} for r in m['reviews'][-2:]],
            'recent_observations':m['observations'][-4:],'uncertain':m['uncertain'][-3:]}
@@ -219,7 +219,7 @@ def decision_prompt(m):
         'research args query; data args latitude,longitude,start,end,parameters; '
         'inspect args path,offset,count (max 1200 caractere; exact o dovadă); '
         'lab args code,tests (Python izolat; fișiere intrare cu prefix ID); '
-        'delegate args task,role,route ("auto","local" sau ID autorizat); '
+        'delegate args task,role,route ("auto","local" sau ID autorizat; auto caută toate rutele aprobate de utilizator); '
         'review args claim,route; finish args claim; stop args message. '
         'Dovezile trebuie să fie ID-uri existente. Pentru finish ai nevoie de dovezi; dacă require_review, '
         'review trebuie să aprobe exact afirmația și setul de dovezi, printr-o rută distinctă. '
@@ -239,7 +239,7 @@ def decision_prompt(m):
 def demo_decide(m):
     step=m['used']['steps']
     if step==1:return {'kind':'calculate','reason':'Control negativ: împărțire la zero','args':{'expression':'1/0','unit':'1'},'evidence':[]}
-    if step==2:return {'kind':'isa','reason':'Replanificare după eroarea numerică','args':{'altitudes_m':[0,1000,2000],'wind_ms':None},'evidence':[]}
+    if not m['evidence'] and step==2 and any(o['kind']=='action_failed' for o in m['observations']):return {'kind':'isa','reason':'Replanificare după eroarea numerică observată','args':{'altitudes_m':[0,1000,2000],'wind_ms':None},'evidence':[]}
     if m['evidence']:
         return {'kind':'finish','reason':'Rezultatul determinist este disponibil','args':{'claim':'Scenariile ISA au fost calculate fără a presupune viteze de vânt. Consultă wind.csv; nu sunt măsurători și nu demonstrează fezabilitatea.'},'evidence':[m['evidence'][-1]['id']]}
     return {'kind':'stop','reason':'Dovadă absentă','args':{'message':'Demo fără rezultat ISA'},'evidence':[]}

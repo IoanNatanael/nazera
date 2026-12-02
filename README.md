@@ -8,7 +8,7 @@ NAZERA este ecosistemul de inteligență artificială autonomă pornit în Nazna
 
 ## v0.11.0 — Autonomous Agent Engine
 
-NAZENT are un motor separat de DAG-ul clasic. Interfața „NAZENT · Autonom” permite crearea unei misiuni fără apeluri AI, apoi pornirea explicită. Demo-ul offline demonstrează o eroare numerică, replanificare, execuție ISA și raport cu proveniență. Live folosește un director local Ollama (modelul configurat este fixat la creare) sau un director cloud ales din rutele autorizate; Auto folosește numai un profil de planificare aprobat din suita curentă și cade pe local dacă nu există. Delegarea poate utiliza o rută autorizată încă nevalidată; competența necunoscută nu este un scor.
+NAZENT are un motor separat de DAG-ul clasic. Interfața „NAZENT · Autonom” permite crearea unei misiuni fără apeluri AI, apoi pornirea explicită. Demo-ul offline demonstrează o eroare numerică, replanificare, execuție ISA și raport cu proveniență. Live folosește un director local Ollama (modelul configurat este fixat la creare) sau un director cloud ales din rutele autorizate; Auto folosește numai un profil de planificare aprobat din suita curentă și cade pe local dacă nu există. Alegerea explicită a unui director cloud fără profil aprobat este posibilă, dar nu dovedește competența acestuia. Delegarea poate utiliza o rută autorizată încă nevalidată; competența necunoscută nu este un scor.
 
 ### Contract de execuție
 

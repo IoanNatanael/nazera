@@ -6,6 +6,7 @@ import math
 import operator
 import shutil
 from pathlib import Path
+from urllib.request import Request, urlopen
 
 import benchmark_policy as bp
 import data_engine
@@ -26,6 +27,7 @@ CAPABILITIES={
     'isa':'ISA density/pressure/temperature 0–20 km; optional explicitly assumed wind, area, Cp.',
     'research':'Crossref bibliographic metadata, not full text or validated conclusions.',
     'data':'NASA POWER public hourly gridded surface data, not high-altitude wind.',
+    'inspect':'Read a bounded text/CSV/JSON excerpt from a recorded, hash-verified artifact.',
     'lab':'Python source and self-authored tests in existing isolated Docker lab, no host execution.',
     'delegate':'One exact authorized local or cloud text model.',
     'review':'One distinct authorized model reviews a claim against named evidence.',
@@ -74,10 +76,24 @@ def invoke(m,route,prompt,structured=False):
     if len(prompt)>16000:
         raise ValueError('Context prea mare pentru adaptor; împarte sarcina')
     if route==LOCAL:
-        if quotas.estimate_input(prompt)>5600:
+        if quotas.estimate_input(prompt)>4800:
             raise ValueError('Context local prea mare; restrânge dovezile')
-        answer=engine.ollama(prompt,structured)
-        metrics={}
+        body={'model':engine.MODEL,'messages':[{'role':'user','content':prompt}],'stream':False,
+              'options':{'temperature':.2,'num_ctx':8192,'num_predict':3000}}
+        if structured:body['format']='json'
+        req=Request('http://127.0.0.1:11434/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
+        with urlopen(req,timeout=240) as response:
+            raw=response.read(4*1024*1024+1)
+        if len(raw)>4*1024*1024:raise RuntimeError('Răspuns local prea mare')
+        obj=json.loads(raw)
+        answer=obj.get('message',{}).get('content') or ''
+        metrics={'requests':1,'finishReason':str(obj.get('done_reason','')),'modelVersion':str(obj.get('model',engine.MODEL))}
+        if obj.get('model') and obj['model']!=engine.MODEL:
+            raise RuntimeError('Model local diferit de cel cerut')
+        for k,v in (('promptTokenCount','prompt_eval_count'),('candidatesTokenCount','eval_count')):
+            if type(obj.get(v)) is int:metrics[k]=obj[v]
+        if 'promptTokenCount' in metrics and 'candidatesTokenCount' in metrics:
+            metrics['totalTokenCount']=metrics['promptTokenCount']+metrics['candidatesTokenCount']
     else:
         if route not in m['routes'] or not m['cloud_confirmed']:
             raise ValueError('Rută cloud neautorizată')
@@ -192,6 +208,13 @@ def execute(m,action,root,folder):
         if not data_engine.verify(meta['id'])['integrity']:raise RuntimeError('Integritate NASA invalidă')
         for n in ('raw.json','data.csv','manifest.json'):shutil.copy2(data_engine.root()/meta['id']/n,folder/n)
         text='NASA POWER: date pe grilă, nu observații de la senzor și nu profil la altitudine.\n'+json.dumps(meta,ensure_ascii=False)
+    elif kind=='inspect':
+        item=next(x for x in m['evidence'] if x['id']==ids[0])
+        row=next(x for x in item['files'] if x['path']==args['path'])
+        content=verify_file(root,row).decode('utf-8')
+        start=args['offset'];end=start+args['count']
+        if start>=len(content):raise ValueError('Offset în afara artefactului')
+        text=json.dumps({'path':row['path'],'sha256':row['sha256'],'offset':start,'length':len(content),'excerpt':content[start:end]},ensure_ascii=False)
     elif kind=='lab':
         inputs=[]
         for item in m['evidence']:

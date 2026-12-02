@@ -15,6 +15,7 @@ if __name__ == '__main__':
         raise SystemExit(f'Pornirea NAZERA a fost oprită. {exc}') from None
 
 import engine as e
+import autonomous_engine as ae
 import intelligence_lab as il
 import external_providers as xp
 import capacity
@@ -93,6 +94,12 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/external':return self.respond(200,xp.all_status())
             if path=='/api/storage':return self.respond(200,{'workspace':str(storage_paths.workspace_data()),'providers':str(xp.root()),'intelligence':str(il.storage()),'notice':storage_paths.NOTICE})
             if path=='/api/providers': return self.respond(200,e.available())
+            if path=='/api/autonomous/options':return self.respond(200,ae.options())
+            if path=='/api/autonomous':return self.respond(200,ae.list_missions())
+            if len(parts)==3 and parts[:2]==['api','autonomous']:return self.respond(200,ae.detail(parts[2]))
+            if len(parts)==5 and parts[:2]==['api','autonomous'] and parts[3]=='files':
+                name=unquote(parts[4]);raw=ae.download(parts[2],name)
+                return self.respond(200,raw,'application/octet-stream',{'Content-Disposition':'attachment; filename="'+Path(name).name.replace('"','')+'"'})
             if path=='/api/missions': return self.respond(200,e.all_missions())
             if len(parts)>=3 and parts[:2]==['api','missions']:
                 m=e.get(parts[2]); mid=m['id']
@@ -166,6 +173,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,e.gemini_api.registry.set_profile(model,body.get('scores'),body.get('notes',''),body.get('samples',1)))
             if path=='/api/gemini/test': return self.respond(200,e.gemini_api.probe(body.get('model')))
             if len(parts)==5 and parts[:2]==['api','missions'] and parts[3]=='answer': return self.respond(200,e.submit_manual(parts[2],parts[4],body.get('answer')))
+            if path=='/api/autonomous':
+                if not isinstance(body,dict) or set(body)-{'goal','mode','limits','routes','director','cloud_confirmed','public_network','lab','require_review'}:raise ValueError('Configurare autonomă invalidă')
+                return self.respond(201,ae.create(**body))
+            if len(parts)==4 and parts[:2]==['api','autonomous']:
+                if parts[3]=='start':return self.respond(200,ae.start(parts[2],body.get('acknowledge',False)))
+                if parts[3]=='pause':return self.respond(200,ae.pause(parts[2]))
             if path=='/api/missions': return self.respond(201,e.create(body.get('goal'),body.get('mode'),body.get('providers',[]),body.get('profile','balanced'),body.get('advisor',False),body.get('budget',60)))
             if len(parts)==4 and parts[:2]==['api','missions'] and parts[3] in ('start','retry'): return self.respond(200,e.start(parts[2],parts[3]=='retry'))
             self.respond(404,{'error':'Rută necunoscută'})
@@ -182,7 +195,7 @@ if __name__=='__main__':
         server=LocalServer(('127.0.0.1',PORT),Handler)
     except OSError as exc:
         raise SystemExit(f'Port {PORT} unavailable. Close the other instance and try again. ({exc})')
-    e.recover(); print(f'http://127.0.0.1:{PORT} - Ctrl+C pentru oprire', flush=True)
+    e.recover(); ae.recover(); print(f'http://127.0.0.1:{PORT} - Ctrl+C pentru oprire', flush=True)
     threading.Timer(.5,lambda:webbrowser.open(f'http://127.0.0.1:{PORT}')).start()
     try: server.serve_forever()
     except KeyboardInterrupt: server.server_close()

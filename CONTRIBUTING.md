@@ -76,3 +76,10 @@ Revenirea codului nu înseamnă revenirea datelor. v0.10.0 folosește implicit `
 Păstrează căile absolute și versiunile efective în `engineering-tools.json` din profilul Windows activ. Pentru un profil migrat, acesta este `%LOCALAPPDATA%\NAZERA\engineering-tools.json`. Registrul local indică executabilul sau imaginea, comanda programatică, formatele, resursele necesare, starea și rezultatul probei minime. Directorul indicat de registru păstrează intrările și ieșirile sintetice ale verificării.
 
 În documentația și testele din repository folosește comenzi parametrizate și fișiere sintetice. Binarul simulatorului, datele de execuție și imaginea Docker se gestionează la nivelul calculatorului care le folosește.
+
+
+## Motor autonom (v0.11.0)
+
+`studio.sqlite` conține și checkpointurile/jurnalul NAZENT. Backupul permanent trebuie să includă întregul workspace, inclusiv `autonomous/`. Nu copia baza SQLite în timp ce rulează serverul sau alte procese. Nu reinițializa bugetele sau acțiunile incerte după un restart. Oprirea aplicației în timpul unei acțiuni poate lăsa efecte externe nereconciliate; verifică manual cotele, artefactele și starea înainte de reluare. În această versiune, reluarea nu reexecută aceeași acțiune incertă; nu încerca să ocolești protecția reformulând cererea.
+
+Testele offline rulează cu profil temporar și folosesc răspunsuri simulate. În CMD: `py -3 -B -X utf8 autonomous_selftest.py --execute`. Pentru validarea UI folosește mai întâi Demo offline. Nicio probă live fără consimțământ și buget explicit. Pentru revenire la v0.10.2, oprește serverul, păstrează backupul complet al profilului și nu șterge tabelele agent_missions/agent_events; versiunea clasică nu le citește.

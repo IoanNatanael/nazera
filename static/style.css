@@ -161,3 +161,38 @@ body{grid-template-columns:255px minmax(0,1fr)}main,section,nav,.entry>div{min-w
     flex-shrink: 0;
   }
 }
+
+/* NAZENT: seamless mission workspace, no nested cards. */
+.agent-nav{border:1px solid var(--line);background:transparent;text-align:left;color:var(--text);font-weight:600;margin-top:-12px}
+#autonomous .agent-heading{margin-top:8px;align-items:center}
+#autonomous .agent-heading h1{margin:0;font-size:clamp(28px,5vw,44px);letter-spacing:-1.6px}
+#autonomous form{margin-top:24px}
+#autonomous .agent-mode{margin:12px 0}
+#autonomous #agent-live>label{display:block;color:var(--muted);font-size:13px;margin:18px 0 8px}
+#autonomous textarea{width:100%;min-height:145px}
+#autonomous details:not(.agent-proof){border-bottom:1px solid var(--line);padding:14px 0}
+#autonomous .agent-permission-list{display:grid;gap:12px;padding:12px 0}
+#autonomous .agent-permission-list label,.agent-route{display:flex;align-items:flex-start;gap:9px;font-size:13px;line-height:1.55}
+#autonomous input[type=checkbox]{accent-color:var(--accent);flex-shrink:0;margin-top:4px}
+#agent-routes{max-height:320px;overflow:auto}
+.agent-route{padding:9px 0;border-bottom:1px solid var(--line)}
+.agent-route small{display:block;color:var(--muted)}
+.agent-usage{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;padding:16px 0;border-bottom:1px solid var(--line)}
+.agent-meter{display:grid;gap:6px;min-width:0}
+.agent-meter small,.agent-file small{color:var(--muted);font-size:12px}
+.agent-meter strong{font-size:21px;letter-spacing:-.7px;font-variant-numeric:tabular-nums}
+.agent-meter progress{width:100%;height:4px;accent-color:var(--accent)}
+.agent-deadline{grid-column:1/-1}
+#agent-objective{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;font:13px/1.6 system-ui}
+#autonomous .sectionhead{margin-top:26px}
+.agent-proof{padding:12px 0;border-bottom:1px solid var(--line)}
+.agent-proof p{white-space:pre-wrap;font-size:13px;line-height:1.6}
+.agent-file{display:flex;gap:12px;align-items:baseline;justify-content:space-between;padding:8px 0;flex-wrap:wrap}
+.agent-file a{color:var(--accent);text-decoration:none}
+.agent-timeline{border-left:1px solid var(--line);margin:12px 0 24px 6px;padding-left:17px}
+.agent-event{position:relative;padding:6px 0 14px;display:grid;gap:4px}
+.agent-event:before{content:'';position:absolute;left:-21px;top:10px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
+.agent-event strong{font-size:13px;font-weight:600}
+.agent-event p{font-size:12px;margin:0}
+#agent-list .entry{flex-wrap:wrap}
+@media(max-width:700px){.agent-usage{grid-template-columns:repeat(2,minmax(0,1fr))}.agent-nav{margin-top:0}.agent-meter strong{font-size:19px}}

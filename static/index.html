@@ -18,6 +18,7 @@
     </div>
     <p class="brand-origin" lang="en">__ORIGIN_SLOGAN__</p>
     <button id="new" class="primary">＋ Misiune nouă</button>
+    <button id="agent-nav" class="agent-nav">NAZENT · Autonom</button>
     <div class="workspace-nav" role="group" aria-label="Configurare și instrumente">
       <button id="settings-nav" class="quiet settings-nav">Configurare agenți și cote</button>
       <button id="external-nav" class="quiet settings-nav">Furnizori AI</button>
@@ -33,6 +34,73 @@
       <span>Spațiu de lucru</span>
       <span class="active-agent"><span class="dot" aria-hidden="true"></span> Agent activ <strong>__AGENT_NAME__</strong></span>
     </header>
+    <section id="autonomous" hidden>
+      <div class="eyebrow">AUTONOMOUS AGENT ENGINE · 0.11</div>
+      <div class="sectionhead agent-heading"><h1>NAZENT</h1><button id="agent-new" class="quiet" type="button">＋ Misiune autonomă</button></div>
+      <p class="muted">Decide, execută, observă și replanifică. Python controlează permisiunile și bugetul; progresul este salvat după fiecare etapă.</p>
+      <form id="agent-form">
+        <div class="seg agent-mode" role="group" aria-label="Mod de execuție">
+          <label><input type="radio" name="agent-mode" value="demo" checked><span>Demo offline</span></label>
+          <label><input type="radio" name="agent-mode" value="live"><span>Misiune autonomă live</span></label>
+        </div>
+        <p id="agent-mode-note" class="muted">Demonstrație deterministă ISA și recuperare după eroare. Zero inferențe, zero cereri externe.</p>
+        <div id="agent-live" hidden>
+          <label for="agent-goal">Obiectiv și criterii de acceptare</label>
+          <textarea id="agent-goal" maxlength="5000" rows="6" placeholder="Descrie rezultatul măsurabil, ipotezele și ce trebuie verificat. Pentru această versiune, împarte obiectivele lungi în misiuni de maximum 5.000 caractere."></textarea>
+          <p id="agent-local-model" class="muted"></p>
+          <details id="agent-permissions">
+            <summary>Permisiuni și specialiști cloud</summary>
+            <div class="agent-permission-list">
+              <label><input id="agent-network" type="checkbox"> Crossref și NASA POWER (cereri publice, fără chei)</label>
+              <label><input id="agent-lab" type="checkbox"> Laborator Python în Docker (cod și teste generate)</label>
+              <label><input id="agent-review" type="checkbox"> Cere review distinct înainte de raportul final</label>
+              <label><input id="agent-cloud-confirm" type="checkbox"> Autorizez trimiterea obiectivului și a fragmentelor de dovezi către rutele cloud selectate</label>
+            </div>
+            <p class="muted">Nicio rută cloud nu este selectată implicit. Auto alege directorul numai din profilurile curente aprobate; altfel rămâne local.</p>
+            <div class="seg agent-mode" role="group" aria-label="Director">
+              <label><input type="radio" name="agent-director" value="local" checked><span>Director local</span></label>
+              <label><input type="radio" name="agent-director" value="auto"><span>Auto · profil aprobat</span></label>
+              <label><input type="radio" name="agent-director" value="explicit"><span>Director cloud ales</span></label>
+            </div>
+            <div class="sectionhead"><h2>Rute autorizate</h2><button id="agent-routes-refresh" class="quiet" type="button">Actualizează</button></div>
+            <div id="agent-routes"></div>
+            <label id="agent-explicit-wrap" class="intel-controls" hidden>Director cloud (din rutele bifate)<select id="agent-explicit"></select></label>
+          </details>
+        </div>
+        <details id="agent-advanced">
+          <summary>Bugete și limite</summary>
+          <div class="intel-controls agent-budgets">
+            <label>Decizii maxime<input id="agent-steps" type="number" min="4" max="40" value="16" required></label>
+            <label>Apeluri locale<input id="agent-local" type="number" min="0" max="40" value="16" required></label>
+            <label>Apeluri cloud<input id="agent-cloud" type="number" min="0" max="30" value="0" required></label>
+            <label>Acțiuni instrumente<input id="agent-tool" type="number" min="1" max="24" value="10" required></label>
+            <label>Fereastră totală (min)<input id="agent-minutes" type="number" min="1" max="120" value="30" required></label>
+          </div>
+          <p class="muted">Bugetele numără tentativele rezervate, inclusiv erorile. Fereastra de timp include pauzele; oprirea este cooperativă după apelul curent. Demo nu consumă apeluri de model.</p>
+        </details>
+        <div class="actions"><button id="agent-create" class="primary" type="submit">Pregătește misiunea</button></div>
+      </form>
+      <section id="agent-detail" hidden>
+        <div class="sectionhead"><h2 id="agent-title"></h2><span id="agent-status" class="state"></span></div>
+        <p id="agent-reason" class="muted" aria-live="polite"></p>
+        <p id="agent-director-label" class="muted"></p>
+        <div id="agent-usage" class="agent-usage"></div>
+        <div class="actions">
+          <button id="agent-start" class="primary" type="button">Pornește</button>
+          <button id="agent-pause" type="button" hidden>Oprește după acțiunea curentă</button>
+        </div>
+        <details><summary>Obiectiv integral și permisiuni</summary><pre id="agent-objective"></pre></details>
+        <div class="sectionhead"><h2>Dovezi și artefacte</h2></div>
+        <p class="muted">Hashul verifică integritatea fișierului, nu adevărul științific. Concluziile AI necesită verificare.</p>
+        <div id="agent-evidence"></div>
+        <div class="sectionhead"><h2>Review</h2></div><div id="agent-reviews"></div>
+        <div class="sectionhead"><h2>Raport final</h2></div><div id="agent-report"></div>
+        <div class="sectionhead"><h2>Jurnalul deciziilor</h2><span class="muted">Checkpoint SQLite</span></div>
+        <div id="agent-events" class="agent-timeline"></div>
+      </section>
+      <div class="sectionhead"><h2>Misiuni autonome</h2><button id="agent-refresh" type="button" class="quiet">Actualizează</button></div>
+      <div id="agent-list"></div>
+    </section>
     <section id="compose">
       <p class="brand-slogan" lang="en">__SLOGAN__</p>
       <h1>Ce vrei să cercetăm?</h1>

@@ -472,7 +472,7 @@ def run_loop(mid):
                 diagnostics=None
                 if a['kind']=='simulate':
                     # Failed analytic checks are not evidence. A timeout/cleanup failure may leave external work uncertain.
-                    uncertain=not isinstance(exc,tools.engineering.runtime.EngineeringFailure) or exc.code in ('timeout','cleanup','resource')
+                    uncertain=not isinstance(exc,tools.engineering.runtime.EngineeringFailure) or exc.code in ('timeout','cleanup','resource','internal')
                     if folder is not None and folder.is_dir():
                         try:diagnostics=tools.manifest(root,folder)
                         except (OSError,ValueError):pass

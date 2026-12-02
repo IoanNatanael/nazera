@@ -21,3 +21,9 @@
 - Folosește laboratorul containerizat pentru codul generat de modele. Menține izolarea, protecția intrărilor și verificarea artefactelor. Schimbările Docker și rulările care consumă cote se fac în mandatul explicit al sarcinii.
 - Păstrează suita și rezultatele existente. Pentru benchmarkuri AI consultă [CODEX_RUNBOOK.md](CODEX_RUNBOOK.md) și confirmă autorizarea, furnizorii și bugetul înainte de apeluri.
 - Consultă `engineering-tools.json` din profilul activ pentru executabile, comenzi și probe inginerești. Actualizează starea unei probe după rularea efectivă. Păstrează locațiile FreeCAD și OpenModelica instalate de sistem când muți folderul portabil.
+
+
+## Frontiera simulatoarelor native
+
+În v0.12.0, `simulate` acceptă exclusiv șabloane numerice validate și surse controlate de aplicație. Nu adăuga opțiuni pentru comenzi shell arbitrare, macro-uri AI pe gazdă sau căi de intrare arbitrare. Codul generat de modele rămâne în Python Lab. Păstrează Docker fără rețea, fără pull și cu imaginea locală fixată; verifică rezultatele prin referințe analitice și nu transforma diagnosticele eșuate în dovezi. Testează cu date sintetice și fără inferență. Probele native trebuie executate pe calculatorul țintă înainte de declararea compatibilității.
+

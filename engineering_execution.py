@@ -51,6 +51,15 @@ def publish(files,scratch,folder):
         manifest.append({'path':dest.relative_to(folder).as_posix(),'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()})
     return manifest
 
+def executable_identity(path):
+    stat=path.stat();digest=hashlib.sha256()
+    with path.open('rb') as f:
+        for chunk in iter(lambda:f.read(1024*1024),b''):digest.update(chunk)
+    after=path.stat()
+    if (stat.st_size,stat.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):
+        raise runtime.EngineeringFailure('unavailable')
+    return {'sha256':digest.hexdigest(),'bytes':stat.st_size,'mtime_ns':stat.st_mtime_ns}
+
 def write_record(folder,record):
     (folder/'engineering.json').write_text(json.dumps(record,ensure_ascii=False,allow_nan=False,indent=2),encoding='utf-8')
 
@@ -69,6 +78,7 @@ def run(action,folder,seconds=480):
         record['executables']={t:str(p) if p else None for t,p in executables.items()}
         if not all(executables.values()):raise runtime.EngineeringFailure('unavailable')
         if seconds<=0:raise runtime.EngineeringFailure('timeout')
+        record['executable_identity']={name:executable_identity(path) for name,path in executables.items()}
         with tempfile.TemporaryDirectory(prefix='nazera-engineering-') as td:
             scratch=Path(td).resolve();work=scratch/'case';work.mkdir()
             runner=runtime.Runner(scratch,folder/'logs',started+min(480,seconds))
@@ -85,6 +95,9 @@ def run(action,folder,seconds=480):
     except (ValueError,KeyError,IndexError,OSError,UnicodeError,OverflowError,TypeError,AttributeError) as exc:
         record.update(status='failed',error='output')
         raise runtime.EngineeringFailure('output') from exc
+    except Exception as exc:
+        record.update(status='failed',error='internal')
+        raise runtime.EngineeringFailure('internal') from exc
     finally:
         if runner is not None:record['commands']=runner.commands
         record['seconds']=round(time.monotonic()-started,3)

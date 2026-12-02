@@ -6,6 +6,40 @@
 
 NAZERA este ecosistemul de inteligență artificială autonomă pornit în Nazna. NAZENT este primul său agent, specializat în inginerie, cercetare, programare, proiectare și simulări. În această versiune, NAZENT este identitatea agentului activ în interfața și fluxul de lucru existent.
 
+## v0.12.0 — Engineering Execution Engine
+
+NAZENT poate alege acțiunea `simulate` în bucla autonomă, dacă utilizatorul autorizează simulatoarele locale. La creare se fixează lista șabloanelor detectate. Parametrii sunt numerici, cu unități în denumiri, intervale și ipoteze explicite; câmpurile omise folosesc valorile implicite. Nu există shell sau intrări arbitrare generate de model pentru simulatoarele native. Codul Python generat de AI rămâne exclusiv în laboratorul Docker existent.
+
+| Șablon | Instrument | Verificare deterministă |
+|---|---|---|
+| cad_box | FreeCADCmd | Volum, arie, solid valid, export STEP/FCStd |
+| mesh_rectangle | Gmsh | Arie, număr de triunghiuri, calitate geometrică |
+| axial_bar | CalculiX | Deplasare axială, reacții, uniformitatea deplasării |
+| bar_mesh_fem | Gmsh + CalculiX | Transfer mesh hexaedric, volum, două discretizări și echilibru |
+| rc_charge | ngspice | Tensiune la o constantă de timp și la cinci constante |
+| first_order_decay | OpenModelica | Soluția analitică și eroarea traiectoriei |
+| volume_integral | ParaView | Volum și integrală a unui câmp liniar |
+| diffusion_1d | OpenFOAM | Profil staționar 1D de temperatură la centrele celulelor |
+
+Motorul descoperă executabile cu nume fixe din `tools/`, instalări cunoscute din Program Files și PATH. Nu instalează nimic, nu interpretează comenzi din registrul local și nu schimbă `engineering-tools.json`. Catalogul distinge detecția de proba efectivă; OpenFOAM folosește numai imaginea locală `opencfd/openfoam-run:2606`, identificată prin digest, într-un context Docker local, fără rețea, fără montarea directoarelor gazdei și fără pull.
+
+Execuția nativă folosește șabloane din repository, un director temporar separat, argumente fixe fără shell, mediu filtrat, monitorizare a logului și a spațiului de lucru, timeout per proces și maximum 480 s per acțiune (sau timpul rămas al misiunii). Curățarea are o fereastră proprie limitată. Aplicațiile native instalate sunt de încredere, NU sunt un sandbox de securitate; limitele și oprirea arborelui de procese sunt best effort. Nu porni teste CLI concomitent cu misiuni. Un apel `simulate` consumă o acțiune din buget, chiar dacă șablonul rulează mai multe executabile; eroarea consumă buget. Replanificarea se face prin bucla existentă. Timeouturile și curățarea incertă nu permit replay automat identic.
+
+Fiecare execuție păstrează `engineering.json`, parametrii, verificările, identitatea SHA-256 a executabilelor, comenzile locale, durata, logurile și artefactele selectate. Hashul executabilului nu identifică toate bibliotecile instalate. Un rezultat fără verificări trecute nu devine dovadă; diagnosticul rămâne descărcabil separat. Raportul și tabelele UI indică rezultatul și referința, nu pretind validare științifică generală. Nu este necesară migrarea bazelor de date; câmpurile noi sunt opționale pentru misiunile vechi.
+
+### Validare locală
+
+Cu aplicația oprită și Docker Desktop pornit în modul Linux:
+
+    py -3 -B -X utf8 engineering_selftest.py
+    py -3 -B -X utf8 engineering_selftest.py --execute --keep --agent
+
+Prima comandă doar detectează instalările. A doua rulează cele opt șabloane reale, fără AI, folosind parametri sintetici și păstrează diagnosticele sub profilul local activ în `engineering-diagnostics/`. Opțiunea `--agent` verifică suplimentar un solver RC real în bucla autonomă cu director scriptat și profil temporar. Rezervările directorului scriptat nu sunt apeluri de inferență. Pentru reverificare selectivă: `--execute --keep --models rc_charge`. Nu se modifică benchmarkurile, cotele sau misiunile existente. Testele unitare verifică separat contractele și parserele; nu substituie probele native.
+
+### Limitele v0.12
+
+Sunt implementate șabloane parametrice finite, nu CAD/CFD/FEM arbitrar sau import general STEP în mesh. Pipeline-ul Gmsh–CalculiX transferă efectiv meshul unei bare dreptunghiulare, nu orice geometrie. OpenFOAM rezolvă difuzie scalară, nu curgere Navier–Stokes. ParaView integrează un câmp sintetic. Nu există încă învățare continuă, optimizare autonomă generală sau certificare inginerească. Pilotul cu modele AI reale rămâne separat.
+
 ## v0.11.0 — Autonomous Agent Engine
 
 NAZENT are un motor separat de DAG-ul clasic. Interfața „NAZENT · Autonom” permite crearea unei misiuni fără apeluri AI, apoi pornirea explicită. Demo-ul offline demonstrează o eroare numerică, replanificare, execuție ISA și raport cu proveniență. Live folosește un director local Ollama (modelul configurat este fixat la creare) sau un director cloud ales din rutele autorizate; Auto folosește numai un profil de planificare aprobat din suita curentă și cade pe local dacă nu există. Alegerea explicită a unui director cloud fără profil aprobat este posibilă, dar nu dovedește competența acestuia. Delegarea poate utiliza o rută autorizată încă nevalidată; competența necunoscută nu este un scor.

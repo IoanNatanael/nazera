@@ -11,11 +11,42 @@ import engineering_specs as es
 import engineering_runtime as rt
 
 
+def agent_probe(root):
+    """Run one actual solver through the real journal/permission loop, with a scripted director."""
+    import os
+    from unittest.mock import patch
+    import storage_paths
+    with tempfile.TemporaryDirectory(prefix='nazera-agent-engineering-') as td:
+        with patch.dict(os.environ,{'RSA_DATA':str(Path(td)/'data'),'LOCALAPPDATA':td,'GEMINI_API_KEY':''}),patch.object(storage_paths,'_session_paths',None):
+            import autonomous_engine as ae
+            import autonomous_tools as at
+            m=ae.create('Synthetic RC verification through the autonomous executor.',engineering=True,limits={'steps':4,'local':4})
+            mid=m['id']
+            def decide(state):
+                if state['used']['steps']==1:
+                    return {'kind':'simulate','reason':'Scripted acceptance','args':{'model':'rc_charge','parameters':{}},'evidence':[]},{}
+                if not state['evidence']:
+                    return {'kind':'stop','reason':'No verified solver result','args':{'message':'Native probe failed.'},'evidence':[]},{}
+                return {'kind':'finish','reason':'Verified template','args':{'claim':'Synthetic RC template passed its numerical checks.'},'evidence':[state['evidence'][0]['id']]},{}
+            with patch.object(ae,'decide',side_effect=decide),patch.object(at,'invoke',side_effect=AssertionError('AI inference forbidden during selftest')) as invoke:
+                ae.claim(mid);ae.run_loop(mid)
+                saved=ae.detail(mid)
+            checks={'completed':saved['status']=='completed_unreviewed','zero_inference':invoke.call_count==0,
+                    'simulation_recorded':len(saved['evidence'])==1 and saved['evidence'][0].get('simulation',{}).get('status')=='verified_template',
+                    'tool_reserved':saved['used']['tool']==1,'report_verified':bool(saved['report'] and ae.download(mid,saved['report']['path']))}
+            report={'status':'pass' if all(checks.values()) else 'failed','checks':checks,'scripted_director_reservations':saved['used']['local'],
+                    'actual_model_calls':invoke.call_count,'mission_status':saved['status']}
+            (root/'agent-acceptance.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+            print('AGENT '+json.dumps(report,ensure_ascii=False),flush=True)
+            return all(checks.values())
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--execute',action='store_true',help='Run real local solvers with synthetic defaults')
     parser.add_argument('--models',nargs='+',choices=list(es.MODELS),default=list(es.MODELS))
     parser.add_argument('--keep',action='store_true',help='Keep diagnostics under the active NAZERA local profile')
+    parser.add_argument('--agent',action='store_true',help='Also run a real RC solver through the autonomous engine with a scripted director')
     args=parser.parse_args()
     if not args.execute:
         print(json.dumps(ex.catalog(),ensure_ascii=False,indent=2))
@@ -56,8 +87,16 @@ def main():
         report={'version':es.VERSION,'passed':passed,'total':len(records),'seconds':round(time.monotonic()-start,2),'results':records}
         (root/'acceptance.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
         print(('PASS' if passed==len(records) else 'FAIL')+f': {passed}/{len(records)} engineering template probes',flush=True)
+        agent_ok=True
+        if args.agent:
+            if any(r['model']=='rc_charge' and r['status']=='verified_template' for r in records):
+                try:agent_ok=agent_probe(root)
+                except Exception as exc:
+                    print('AGENT failed: '+type(exc).__name__,flush=True);agent_ok=False
+            else:
+                print('AGENT skipped: requires a passing rc_charge probe in this run.',flush=True);agent_ok=False
         if args.keep:print('Preserved diagnostics: '+str(root),flush=True)
-        return 0 if passed==len(records) else 1
+        return 0 if passed==len(records) and agent_ok else 1
 
 
 if __name__=='__main__':

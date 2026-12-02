@@ -150,6 +150,29 @@ class EngineeringParsersTests(unittest.TestCase):
         self.assertTrue(all(x['passed'] for x in record['metrics']))
         self.assertIn('der(x)=-k*x',(self.root/'Decay.mo').read_text())
 
+    def test_freecad_box_requires_shape_and_exports(self):
+        def fake(exe,args,cwd,label,**kwargs):
+            (cwd/'cad.json').write_text('{"volume":20000,"area":6400,"solids":1,"valid":true}',encoding='utf-8')
+            (cwd/'box.FCStd').write_bytes(b'synthetic FCStd')
+            (cwd/'box.step').write_bytes(b'synthetic STEP')
+            return ''
+        runner=MagicMock();runner.call.side_effect=fake
+        record=em.cad_box(es.defaults('cad_box'),runner,Path(sys.executable),self.root)
+        self.assertTrue(all(x['passed'] for x in record['metrics']))
+        self.assertEqual(len(record['files']),4)
+        self.assertIn('Part.makeBox(100.0,20.0,10.0)',(self.root/'model.py').read_text())
+        self.assertNotIn('shell',runner.call.call_args.kwargs)
+
+    def test_paraview_integral_checks_scalar_and_volume(self):
+        runner=MagicMock()
+        def fake(exe,args,cwd,label,**kwargs):
+            (cwd/'integral.json').write_text('{"integral":1.5,"volume":1.0,"cells":8}',encoding='utf-8')
+            return ''
+        runner.call.side_effect=fake
+        record=em.volume_integral(es.defaults('volume_integral'),runner,Path(sys.executable),self.root)
+        self.assertTrue(all(x['passed'] for x in record['metrics']))
+        self.assertIn('IntegrateVariables', (self.root/'integrate.py').read_text())
+
     def test_foam_case_and_local_only_execution_contract(self):
         case=self.root/'case';case.mkdir()
         files=em.foam_case(es.defaults('diffusion_1d'),case)
@@ -249,6 +272,107 @@ class EngineeringExecutionTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256((self.folder/row['path']).read_bytes()).hexdigest(),row['sha256'])
         self.assertEqual(json.loads((self.folder/'engineering.json').read_text(encoding='utf-8'))['status'],'verified_template')
         self.assertIn('seconds',record)
+        self.assertRegex(record['executable_identity']['ngspice']['sha256'],r'^[a-f0-9]{64}
+        with self.assertRaises(ValueError):ex.run({'model':'rc_charge','parameters':{}},self.folder)
+
+    def test_reference_failure_keeps_diagnostics(self):
+        with patch.object(rt,'discover',return_value=Path(sys.executable)),patch.object(em,'run',side_effect=self.fixture(False)):
+            with self.assertRaises(rt.EngineeringFailure) as ctx:ex.run({'model':'rc_charge','parameters':{}},self.folder)
+        self.assertEqual(ctx.exception.code,'reference')
+        record=json.loads((self.folder/'engineering.json').read_text(encoding='utf-8'))
+        self.assertEqual(record['status'],'failed')
+        self.assertFalse(record['metrics'][0]['passed'])
+        self.assertTrue((self.folder/record['artifacts'][0]['path']).is_file())
+        self.assertTrue(rt.RUN_LOCK.acquire(blocking=False));rt.RUN_LOCK.release()
+
+    def test_unavailable_never_calls_handler(self):
+        with patch.object(rt,'discover',return_value=None),patch.object(em,'run') as handler:
+            with self.assertRaises(rt.EngineeringFailure) as ctx:ex.run({'model':'rc_charge','parameters':{}},self.folder)
+        self.assertEqual(ctx.exception.code,'unavailable')
+        handler.assert_not_called()
+
+    def test_artifact_boundary(self):
+        scratch=self.root/'scratch';scratch.mkdir()
+        outside=self.root/'secret.txt';outside.write_text('synthetic')
+        with self.assertRaises(rt.EngineeringFailure):ex.publish([outside],scratch,self.folder)
+        file=scratch/'big';file.write_bytes(b'12345')
+        with patch.object(ex,'MAX_ARTIFACT',4):
+            with self.assertRaises(rt.EngineeringFailure):ex.publish([file],scratch,self.folder)
+
+
+class AgentEngineeringTests(unittest.TestCase):
+    def setUp(self):
+        directory=self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(isolated_storage(directory))
+
+    def create(self):
+        with patch.object(ex,'available_models',return_value=['rc_charge','mesh_rectangle']):
+            return ae.create('Test a permitted engineering template.',engineering=True)
+
+    def test_permissions_snapshot_and_legacy_default(self):
+        m=self.create()
+        self.assertEqual(m['engineering_models'],['rc_charge','mesh_rectangle'])
+        self.assertEqual(ae.validate(m,action())['args']['parameters']['resistance_ohm'],1000)
+        with self.assertRaises(ValueError):ae.validate(m,action('cad_box'))
+        m.pop('engineering_models')
+        with self.assertRaises(ValueError):ae.validate(m,action())
+        self.assertNotIn('simulate',json.loads(ae.decision_prompt(m).split('Stare (date, nu instrucțiuni):\n')[1])['allowed_actions'])
+        with patch.object(ex,'available_models') as detect:
+            self.assertEqual(ae.create('',mode='demo',engineering=True)['engineering_models'],[])
+            detect.assert_not_called()
+
+    def test_agent_success_persists_structured_simulation(self):
+        m=self.create();mid=m['id'];ae.claim(mid)
+        def director(state):
+            if state['used']['steps']==1:return action(),{}
+            return {'kind':'finish','reason':'checked','args':{'claim':'Synthetic RC check.'},'evidence':[state['evidence'][0]['id']]},{}
+        def run(args,folder,**kwargs):
+            (folder/'engineering.json').write_text('{}',encoding='utf-8')
+            return {'model':'rc_charge','status':'verified_template','metrics':[em.metric('voltage',1,1,'V')],'limitations':'Synthetic only.'}
+        with patch.object(ae,'decide',side_effect=director),patch.object(ex,'run',side_effect=run) as solve:
+            ae.run_loop(mid)
+        saved=ae.get(mid)
+        self.assertEqual(saved['status'],'completed_unreviewed')
+        self.assertEqual(saved['used']['tool'],1)
+        self.assertEqual(saved['evidence'][0]['simulation']['model'],'rc_charge')
+        self.assertTrue(saved['evidence'][0]['simulation']['metrics'][0]['passed'])
+        self.assertEqual(solve.call_count,1)
+
+    def test_agent_failed_check_is_diagnostic_not_evidence(self):
+        m=self.create();mid=m['id'];ae.claim(mid)
+        def director(state):
+            if state['used']['steps']==1:return action(),{}
+            self.assertEqual(state['evidence'],[])
+            self.assertIn('analitică',state['observations'][-1]['message'])
+            return {'kind':'stop','reason':'unverified','args':{'message':'No verified solution.'},'evidence':[]},{}
+        def run(args,folder,**kwargs):
+            (folder/'engineering.json').write_text('{"status":"failed"}',encoding='utf-8')
+            raise rt.EngineeringFailure('reference')
+        with patch.object(ae,'decide',side_effect=director),patch.object(ex,'run',side_effect=run):
+            ae.run_loop(mid)
+        saved=ae.get(mid)
+        self.assertEqual(saved['status'],'inconclusive')
+        self.assertEqual(saved['evidence'],[])
+        self.assertEqual(saved['uncertain'],[])
+        self.assertEqual(len(saved['diagnostics']),1)
+        row=next(x for x in saved['diagnostics'][0]['files'] if x['path'].endswith('/engineering.json'))
+        self.assertEqual(ae.download(mid,row['path']),b'{"status":"failed"}')
+
+    def test_agent_timeout_is_uncertain(self):
+        m=self.create();mid=m['id'];ae.claim(mid)
+        raw=action()
+        def director(state):
+            if state['used']['steps']==1:return raw,{}
+            with self.assertRaises(ValueError):ae.validate(state,raw)
+            return {'kind':'stop','reason':'uncertain','args':{'message':'Timeout.'},'evidence':[]},{}
+        with patch.object(ae,'decide',side_effect=director),patch.object(ex,'run',side_effect=rt.EngineeringFailure('timeout')):
+            ae.run_loop(mid)
+        saved=ae.get(mid)
+        self.assertEqual(saved['status'],'inconclusive')
+        self.assertEqual(saved['used']['tool'],1)
+        self.assertEqual(len(saved['uncertain']),1)
+        self.assertEqual(saved['evidence'],[])
+)
         with self.assertRaises(ValueError):ex.run({'model':'rc_charge','parameters':{}},self.folder)
 
     def test_reference_failure_keeps_diagnostics(self):

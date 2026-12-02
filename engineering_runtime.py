@@ -37,6 +37,7 @@ class EngineeringFailure(RuntimeError):
         'docker':'Imaginea OpenFOAM sau contextul Docker local este indisponibil.',
         'busy':'Un alt proces de simulare inginerească este activ.',
         'cleanup':'Curățarea containerului nu a putut fi confirmată.',
+        'internal':'Eroare internă a adaptorului; starea execuției necesită verificare.',
     }
     def __init__(self,code):
         self.code=code

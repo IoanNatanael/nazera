@@ -1,10 +1,10 @@
 # Colaborare la NAZERA
 
-`main` este ramura stabilă. Repository-ul privat `IoanNatanael/nazera` distribuie codul și documentația. Directorul local de date și instalările instrumentelor aparțin fiecărui calculator. Citește [AGENTS.md](AGENTS.md) înainte de orice modificare.
+`main` este ramura stabilă. Repository-ul public `IoanNatanael/nazera` distribuie codul și documentația. Directorul local de date și instalările instrumentelor aparțin fiecărui calculator. Citește [AGENTS.md](AGENTS.md) înainte de orice modificare.
 
 ## Ramuri și versiuni
 
-În directorul permanent, verifică modificările locale înainte de actualizare. După conectarea repository-ului privat, folosește un pull fast-forward pe `main`. Dacă există modificări sau ramuri divergente, păstrează-le și examinează diferențele înainte de integrare.
+În directorul permanent, verifică modificările locale înainte de actualizare. După conectarea repository-ului public, folosește un pull fast-forward pe `main`. Dacă există modificări sau ramuri divergente, păstrează-le și examinează diferențele înainte de integrare.
 
 ```powershell
 git status --short --branch
@@ -103,3 +103,7 @@ Validează întâi suita Python offline, apoi rulează cu serverul oprit `py -3 
 ## Documentație la predare
 
 Actualizează PROJECT_STATUS.md, VALIDATION.md, CHANGELOG.md și KNOWN_ISSUES.md în funcție de schimbări. Actualizează ARCHITECTURE.md când se schimbă contractele sau persistența; ROADMAP.md și VISION.md numai când se schimbă direcția. Rezultatele brute rămân locale. Include SHA-ul verificat, comenzile și blocajele în PR. Nu trece statusul la validat înaintea dovezilor.
+
+## CI și merge gate
+
+Rulează `py -3 -B -X utf8 ci_check.py` pentru testele izolate și selftest offline, `py -3 -B -X utf8 ci_check.py --docs-only` pentru documentație și `node --check static/ui.js`. GitHub Actions verifică Linux Python 3.12, Windows Python 3.12/3.14, Gitleaks și Quality gate. După prima rulare reușită și integrarea workflow-ului, maintainerul trebuie să configureze Settings → Rules / Branch protection pentru main: PR obligatoriu și status check Quality gate obligatoriu, fără force push și fără ștergere. Nu pretinde că regula este activă înainte de confirmare. Probele native și UI/profil rămân locale. Vezi SECURITY.md și LAB_REPRODUCIBILITY.md.

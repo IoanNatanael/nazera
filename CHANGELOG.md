@@ -2,6 +2,14 @@
 
 Rezumat al etapelor documentate în README și istoricul Git. Nu este o listă exhaustivă a fiecărui commit. Versiunile candidate sunt separate de cele integrate.
 
+## v0.12.1 — candidat dependent de PR #4
+
+- CI Windows/Linux cu Quality gate, acțiuni pin-uite și Gitleaks verificat prin SHA-256; reguli read-only, fără inferențe.
+- README concis în engleză, istoric arhivat, SECURITY.md, BENCHMARKS.md și LAB_REPRODUCIBILITY.md.
+- Inventar real al distribuțiilor și build candidat separat; imaginea validată rămâne neschimbată. Lockul real și acceptarea candidatului sunt pendinte.
+- Etichetare public-regression în API, export JSON/Markdown și UI; evaluări blind viitoare separate.
+- 7 teste offline noi; CI și validarea finală sunt pendinte la acest checkpoint.
+
 ## v0.12.0 — candidat (PR #4)
 
 - Acțiune simulate în motorul autonom; opt șabloane, șapte simulatoare.

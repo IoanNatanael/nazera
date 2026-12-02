@@ -19,3 +19,11 @@ Stare la 3 decembrie 2026, candidat v0.12.0. Vezi VALIDATION.md pentru dovezi ș
 | HTTP-001 | Necritic | Traceback pentru respingerea așteptată a unui artefact neautorizat observat la v0.11; accesul este blocat și testul a trecut. Curăță logarea fără a relaxa protecția. |
 
 Nu trata aceste limitări ca erori demonstrate în toate situațiile; unele sunt restricții de proiectare sau teste încă neefectuate. Nu închide o problemă fără dovezi de remediere.
+
+## Infrastructură publică v0.12.1
+
+- CI-001: workflow implementat, rulări și Quality gate de confirmat; protecția main necesită configurare de maintainer.
+- LAB-001: inventarul real, digestul bazei și buildul candidatului sunt pendinte; producția rămâne intactă. Pin-urile de versiune nu echivalează cu hashuri de wheels sau reproducibilitate binară.
+- BENCH-002: suita E01–E12 este publică, posibil contaminată. Repo privat și teste blind noi sunt pendinte; nu reutiliza referințele publicate drept secrete.
+- DB-001: checkpoint autonom are SCHEMA=1, dar migrarea complet versionată a bazelor rămâne pentru v0.13.
+- SEC-001: verifică activarea raportării private și a regulilor GitHub. Scanarea nu garantează absența tuturor secretelor.

@@ -50,3 +50,7 @@ PR-uri: [#1](https://github.com/IoanNatanael/nazera/pull/1), [#2](https://github
 ## Reguli de acceptare
 
 Înregistrează SHA, mediu, comandă, rezultat, eventuale eșecuri și limite. Nu număra testele adăugate ca trecute înainte de execuție. Distinge teste simulate, procese reale, pilot AI și validare fizică. Zero secrete detectate nu înseamnă audit exhaustiv. Folosește profil temporar în testele software; nu porni inferențe fără autorizare. Actualizează statusul și PR-ul înainte de merge/tag.
+
+## v0.12.1 — candidat
+
+Baza este candidatul v0.12.0 (PR #4), încă neintegrat. 189 teste Python așteptate (182 + 7), cu eventuale skip-uri specifice platformei; nu sunt încă rezultate executate pentru candidat. CI Windows/Linux, Node, Gitleaks și documentație: consultă GitHub Actions și PR-ul dependent. Înainte de publicare, utilizatorul a raportat scanare Gitleaks --all: 24 commituri, zero secrete; 14 comentarii și 11 documente verificate separat. Inventarul bibliotecilor, digestul bazei și buildul/acceptarea imaginii candidate nu sunt încă confirmate. Niciun benchmark privat și nicio inferență nu au fost executate.

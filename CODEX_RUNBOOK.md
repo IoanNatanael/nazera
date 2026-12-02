@@ -139,3 +139,7 @@ Așteptat: versiunea 0.12.0, profil NAZERA, suita 2.1, istoricul existent păstr
 ## Predare pentru v0.13.0
 
 Nu începe prin a inventa un motor de învățare deja existent. Studiază jurnalul din autonomous_engine.py și indexul din semantic_memory.py; urmează propunerea din ROADMAP.md, proiectează schemele de persistență și criteriile de promovare a lecțiilor înainte de cod. Testează fără inferențe, apoi cere autorizare pentru comparația live memorie off/on.
+
+## v0.12.1 — infrastructură publică (candidat dependent de v0.12.0)
+
+Citește PROJECT_STATUS.md și PR-urile. După acceptarea #4, sincronizează feature/public-quality-infrastructure și rulează `py -3 -B -X utf8 ci_check.py`, `py -3 -B -X utf8 ci_check.py --docs-only`, `node --check static/ui.js` și `gitleaks git --redact --log-opts="--all" .`. Verifică Quality gate pe SHA-ul efectiv și configurează regula main în GitHub Settings după disponibilitate. Nu porni inferențe. Pentru lockul labului folosește doar comenzile și aprobările din LAB_REPRODUCIBILITY.md; nu retaga imaginea de producție. Suita curentă este public-regression; pentru evaluare blind urmează BENCHMARKS.md. Nu începe v0.13 până la finalizarea PR-urilor și tagurilor stabile.

@@ -65,6 +65,11 @@ def main():
         if not state['ready']:
             print(json.dumps({'status':'Docker unavailable','reason':state['reason']},ensure_ascii=False))
             return 1
+        if args.candidate:
+            diagnostic=il.python_lab.diagnostic()
+            if not diagnostic.get('success'):
+                print('FAIL: candidate scientific lab diagnostic');return 1
+            print('PASS: candidate scientific lab diagnostic',flush=True)
         e10 = dict(suite.REFS['E10'])
         checks = [
             ('E01 reference', 'E01', {'code':ALARM}, 100),

@@ -62,7 +62,7 @@ def packages(raw):
 
 def validate(record):
     keys={'format','image_id','platform','python','packages'}
-    if not isinstance(record,dict) or set(record)!=keys or record['format']!=1:
+    if not isinstance(record,dict) or set(record)!=keys or type(record['format']) is not int or record['format']!=1:
         raise ValueError('Invalid lock inventory format')
     if not isinstance(record['image_id'],str) or not IMAGE_RE.fullmatch(record['image_id']):
         raise ValueError('Invalid image ID')

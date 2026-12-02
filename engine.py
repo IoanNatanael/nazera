@@ -4,6 +4,7 @@ import csv, json, os, re, shutil, sqlite3, subprocess, sys, threading, time, uui
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.request import Request, urlopen
+from identity import AGENT_NAME, STARTUP_TITLE
 
 ROOT = Path(__file__).resolve().parent
 from storage_paths import workspace_data
@@ -403,7 +404,14 @@ def start(mid,retry=False,resume=False):
                                     log(m,'Revizuire automată unică: '+t['title'])
             m['status']='done' if all(t['status']=='done' for t in m['tasks']) else 'waiting' if any(t['status']=='waiting' for t in m['tasks']) else 'failed'
             if m['status']=='done':
-                b=workspace(mid); (b/'mission.md').write_text(m['goal'],encoding='utf-8'); sections=['# '+m.get('title',mission_title(m['goal'])), 'Obiectiv complet: mission.md','Mod: '+m['mode']+' — rezultatele AI necesită verificare.']
+                b = workspace(mid)
+                (b/'mission.md').write_text(m['goal'], encoding='utf-8')
+                sections = [
+                    '# ' + m.get('title', mission_title(m['goal'])),
+                    f'{STARTUP_TITLE} · {AGENT_NAME}',
+                    'Obiectiv complet: mission.md',
+                    'Mod: ' + m['mode'] + ' — rezultatele AI necesită verificare.',
+                ]
                 for t in m['tasks']: sections += ['## '+t['title'],(b/t['artifact']).read_text(encoding='utf-8')]
                 (b/'report.md').write_text('\n\n'.join(sections),encoding='utf-8') if not any(t['artifact']=='report.md' for t in m['tasks']) else (b/'final_report.md').write_text('\n\n'.join(sections),encoding='utf-8')
             log(m,'Stare finală: '+m['status'])

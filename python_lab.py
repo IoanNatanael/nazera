@@ -1,7 +1,7 @@
 """Run generated programs only inside a dedicated, network-disabled Docker container."""
 import base64, json, os, re, shutil, subprocess, tempfile, threading, uuid
 from pathlib import Path
-IMAGE='research-studio-lab:0.5'
+from identity import LAB_IMAGE as IMAGE, PROJECT_SLUG
 MAX_FILE=2*1024*1024;MAX_TOTAL=6*1024*1024;MAX_INPUT=8*1024*1024
 EXT={'.csv','.json','.txt','.md','.png','.pdf','.xlsx','.npz','.parquet','.nc'}
 INPUT_EXT=EXT|{'.py'}
@@ -112,7 +112,7 @@ def run(program,inputs,attempt):
     for k,n in [('code','main.py'),('tests','tests.py')]: (attempt/n).write_text(program[k],encoding='utf-8')
     exe=shutil.which('docker')
     if not exe:raise RuntimeError('Docker indisponibil; nu se execută pe gazdă')
-    with RUN_LOCK,tempfile.TemporaryDirectory(prefix='studio-lab-') as td:
+    with RUN_LOCK,tempfile.TemporaryDirectory(prefix=f'{PROJECT_SLUG}-lab-') as td:
         stage=Path(td).resolve();data=stage/'data';data.mkdir();total=0
         for name,path in inputs:
             if not NAME.fullmatch(name) or Path(name).suffix.lower() not in INPUT_EXT or path.is_symlink() or not path.is_file():raise ValueError('Intrare invalidă')
@@ -124,7 +124,7 @@ def run(program,inputs,attempt):
         for n in ('main.py','tests.py'):
             shutil.copyfile(attempt/n,stage/n);(stage/n).chmod(0o444)
         stage.chmod(0o755);data.chmod(0o755)
-        name='rsa-lab-'+uuid.uuid4().hex
+        name=f'{PROJECT_SLUG}-lab-'+uuid.uuid4().hex
         input_container=name+'-input'
         try:
             stage_inputs(exe,input_container,stage)
@@ -138,5 +138,5 @@ def run(program,inputs,attempt):
 def diagnostic():
     if not status()['ready']:raise RuntimeError('Laboratorul nu este pregătit; rulează SETUP_LAB.bat')
     program={'code':"import os, json, numpy as np\nfrom pathlib import Path\nfrom scipy.integrate import quad\nvalue=quad(lambda x:x*x,0,1)[0]\nPath(os.environ['STUDIO_OUTPUT'],'result.json').write_text(json.dumps({'integral':value,'sum':int(np.arange(10).sum())}))",'tests':"import os,json,math\nfrom pathlib import Path\nr=json.loads(Path(os.environ['STUDIO_OUTPUT'],'result.json').read_text())\nassert math.isclose(r['integral'],1/3,rel_tol=1e-10) and r['sum']==45"}
-    with tempfile.TemporaryDirectory(prefix='studio-test-') as d:
+    with tempfile.TemporaryDirectory(prefix=f'{PROJECT_SLUG}-lab-test-') as d:
         return run(program,[],Path(d)/'diagnostic')

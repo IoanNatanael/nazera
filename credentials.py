@@ -4,17 +4,16 @@ import ctypes
 from ctypes import wintypes
 import json
 import os
-from pathlib import Path
 import tempfile
+from pathlib import Path
+
+from storage_paths import user_data_root
 
 
 def location():
     if os.name != 'nt':
         return None
-    root = os.environ.get('LOCALAPPDATA')
-    if not root:
-        raise OSError('LOCALAPPDATA indisponibil')
-    return Path(root) / 'ResearchStudioAI' / 'gemini.json'
+    return user_data_root() / 'gemini.json'
 
 
 class Blob(ctypes.Structure):

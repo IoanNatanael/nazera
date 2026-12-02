@@ -2,10 +2,11 @@
 import csv,json,math
 from urllib.parse import urlencode
 from urllib.request import Request,urlopen
+from identity import USER_AGENT
 
 def literature(query,folder):
     url='https://api.crossref.org/works?'+urlencode({'query.bibliographic':query[:500],'rows':8,'select':'DOI,title,author,published,URL,type'})
-    with urlopen(Request(url,headers={'User-Agent':'ResearchStudioAI/0.3 (local research)'}),timeout=30) as r: data=json.loads(r.read(2_000_000))
+    with urlopen(Request(url,headers={'User-Agent':f'{USER_AGENT} (local research)'}),timeout=30) as r: data=json.loads(r.read(2_000_000))
     items=data['message']['items']; records=[]
     for i in items:
         records.append({'title':(i.get('title') or [''])[0],'doi':i.get('DOI'),'url':i.get('URL'),'year':(i.get('published',{}).get('date-parts') or [[None]])[0][0],'type':i.get('type')})

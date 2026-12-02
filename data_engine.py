@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 from external_providers import NoRedirect
+from identity import USER_AGENT
 import storage_paths
 
 PARAMS={'WS10M','WS50M','WD10M','T2M','RH2M','PS','ALLSKY_SFC_SW_DWN'}
@@ -26,7 +27,7 @@ def request_url(args):
 def fetch(args,confirmed=False):
     if confirmed is not True:raise ValueError('Confirmă descărcarea din sursa publică NASA POWER')
     url,ps,start,end=request_url(args)
-    with build_opener(NoRedirect()).open(Request(url,headers={'Accept':'application/json','User-Agent':'ResearchStudioAI/0.10.0'}),timeout=90) as r:
+    with build_opener(NoRedirect()).open(Request(url,headers={'Accept':'application/json','User-Agent':USER_AGENT}),timeout=90) as r:
         raw=r.read(8*1024*1024+1)
     if len(raw)>8*1024*1024:raise ValueError('Date prea mari')
     obj=json.loads(raw);values=obj['properties']['parameter'];header=obj.get('header',{});fill=header.get('fill_value',-999)

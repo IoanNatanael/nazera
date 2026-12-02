@@ -1,4 +1,6 @@
-# Misiune Codex — evaluarea Research Studio AI
+# Misiune Codex — evaluarea modelelor pentru NAZERA
+
+NAZERA este ecosistemul, iar NAZENT este agentul activ. Pentru o validare offline a aplicației urmează [CONTRIBUTING.md](CONTRIBUTING.md). Instrucțiunile de campanie de mai jos se aplică numai unei sarcini care autorizează explicit benchmarkurile și apelurile de inferență. Exemplele v0.7–v0.10.0 păstrează contextul versiunilor respective.
 
 Deschide directorul instalat v0.7.0. Nu modifica suita `engineering-advanced-1.0`, nu genera note fictive, nu activa billing și nu trimite cheile API către modele. Utilizează exact ID-urile de model autorizate din interfață, nu aliasuri sau presupuneri. Dacă ești Codex ca operator, nu include baremele în prompturile modelelor evaluate. Pentru evaluarea Codex ca subiect, execută testele din contexte noi; nu folosi conversația în care ai citit baremele.
 
@@ -43,9 +45,9 @@ py -3 intelligence_lab.py run --provider groq --model openai/gpt-oss-120b --test
 Fără `--execute` este dry-run. Nu lansa execuția completă înainte de suita finală de 12 teste. Noii furnizori sunt disponibili în benchmark, nu în routerul misiunilor încă. Cotele sunt locale, pe ferestre mobile; nu confunda disponibilitatea catalogului cu gratuitatea. Verifică disponibilitatea modelelor specializate separat și nu le evalua cu benchmarkul text dacă sunt incompatibile. Nu șterge rezultate istorice.
 
 ### v0.8.2 — persistență și catalog
-Directorul implicit Windows este `%LOCALAPPDATA%\ResearchStudioAI\` (subdirectoare workspace, providers, intelligence); RSA_DATA explicit are prioritate pentru date. Nu modifica sau afișa secretele. Citește statusul și catalogul, filtrează modelele eligibile, cere confirmare înainte de autorizare, nu porni benchmark automat. Nu suprascrie datele vechi și nu combina automat bazele existente.
+Pentru v0.8.2, directorul implicit Windows era `%LOCALAPPDATA%\ResearchStudioAI\` (subdirectoare workspace, providers, intelligence); RSA_DATA explicit are prioritate pentru date. Nu modifica sau afișa secretele. Citește statusul și catalogul, filtrează modelele eligibile, cere confirmare înainte de autorizare, nu porni benchmark automat. Nu suprascrie datele vechi și nu combina automat bazele existente.
 
-## CURRENT: v0.9.0 — campaign instructions (supersede earlier v0.7/v0.8 examples)
+## v0.9.0 — campaign instructions (supersede earlier v0.7/v0.8 examples)
 
 Work in the updated application directory. Preserve all Windows local app data. Do not read, print, extract or pass secrets to a model. Do not enable billing. Do not manually copy prompts to chat sites. Do not replace model endpoints within a benchmark. Keep the 12 frozen tests in `engineering-advanced-2.0` unchanged for comparisons. Old v1 results remain history only.
 

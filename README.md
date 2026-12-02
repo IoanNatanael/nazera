@@ -1,6 +1,24 @@
-# NaZnAI
+# NAZERA
 
-Versiunea curentă este declarată în `app.py`. Pentru actualizări prin Git și predarea lucrului între agenți, vezi [CONTRIBUTING.md](CONTRIBUTING.md) și [AGENTS.md](AGENTS.md).
+**Think. Build. Validate. Evolve.**
+
+*Born in Nazna. Built for discovery.*
+
+NAZERA este ecosistemul de inteligență artificială autonomă pornit în Nazna. NAZENT este primul său agent, specializat în inginerie, cercetare, programare, proiectare și simulări. În această versiune, NAZENT este identitatea agentului activ în interfața și fluxul de lucru existent.
+
+## v0.10.1 — Identity & Foundation
+
+- Numele, versiunea și identificatorii aplicației provin din [identity.py](identity.py). Versiunea păstrează fluxul de lucru de la v0.10.0 și pregătește baza pentru etapa viitoare a motorului agentic autonom.
+- Pe Windows, pornește `START.bat` din `%USERPROFILE%\Desktop\NAZERA` și deschide `http://127.0.0.1:8773`. Folosește o singură instanță. Actualizările stabile se fac prin Git pe `main`, după revizuire.
+- Profilul permanent folosește `%LOCALAPPDATA%\NAZERA`. Un profil anterior în `%LOCALAPPDATA%\ResearchStudioAI` rămâne activ până la finalizarea migrării verificate. Păstrează backupurile local și folosește același cont Windows pentru cheile DPAPI.
+- Laboratorul Python folosește `nazera-lab:0.5`. `SETUP_LAB.bat` reutilizează imaginea disponibilă și poate adăuga tagul dacă există imaginea anterioară `research-studio-lab:0.5`. Modelele Ollama, inclusiv EmbeddingGemma, sunt gestionate de Ollama.
+- NAZCORE, NAZIUM, NAZFORGE, NAZMIND, NAZVISION și NAZLAB sunt nume rezervate, fără alocări de componente sau agenți în această versiune.
+
+Pentru teste offline, migrare locală și colaborarea dintre ChatGPT, Codex și alți agenți, vezi [CONTRIBUTING.md](CONTRIBUTING.md) și [AGENTS.md](AGENTS.md).
+
+## Arhiva versiunilor anterioare
+
+Secțiunile de mai jos păstrează porturile, căile și pașii aplicabili versiunilor lor.
 
 ## Documentație istorică v0.5.0 — Python Lab
 
@@ -33,7 +51,7 @@ Fiecare încercare se păstrează în `data/workspaces/<mission>/<task>/run-.../
 ---
 
 ## Documentație istorică v0.4 (unele limitări au fost depășite de v0.5)
-# Research Studio AI 0.4.0
+### Research Studio AI 0.4.0
 
 Orchestrator local multi-agent, Windows-first, Python 3.11+, fără dependențe pip. Server HTTP pe localhost, SQLite, Ollama și Gemini/Gemma REST.
 

@@ -9,6 +9,8 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import urlencode
 from urllib.error import HTTPError, URLError
 import credentials, quotas
+from identity import USER_AGENT
+from storage_paths import user_data_root
 
 PROVIDERS={
  'groq':('Groq','https://api.groq.com/openai/v1'),
@@ -20,7 +22,6 @@ PROVIDERS={
 FIELDS=('rpm','tpm','rpd','tpd','monthly','neurons')
 DEFAULT_SHARED={'openrouter':{'rpm':20,'rpd':50},'cohere':{'monthly':1000},'cloudflare':{'neurons':10000}}
 GROQ_DEFAULT={'openai/gpt-oss-120b','openai/gpt-oss-20b','qwen/qwen3.8-27b'}
-USER_AGENT='ResearchStudioAI/0.10.0'
 MAX_RESPONSE_BYTES=8*1024*1024
 NVIDIA_CHAT=('moonshotai/kimi-k3.1-pro','minimaxai/minimax-m3.1-flash','z-ai/glm-5.3-flash')
 NVIDIA_SPECIAL={'nvidia/nemotron-3.5-embed-1b':'embedding','nvidia/nemotron-3.5-embed-8b':'embedding','nvidia/nemotron-3.5-rerank-1b':'rerank','nvidia/nemotron-3.5-rerank-8b':'rerank','nvidia/nemotron-3.5-parse':'parse','nvidia/cosmos3-nano-reasoner':'vision','nvidia/kumo-tabular':'prediction','nvidia/kumo-relational':'prediction'}
@@ -39,7 +40,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 def root():
     if os.environ.get('RSA_DATA'):p=Path(os.environ['RSA_DATA'])/'providers'
-    elif os.name=='nt':p=Path(os.environ['LOCALAPPDATA'])/'ResearchStudioAI'/'providers'
+    elif os.name=='nt':p=user_data_root()/'providers'
     else:p=quotas.data_path()/'providers'
     p.mkdir(parents=True,exist_ok=True);return p
 

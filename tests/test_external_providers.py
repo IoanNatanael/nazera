@@ -2,6 +2,7 @@ import json, tempfile, unittest, os
 from unittest.mock import patch
 import external_providers as xp
 import intelligence_lab as il
+from identity import USER_AGENT
 
 class ExternalTest(unittest.TestCase):
     def setUp(self):
@@ -82,7 +83,7 @@ class ExternalTest(unittest.TestCase):
             self.assertEqual(xp.request('groq',x,'/models'),{'data':[]})
         req=opener.open.call_args.args[0]
         self.assertEqual(req.full_url,'https://api.groq.com/openai/v1/models')
-        self.assertEqual(req.get_header('User-agent'),'ResearchStudioAI/0.10.0')
+        self.assertEqual(req.get_header('User-agent'),USER_AGENT)
         self.assertEqual(req.get_header('Authorization'),'Bearer test-secret')
 
     def test_inference_deadline_expires_with_incomplete_chunks(self):

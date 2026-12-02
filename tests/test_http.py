@@ -1,11 +1,12 @@
 import http.client
 import json
+import os
 import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from http.server import ThreadingHTTPServer
 import app
+from identity import AGENT_NAME, ORIGIN_SLOGAN, PROJECT_NAME, RELEASE, SLOGAN, VERSION
 
 class HTTPTest(unittest.TestCase):
     def test_html_on_legacy_windows_encoding(self):
@@ -15,7 +16,7 @@ class HTTPTest(unittest.TestCase):
                 kwargs['encoding'] = 'cp1250'
             return original(path, *args, **kwargs)
         with patch.object(Path, 'read_text', legacy_read):
-            with ThreadingHTTPServer(('127.0.0.1', 0), app.Handler) as server:
+            with app.LocalServer(('127.0.0.1', 0), app.Handler) as server:
                 port = server.server_address[1]
                 with patch.object(app, 'PORT', port):
                     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -26,13 +27,26 @@ class HTTPTest(unittest.TestCase):
                         r = c.getresponse(); body = r.read().decode('utf-8')
                         self.assertEqual(r.status, 200)
                         self.assertIn('Misiune nouă', body)
-                        self.assertIn('0.10.0', body)
-                        self.assertNotIn('__TOKEN__', body)
+                        self.assertIn(f'<title>{PROJECT_NAME} · {AGENT_NAME}</title>', body)
+                        self.assertIn(f'Versiunea {VERSION}', body)
+                        self.assertIn(SLOGAN, body)
+                        self.assertIn(ORIGIN_SLOGAN, body)
+                        self.assertNotRegex(body, r'__[A-Z_]+__')
                         c.close()
                         c = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
                         c.request('GET', '/api/health')
                         r = c.getresponse(); self.assertEqual(r.status, 200)
-                        self.assertEqual(json.loads(r.read())['version'], '0.10.0')
+                        self.assertEqual(json.loads(r.read()), {
+                            'project': PROJECT_NAME, 'agent': AGENT_NAME,
+                            'version': VERSION, 'release': RELEASE, 'port': port, 'status': 'ok',
+                        })
                         c.close()
                     finally:
                         server.shutdown(); thread.join()
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows exclusive bind')
+    def test_only_one_windows_server_can_bind(self):
+        with app.LocalServer(('127.0.0.1', 0), app.Handler) as server:
+            with self.assertRaises(OSError):
+                with app.LocalServer(server.server_address, app.Handler):
+                    self.fail('Duplicate binding to the same port')

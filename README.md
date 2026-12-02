@@ -6,6 +6,16 @@
 
 NAZERA este ecosistemul de inteligență artificială autonomă pornit în Nazna. NAZENT este primul său agent, specializat în inginerie, cercetare, programare, proiectare și simulări. În această versiune, NAZENT este identitatea agentului activ în interfața și fluxul de lucru existent.
 
+## v0.10.2 — Benchmark Reliability
+
+- Suita activă este `engineering-advanced-2.1`, cu 12 teste. Rezultatele 1.0/2.0 și aprobările istorice nu sunt rescrise sau șterse, dar nu contribuie la profilurile și rutarea curentă. Exporturile includ istoricul și câmpurile suite/outcome/finish_reason.
+- E01 clarifică pragurile de VALOARE și durata, apoi verifică 32 de trasee de stare (față de 31 anterior). Un automat permanent OFF poate trece numai 4/32. E10 verifică numeric rezultatul și 20 de cazuri valide/invalide pentru funcția energy_stats. Ambele execută codul candidat numai în laboratorul Docker existent. Adevărul de referință rămâne pe gazdă; în container ajung intrările, nu rezultatele așteptate. E10: 40 puncte numerice, 30 cod, 30 review independent.
+- Separă statusul de livrare (429, 403, timeout, conexiune, eroare server, lipsă text final, trunchiere, blocare etc.) de formatul răspunsului și de scorul intelectual. JSON invalid nu primește scor numeric, dar rămâne un eșec de conformitate distinct. Răspunsul trunchiat nu este evaluat chiar dacă pare JSON valid.
+- `benchmark_policy.py` folosește un buget de răspuns implicit 4096 tokenuri; pentru anumite familii cu reasoning pe NVIDIA/OpenRouter încearcă o rezervă de 8192 dacă plafoanele per-apel configurate permit (altfel 4096). Acestea sunt euristici locale, nu garanții de capabilitate sau cotă. Gemini respectă limita de ieșire din catalog. Timeouturile configurate sunt 120–300 s, în funcție de rută; ele nu garantează un termen strict de finalizare al tuturor operațiilor de transport. Nu impune parametri de reasoning specifici neverificați la furnizori.
+- Reluarea unei campanii sau a suitei omite răspunsurile obținute pentru aceeași suită, endpoint și configurație (inclusiv format invalid și evaluarea Docker/manuală în așteptare). Erorile tranzitorii pot primi încă o încercare la o campanie explicită ulterioară, maximum două tentative/configurație/test înainte de blocare. Erorile de acces/politică se blochează direct. Retestarea manuală explicită este posibilă printr-un test individual sau CLI `--repeat`. Nu există retry automat în cadrul unei inferențe. Nu rula mai multe campanii simultan.
+- Reverificarea E01/E10 după disponibilitatea Docker actualizează același ID de rezultat și păstrează consumul, răspunsul și data inițială; nu trimite alte apeluri AI. Un rezultat fără Docker rămâne neevaluat complet. Tabelul permite sortare pe competență și arată separat numărul/statusul încercărilor. Rezultatele istorice sunt doar pentru consultare.
+- Verificările unitare folosesc răspunsuri și artefacte sintetice; probele Docker reale cu candidați și furnizorii live trebuie validate separat. Cotele, datele permanente, imaginile Docker și modelele locale nu se resetează. Nu porni automat nicio campanie și nu activa billing.
+
 ## v0.10.1 — Identity & Foundation
 
 - Numele, versiunea și identificatorii aplicației provin din [identity.py](identity.py). Versiunea păstrează fluxul de lucru de la v0.10.0 și pregătește baza pentru etapa viitoare a motorului agentic autonom.

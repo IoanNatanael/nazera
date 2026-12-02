@@ -1,6 +1,6 @@
 # Misiune Codex — evaluarea modelelor pentru NAZERA
 
-NAZERA este ecosistemul, iar NAZENT este agentul activ. Pentru o validare offline a aplicației urmează [CONTRIBUTING.md](CONTRIBUTING.md). Instrucțiunile de campanie de mai jos se aplică numai unei sarcini care autorizează explicit benchmarkurile și apelurile de inferență. Exemplele v0.7–v0.10.0 păstrează contextul versiunilor respective.
+NAZERA este ecosistemul, iar NAZENT este agentul activ. Pentru o validare offline a aplicației urmează [CONTRIBUTING.md](CONTRIBUTING.md). Instrucțiunile de campanie de mai jos se aplică numai unei sarcini care autorizează explicit benchmarkurile și apelurile de inferență. Exemplele v0.7–v0.10.0 păstrează contextul versiunilor respective; pentru utilizarea curentă, secțiunea v0.10.2 de la final are prioritate.
 
 Deschide directorul instalat v0.7.0. Nu modifica suita `engineering-advanced-1.0`, nu genera note fictive, nu activa billing și nu trimite cheile API către modele. Utilizează exact ID-urile de model autorizate din interfață, nu aliasuri sau presupuneri. Dacă ești Codex ca operator, nu include baremele în prompturile modelelor evaluate. Pentru evaluarea Codex ca subiect, execută testele din contexte noi; nu folosi conversația în care ai citit baremele.
 
@@ -69,3 +69,25 @@ Only one runner at a time; don't run manual tests simultaneously. Resume with th
 ## v0.10.0 follow-up
 
 Use the existing campaign protocol for Engineering Advanced 2.0; do not reset existing results or keys. `python capacity.py plan` is the dry-run capacity forecast. NVIDIA 100 RPD is migrated to unknown and a separate local safety budget (default 300 attempts/24h and 30 RPM) applies to text and specialists. Do not interpret that budget as NVIDIA's service entitlement or lift it without user approval. Register additional candidates in Laborator & memorie; do not authorize or call them without explicit free-tier confirmation. Specialist Smoke 1.0 is a separate synthetic test, not part of E01–E12. Local embedding model `embeddinggemma` is not a text benchmark candidate. Run offline tests before attempting real inference. Do not run full campaigns automatically.
+
+
+## v0.10.2 — Benchmark Reliability
+
+Suita curentă este engineering-advanced-2.1. Nu modifica enunțurile, cazurile sau baremele fără incrementarea versiunii suitei. Păstrează toate rezultatele anterioare; aprobările din 2.0 nu se transferă automat la 2.1. Nu trimite baremele, oracle-ul sau codul fixture-urilor către modelele evaluate.
+
+În CMD, cu aplicația oprită și date temporare conform CONTRIBUTING.md:
+
+    py -3 intelligence_lab.py suite
+    py -3 capacity.py plan
+
+Niciuna dintre comenzi nu trimite cereri de inferență. În plan verifică output_tokens_reserved, timeout_seconds, retry_exhausted, limitele și consumul fiecărei rute. Rezerva de 8192 pentru anumite rute nu crește limitele contului. Nu forța bugetul și nu activa facturarea.
+
+Pentru test individual/suită, dry-run:
+
+    py -3 intelligence_lab.py run --provider ollama --model qwen3:4b --tests E01 E10
+
+Implicit se omit rezultatele livrate și probele blocate ale aceleiași configurații. --execute necesită autorizare explicită pentru consum. --repeat solicită retestare explicită, fără să șteargă încercările anterioare. Campania automată din capacity.py păstrează o singură încercare per endpoint/test/execuție și nu repetă nelimitat eșecurile. Replanifică înainte de reluare; nu rula simultan alte campanii.
+
+Pentru E01/E10 cu outcome=needs_lab, folosește Reverifică în UI după diagnosticarea laboratorului. Același ID este actualizat fără inferență. Nu acorda scor unui rezultat trunchiat, fără text final, blocat sau invalid_format. Review-ul manual se face numai pe răspunsurile evaluate din suita curentă. Exporturile păstrează datele istorice și starea livrării.
+
+Înaintea campaniei complete, rulează testele software, verifică Gitleaks și efectuează două probe Docker deterministe cu implementări de referință sintetice (nu inferență). Apoi cere aprobarea unui lot pilot mic, ținând cont de cotele reale. Nicio campanie live nu este autorizată implicit prin instalarea actualizării.

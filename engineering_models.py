@@ -146,7 +146,7 @@ def box_nodes(l,w,h):
     return {i+1:v for i,v in enumerate(((0,0,0),(l,0,0),(l,w,0),(0,w,0),(0,0,h),(l,0,h),(l,w,h),(0,w,h)))},[(1,list(range(1,9)))]
 
 def bar_geo(l,w,h,n):
-    # Extrude a transfinite rectangle in z; one element across the cross section.
+    # Extrude a transfinite rectangle along x; one element across the cross section.
     # x is the bar axis, so the base is the plane x=0.
     return f"""Mesh.MshFileVersion=2.2;
 Mesh.Binary=0;
@@ -285,6 +285,7 @@ C1 output 0 {capacitance:.16g} IC=0
 .tran {tau/500:.16g} {t:.16g} 0 {tau/500:.16g} UIC
 .meas tran vend FIND v(output) AT={t:.16g}
 .meas tran vtau FIND v(output) AT={tau:.16g}
+.print tran v(output)
 .end
 """
     write(d/'rc.cir',source)

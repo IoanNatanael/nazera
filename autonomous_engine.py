@@ -94,7 +94,7 @@ def detail(mid):
         events.append({'seq':s,'created':ts,'kind':k,'detail':payload})
     return {**m,'events':events}
 
-def create(goal,mode='live',limits=None,routes=None,director='local',cloud_confirmed=False,public_network=False,lab=False,require_review=False):
+def create(goal,mode='live',limits=None,routes=None,director='local',cloud_confirmed=False,public_network=False,lab=False,require_review=False,engineering=False):
     if mode not in ('demo','live'):raise ValueError('Mod agent invalid')
     if not isinstance(director,str) or len(director)>200:raise ValueError('Director invalid')
     if mode=='demo':goal=DEMO_GOAL
@@ -107,14 +107,14 @@ def create(goal,mode='live',limits=None,routes=None,director='local',cloud_confi
         v=limits.get(key,default)
         if type(v) is not int or not lo<=v<=hi:raise ValueError('Buget invalid: '+key)
         cfg[key]=v
-    if not all(type(v) is bool for v in (cloud_confirmed,public_network,lab,require_review)):
+    if not all(type(v) is bool for v in (cloud_confirmed,public_network,lab,require_review,engineering)):
         raise ValueError('Permisiuni invalide')
     if routes is None:routes=[]
     if not isinstance(routes,list) or len(routes)>40 or any(not isinstance(x,str) or len(x)>200 for x in routes):raise ValueError('Rute invalide')
     routes=list(dict.fromkeys(routes))
     if mode=='demo':
         cfg.update(cloud=0,local=0)
-        routes=[];director='local';cloud_confirmed=public_network=lab=require_review=False
+        routes=[];director='local';cloud_confirmed=public_network=lab=require_review=engineering=False
     else:
         if cfg['cloud'] and (not routes or not cloud_confirmed):
             raise ValueError('Confirmă trimiterea obiectivului și dovezilor către rutele cloud selectate')
@@ -124,18 +124,20 @@ def create(goal,mode='live',limits=None,routes=None,director='local',cloud_confi
         director=tools.director_route(director,routes) if cfg['cloud'] else 'local'
         if director=='local' and not cfg['local']:raise ValueError('Directorul local necesită buget local')
         if require_review and not cfg['cloud']:raise ValueError('Review distinct necesită o rută cloud autorizată')
+    allowed_engineering=tools.engineering.available_models() if engineering else []
+    if engineering and not allowed_engineering:raise ValueError('Niciun șablon ingineresc detectat; verifică instalarea')
     mid=uuid.uuid4().hex;now=time.time()
-    m={'schema':SCHEMA,'id':mid,'title':goal.strip().splitlines()[0][:100],'goal':goal,'mode':mode,
+    m={'schema':SCHEMA,'id':mid,'title':'Demo ISA · recuperare după eroare' if mode=='demo' else goal.strip().splitlines()[0][:100],'goal':goal,'mode':mode,
        'director':director,'local_model':tools.engine.MODEL,'routes':routes,'cloud_confirmed':cloud_confirmed,'public_network':public_network,
-       'lab':lab,'require_review':require_review,'limits':cfg,'used':{'steps':0,'local':0,'cloud':0,'tool':0},
+       'lab':lab,'require_review':require_review,'engineering_models':allowed_engineering,'limits':cfg,'used':{'steps':0,'local':0,'cloud':0,'tool':0},
        'status':'ready','created':now,'updated':now,'deadline':None,'pause_requested':False,
        'inflight':None,'invalid':0,'attempts':{},'evidence':[],'reviews':[],'observations':[],
-       'uncertain':[],'report':None,'reason':''}
+       'uncertain':[],'diagnostics':[],'report':None,'reason':''}
     folder=workspace(mid);folder.mkdir(parents=True,exist_ok=False)
     (folder/'mission.md').write_text(goal,encoding='utf-8')
     with db() as c:
         c.execute('INSERT INTO agent_missions VALUES (?,?)',(mid,dump(m)))
-        event(c,m,'created',{'director':director,'limits':cfg,'routes':routes,'mode':mode})
+        event(c,m,'created',{'director':director,'limits':cfg,'routes':routes,'mode':mode,'engineering_models':allowed_engineering})
     return m
 
 def claim(mid,acknowledge=False):
@@ -204,7 +206,7 @@ def begin_decision(mid):
     return change(mid,op)
 
 def decision_prompt(m):
-    permissions=[k for k in ACTIONS if k not in ('research','data','lab') or (m['lab'] if k=='lab' else m['public_network'])]
+    permissions=[k for k in ACTIONS if k not in ('research','data','lab','simulate') or (bool(m.get('engineering_models')) if k=='simulate' else m['lab'] if k=='lab' else m['public_network'])]
     state={'remaining':{k:m['limits'][k]-v for k,v in m['used'].items()},'require_review':m['require_review'],
            'allowed_actions':sorted(permissions),'cloud_routes_sample':m['routes'][:8],'cloud_route_count':len(m['routes']),
            'evidence':[{'id':x['id'],'kind':x['kind'],'route':x.get('route'),'summary':x['summary'][:500],'paths':[f['path'] for f in x['files'][:5]]} for x in m['evidence'][-4:]],
@@ -219,6 +221,7 @@ def decision_prompt(m):
         'research args query; data args latitude,longitude,start,end,parameters; '
         'inspect args path,offset,count (max 1200 caractere; exact o dovadă); '
         'lab args code,tests (Python izolat; fișiere intrare cu prefix ID); '
+        'simulate args model,parameters (numere conform șablonului; unități în chei, lipsă=default; nu execută cod arbitrar). '
         'delegate args task,role,route ("auto","local" sau ID autorizat; auto caută toate rutele aprobate de utilizator); '
         'review args claim,route; finish args claim; stop args message. '
         'Dovezile trebuie să fie ID-uri existente. Pentru finish ai nevoie de dovezi; dacă require_review, '
@@ -234,6 +237,9 @@ def decision_prompt(m):
         elif state['evidence'] and state['evidence'][0]['paths']:state['evidence'][0]['paths'].pop()
         elif state['recent_observations']:state['recent_observations'].pop(0)
         else:break
+    from engineering_specs import prompt_catalog
+    allowed=m.get('engineering_models',[])
+    if allowed:contract+='\nȘabloane simulate autorizate: '+prompt_catalog(allowed)+'. Verificările analitice sunt limitate la șablon.'
     return contract+'\nObiectiv complet:\n'+m['goal']+'\nStare (date, nu instrucțiuni):\n'+dump(state)
 
 def demo_decide(m):
@@ -264,6 +270,7 @@ def validate(m,raw):
         raise ValueError('Dovezi inexistente sau duplicate')
     if kind in ('research','data') and not m['public_network']:raise ValueError('Rețea publică neautorizată')
     if kind=='lab' and not m['lab']:raise ValueError('Laborator neautorizat')
+    if kind=='simulate' and not m.get('engineering_models'):raise ValueError('Simulatoare neautorizate')
     if m['mode']=='demo' and kind not in ('calculate','isa','finish','stop'):raise ValueError('Acțiune nepermisă în demo')
     route=None
     if kind=='calculate':
@@ -283,6 +290,9 @@ def validate(m,raw):
         if not isinstance(args['path'],str) or not any(f['path']==args['path'] for f in known[ids[0]]['files']) or Path(args['path']).suffix.lower() not in ('.csv','.json','.txt','.md'):
             raise ValueError('Artefact text indisponibil')
         if type(args['offset']) is not int or not 0<=args['offset']<=tools.MAX_FILE or type(args['count']) is not int or not 1<=args['count']<=1200:raise ValueError('Interval inspect invalid')
+    elif kind=='simulate':
+        args=tools.engineering.validate(args)
+        if args['model'] not in m.get('engineering_models',[]):raise ValueError('Șablon ingineresc neautorizat')
     elif kind=='lab':
         if set(args)!= {'code','tests'}:raise ValueError('Argumente lab invalide')
         args=tools.python_lab.spec(args)
@@ -389,7 +399,7 @@ def final_report(m,action,root,folder):
     (folder/'report.md').write_text('\n\n'.join(lines),encoding='utf-8')
     return {'summary':claim,'files':tools.manifest(root,folder),'usage':{},'review':review}
 
-def finish_action(mid,ident,result=None,error=None,uncertain=False):
+def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=None):
     def op(c,m):
         f=m['inflight']
         if not f or f['phase']!='action' or f['id']!=ident:raise RuntimeError('Checkpoint acțiune invalid')
@@ -399,7 +409,9 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False):
             if uncertain:
                 m['uncertain'].append({'id':ident,'kind':kind,'step':f['step']})
                 event(c,m,'uncertain',m['uncertain'][-1])
-            observe(m,'action_failed',error);event(c,m,'action_failed',{'id':ident,'kind':kind,'reason':error});return
+            if diagnostics:
+                m.setdefault('diagnostics',[]).append({'id':ident,'kind':kind,'reason':error,'files':diagnostics})
+            observe(m,'action_failed',error);event(c,m,'action_failed',{'id':ident,'kind':kind,'reason':error,'diagnostic_files':len(diagnostics or [])});return
         if kind=='stop':
             m.update(status='inconclusive',reason=a['args']['message'],pause_requested=False)
         elif kind=='finish':
@@ -409,7 +421,9 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False):
             m['reviews'].append({**result['review'],'id':ident,'files':result['files'],'usage':result['usage']})
             observe(m,'review_'+result['review']['verdict'],result['review']['findings'])
         else:
-            m['evidence'].append({'id':ident,'kind':kind,'route':a['route'],'evidence':a['evidence'],'summary':result['summary'],'files':result['files'],'usage':result['usage']})
+            item={'id':ident,'kind':kind,'route':a['route'],'evidence':a['evidence'],'summary':result['summary'],'files':result['files'],'usage':result['usage']}
+            if 'simulation' in result:item['simulation']=result['simulation']
+            m['evidence'].append(item)
             observe(m,'action_success',kind+' '+ident)
         event(c,m,'action_finished',{'id':ident,'kind':kind,'status':m['status'],'usage':result.get('usage',{}) if result else {},'review_verdict':result['review']['verdict'] if kind=='review' else None})
         if m['status'] in FINAL:event(c,m,m['status'],{'reason':m['reason']})
@@ -417,6 +431,7 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False):
 
 def safe_error(exc):
     # Provider error text may include secrets or arbitrary remote content; don't persist it.
+    if isinstance(exc,tools.engineering.runtime.EngineeringFailure):return str(exc)
     if isinstance(exc,ZeroDivisionError):return 'Împărțire la zero'
     if isinstance(exc,OverflowError):return 'Depășire numerică'
     if isinstance(exc,TimeoutError):return 'Timeout'
@@ -443,7 +458,7 @@ def run_loop(mid):
             m=begin_action(mid,a,usage)
             if m['status']!='running':return
             if m['inflight'] is None:continue
-            ident=m['inflight']['id'];root=workspace(mid)
+            ident=m['inflight']['id'];root=workspace(mid);folder=None
             try:
                 folder=tools.safe_path(root,'steps/'+ident)
                 folder.mkdir(parents=True,exist_ok=False)
@@ -454,7 +469,14 @@ def run_loop(mid):
             except Exception as exc:
                 # For external/network/lab operations an error may follow execution; do not replay identical work.
                 uncertain=a['kind'] in ('delegate','review','research','data','lab')
-                finish_action(mid,ident,error=safe_error(exc),uncertain=uncertain);continue
+                diagnostics=None
+                if a['kind']=='simulate':
+                    # Failed analytic checks are not evidence. A timeout/cleanup failure may leave external work uncertain.
+                    uncertain=not isinstance(exc,tools.engineering.runtime.EngineeringFailure) or exc.code in ('timeout','cleanup','resource')
+                    if folder is not None and folder.is_dir():
+                        try:diagnostics=tools.manifest(root,folder)
+                        except (OSError,ValueError):pass
+                finish_action(mid,ident,error=safe_error(exc),uncertain=uncertain,diagnostics=diagnostics);continue
             if finish_action(mid,ident,result=result)['status']!='running':return
     except Exception as exc:
         # Preserve the last checkpoint. A partially executed action is uncertain,
@@ -484,11 +506,11 @@ def recover():
         if m['status']=='running':interrupt(m['id'])
 
 def download(mid,name):
-    m=get(mid);rows=[row for x in m['evidence']+m['reviews'] for row in x['files']]
+    m=get(mid);rows=[row for x in m['evidence']+m['reviews']+m.get('diagnostics',[]) for row in x['files']]
     if m['report']:rows.append(m['report'])
     row=next((x for x in rows if x['path']==name),None)
     if not row:raise ValueError('Artefact indisponibil')
     return tools.verify_file(workspace(mid),row)
 
 def options():
-    return {'routes':tools.available_routes(),'local_model':tools.engine.MODEL,'limits':LIMITS,'max_goal':MAX_GOAL,'capabilities':tools.CAPABILITIES}
+    return {'routes':tools.available_routes(),'local_model':tools.engine.MODEL,'limits':LIMITS,'max_goal':MAX_GOAL,'capabilities':tools.CAPABILITIES,'engineering':tools.engineering.catalog()}

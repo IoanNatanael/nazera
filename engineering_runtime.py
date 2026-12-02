@@ -79,7 +79,8 @@ def discover(tool):
             base=Path(directory)
             depth=len(base.relative_to(root).parts)
             dirs[:]=sorted(d for d in dirs if not (base/d).is_symlink() and d.lower() not in ('share','lib','doc','docs','examples','include','translations','tutorials','python','site-packages'))
-            if depth>=5 or count>=300:dirs[:]=[]
+            if count>=300:break
+            if depth>=5:dirs[:]=[]
             for name in names:
                 p=base/name
                 if _candidate(tool,p) and p.is_file() and not p.is_symlink() and (os.name!='nt' or p.suffix.lower()=='.exe'):
@@ -217,7 +218,7 @@ class Runner:
         original=self.deadline
         self.deadline=time.monotonic()+15
         try:
-            self.call(exe,['rm','-f','--volumes',name],cwd,'cleanup-'+name[-12:],docker=True,timeout=12,allow_failure=True)
+            self.call(exe,['rm','-f','--volumes',name],cwd,'cleanup-'+name,docker=True,timeout=12,allow_failure=True)
             result=self.commands[-1]
             if result.get('returncode')!=0:
                 log=(self.logs/(result['label']+'.log')).read_text(encoding='utf-8',errors='replace')

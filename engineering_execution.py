@@ -82,7 +82,7 @@ def run(action,folder,seconds=480):
     except runtime.EngineeringFailure as exc:
         record.update(status='failed',error=exc.code)
         raise
-    except (ValueError,KeyError,IndexError,OSError,UnicodeError,OverflowError) as exc:
+    except (ValueError,KeyError,IndexError,OSError,UnicodeError,OverflowError,TypeError,AttributeError) as exc:
         record.update(status='failed',error='output')
         raise runtime.EngineeringFailure('output') from exc
     finally:

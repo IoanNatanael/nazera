@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 import benchmark_policy as bp
+import engineering_execution as engineering
 import data_engine
 import external_providers as xp
 import gemini_api
@@ -28,6 +29,7 @@ CAPABILITIES={
     'research':'Crossref bibliographic metadata, not full text or validated conclusions.',
     'data':'NASA POWER public hourly gridded surface data, not high-altitude wind.',
     'inspect':'Read a bounded text/CSV/JSON excerpt from a recorded, hash-verified artifact.',
+    'simulate':'Execute an authorized numerical engineering template in a local simulator; verify against analytical reference.',
     'lab':'Python source and self-authored tests in existing isolated Docker lab, no host execution.',
     'delegate':'One exact authorized local or cloud text model.',
     'review':'One distinct authorized model reviews a claim against named evidence.',
@@ -195,7 +197,7 @@ def evidence_context(m,ids,root,limit=2500):
 
 def execute(m,action,root,folder):
     """Returns bounded observation, provenance and optional structured review."""
-    kind=action['kind'];route=action.get('route');metrics={};review=None
+    kind=action['kind'];route=action.get('route');metrics={};review=None;simulation=None
     args=action['args'];ids=action['evidence']
     context=evidence_context(m,ids,root)
     if kind=='calculate':
@@ -217,6 +219,12 @@ def execute(m,action,root,folder):
         start=args['offset'];end=start+args['count']
         if start>=len(content):raise ValueError('Offset în afara artefactului')
         text=json.dumps({'path':row['path'],'sha256':row['sha256'],'offset':start,'length':len(content),'excerpt':content[start:end]},ensure_ascii=False)
+    elif kind=='simulate':
+        if args['model'] not in m.get('engineering_models',[]):raise ValueError('Șablon ingineresc neautorizat')
+        import time
+        record=engineering.run(args,folder,seconds=min(480,max(0,m['deadline']-time.time())))
+        simulation=engineering.summary(record)
+        text='Simulare '+record['model']+' · verificare analitică a șablonului trecută.\n'+'\n'.join(f"{x['name']}: {x['value']:.8g} {x['unit']} (ref. {x['reference']:.8g})" for x in record['metrics'])+'\nLimite: '+record['limitations']
     elif kind=='lab':
         inputs=[]
         for item in m['evidence']:
@@ -243,4 +251,6 @@ def execute(m,action,root,folder):
     else:raise ValueError('Instrument neacceptat')
     if not text.strip():raise ValueError('Rezultat gol')
     (folder/'result.txt').write_text(text,encoding='utf-8')
-    return {'summary':text[:1400],'files':manifest(root,folder),'usage':metrics,'review':review}
+    result={'summary':text[:1400],'files':manifest(root,folder),'usage':metrics,'review':review}
+    if simulation is not None:result['simulation']=simulation
+    return result

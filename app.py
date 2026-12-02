@@ -16,6 +16,7 @@ if __name__ == '__main__':
 
 import engine as e
 import autonomous_engine as ae
+import engineering_execution as engineering
 import intelligence_lab as il
 import external_providers as xp
 import capacity
@@ -103,6 +104,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/external':return self.respond(200,xp.all_status())
             if path=='/api/storage':return self.respond(200,{'workspace':str(storage_paths.workspace_data()),'providers':str(xp.root()),'intelligence':str(il.storage()),'notice':storage_paths.NOTICE})
             if path=='/api/providers': return self.respond(200,e.available())
+            if path=='/api/engineering/catalog':return self.respond(200,engineering.catalog())
             if path=='/api/autonomous/options':return self.respond(200,ae.options())
             if path=='/api/autonomous':return self.respond(200,ae.list_missions())
             if len(parts)==3 and parts[:2]==['api','autonomous']:return self.respond(200,ae.detail(parts[2]))
@@ -185,7 +187,7 @@ class Handler(BaseHTTPRequestHandler):
                 with MISSION_GATE:
                     check_agent_idle();return self.respond(200,e.submit_manual(parts[2],parts[4],body.get('answer')))
             if path=='/api/autonomous':
-                if not isinstance(body,dict) or set(body)-{'goal','mode','limits','routes','director','cloud_confirmed','public_network','lab','require_review'}:raise ValueError('Configurare autonomă invalidă')
+                if not isinstance(body,dict) or set(body)-{'goal','mode','limits','routes','director','cloud_confirmed','public_network','lab','require_review','engineering'}:raise ValueError('Configurare autonomă invalidă')
                 return self.respond(201,ae.create(**body))
             if len(parts)==4 and parts[:2]==['api','autonomous']:
                 if parts[3]=='start':

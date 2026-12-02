@@ -6,16 +6,22 @@ import semantic_memory as sm
 import specialist_tools as st
 import data_engine as de
 import storage_paths
+import engineering_execution as engineering
 
-TOOLS=[('python-lab','Simulare numerică','lab','Docker: NumPy, SciPy, Pandas, SymPy, Xarray'),('isa','Atmosferă ISA','python','0–20 km, fără date de vânt inventate'),('crossref','Bibliografie','research','Metadate DOI'),('memory','Memorie semantică','memory','EmbeddingGemma local, index persistent'),('nasa-power','Date atmosferice NASA','data','Orar, UTC, CSV și manifest SHA-256'),('openmodelica','OpenModelica','omc','Sisteme dinamice'),('freecad','FreeCAD','FreeCADCmd','CAD'),('gmsh','Gmsh','gmsh','Mesh'),('calculix','CalculiX','ccx','FEM'),('openfoam','OpenFOAM','simpleFoam','CFD'),('ngspice','ngspice','ngspice','Circuite')]
+TOOLS=[('python-lab','Simulare numerică','lab','Docker: NumPy, SciPy, Pandas, SymPy, Xarray'),('isa','Atmosferă ISA','python','0–20 km, fără date de vânt inventate'),('crossref','Bibliografie','research','Metadate DOI'),('memory','Memorie semantică','memory','EmbeddingGemma local, index persistent'),('nasa-power','Date atmosferice NASA','data','Orar, UTC, CSV și manifest SHA-256'),('openmodelica','OpenModelica','omc','Sisteme dinamice'),('freecad','FreeCAD','FreeCADCmd','CAD'),('gmsh','Gmsh','gmsh','Mesh'),('calculix','CalculiX','ccx','FEM'),('openfoam','OpenFOAM','simpleFoam','CFD'),('ngspice','ngspice','ngspice','Circuite'),('paraview','ParaView','pvpython','Integrare volumică')]
 def catalog():
     import engine
     a=engine.available();rows=[]
+    native=engineering.catalog();native_by={x['id']:x for x in native['tools']}
     for i,name,exe,desc in TOOLS:
+        if i in native_by:
+            item=native_by[i]
+            rows.append({'id':i,'name':name,'description':desc,'ready':False,'installed':item['installed'],'mode':'bounded-template','state':item['state']})
+            continue
         ready=(bool(a.get(exe)) if exe in ('lab','python','research') else 'embeddinggemma' in a.get('models',[]) or 'embeddinggemma:latest' in a.get('models',[]) if exe=='memory' else True if exe=='data' else False)
         rows.append({'id':i,'name':name,'description':desc,'ready':ready,'installed':bool(shutil.which(exe)) if exe not in ('lab','python','research','memory','data') else ready,'mode':'integrated' if exe in ('lab','python','research','memory','data') else 'detection-only'})
     n=xp.status('nvidia')
-    return {'tools':rows,'nvidia_candidates':[{'id':m,'kind':st.SPEC.get(m,'text'),'registered':m in n['models'],'authorized':n['models'].get(m,{}).get('enabled',False)} for m in (*xp.NVIDIA_CHAT,*st.SPEC)],'memory':sm.status(),'datasets':de.inventory(),'benchmarks':benchmarks(),'nvidia_safety':n['safety_calls']}
+    return {'tools':rows,'engineering':native,'nvidia_candidates':[{'id':m,'kind':st.SPEC.get(m,'text'),'registered':m in n['models'],'authorized':n['models'].get(m,{}).get('enabled',False)} for m in (*xp.NVIDIA_CHAT,*st.SPEC)],'memory':sm.status(),'datasets':de.inventory(),'benchmarks':benchmarks(),'nvidia_safety':n['safety_calls']}
 
 def route_preview(role='general',providers=None,exclude=None):
     import intelligence_lab as il

@@ -27,7 +27,7 @@ def normalize(model,params):
     result={}
     for k,s in spec.items():
         v=params.get(k,s['default'])
-        if type(v) not in (int,float) or not math.isfinite(v) or not s['min']<=v<=s['max'] or (s['integer'] and type(v) is not int):
+        if type(v) not in (int,float) or not s['min']<=v<=s['max'] or not math.isfinite(v) or (s['integer'] and type(v) is not int):
             raise ValueError('Parametru numeric invalid: '+k)
         result[k]=int(v) if s['integer'] else float(v)
     if model in ('axial_bar','bar_mesh_fem'):
@@ -44,3 +44,8 @@ def defaults(model):
 
 def catalog():
     return [{'id':k,'tools':v['tools'],'description':v['description'],'parameters':v['params'],'version':VERSION} for k,v in MODELS.items()]
+
+
+def prompt_catalog(allowed):
+    # Units are encoded in names; defaults and allowed values are exposed in the UI.
+    return '; '.join(k+'('+','.join(v['params'])+')' for k,v in MODELS.items() if k in allowed)

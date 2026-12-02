@@ -95,8 +95,12 @@ def forecast(rows=None,tests=None,headroom=10,completed=None):
         p,m=r['provider'],r['model'];key=p+':'+m
         if p not in shared:shared[p]=dict(r['shared_usage']);shared_lim[p]=usable(r['shared'])
         model_used[key]=dict(r['usage']);model_lim[key]=usable(effective_limits(r))
-        costs=[cost(r,t) for t in tests];worst={k:max(c[k] for c in costs) for k in costs[0]}
-        ok,reason=feasible(r,worst)
+        costs=[cost(r,t) for t in tests]
+        feasibility=[feasible(r,c) for c in costs]
+        allowed=[c for c,(ok,_) in zip(costs,feasibility) if ok]
+        chosen=allowed or costs
+        worst={k:max(c[k] for c in chosen) for k in costs[0]}
+        ok=bool(allowed);reason='' if ok else feasibility[0][1]
         ds=[budget(model_lim[key],r['usage'],worst),budget(shared_lim[p],r['shared_usage'],worst)]
         ds=[x for x in ds if x[0] is not None];cap,lim=min(ds) if ds else (None,None)
         mins=[budget(l,{},worst,True)[0] for l in (r['limits'],r['shared'])];mins=[x for x in mins if x is not None]

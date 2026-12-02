@@ -49,7 +49,7 @@ def delivery(answer, usage, error):
             return 'timeout'
         if 'conexiune' in message or 'connection' in message:
             return 'connection'
-        if 'limită' in message or 'cotă' in message or 'buget' in message or 'pauză' in message:
+        if any(x in message for x in ('limită','cotă','cota','quota','buget','pauză','cooldown')):
             return 'local_quota'
         if 'neautorizat' in message or 'free tier' in message or 'configurează' in message:
             return 'access_denied'

@@ -1,7 +1,11 @@
+import http.client
 import io
 import json
 import tempfile
+import threading
+import time
 import unittest
+from urllib.parse import quote
 from unittest.mock import patch
 import autonomous_engine as ae
 import autonomous_tools as at
@@ -246,3 +250,73 @@ class AutonomousTests(unittest.TestCase):
         self.assertEqual(m['used']['cloud'],1)
         self.assertEqual(len(m['uncertain']),1)
         self.assertEqual(m['evidence'],[])
+
+
+    def test_http_agent_routes_csrf_and_demo(self):
+        import app
+        with app.LocalServer(('127.0.0.1',0),app.Handler) as server:
+            port=server.server_address[1]
+            with patch.object(app,'PORT',port),patch.object(engine,'ACTIVE',set()),patch.object(at,'invoke') as model:
+                worker=threading.Thread(target=server.serve_forever,daemon=True)
+                worker.start()
+                def call(method,path,body=None,authorized=False):
+                    conn=http.client.HTTPConnection('127.0.0.1',port,timeout=10)
+                    headers={'Content-Type':'application/json'}
+                    if authorized:headers['X-Studio-Token']=app.TOKEN
+                    try:
+                        conn.request(method,path,body=json.dumps(body).encode() if body is not None else None,headers=headers)
+                        response=conn.getresponse();return response.status,response.read()
+                    finally:conn.close()
+                try:
+                    code,_=call('POST','/api/autonomous',{'mode':'demo','goal':''})
+                    self.assertEqual(code,403)
+                    self.assertEqual(ae.list_missions(),[])
+                    code,raw=call('POST','/api/autonomous',{'mode':'demo','goal':''},True)
+                    self.assertEqual(code,201)
+                    m=json.loads(raw);mid=m['id']
+                    self.assertEqual(m['status'],'ready')
+                    code,_=call('POST','/api/autonomous/'+mid+'/start',{},True)
+                    self.assertEqual(code,200)
+                    deadline=time.monotonic()+10
+                    while time.monotonic()<deadline:
+                        code,raw=call('GET','/api/autonomous/'+mid)
+                        self.assertEqual(code,200)
+                        m=json.loads(raw)
+                        if m['status']!='running' and mid not in ae.ACTIVE:break
+                        time.sleep(.025)
+                    self.assertEqual(m['status'],'completed_unreviewed')
+                    code,report=call('GET','/api/autonomous/'+mid+'/files/'+quote(m['report']['path'],safe=''))
+                    self.assertEqual(code,200)
+                    self.assertIn(b'SHA-256',report)
+                    code,_=call('GET','/api/autonomous/'+mid+'/files/'+quote('../secret.txt',safe=''))
+                    self.assertEqual(code,400)
+                    model.assert_not_called()
+                finally:
+                    server.shutdown();worker.join()
+
+    def test_lab_only_receives_verified_evidence_files(self):
+        m=ae.create('Run a synthetic isolated calculation.',lab=True)
+        mid=m['id'];ae.claim(mid)
+        state=ae.begin_decision(mid)
+        a=ae.validate(state,action('isa',{'altitudes_m':[0,1000],'wind_ms':None}))
+        state=ae.begin_action(mid,a,{})
+        ident=state['inflight']['id'];root=ae.workspace(mid);folder=root/'steps'/ident;folder.mkdir(parents=True)
+        result=at.execute(state,a,root,folder)
+        ae.finish_action(mid,ident,result)
+        state=ae.begin_decision(mid)
+        a=ae.validate(state,action('lab',{'code':'print(123)','tests':'assert True'},[ident]))
+        state=ae.begin_action(mid,a,{})
+        second=state['inflight']['id'];folder=root/'steps'/second;folder.mkdir(parents=True)
+        def fake(program,inputs,target):
+            self.assertEqual(program['code'],'print(123)')
+            self.assertEqual({name.split('-',1)[1] for name,_ in inputs},{'wind.csv','parameters.json'})
+            self.assertTrue(all(path.resolve().is_relative_to(root.resolve()) for _,path in inputs))
+            out=target/'output';out.mkdir(parents=True)
+            (out/'result.json').write_text('{"value":123}',encoding='utf-8')
+            return {'success':True,'files':['result.json']}
+        with patch.object(at.python_lab,'run',side_effect=fake) as lab:
+            result=at.execute(state,a,root,folder)
+        self.assertEqual(lab.call_count,1)
+        self.assertIn('NU validare independentă',result['summary'])
+        ae.finish_action(mid,second,result)
+        ae.interrupt(mid)

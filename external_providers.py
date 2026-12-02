@@ -202,13 +202,13 @@ def read_inference_response(response,deadline):
             raise RuntimeError('Răspuns API prea mare')
     raise TimeoutError()
 
-def request(p,x,path,body=None):
+def request(p,x,path,body=None,timeout_seconds=None):
     base=PROVIDERS[p][1]
     if p=='cloudflare':base+='/'+x['account']+'/ai'
     key=secret(p,x)
     if not key or not x.get('confirmed'):raise ValueError('Configurează mai întâi furnizorul')
     req=Request(base+path,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':'Bearer '+key,'Content-Type':'application/json','Accept':'application/json','User-Agent':USER_AGENT})
-    timeout=120 if body is not None else 35
+    timeout=(timeout_seconds if type(timeout_seconds) is int and 30<=timeout_seconds<=300 else 120) if body is not None else 35
     deadline=time.monotonic()+timeout
     try:
         with build_opener(NoRedirect()).open(req,timeout=timeout) as r:
@@ -418,10 +418,11 @@ def generate(p,model,prompt,metrics,settings):
     body={'model':model,'messages':[{'role':'user','content':prompt}],'temperature':settings.get('temperature',.1),'max_tokens':max_output,'stream':False}
     if p=='groq':body['max_completion_tokens']=body.pop('max_tokens')
     if p=='openrouter':body['provider']={'max_price':{'prompt':0,'completion':0,'request':0,'image':0},'allow_fallbacks':False}
+    transport={'timeout_seconds':settings['timeout_seconds']} if 'timeout_seconds' in settings else {}
     if p=='cohere':
-        obj=request(p,x,'/v2/chat',body);answer='\n'.join(v['text'] for v in obj.get('message',{}).get('content',[]) if v.get('type')=='text');u=obj.get('usage',{}).get('tokens',{});pairs={'promptTokenCount':u.get('input_tokens'),'candidatesTokenCount':u.get('output_tokens')};finish=obj.get('finish_reason')
+        obj=request(p,x,'/v2/chat',body,**transport);answer='\n'.join(v['text'] for v in obj.get('message',{}).get('content',[]) if v.get('type')=='text');u=obj.get('usage',{}).get('tokens',{});pairs={'promptTokenCount':u.get('input_tokens'),'candidatesTokenCount':u.get('output_tokens')};finish=obj.get('finish_reason')
     else:
-        obj=request(p,x,'/v1/chat/completions' if p=='cloudflare' else '/chat/completions',body);choice=obj['choices'][0];answer=choice.get('message',{}).get('content');u=obj.get('usage') or {};pairs={'promptTokenCount':u.get('prompt_tokens'),'candidatesTokenCount':u.get('completion_tokens'),'totalTokenCount':u.get('total_tokens'),'thoughtsTokenCount':(u.get('completion_tokens_details') or {}).get('reasoning_tokens'),'cachedContentTokenCount':(u.get('prompt_tokens_details') or {}).get('cached_tokens')};finish=choice.get('finish_reason')
+        obj=request(p,x,'/v1/chat/completions' if p=='cloudflare' else '/chat/completions',body,**transport);choice=obj['choices'][0];answer=choice.get('message',{}).get('content');u=obj.get('usage') or {};pairs={'promptTokenCount':u.get('prompt_tokens'),'candidatesTokenCount':u.get('completion_tokens'),'totalTokenCount':u.get('total_tokens'),'thoughtsTokenCount':(u.get('completion_tokens_details') or {}).get('reasoning_tokens'),'cachedContentTokenCount':(u.get('prompt_tokens_details') or {}).get('cached_tokens')};finish=choice.get('finish_reason')
     actual=pairs.get('totalTokenCount')
     if type(actual) is int and actual>0 and actual>=(pairs.get('promptTokenCount') or 0)+(pairs.get('candidatesTokenCount') or 0):
         with db() as c:

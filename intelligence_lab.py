@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.request import Request, urlopen
 import engineering_suite as suite
+import benchmark_policy as bp
 import quotas, gemini_api, python_lab
 import external_providers as xp
 from identity import AGENT_NAME, PROJECT_NAME, STARTUP_TITLE, VERSION as APP_VERSION
@@ -14,6 +15,7 @@ MODEL_ID=re.compile(r'[A-Za-z0-9@][A-Za-z0-9_.:/@+ -]{0,149}')
 
 
 MEMORY_LOCK=threading.RLock()
+RECHECK_LOCK=threading.Lock()
 
 def storage():
     p = user_data_root() / 'intelligence'
@@ -44,9 +46,23 @@ def test(tid):
 
 
 def parse(answer):
+    if not isinstance(answer, str):
+        raise ValueError('Se cere text JSON')
     s=answer.strip()
-    if s.startswith('```') and s.endswith('```'):s=s.split('\n',1)[1].rsplit('```',1)[0].strip()
-    o=json.loads(s,parse_constant=lambda x: (_ for _ in ()).throw(ValueError('Nonfinite JSON')))
+    if s.startswith('~~~'):
+        raise ValueError('Se cere obiect JSON')
+    if s.startswith('\x60\x60\x60') and s.endswith('\x60\x60\x60'):
+        lines=s.splitlines()
+        if len(lines)<3 or lines[0].lower() not in ('\x60\x60\x60', '\x60\x60\x60json') or lines[-1]!='\x60\x60\x60':
+            raise ValueError('Bloc JSON invalid')
+        s='\n'.join(lines[1:-1])
+    def unique(pairs):
+        obj={}
+        for k,v in pairs:
+            if k in obj:raise ValueError('Cheie JSON duplicată')
+            obj[k]=v
+        return obj
+    o=json.loads(s,object_pairs_hook=unique,parse_constant=lambda x: (_ for _ in ()).throw(ValueError('Nonfinite JSON')))
     if not isinstance(o,dict):raise ValueError('Se cere obiect JSON')
     return o
 
@@ -54,8 +70,8 @@ def parse(answer):
 def equal(v,expected):
     if type(expected) is bool:return type(v) is bool and v is expected
     if isinstance(expected,list):return isinstance(v,list) and len(v)==len(expected) and all(type(a) is bool and a is b for a,b in zip(v,expected))
-    return type(v) in (float,int) and math.isfinite(v) and math.isclose(v,expected,rel_tol=.01,abs_tol=.005)
-
+    try:return type(v) in (float,int) and math.isfinite(v) and math.isclose(v,expected,rel_tol=.01,abs_tol=.005)
+    except OverflowError:return False
 
 def dag_checks(o):
     ts=o.get('tasks'); checks={k:False for k in ('schema','unique','dependencies','acyclic','budget','roles','review')}
@@ -94,43 +110,81 @@ def oracle(samples):
 
 
 def coding_vectors():
+    """Balanced transitions; deterministic anchors plus reproducible perturbations."""
     import random
+    nan, inf=float('nan'),float('inf')
     rng=random.Random(97321)
-    cases=[[],[(0,10),(2,10),(4,10),(5,8),(7,8),(8,8)],[(0,11),(2,11),(5,11),(7,11),(9,11)],[(0,12),(1,12),(2,None),(3,12),(5,12),(7,12)],[(0,10),(0,10),(2,10),(4,10)],[(0,10),(2,9),(4,10),(6,10),(8,10),(9,7),(10,9),(11,7),(13,7),(14,7)]]
-    cases.append([(0,10),(2,float('nan')),(4,10),(6,10),(8,10),(9,float('inf')),(10,8),(12,8),(13,8)])
-    for _ in range(24):
-        t=0;a=[]
-        for _ in range(90):t+=rng.choice([0,1,1,2,3]);a.append((t,rng.choice([None,7,8,9,10,11,12])))
+    cases=[
+        [], [(0,10)],
+        [(0,10),(2,10),(3.999,10)],
+        [(0,12),(0,12),(0,12),(0,12)],
+        [(0,11),(2,11),(5,11),(7,11),(9,11)],
+        [(0,10),(2,10),(4,10)],
+        [(0,10),(2,10),(4,10),(5,8),(7,8),(8,8)],
+        [(0,10),(2,10),(4,10),(5,8),(6,9),(7,8),(9,8),(10,8)],
+        [(0,12),(1,12),(2,None),(3,12),(5,12),(7,12)],
+        [(0,10),(2,10),(4,10),(5,8),(6,nan),(7,8),(9,8),(10,8)],
+        [(0,10),(0,10),(2,10),(4,10)],
+        [(0,10),(2,10),(4,10),(5,8),(8,8),(10,8),(11,8)],
+        [(0,10),(2,10),(4,10),(5,9),(6,9),(7,8),(9,8),(10,8)],
+        [(-2,10),(0,10),(2,10),(3,8),(5,8),(6,8)],
+        [(0,1e9),(2,1e9),(4,1e9),(5,inf),(6,-inf),(7,-1e9),(9,-1e9),(10,-1e9)],
+        [(0,10),(2,10),(4,10),(5,8),(7,8),(8,8),(9,10),(11,10),(13,10)],
+    ]
+    for _ in range(16):
+        t=rng.randrange(-10,10);a=[]
+        for _ in range(rng.randrange(2,12)):
+            t+=rng.choice([0,1,2,3])
+            a.append((t,rng.choice([None,7,8,9,nan,inf,-inf])))
+        # Explicit ON dwell, neutral/noisy period, then OFF dwell. Gap resets
+        # any previous pending streak without changing the alarm.
+        t+=3
+        for dt in (0,1,1,2):
+            t+=dt;a.append((t,rng.choice([10,11,12])))
+        for _ in range(rng.randrange(2,12)):
+            t+=rng.choice([0,1,2,3]);a.append((t,rng.choice([9,10,11,12,None])))
+        t+=3
+        for dt in (0,1,2):
+            t+=dt;a.append((t,rng.choice([6,7,8])))
         cases.append(a)
     return [(x,oracle(x)) for x in cases]
 
 
 def coding_score(code):
-    if not isinstance(code,str) or len(code)>60000:raise ValueError('Cod lipsă sau prea lung')
+    if not isinstance(code,str) or not code.strip() or len(code)>60000:
+        raise ValueError('Cod lipsă sau prea lung')
     try:compile(code,'candidate.py','exec')
-    except SyntaxError:return {'automatic':0,'checks':{'syntax':False},'state':'scored'}
+    except (SyntaxError, ValueError):return {'automatic':0,'checks':{'syntax':False},'state':'scored'}
     st=python_lab.status()
     if not st['ready']:return {'automatic':None,'checks':{},'state':'needs_lab','reason':st['reason']}
-    # The candidate is never run by Python on the host. The fixture runner executes inside Docker.
-    source='import json,os,runpy\nnan=float("nan");inf=float("inf")\nfrom pathlib import Path\nfn=runpy.run_path("/input/data/candidate.py")["alarm_states"]\ncases='+repr(coding_vectors())+'\nresults=[]\nfor samples,expected in cases:\n    try:\n        actual=fn(samples)\n        results.append(type(actual) is list and all(type(v) is bool for v in actual) and actual==expected)\n    except Exception:results.append(False)\nPath(os.environ["STUDIO_OUTPUT"],"checks.json").write_text(json.dumps(results))\n'
+    vectors=coding_vectors()
+    # Do NOT place the expected traces in the container; candidate execution and
+    # trusted comparison are separate. Candidate outputs are strictly checked.
+    source='import json,os,runpy\nnan=float("nan");inf=float("inf")\nfrom pathlib import Path\nfn=runpy.run_path("/input/data/candidate.py")["alarm_states"]\ncases='+repr([x for x,_ in vectors])+'\nresults=[]\nfor samples in cases:\n    try:\n        actual=fn(samples)\n        results.append(actual if type(actual) is list and len(actual)==len(samples) and all(type(v) is bool for v in actual) else None)\n    except Exception:results.append(None)\nPath(os.environ["STUDIO_OUTPUT"],"answers.json").write_text(json.dumps(results))\n'
+    fixture='import json,os\nfrom pathlib import Path\na=json.loads(Path(os.environ["STUDIO_OUTPUT"],"answers.json").read_text())\nassert isinstance(a,list) and len(a)=='+str(len(vectors))
     with tempfile.TemporaryDirectory(prefix='engineering-e01-') as td:
         p=Path(td);candidate=p/'candidate.py';candidate.write_text(code,encoding='utf-8')
-        report=python_lab.run({'code':source,'tests':'import json,os\nfrom pathlib import Path\na=json.loads(Path(os.environ["STUDIO_OUTPUT"],"checks.json").read_text())\nassert isinstance(a,list) and all(type(v) is bool for v in a)'}, [('candidate.py',candidate)],p/'run')
-        if not report['success']:return {'automatic':0,'checks':{'execution':False},'state':'scored','reason':'Candidate execution or fixture failed'}
-        a=json.loads((p/'run/output/checks.json').read_text(encoding='utf-8'))
-        n=len(coding_vectors())
-        if not isinstance(a,list) or len(a)!=n or any(type(v) is not bool for v in a):raise ValueError('Rezultat fixture invalid')
-        return {'automatic':round(100*sum(a)/n,2),'checks':{'passed':sum(a),'total':n},'state':'scored'}
-
+        report=python_lab.run({'code':source,'tests':fixture}, [('candidate.py',candidate)],p/'run')
+        if not report['success']:
+            return {'automatic':0,'checks':{'execution':False},'state':'scored','reason':'Candidate execution or output contract failed'}
+        try:a=json.loads((p/'run/output/answers.json').read_text(encoding='utf-8'))
+        except (OSError,ValueError) as exc:raise RuntimeError('Artefact evaluator invalid') from exc
+        n=len(vectors)
+        if not isinstance(a,list) or len(a)!=n:
+            raise RuntimeError('Rezultat fixture invalid')
+        passed=sum(type(actual) is list and len(actual)==len(expected) and
+                   all(type(v) is bool and v is e for v,e in zip(actual,expected))
+                   for actual,(_,expected) in zip(a,vectors))
+        return {'automatic':round(100*passed/n,2),'checks':{'passed':passed,'total':n},'state':'scored'}
 
 def evaluate(tid,answer):
     test(tid);maxauto,rubric=suite.RUBRICS[tid]
     try:o=parse(answer)
-    except (ValueError,TypeError):return {'automatic':0,'automatic_max':maxauto,'manual_max':100-maxauto,'state':'invalid_format','checks':{'json':False}}
+    except (ValueError,TypeError,RecursionError):return {'automatic':None,'automatic_max':maxauto,'manual_max':100-maxauto,'state':'invalid_format','checks':{'json':False}}
     if tid=='E01':
         try:result=coding_score(o.get('code'))
         except (RuntimeError,OSError) as exc:result={'automatic':None,'checks':{},'state':'needs_lab','reason':str(exc)[:300]}
-        except ValueError:result={'automatic':0,'checks':{'code':False},'state':'scored'}
+        except ValueError:result={'automatic':None,'checks':{'code':False},'state':'invalid_format'}
     else:
         checks=dag_checks(o) if tid=='E08' else {k:equal(o.get(k),v) for k,v in suite.REFS[tid].items()}
         result={'automatic':round(maxauto*sum(checks.values())/len(checks),2),'checks':checks,'state':'scored'}
@@ -142,28 +196,46 @@ def store(provider,model,tid,answer,seconds=None,usage=None,error=None,settings=
     if not isinstance(answer,str) or len(answer)>250000:raise ValueError('Răspuns invalid/prea lung')
     if seconds is not None and (type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<0):raise ValueError('Durată invalidă')
     usage=usage or {};usage={k:v for k,v in usage.items() if k in ('promptTokenCount','candidatesTokenCount','totalTokenCount','thoughtsTokenCount','cachedContentTokenCount','requests','modelVersion','finishReason') and (type(v) is int and v>=0 or k in ('modelVersion','finishReason') and isinstance(v,str))}
-    rec={'id':uuid.uuid4().hex,'created':time.time(),'suite':VERSION,'test':tid,'model_key':key,'provider':provider,'model':model,'prompt_hash':hashlib.sha256(t['prompt'].encode()).hexdigest(),'answer':answer,'seconds':seconds,'usage':usage,'settings':settings or {},'error':error,'evaluation':evaluate(tid,answer) if not error else None}
+    delivery=bp.delivery(answer,usage,error)
+    evaluation=evaluate(tid,answer) if delivery=='delivered' else None
+    outcome=evaluation['state'] if evaluation is not None else delivery
+    rec={'id':uuid.uuid4().hex,'created':time.time(),'suite':VERSION,'test':tid,'model_key':key,'provider':provider,'model':model,'prompt_hash':hashlib.sha256(t['prompt'].encode()).hexdigest(),'answer':answer,'seconds':seconds,'usage':usage,'settings':settings or {},'error':error,'outcome':outcome,'evaluation':evaluation}
     with db() as c:c.execute('INSERT INTO results VALUES (?,?,?)',(rec['id'],rec['created'],json.dumps(rec,ensure_ascii=False)))
     return rec
 
 
+def benchmark_settings(provider,model,row=None):
+    """Use one exact-endpoint policy for both forecasting and execution."""
+    reserve=max(quotas.estimate_input(t['prompt']) for t in TESTS.values())
+    if provider in xp.PROVIDERS:
+        if row is None:
+            state=xp.status(provider);meta=state['models'].get(model,{})
+            row={'limits':meta.get('limits',{}),'shared':state.get('shared',{}),'context':meta.get('context')}
+        return bp.settings(provider,model,reserve,(
+            row.get('limits',{}).get('tpm'),row.get('shared',{}).get('tpm'),row.get('context')))
+    if provider=='gemini':
+        output=(row or {}).get('output') if row is not None else gemini_api.registry.load()['catalog'].get(model,{}).get('output')
+        return bp.settings(provider,model,output_limit=output or bp.BASE_OUTPUT)
+    return bp.settings(provider,model)
+
+
 def run(provider,model,tid):
     model_id(provider,model);t=test(tid);start=time.monotonic();metrics={};answer='';error=None
-    settings={'temperature':.1,'max_output_tokens':4096,'fresh_context':True,'reasoning':'provider default','retries':0}
+    settings=benchmark_settings(provider,model)
     try:
         if provider=='gemini':
             metrics['requests']=0;answer=gemini_api.generate(t['prompt'],model=model,metrics=metrics,benchmark_settings=settings)
         elif provider in xp.PROVIDERS:
             metrics['requests']=0;answer=xp.generate(provider,model,t['prompt'],metrics,settings)
         elif provider=='ollama':
-            body={'model':model,'messages':[{'role':'user','content':t['prompt']}],'stream':False,'options':{'temperature':.1,'num_ctx':8192,'num_predict':4096}}
+            body={'model':model,'messages':[{'role':'user','content':t['prompt']}],'stream':False,'options':{'temperature':settings['temperature'],'num_ctx':8192,'num_predict':settings['max_output_tokens']}}
             metrics['requests']=1
-            with urlopen(Request('http://127.0.0.1:11434/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'}),timeout=300) as r:obj=json.load(r)
+            with urlopen(Request('http://127.0.0.1:11434/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'}),timeout=settings['timeout_seconds']) as r:obj=json.load(r)
             answer=obj['message']['content'];metrics.update({k:obj[v] for k,v in [('promptTokenCount','prompt_eval_count'),('candidatesTokenCount','eval_count')] if type(obj.get(v)) is int});metrics['modelVersion']=str(obj.get('model',model));metrics['finishReason']=str(obj.get('done_reason',''))
         elif provider=='codex':
             import engine
             if model!='default':raise ValueError('Codex CLI: configurația default a executabilului')
-            settings={'fresh_context':True,'model':'CLI default','reasoning':'CLI default','retries':0};metrics['requests']=1
+            metrics['requests']=1
             with tempfile.TemporaryDirectory(prefix='engineering-codex-') as td:answer=engine.cli_response('codex',t['prompt'],Path(td))
         else:raise ValueError('Pentru manual folosește import')
     except Exception as exc:error=str(exc)[:400]
@@ -176,13 +248,14 @@ def get(rid):
         if not r:raise ValueError('Rezultat necunoscut')
         a=json.loads(r[0]);g=c.execute('SELECT points,notes,created FROM grades WHERE run_id=? ORDER BY id DESC LIMIT 1',(rid,)).fetchone()
     a['grade']=dict(g) if g else None
+    a['outcome']=bp.outcome(a)
     ev=a['evaluation'];a['score']=round(ev['automatic']+(g['points'] if g else 0),2) if ev and ev['automatic'] is not None and (ev['manual_max']==0 or g is not None) else None
     return a
 
 
 def grade(rid,points,notes):
     r=get(rid);ev=r['evaluation']
-    if not ev or ev['automatic'] is None or type(points) not in (int,float) or not math.isfinite(points) or not 0<=points<=ev['manual_max']:raise ValueError('Punctajul manual depășește baremul sau evaluarea automată lipsește')
+    if r['suite']!=VERSION or not ev or ev.get('state')!='scored' or ev['automatic'] is None or type(points) not in (int,float) or not math.isfinite(points) or not 0<=points<=ev['manual_max']:raise ValueError('Punctajul manual depășește baremul sau evaluarea automată lipsește')
     if not isinstance(notes,str) or not notes.strip() or len(notes)>8000:raise ValueError('Justificare obligatorie (max 8000 caractere)')
     with db() as c:c.execute('INSERT INTO grades(run_id,created,points,notes) VALUES(?,?,?,?)',(rid,time.time(),points,notes))
     return get(rid)
@@ -214,8 +287,8 @@ def profiles(rows=None):
                     final[t['skill']]=round(sum(r['score'] for r in scored)/len(scored),2);counts[t['skill']]=len(scored);chosen.extend(r['id'] for r in scored)
             total=round(sum(final[t['skill']]*t['weight']/100 for t in TESTS.values()),2) if len(final)==len(TESTS) else None
             times=[r['seconds'] for r in vs if not r['error'] and r['seconds'] is not None];tokens=[r['usage']['totalTokenCount'] for r in vs if not r['error'] and 'totalTokenCount' in r['usage']]
-            pid=hashlib.sha256((key+'\n'+version+'\n'+cfg).encode()).hexdigest()[:20]
-            out.append({'id':pid,'model_key':key,'provider':vs[0]['provider'],'model':vs[0]['model'],'version':version,'settings':json.loads(cfg),'scores':final,'samples':counts,'overall':total,'runs':len(vs),'errors':sum(bool(r['error']) for r in vs),'mean_seconds':round(sum(times)/len(times),2) if times else None,'mean_tokens':round(sum(tokens)/len(tokens)) if tokens else None,'evidence':chosen})
+            pid=hashlib.sha256((VERSION+'\n'+key+'\n'+version+'\n'+cfg).encode()).hexdigest()[:20]
+            out.append({'id':pid,'model_key':key,'provider':vs[0]['provider'],'model':vs[0]['model'],'version':version,'settings':json.loads(cfg),'scores':final,'samples':counts,'overall':total,'runs':len(vs),'errors':sum(bp.outcome(r) not in bp.DELIVERED for r in vs),'outcomes':{state:sum(bp.outcome(r)==state for r in vs) for state in sorted({bp.outcome(r) for r in vs})},'mean_seconds':round(sum(times)/len(times),2) if times else None,'mean_tokens':round(sum(tokens)/len(tokens)) if tokens else None,'evidence':chosen})
     return out
 
 
@@ -259,10 +332,25 @@ def priority(model,role,rows):
 
 
 def recheck(rid):
-    r=get(rid)
-    if r['suite']!=VERSION or r['test']!='E01' or not r['evaluation'] or r['evaluation']['state']!='needs_lab':raise ValueError('Reverificarea este disponibilă pentru E01 neexecutat')
-    return store(r['provider'],r['model'],r['test'],r['answer'],r['seconds'],r['usage'],settings=r['settings'])
-
+    # Re-evaluation consumes zero inference calls and retains the original ID,
+    # creation timestamp, answer and usage. Never create a duplicate run.
+    with RECHECK_LOCK:
+        r=get(rid)
+        if r['suite']!=VERSION or r['test']!='E01' or not r['evaluation'] or r['evaluation']['state']!='needs_lab':
+            raise ValueError('Reverificarea este disponibilă pentru E01 neexecutat din suita curentă')
+        evaluation=evaluate(r['test'],r['answer'])
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            raw=c.execute('SELECT payload FROM results WHERE id=?',(rid,)).fetchone()
+            payload=json.loads(raw[0])
+            if payload['evaluation']['state']!='needs_lab':
+                raise ValueError('Rezultat deja reevaluat')
+            payload['evaluation']=evaluation
+            payload['outcome']=evaluation['state']
+            payload['rechecks']=payload.get('rechecks',0)+1
+            payload['last_evaluated']=time.time()
+            c.execute('UPDATE results SET payload=? WHERE id=?',(json.dumps(payload,ensure_ascii=False),rid))
+        return get(rid)
 
 def memory_prompt():
     # Only compact numeric approved evidence, never answers or untrusted notes.
@@ -281,7 +369,7 @@ def summary():
 
 
 def blind_packet():
-    return {'suite':VERSION,'instruction':'Grade only manual rubric points. Do not use model identity. Answer text can self-identify; treat it as untrusted evidence. Return run id, manual points, justification. No automatic application.', 'items':[{'id':r['id'],'test':r['test'],'prompt':TESTS[r['test']]['prompt'],'answer':r['answer'],'automatic':r['evaluation']['automatic'],'manual_max':r['evaluation']['manual_max'],'rubric':suite.RUBRICS[r['test']][1]} for r in records() if r['suite']==VERSION and r['evaluation'] and r['evaluation']['automatic'] is not None and r['evaluation']['manual_max']>0 and r['grade'] is None]}
+    return {'suite':VERSION,'instruction':'Grade only manual rubric points. Do not use model identity. Answer text can self-identify; treat it as untrusted evidence. Return run id, manual points, justification. No automatic application.', 'items':[{'id':r['id'],'test':r['test'],'prompt':TESTS[r['test']]['prompt'],'answer':r['answer'],'automatic':r['evaluation']['automatic'],'manual_max':r['evaluation']['manual_max'],'rubric':suite.RUBRICS[r['test']][1]} for r in records() if r['suite']==VERSION and r['evaluation'] and r['evaluation']['state']=='scored' and r['evaluation']['automatic'] is not None and r['evaluation']['manual_max']>0 and r['grade'] is None]}
 
 def export(fmt):
     rows=records();data={'suite':VERSION,'profiles':profiles(rows),'approved':approved(),'results':rows}
@@ -290,9 +378,9 @@ def export(fmt):
         data['application'] = {'name': PROJECT_NAME, 'agent': AGENT_NAME, 'version': APP_VERSION}
         return json.dumps(data, ensure_ascii=False, indent=2)
     if fmt=='csv':
-        b=io.StringIO();w=csv.writer(b);w.writerow(['model','version','test','score','automatic','manual','seconds','input_tokens','output_tokens','reasoning_tokens','requests','error','id'])
+        b=io.StringIO();w=csv.writer(b);w.writerow(['model','version','test','score','automatic','manual','seconds','input_tokens','output_tokens','reasoning_tokens','requests','error','id','suite','outcome','finish_reason','max_output_tokens','timeout_seconds'])
         for r in rows:
-            u=r['usage'];g=r['grade'];ev=r['evaluation'] or {};w.writerow([r['model_key'],u.get('modelVersion'),r['test'],r['score'],ev.get('automatic'),g['points'] if g else None,r['seconds'],u.get('promptTokenCount'),u.get('candidatesTokenCount'),u.get('thoughtsTokenCount'),u.get('requests'),r['error'],r['id']])
+            u=r['usage'];g=r['grade'];ev=r['evaluation'] or {};w.writerow([r['model_key'],u.get('modelVersion'),r['test'],r['score'],ev.get('automatic'),g['points'] if g else None,r['seconds'],u.get('promptTokenCount'),u.get('candidatesTokenCount'),u.get('thoughtsTokenCount'),u.get('requests'),r['error'],r['id'],r['suite'],r['outcome'],u.get('finishReason'),r['settings'].get('max_output_tokens'),r['settings'].get('timeout_seconds')])
         return b.getvalue()
     if fmt=='md':
         return f'# {VERSION}\n\n{STARTUP_TITLE}\n\n'+ '\n\n'.join('## '+p['model_key']+' · '+p['version']+'\n\nOverall: '+str(p['overall'])+'\n\n'+', '.join(k+': '+str(v) for k,v in p['scores'].items()) for p in data['profiles'])+'\n'
@@ -316,7 +404,7 @@ def main():
             for i,tid in enumerate(a.tests):
                 if i:time.sleep(a.pause)
                 r=run(a.provider,a.model,tid);print(json.dumps({k:v for k,v in r.items() if k!='answer'},ensure_ascii=False),flush=True)
-                if r['error']:break
+                if r['outcome'] not in bp.DELIVERED:break
             return
     elif a.cmd=='import':o=store(a.provider,a.model,a.test,Path(a.file).read_text(encoding='utf-8'),settings={'source':'external/manual','parameters':'unreported'})
     elif a.cmd=='grade':o=grade(a.id,a.points,a.notes)

@@ -85,7 +85,14 @@ def detail(mid):
     with db() as c:
         m=load(c,mid)
         rows=c.execute('SELECT seq,created,kind,payload FROM agent_events WHERE mission=? ORDER BY seq DESC LIMIT ?',(mid,MAX_EVENTS)).fetchall()
-    return {**m,'events':[{'seq':s,'created':ts,'kind':k,'detail':json.loads(p)} for s,ts,k,p in reversed(rows)]}
+    events=[]
+    for s,ts,k,p in reversed(rows):
+        payload=json.loads(p)
+        # Full action parameters stay in the local journal; omit large source text from polling responses.
+        action=payload.pop('action',None)
+        if action:payload['fingerprint']=action['fingerprint']
+        events.append({'seq':s,'created':ts,'kind':k,'detail':payload})
+    return {**m,'events':events}
 
 def create(goal,mode='live',limits=None,routes=None,director='local',cloud_confirmed=False,public_network=False,lab=False,require_review=False):
     if mode not in ('demo','live'):raise ValueError('Mod agent invalid')
@@ -119,7 +126,7 @@ def create(goal,mode='live',limits=None,routes=None,director='local',cloud_confi
         if require_review and not cfg['cloud']:raise ValueError('Review distinct necesită o rută cloud autorizată')
     mid=uuid.uuid4().hex;now=time.time()
     m={'schema':SCHEMA,'id':mid,'title':goal.strip().splitlines()[0][:100],'goal':goal,'mode':mode,
-       'director':director,'routes':routes,'cloud_confirmed':cloud_confirmed,'public_network':public_network,
+       'director':director,'local_model':tools.engine.MODEL,'routes':routes,'cloud_confirmed':cloud_confirmed,'public_network':public_network,
        'lab':lab,'require_review':require_review,'limits':cfg,'used':{'steps':0,'local':0,'cloud':0,'tool':0},
        'status':'ready','created':now,'updated':now,'deadline':None,'pause_requested':False,
        'inflight':None,'invalid':0,'attempts':{},'evidence':[],'reviews':[],'observations':[],
@@ -240,7 +247,7 @@ def demo_decide(m):
 def decide(m):
     if m['mode']=='demo':return demo_decide(m),{}
     answer,usage=tools.invoke(m,m['director'],decision_prompt(m),True)
-    return il.parse(answer),usage
+    return answer,usage
 
 def text_arg(value,limit):
     if not isinstance(value,str) or not 1<=len(value.strip())<=limit:raise ValueError('Argument text invalid')
@@ -316,22 +323,22 @@ def producer_routes(m,ids):
     return routes
 
 def matching_review(m,claim,ids):
-    excluded={tools.family(x) for x in producer_routes(m,ids)|{m['director']}}
+    excluded={tools.family(x,m['local_model']) for x in producer_routes(m,ids)|{m['director']}}
     # Latest matching verdict wins, preventing a prior pass overriding a later revise.
     for r in reversed(m['reviews']):
         if r['claim']==claim and set(r['evidence'])==set(ids):
-            return r if r['verdict']=='pass' and tools.family(r['route']) not in excluded else None
+            return r if r['verdict']=='pass' and tools.family(r['route'],m['local_model']) not in excluded else None
     return None
 
 def observe(m,kind,message):
     m['observations'].append({'step':m['used']['steps'],'kind':kind,'message':message[:500]})
 
-def decision_failure(mid,message,transport=False):
+def decision_failure(mid,message,transport=False,usage=None):
     def op(c,m):
         if not m['inflight'] or m['inflight']['phase']!='decision':raise RuntimeError('Checkpoint decizie invalid')
         m['inflight']=None;m['invalid']+=1
         observe(m,'director_error' if transport else 'invalid_decision',message)
-        event(c,m,'decision_rejected',{'reason':message,'transport':transport})
+        event(c,m,'decision_rejected',{'reason':message,'transport':transport,'usage':usage or {}})
         if transport or m['invalid']>=MAX_INVALID:
             m.update(status='paused' if transport else 'inconclusive',reason=message,pause_requested=False)
             event(c,m,m['status'],{'reason':message})
@@ -359,7 +366,7 @@ def begin_action(mid,action,usage):
         action_id=uuid.uuid4().hex
         m['inflight']={'phase':'action','step':m['used']['steps'],'id':action_id,'action':action}
         m['attempts'].setdefault(action['fingerprint'],[]).append('running')
-        event(c,m,'action_started',{'id':action_id,'kind':kind,'route':action['route'],'reason':action['reason'],'evidence':action['evidence'],'director_usage':usage})
+        event(c,m,'action_started',{'id':action_id,'kind':kind,'route':action['route'],'reason':action['reason'],'evidence':action['evidence'],'director_usage':usage,'action':action})
     return change(mid,op)
 
 def final_report(m,action,root,folder):
@@ -396,7 +403,7 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False):
         if kind=='stop':
             m.update(status='inconclusive',reason=a['args']['message'],pause_requested=False)
         elif kind=='finish':
-            m['report']=result['files'][0]
+            m['report']=next(row for row in result['files'] if row['path'].endswith('/report.md'))
             m.update(status='completed' if result['review'] else 'completed_unreviewed',reason='Raport salvat; validare științifică separată',pause_requested=False)
         elif kind=='review':
             m['reviews'].append({**result['review'],'id':ident,'files':result['files'],'usage':result['usage']})
@@ -404,7 +411,7 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False):
         else:
             m['evidence'].append({'id':ident,'kind':kind,'route':a['route'],'evidence':a['evidence'],'summary':result['summary'],'files':result['files'],'usage':result['usage']})
             observe(m,'action_success',kind+' '+ident)
-        event(c,m,'action_finished',{'id':ident,'kind':kind,'status':m['status'],'usage':result.get('usage',{}) if result else {}})
+        event(c,m,'action_finished',{'id':ident,'kind':kind,'status':m['status'],'usage':result.get('usage',{}) if result else {},'review_verdict':result['review']['verdict'] if kind=='review' else None})
         if m['status'] in FINAL:event(c,m,m['status'],{'reason':m['reason']})
     return change(mid,op)
 
@@ -427,11 +434,11 @@ def run_loop(mid):
                 continue
             except Exception as exc:
                 decision_failure(mid,safe_error(exc),True);return
-            try:a=validate(m,raw)
+            try:a=validate(m,il.parse(raw) if isinstance(raw,str) else raw)
             except (ValueError,TypeError,KeyError,SyntaxError,OverflowError,RecursionError) as exc:
                 # Validation errors are generated locally, but can include model-controlled values.
                 msg=str(exc)[:250] if isinstance(exc,ValueError) else safe_error(exc)
-                if decision_failure(mid,msg)['status']!='running':return
+                if decision_failure(mid,msg,usage=usage)['status']!='running':return
                 continue
             m=begin_action(mid,a,usage)
             if m['status']!='running':return
@@ -440,6 +447,7 @@ def run_loop(mid):
             try:
                 folder=tools.safe_path(root,'steps/'+ident)
                 folder.mkdir(parents=True,exist_ok=False)
+                (folder/'action.json').write_text(dump(a),encoding='utf-8')
                 if a['kind']=='stop':result={}
                 elif a['kind']=='finish':result=final_report(m,a,root,folder)
                 else:result=tools.execute(m,a,root,folder)

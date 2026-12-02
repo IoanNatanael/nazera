@@ -29,6 +29,15 @@ from identity import (
 )
 
 TOKEN=secrets.token_urlsafe(24)
+MISSION_GATE=threading.RLock()
+
+def check_legacy_idle():
+    if any(m['status'] in ('planning','running') for m in e.all_missions()):
+        raise ValueError('O misiune clasică este activă; așteaptă înainte de NAZENT')
+
+def check_agent_idle():
+    if any(m['status']=='running' for m in ae.list_missions()):
+        raise ValueError('NAZENT este activ; oprește sau așteaptă misiunea autonomă')
 
 
 def render_index():
@@ -172,15 +181,23 @@ class Handler(BaseHTTPRequestHandler):
                 if model not in e.quotas.LIMITS:raise ValueError('Model necunoscut')
                 return self.respond(200,e.gemini_api.registry.set_profile(model,body.get('scores'),body.get('notes',''),body.get('samples',1)))
             if path=='/api/gemini/test': return self.respond(200,e.gemini_api.probe(body.get('model')))
-            if len(parts)==5 and parts[:2]==['api','missions'] and parts[3]=='answer': return self.respond(200,e.submit_manual(parts[2],parts[4],body.get('answer')))
+            if len(parts)==5 and parts[:2]==['api','missions'] and parts[3]=='answer':
+                with MISSION_GATE:
+                    check_agent_idle();return self.respond(200,e.submit_manual(parts[2],parts[4],body.get('answer')))
             if path=='/api/autonomous':
                 if not isinstance(body,dict) or set(body)-{'goal','mode','limits','routes','director','cloud_confirmed','public_network','lab','require_review'}:raise ValueError('Configurare autonomă invalidă')
                 return self.respond(201,ae.create(**body))
             if len(parts)==4 and parts[:2]==['api','autonomous']:
-                if parts[3]=='start':return self.respond(200,ae.start(parts[2],body.get('acknowledge',False)))
+                if parts[3]=='start':
+                    with MISSION_GATE:
+                        check_legacy_idle();return self.respond(200,ae.start(parts[2],body.get('acknowledge',False)))
                 if parts[3]=='pause':return self.respond(200,ae.pause(parts[2]))
-            if path=='/api/missions': return self.respond(201,e.create(body.get('goal'),body.get('mode'),body.get('providers',[]),body.get('profile','balanced'),body.get('advisor',False),body.get('budget',60)))
-            if len(parts)==4 and parts[:2]==['api','missions'] and parts[3] in ('start','retry'): return self.respond(200,e.start(parts[2],parts[3]=='retry'))
+            if path=='/api/missions':
+                with MISSION_GATE:
+                    check_agent_idle();return self.respond(201,e.create(body.get('goal'),body.get('mode'),body.get('providers',[]),body.get('profile','balanced'),body.get('advisor',False),body.get('budget',60)))
+            if len(parts)==4 and parts[:2]==['api','missions'] and parts[3] in ('start','retry'):
+                with MISSION_GATE:
+                    check_agent_idle();return self.respond(200,e.start(parts[2],parts[3]=='retry'))
             self.respond(404,{'error':'Rută necunoscută'})
         except Exception as x:
             traceback.print_exc()

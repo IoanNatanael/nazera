@@ -221,7 +221,7 @@ async function agentRender(id){
   agentCurrent=m;$('agent-title').textContent=m.title;$('agent-status').textContent=agentStates[m.status]||m.status;
   $('agent-status').className='state '+(m.status==='running'?'running':m.status.startsWith('completed')?'done':m.status);
   $('agent-reason').textContent=(m.pause_requested?'Pauză solicitată. ':'')+(m.inflight?'În curs: '+(m.inflight.phase==='decision'?'decizia directorului':m.inflight.action.kind)+' · ': '')+(m.reason||'');
-  $('agent-director-label').textContent='Director: '+m.director+' · '+(m.mode==='demo'?'fără AI':m.require_review?'review distinct obligatoriu':'review distinct opțional');
+  $('agent-director-label').textContent='Director: '+(m.director==='local'?'local / '+m.local_model:m.director)+' · '+(m.mode==='demo'?'fără AI':m.require_review?'review distinct obligatoriu':'review distinct opțional');
   $('agent-objective').textContent=m.goal+'\n\nPermisiuni: '+JSON.stringify({routes:m.routes,public_network:m.public_network,lab:m.lab,require_review:m.require_review},null,2);
   let u=$('agent-usage');u.replaceChildren();
   for(let [k,label] of [['steps','Decizii'],['local','Apeluri locale'],['cloud','Apeluri cloud'],['tool','Instrumente']]){
@@ -232,15 +232,15 @@ async function agentRender(id){
   $('agent-start').hidden=!['ready','paused','interrupted'].includes(m.status);
   $('agent-start').textContent=m.status==='ready'?'Pornește':'Reia din checkpoint';
   $('agent-pause').hidden=m.status!=='running'||m.pause_requested;
-  const evidence=$('agent-evidence');evidence.replaceChildren();
+  const evidence=$('agent-evidence');let openEvidence=new Set([...evidence.querySelectorAll('details[open]')].map(x=>x.dataset.id));evidence.replaceChildren();
   for(let item of m.evidence){
-    let row=el('details',undefined,'agent-proof');let title=el('summary',item.kind+' · '+item.id.slice(0,8)+(item.route?' · '+item.route:''));let sub=el('p',item.summary,'muted');
+    let row=el('details',undefined,'agent-proof');row.dataset.id=item.id;row.open=openEvidence.has(item.id);let title=el('summary',item.kind+' · '+item.id.slice(0,8)+(item.route?' · '+item.route:''));let sub=el('p',item.summary,'muted');
     row.append(title,sub);for(let file of item.files)agentFile(row,id,file);evidence.append(row);
   }
   if(!m.evidence.length)evidence.append(el('p','Nu există încă dovezi salvate.','muted'));
-  let reviews=$('agent-reviews');reviews.replaceChildren();
+  let reviews=$('agent-reviews');let openReviews=new Set([...reviews.querySelectorAll('details[open]')].map(x=>x.dataset.id));reviews.replaceChildren();
   for(let r of m.reviews){
-    let d=el('details',undefined,'agent-proof');d.append(el('summary',r.verdict+' · '+r.route),el('p',r.claim),el('p',r.findings,'muted'));
+    let d=el('details',undefined,'agent-proof');d.dataset.id=r.id;d.open=openReviews.has(r.id);d.append(el('summary',r.verdict+' · '+r.route),el('p',r.claim),el('p',r.findings,'muted'));
     for(let file of r.files)agentFile(d,id,file);reviews.append(d);
   }
   if(!m.reviews.length)reviews.append(el('p','Niciun review.','muted'));

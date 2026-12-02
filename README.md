@@ -6,6 +6,28 @@
 
 NAZERA este ecosistemul de inteligență artificială autonomă pornit în Nazna. NAZENT este primul său agent, specializat în inginerie, cercetare, programare, proiectare și simulări. În această versiune, NAZENT este identitatea agentului activ în interfața și fluxul de lucru existent.
 
+## v0.11.0 — Autonomous Agent Engine
+
+NAZENT are un motor separat de DAG-ul clasic. Interfața „NAZENT · Autonom” permite crearea unei misiuni fără apeluri AI, apoi pornirea explicită. Demo-ul offline demonstrează o eroare numerică, replanificare, execuție ISA și raport cu proveniență. Live folosește un director local Ollama (modelul configurat este fixat la creare) sau un director cloud ales din rutele autorizate; Auto folosește numai un profil de planificare aprobat din suita curentă și cade pe local dacă nu există. Delegarea poate utiliza o rută autorizată încă nevalidată; competența necunoscută nu este un scor.
+
+### Contract de execuție
+
+- Bucla este serială: observă checkpointul, rezervă o decizie, validează o acțiune JSON, rezervă bugetul acțiunii, execută un adaptor și salvează rezultatul. Modelele nu primesc acces la shell, fișiere arbitrare, URL-uri arbitrare sau chei. Calculul numeric interpretează numai un AST aritmetic restrâns; Python generat rulează exclusiv în laboratorul Docker existent, dacă este autorizat.
+- Acțiuni: calculate, isa, inspect (fragmente ale artefactelor cu hash verificat), research (Crossref), data (NASA POWER), lab (Python Docker), delegate, review, finish, stop. Datele publice sunt opt-in; interogările și coordonatele sunt trimise surselor publice. Cloud necesită consimțământ separat și rute exacte autorizate în configurația existentă. Nu activa billing, nu trimite secrete.
+- În `studio.sqlite` se adaugă tabelele agent_missions și agent_events, fără a înlocui tabelele clasice. Checkpointul și evenimentele se actualizează în aceeași tranzacție SQLite. Artefactele și specificațiile acțiunilor se află în `workspace/autonomous/<id>/steps/<id>/`. Fiecare dovadă are manifest SHA-256; fișierele modificate sau lipsă sunt respinse. Acțiunile nefinalizate pot lăsa fișiere locale nepublicate; acestea nu devin dovezi.
+- Tentativele directorului, specialiștilor și instrumentelor sunt rezervate înaintea apelului. Erorile consumă buget. Fără retry/fallback ascuns în adaptorul AI; directorul poate replanifica. Un fingerprint logic previne repetarea succeselor sau operațiunilor incerte; o acțiune locală eșuată poate fi încercată cel mult de două ori. Fingerprintul nu detectează toate reformulările semantice ale aceleiași cereri. După trei decizii invalide consecutive, misiunea se oprește. După eroare de transport a directorului, cere reluare explicită.
+- Pauza este cooperativă, după apelul curent, nu întrerupere brutală. Fereastra de timp include pauzele și nu este un timeout hard per apel. La restart, misiunile în execuție sunt marcate interrupted; rezervările rămân consumate, acțiunile începute sunt incerte și nu se reexecută identic. Reluarea cere confirmare. Nicio pornire automată la restart. O singură misiune autonomă activă; UI blochează suprapunerea cu misiunile clasice. Nu lansa campanii CLI concurente.
+- Review opțional/obligatoriu după configurare: reviewerul trebuie să fie distinct de director și de familiile cunoscute ale producătorilor direcți și indirecți de dovezi. Un verdict pass se leagă de afirmația exactă și setul de dovezi. Acesta nu garantează ponderi/model complet diferit și nu este validare științifică. Reviewerul primește fragmente limitate; dacă informația lipsește, trebuie să se abțină. Raportul fără review este marcat completed_unreviewed. Hashurile verifică integritate, nu adevăr.
+- Limite de versiune: obiectiv autonom maximum 5000 caractere (fără trunchiere silențioasă; împarte misiunile lungi), 4–40 decizii, 0–40 apeluri locale, 0–30 cloud, 1–24 acțiuni instrumente, 1–120 minute. Nu există încă planificare paralelă adaptivă, control FreeCAD/Gmsh/OpenFOAM/CalculiX/OpenModelica/ngspice/ParaView, învățare continuă, verificare fizică independentă sau campanii AI automate. Acestea apar în etapele ulterioare; catalogul și fluxul clasic rămân disponibile.
+
+### Validare
+
+În CMD, cu NAZERA oprită și date temporare conform CONTRIBUTING.md:
+
+    py -3 -B -X utf8 autonomous_selftest.py --execute
+
+Probele deterministe folosesc date sintetice, zero inferențe, zero cereri externe, fără profilul de producție. Testele unitare simulează directorul, delegarea și reviewerul. Un pilot live cu buget mic se face numai după autorizare explicită și verificarea rutelor; trecerea testelor offline nu demonstrează competența unui model real.
+
 ## v0.10.2 — Benchmark Reliability
 
 - Suita activă este `engineering-advanced-2.1`, cu 12 teste. Rezultatele 1.0/2.0 și aprobările istorice nu sunt rescrise sau șterse, dar nu contribuie la profilurile și rutarea curentă. Exporturile includ istoricul și câmpurile suite/outcome/finish_reason.

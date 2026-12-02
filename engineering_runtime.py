@@ -213,12 +213,12 @@ class Runner:
                 if reader:reader.join(2)
                 if p.stdout and (not reader or not reader.is_alive()):p.stdout.close()
 
-    def cleanup_container(self,exe,name,cwd):
+    def cleanup_container(self,exe,host,name,cwd):
         # Cleanup has its own small bounded grace window, even after the simulation deadline.
         original=self.deadline
         self.deadline=time.monotonic()+15
         try:
-            self.call(exe,['rm','-f','--volumes',name],cwd,'cleanup-'+name,docker=True,timeout=12,allow_failure=True)
+            self.call(exe,['--host',host,'rm','-f','--volumes',name],cwd,'cleanup-'+name,docker=True,timeout=12,allow_failure=True)
             result=self.commands[-1]
             if result.get('returncode')!=0:
                 log=(self.logs/(result['label']+'.log')).read_text(encoding='utf-8',errors='replace')
@@ -229,6 +229,6 @@ def local_docker(runner,exe,cwd):
     host=runner.call(exe,['context','inspect','--format','{{json .Endpoints.docker.Host}}'],cwd,'docker-context',docker=True,timeout=15).strip().strip('"')
     if host not in ('unix:///var/run/docker.sock','npipe:////./pipe/docker_engine','npipe:////./pipe/dockerDesktopLinuxEngine'):
         raise EngineeringFailure('docker')
-    image=runner.call(exe,['image','inspect','--format','{{.Id}}',OPENFOAM_IMAGE],cwd,'docker-image',docker=True,timeout=15).strip()
+    image=runner.call(exe,['--host',host,'image','inspect','--format','{{.Id}}',OPENFOAM_IMAGE],cwd,'docker-image',docker=True,timeout=15).strip()
     if not re.fullmatch(r'sha256:[a-f0-9]{64}',image):raise EngineeringFailure('docker')
-    return image
+    return host,image

@@ -424,15 +424,15 @@ FOAM_SCRIPT='set -eu; mkdir -p /work/case; cp -R /input/. /work/case/; cd /work/
 
 def diffusion_1d(p,r,exe,d):
     n=p['cells'];case=d/'case';case.mkdir();files=foam_case(p,case)
-    image=rt.local_docker(r,exe,d)
+    host,image=rt.local_docker(r,exe,d)
     ident=uuid.uuid4().hex;stage='nazera-foam-input-'+ident;job='nazera-foam-'+ident
     # Stage in a Docker-owned volume: no host mounts, no Docker socket in solver, no network.
     try:
-        r.call(exe,['create','--name',stage,'--pull','never','--network','none','--read-only','--cap-drop','ALL',
+        r.call(exe,['--host',host,'create','--name',stage,'--pull','never','--network','none','--read-only','--cap-drop','ALL',
                     '--security-opt','no-new-privileges','--user','65534:65534','--mount','type=volume,target=/input,volume-nocopy',
                     '--entrypoint','/bin/true',image],d,'foam-stage',docker=True,timeout=30)
-        r.call(exe,['cp',str(case)+ '/.',stage+':/input'],d,'foam-copy',docker=True,timeout=30)
-        output=r.call(exe,['run','--name',job,'--pull','never','--network','none','--read-only',
+        r.call(exe,['--host',host,'cp',str(case)+ '/.',stage+':/input'],d,'foam-copy',docker=True,timeout=30)
+        output=r.call(exe,['--host',host,'run','--name',job,'--pull','never','--network','none','--read-only',
                           '--cap-drop','ALL','--security-opt','no-new-privileges','--user','65534:65534','--memory','2g','--memory-swap','2g',
                           '--cpus','2','--pids-limit','128','--ipc','none','--log-driver','none',
                           '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777',
@@ -440,8 +440,8 @@ def diffusion_1d(p,r,exe,d):
                           '--volumes-from',stage+':ro','-e','HOME=/tmp','--entrypoint','/openfoam/bash',image,'-c',FOAM_SCRIPT],
                       d,'foam-solve',docker=True,timeout=240)
     finally:
-        try:r.cleanup_container(exe,job,d)
-        finally:r.cleanup_container(exe,stage,d)
+        try:r.cleanup_container(exe,host,job,d)
+        finally:r.cleanup_container(exe,host,stage,d)
     try:field=output.split('NAZERA_FIELD_BEGIN\n',1)[1].split('NAZERA_FIELD_END',1)[0].strip()
     except IndexError:raise rt.EngineeringFailure('output') from None
     matches=re.findall(r'internalField\s+nonuniform\s+List<scalar>\s+(\d+)\s*\((.*?)\)\s*;',field,re.S)

@@ -162,7 +162,7 @@ $('cap-provider').onchange=capRender;$('cap-dups').onchange=capRender;$('cap-res
 
 // v0.10 Engineering Tool Ecosystem — all cloud actions require an explicit click.
 let ecoState=null;
-async function ecoRefresh(){ecoState=await api('/api/ecosystem');let e=ecoState; $('eco-safety').value=e.nvidia_safety;let root=$('eco-models');root.replaceChildren();let selectedModel=$('eco-special').value;$('eco-special').replaceChildren();for(let x of e.nvidia_candidates){let r=entry(root,x.id,x.kind+' · '+(x.registered?'înregistrat':'endpoint documentat, neînregistrat'),x.authorized?'Autorizat':'Neautorizat');if(x.kind!=='text'&&x.registered){let b=el('button',x.authorized?'Dezactivează':'Autorizează');b.onclick=async()=>{if(!x.authorized&&!confirm('Confirmi că endpointul este gratuit pentru contul tău și permiți trimiterea datelor selectate?'))return;try{await api('/api/ecosystem/authorize',{model:x.id,enabled:!x.authorized,confirmed:true});await ecoRefresh()}catch(e){err(e)}};r.append(b);if(x.authorized){let op=el('option',x.id);op.value=x.id;$('eco-special').append(op)}}}if([...$('eco-special').options].some(o=>o.value===selectedModel))$('eco-special').value=selectedModel;else ecoDefaults();$('eco-call').disabled=$('eco-bench').disabled=!$('eco-special').value;$('eco-tools').replaceChildren();for(let t of e.tools)entry($('eco-tools'),t.name,t.description,t.ready?'Integrat':t.installed?'Detectat · adaptor necesar':'Indisponibil / neintegrat');$('eco-memory-status').textContent=e.memory.indexes.map(x=>x.space+' · '+x.chunks+' fragmente').join(' / ')||'Index gol';$('eco-history').replaceChildren();for(let b of e.benchmarks.slice().reverse())entry($('eco-history'),b.model,b.version+' · '+b.seconds+' s · '+b.calls_attempted+' încercări'+(b.error?' · '+b.error:''),b.score===null?'Nevalidat':b.score+'/100');$('eco-datasets').replaceChildren();let missions=await api('/api/missions');for(let d of e.datasets){let r=entry($('eco-datasets'),d.source+' · '+d.request.start+' — '+d.request.end,d.rows+' ore · '+JSON.stringify(d.missing));let b=el('button','Verifică hash');b.onclick=async()=>{try{$('eco-data-result').textContent=JSON.stringify(await api('/api/ecosystem/data/verify',{id:d.id}),null,2)}catch(e){err(e)}};r.append(b);let sel=el('select');for(let m of missions.filter(m=>['approval','failed','interrupted'].includes(m.status))){let o=el('option',shortTitle(m));o.value=m.id;sel.append(o)}if(sel.options.length){let a=el('button','Atașează CSV');a.onclick=async()=>{try{await api('/api/ecosystem/data/attach',{id:d.id,mission:sel.value});$('eco-data-result').textContent='CSV atașat misiunii.'}catch(e){err(e)}};r.append(sel,a)}}}
+async function ecoRefresh(){ecoState=await api('/api/ecosystem');let e=ecoState; $('eco-safety').value=e.nvidia_safety;let root=$('eco-models');root.replaceChildren();let selectedModel=$('eco-special').value;$('eco-special').replaceChildren();for(let x of e.nvidia_candidates){let r=entry(root,x.id,x.kind+' · '+(x.registered?'înregistrat':'endpoint documentat, neînregistrat'),x.authorized?'Autorizat':'Neautorizat');if(x.kind!=='text'&&x.registered){let b=el('button',x.authorized?'Dezactivează':'Autorizează');b.onclick=async()=>{if(!x.authorized&&!confirm('Confirmi că endpointul este gratuit pentru contul tău și permiți trimiterea datelor selectate?'))return;try{await api('/api/ecosystem/authorize',{model:x.id,enabled:!x.authorized,confirmed:true});await ecoRefresh()}catch(e){err(e)}};r.append(b);if(x.authorized){let op=el('option',x.id);op.value=x.id;$('eco-special').append(op)}}}if([...$('eco-special').options].some(o=>o.value===selectedModel))$('eco-special').value=selectedModel;else ecoDefaults();$('eco-call').disabled=$('eco-bench').disabled=!$('eco-special').value;$('eco-tools').replaceChildren();for(let t of e.tools)entry($('eco-tools'),t.name,t.description,t.mode==='bounded-template'?(t.installed?'Șablon · detectat, neprobat':'Simulator nedetectat'):t.ready?'Integrat':t.installed?'Detectat · adaptor necesar':'Indisponibil / neintegrat');engineeringCatalog($('eco-engineering-models'),e.engineering);$('eco-memory-status').textContent=e.memory.indexes.map(x=>x.space+' · '+x.chunks+' fragmente').join(' / ')||'Index gol';$('eco-history').replaceChildren();for(let b of e.benchmarks.slice().reverse())entry($('eco-history'),b.model,b.version+' · '+b.seconds+' s · '+b.calls_attempted+' încercări'+(b.error?' · '+b.error:''),b.score===null?'Nevalidat':b.score+'/100');$('eco-datasets').replaceChildren();let missions=await api('/api/missions');for(let d of e.datasets){let r=entry($('eco-datasets'),d.source+' · '+d.request.start+' — '+d.request.end,d.rows+' ore · '+JSON.stringify(d.missing));let b=el('button','Verifică hash');b.onclick=async()=>{try{$('eco-data-result').textContent=JSON.stringify(await api('/api/ecosystem/data/verify',{id:d.id}),null,2)}catch(e){err(e)}};r.append(b);let sel=el('select');for(let m of missions.filter(m=>['approval','failed','interrupted'].includes(m.status))){let o=el('option',shortTitle(m));o.value=m.id;sel.append(o)}if(sel.options.length){let a=el('button','Atașează CSV');a.onclick=async()=>{try{await api('/api/ecosystem/data/attach',{id:d.id,mission:sel.value});$('eco-data-result').textContent='CSV atașat misiunii.'}catch(e){err(e)}};r.append(sel,a)}}}
 function ecoDefaults(){let m=$('eco-special').value||'';let a=m.includes('embed')?{texts:['Engineering pump data'],input_type:'passage'}:m.includes('rerank')?{query:'pump cavitation',passages:['low pressure causes cavitation','train timetable']}:m.includes('cosmos')?{prompt:'Describe the image and the uncertainty.'}:m.includes('kumo')?{payload:{}}:{};$('eco-args').value=JSON.stringify(a,null,2)}
 $('eco-special').onchange=ecoDefaults;
 $('eco-nav').onclick=async()=>{hideAgent();selected=null;for(let id of ['compose','detail','intelligence','external'])$(id).hidden=true;$('ecosystem').hidden=false;try{await ecoRefresh()}catch(e){err(e)}};
@@ -191,7 +191,7 @@ function agentMode(){
   $('agent-goal').required=live;
 }
 document.querySelectorAll('[name=agent-mode]').forEach(x=>x.onchange=agentMode);
-function agentNew(){agentSelected=null;agentCurrent=null;$('agent-form').reset();$('agent-form').hidden=false;$('agent-detail').hidden=true;agentMode();agentDirectorOptions()}
+function agentNew(){agentSelected=null;agentCurrent=null;$('agent-form').reset();$('agent-form').hidden=false;$('agent-detail').hidden=true;agentMode();agentDirectorOptions();engineeringPermission()}
 function agentDirectorOptions(){
   const explicit=document.querySelector('[name=agent-director]:checked').value==='explicit';
   $('agent-explicit-wrap').hidden=!explicit;
@@ -202,9 +202,31 @@ function agentDirectorOptions(){
 }
 document.querySelectorAll('[name=agent-director]').forEach(x=>x.onchange=agentDirectorOptions);
 $('agent-routes').addEventListener('change',agentDirectorOptions);
+const engineeringLabels={cad_box:'FreeCAD · Corp paralelipipedic',mesh_rectangle:'Gmsh · Mesh triunghiular',axial_bar:'CalculiX · Bară elastică',bar_mesh_fem:'Gmsh → CalculiX · Două meshuri',rc_charge:'ngspice · Încărcare RC',first_order_decay:'OpenModelica · Sistem de ordinul I',volume_integral:'ParaView · Integrală volumică',diffusion_1d:'OpenFOAM · Difuzie 1D'};
+function engineeringCatalog(root,data){
+  root.replaceChildren();
+  if(!data||!data.models){root.append(el('p','Catalog indisponibil.','muted'));return}
+  for(const item of data.models){
+    const row=el('details',undefined,'engineering-template');
+    row.append(el('summary',(engineeringLabels[item.id]||item.id)+' · '+(item.available?'detectat, neprobat':'indisponibil')));
+    row.append(el('p',item.id+' — '+item.description,'muted'));
+    const params=el('dl',undefined,'engineering-params');
+    for(const [key,p] of Object.entries(item.parameters)){params.append(el('dt',key),el('dd',p.default+' '+p.unit+' · '+p.min+'–'+p.max+(p.integer?' · întreg':'')))}
+    row.append(params);root.append(row)
+  }
+}
+function engineeringPermission(){
+  $('agent-engineering-details').hidden=!$('agent-engineering').checked;
+}
+$('agent-engineering').addEventListener('change',engineeringPermission);
 async function agentRoutes(){
   let chosen=new Set([...$('agent-routes').querySelectorAll('input:checked')].map(x=>x.value));
   let o=await api('/api/autonomous/options');$('agent-local-model').textContent='Manager local: '+o.local_model+' · Ollama trebuie pornit pentru modul live.';
+  const ec=o.engineering,available=ec?.models?.filter(m=>m.available)||[];
+  $('agent-engineering').disabled=!available.length;
+  if(!available.length)$('agent-engineering').checked=false;
+  $('agent-engineering-info').textContent=available.length+' / '+(ec?.models?.length||0)+' șabloane cu executabile detectate. Validarea reală se face la rulare.';
+  engineeringCatalog($('agent-engineering-models'),ec);engineeringPermission();
   let root=$('agent-routes');root.replaceChildren();
   for(let r of o.routes){
     let label=el('label',undefined,'agent-route'),input=el('input');input.type='checkbox';input.value=r.provider+':'+r.model;input.checked=chosen.has(input.value);
@@ -224,8 +246,36 @@ async function agentList(){
 }
 async function agentOpen(id){agentSelected=id;$('agent-form').hidden=true;$('agent-detail').hidden=false;await agentRender(id);await agentList()}
 function agentFile(parent,mid,row){
-  let a=el('a',row.path.split('/').pop());a.href='/api/autonomous/'+mid+'/files/'+encodeURIComponent(row.path);a.download=row.path.split('/').pop();a.title=row.sha256;
+  let parts=row.path.split('/');let a=el('a',parts.length>3?parts.slice(2).join('/'):parts.pop());a.href='/api/autonomous/'+mid+'/files/'+encodeURIComponent(row.path);a.download=row.path.split('/').pop();a.title=row.sha256;
   let line=el('div',undefined,'agent-file');line.append(a,el('small',Math.ceil(row.bytes/1024)+' KB · SHA-256 '+row.sha256.slice(0,12)+'…'));parent.append(line);
+}
+function agentTable(parent,headers,rows){
+  const wrap=el('div',undefined,'engineering-table-wrap'),table=el('table',undefined,'engineering-table'),head=el('thead'),hr=el('tr');
+  for(const name of headers)hr.append(el('th',name));head.append(hr);table.append(head);
+  const body=el('tbody');for(const values of rows){let row=el('tr');for(const v of values)row.append(el('td',String(v)));body.append(row)}
+  table.append(body);wrap.append(table);parent.append(wrap)
+}
+function fmtEngineering(v){return typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('ro-RO',{maximumSignificantDigits:7}):'—'}
+function agentEvidenceContent(row,item){
+  if(item.simulation&&Array.isArray(item.simulation.metrics)){
+    let s=item.simulation;
+    row.append(el('p','Verificare analitică a șablonului · '+s.model,'muted'));
+    agentTable(row,['Mărime','Rezultat','Referință','Unitate','Check'],s.metrics.map(x=>[x.name,fmtEngineering(x.value),fmtEngineering(x.reference),x.unit,x.passed?'OK':'Eșuat']));
+    row.append(el('p',s.limitations,'muted'));return
+  }
+  if(item.kind==='isa'){
+    const pos=item.summary.indexOf('\n[');
+    if(pos>=0){
+      try{
+        let data=JSON.parse(item.summary.slice(pos+1));
+        if(Array.isArray(data)&&data.length){
+          row.append(el('p',item.summary.slice(0,pos),'muted'));
+          agentTable(row,['Altitudine (m)','Temperatură (K)','Presiune (Pa)','Densitate (kg/m³)','Vânt (m/s)','Putere (kW)'],data.map(x=>[x.altitude_m,x.temperature_k,x.pressure_pa,x.density_kg_m3,x.wind_ms,x.gross_power_kw].map(fmtEngineering)));return
+        }
+      }catch(_){}
+    }
+  }
+  row.append(el('p',item.summary,'muted'))
 }
 async function agentRender(id){
   const m=await api('/api/autonomous/'+id);if(agentSelected!==id||$('autonomous').hidden)return;
@@ -233,7 +283,7 @@ async function agentRender(id){
   $('agent-status').className='state '+(m.status==='running'?'running':m.status.startsWith('completed')?'done':m.status);
   $('agent-reason').textContent=(m.pause_requested?'Pauză solicitată. ':'')+(m.inflight?'În curs: '+(m.inflight.phase==='decision'?'decizia directorului':m.inflight.action.kind)+' · ': '')+(m.reason||'');
   $('agent-director-label').textContent='Director: '+(m.director==='local'?'local / '+m.local_model:m.director)+' · '+(m.mode==='demo'?'fără AI':m.require_review?'review distinct obligatoriu':'review distinct opțional');
-  $('agent-objective').textContent=m.goal+'\n\nPermisiuni: '+JSON.stringify({routes:m.routes,public_network:m.public_network,lab:m.lab,require_review:m.require_review},null,2);
+  $('agent-objective').textContent=m.goal+'\n\nPermisiuni\n• Date publice: '+(m.public_network?'autorizate':'nu')+'\n• Laborator Docker: '+(m.lab?'autorizat':'nu')+'\n• Simulatoare: '+((m.engineering_models||[]).join(', ')||'neautorizate')+'\n• Cloud: '+(m.routes.join(', ')||'neautorizat')+'\n• Review distinct: '+(m.require_review?'obligatoriu':'opțional');
   let u=$('agent-usage');u.replaceChildren();
   for(let [k,label] of [['steps','Decizii'],['local','Apeluri locale'],['cloud','Apeluri cloud'],['tool','Instrumente']]){
     let col=el('div',undefined,'agent-meter'),p=el('progress');p.max=Math.max(1,m.limits[k]);p.value=m.used[k];
@@ -245,10 +295,13 @@ async function agentRender(id){
   $('agent-pause').hidden=m.status!=='running'||m.pause_requested;
   const evidence=$('agent-evidence');let openEvidence=new Set([...evidence.querySelectorAll('details[open]')].map(x=>x.dataset.id));evidence.replaceChildren();
   for(let item of m.evidence){
-    let row=el('details',undefined,'agent-proof');row.dataset.id=item.id;row.open=openEvidence.has(item.id);let title=el('summary',item.kind+' · '+item.id.slice(0,8)+(item.route?' · '+item.route:''));let sub=el('p',item.summary,'muted');
-    row.append(title,sub);for(let file of item.files)agentFile(row,id,file);evidence.append(row);
+    let row=el('details',undefined,'agent-proof');row.dataset.id=item.id;row.open=openEvidence.has(item.id);let title=el('summary',(item.simulation?(engineeringLabels[item.simulation.model]||item.simulation.model):item.kind)+' · '+item.id.slice(0,8)+(item.route?' · '+item.route:''));
+    row.append(title);agentEvidenceContent(row,item);for(let file of item.files)agentFile(row,id,file);evidence.append(row);
   }
   if(!m.evidence.length)evidence.append(el('p','Nu există încă dovezi salvate.','muted'));
+  const diagnostics=$('agent-diagnostics');let openDiagnostics=new Set([...diagnostics.querySelectorAll('details[open]')].map(x=>x.dataset.id));diagnostics.replaceChildren();
+  $('agent-diagnostic-section').hidden=!(m.diagnostics||[]).length;
+  for(const item of (m.diagnostics||[])){const row=el('details',undefined,'agent-proof');row.dataset.id=item.id;row.open=openDiagnostics.has(item.id);row.append(el('summary',item.kind+' · '+item.id.slice(0,8)),el('p',item.reason,'muted'));for(const file of item.files)agentFile(row,id,file);diagnostics.append(row)}
   let reviews=$('agent-reviews');let openReviews=new Set([...reviews.querySelectorAll('details[open]')].map(x=>x.dataset.id));reviews.replaceChildren();
   for(let r of m.reviews){
     let d=el('details',undefined,'agent-proof');d.dataset.id=r.id;d.open=openReviews.has(r.id);d.append(el('summary',r.verdict+' · '+r.route),el('p',r.claim),el('p',r.findings,'muted'));
@@ -282,7 +335,7 @@ $('agent-form').onsubmit=async ev=>{
     let body={goal:$('agent-goal').value,mode,limits:{steps:Number($('agent-steps').value),local:live?Number($('agent-local').value):0,cloud:live?Number($('agent-cloud').value):0,tool:Number($('agent-tool').value),seconds:Number($('agent-minutes').value)*60},
       routes:live?[...$('agent-routes').querySelectorAll('input:checked')].map(x=>x.value):[],
       director:live?document.querySelector('[name=agent-director]:checked').value:'local',
-      cloud_confirmed:live&&$('agent-cloud-confirm').checked,public_network:live&&$('agent-network').checked,lab:live&&$('agent-lab').checked,require_review:live&&$('agent-review').checked};
+      cloud_confirmed:live&&$('agent-cloud-confirm').checked,public_network:live&&$('agent-network').checked,lab:live&&$('agent-lab').checked,engineering:live&&$('agent-engineering').checked,require_review:live&&$('agent-review').checked};
     if(body.director==='explicit'){body.director=$('agent-explicit').value;if(!body.director)throw Error('Alege ruta directorului cloud.');}
     let m=await api('/api/autonomous',body);await agentOpen(m.id);
   }catch(e){err(e)}finally{agentBusy=false;$('agent-create').disabled=false}
@@ -290,6 +343,7 @@ $('agent-form').onsubmit=async ev=>{
 $('agent-start').onclick=async()=>{
   let m=agentCurrent;if(!m||agentBusy)return;
   let note=m.mode==='demo'?'Demo offline, fără inferențe.':'Autorizezi execuția în limitele salvate? Rămân '+(m.limits.local-m.used.local)+' apeluri locale și '+(m.limits.cloud-m.used.cloud)+' tentative cloud.';
+  if((m.engineering_models||[]).length)note+=' Permiți rularea șabloanelor locale detectate: '+m.engineering_models.join(', ')+'.';
   if(m.status==='interrupted')note+=' Operațiunile incerte nu se vor relua identic.';
   if(!confirm(note))return;
   agentBusy=true;$('agent-start').disabled=true;

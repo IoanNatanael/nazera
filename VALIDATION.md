@@ -57,4 +57,18 @@ Baza este candidatul v0.12.0 (PR #4), încă neintegrat. [PR #5](https://github.
 
 CI efectiv la 373e292, [run 46994817602](https://github.com/IoanNatanael/nazera/actions/runs/46994817602): Windows Python 3.12 și 3.14: 189/189 fiecare; Ubuntu Python 3.12: 185 trecute și 4 skip-uri Windows-only; selftest autonom 8/8 pe fiecare, Node, documentație și Quality gate PASS. Gitleaks 26 commituri, zero secrete detectate. Înainte de publicare, utilizatorul a raportat scanare --all: 24 commituri, zero secrete; 14 comentarii și 11 documente verificate separat.
 
-Inventar local raportat pe 3 decembrie 2026: nazera-lab:0.5, Linux/amd64, Python 3.12.16, 23 distribuții; versiunile sunt în lab/requirements.lock. Captura locală în fișier, digestul bazei, buildul și acceptarea candidatului rămân pendinte. Nu am schimbat imaginea de producție. Nu s-au rulat inferențe sau benchmarkuri private.
+Inventar local raportat pe 3 decembrie 2026: nazera-lab:0.5, Linux/amd64, Python 3.12.16, 23 distribuții; versiunile sunt în lab/requirements.lock. Captura locală, digestul bazei, buildul și probele funcționale au fost raportate ulterior; vezi secțiunea următoare. Nu am schimbat imaginea de producție. Nu s-au rulat inferențe sau benchmarkuri private.
+
+
+### Validare locală suplimentară — 3 decembrie 2026
+
+Rezultate comunicate de maintainer, nu execuții din chat. SHA testat confirmat prin git rev-parse HEAD: `4ba5e7de91f1f8fde3b1cd6dee78f2c1907ab054`, ramura `feature/public-quality-infrastructure`, working tree curat. CI verificat direct: [PR run 46995962399](https://github.com/IoanNatanael/nazera/actions/runs/46995962399) și [push run 46995956429](https://github.com/IoanNatanael/nazera/actions/runs/46995956429), ambele success.
+
+- Captura locală existentă: MATCH cu inventarul imaginii active.
+- Buildx history: build `9hdki1omj5bq7qaspv95c9ukn`, 2 decembrie 2026, material Python linux/amd64 `python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`. Atestarea SLSA raportată nu a fost verificată independent.
+- Imagine existentă `nazera-lab:0.5`: `sha256:65209dd7168bb161ec8319b5423a50ac76b951f56fb2822394e7c940d8c82224`.
+- Pull explicit al bazei după digest, build candidat și verify --execute: PASS, Python 3.12.16, 23/23 distribuții identice. Candidat `nazera-lab:0.5-locked-candidate`: `sha256:3f837c7541aca9bb59808d9b48a81f1126614c984a6fde305c285fc441f966aa`, status version_match_not_acceptance.
+- `py -3 -B -X utf8 benchmark_selftest.py --execute --candidate`: diagnostic științific PASS, 4/4 probe Docker, E01 32/32 referință și 4/32 control OFF; E10 20/20 referință și 10/20 control reject; scoruri așteptate 100, 12.5, 70, 55.
+- `py -3 -B -X utf8 engineering_selftest.py --execute --agent --keep`: 8/8 probe native în aceeași rulare, 30/30 metrici; sumă durate probe 38.252 s. Agent RC: 5/5 verificări, completed_unreviewed, 0 apeluri model, 2 rezervări director scriptat. Probele native utilizează executabile locale și OpenFOAM separat, nu imaginea Python candidată.
+
+Aceste rezultate susțin echivalența versiunilor și funcționalitatea testată, nu reproducerea binară, validarea fizică sau pilotul AI live. Imaginea de producție nu este promovată. UI/profil persistent, verificarea finală a PR #4 pe propriul HEAD, protecția main și integrarea rămân de confirmat.

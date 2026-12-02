@@ -4,11 +4,12 @@ All budgets are local estimates, never a promise of account entitlements.
 import argparse, json, math, time, shutil
 import external_providers as xp
 import intelligence_lab as il
+import benchmark_policy as bp
 import gemini_api as g
 import quotas
 from urllib.request import urlopen
 
-MAX_OUT=4096
+MAX_OUT=bp.EXTENDED_OUTPUT
 # Explicit equivalences, not fuzzy names or claims of identical inference.
 GROUPS={
  'GPT-OSS 120B':{'openai/gpt-oss-120b','@cf/openai/gpt-oss-120b'},
@@ -38,7 +39,7 @@ def inventory():
             if m not in s['enabled']:continue
             reason='model neeligibil / cote zero' if not all(q['limits']) or (meta and (not meta.get('present') or not meta.get('candidate') or meta.get('alias'))) else ''
             if s['registry'].get('updated') and not meta:reason='model absent din catalog'
-            out.append(dict(provider='gemini',model=m,limits=dict(zip(('rpm','tpm','rpd'),q['limits'])),usage={'rpm':q['rpm'],'tpm':q['tpm'],'rpd':q['rpd']+q['external']},shared={},shared_usage={},neurons=0,reason=reason,context=meta.get('input'),cooldown=q['cooldown_seconds']))
+            out.append(dict(provider='gemini',model=m,limits=dict(zip(('rpm','tpm','rpd'),q['limits'])),usage={'rpm':q['rpm'],'tpm':q['tpm'],'rpd':q['rpd']+q['external']},shared={},shared_usage={},neurons=0,reason=reason,context=meta.get('input'),output=meta.get('output'),cooldown=q['cooldown_seconds']))
     try:
         with urlopen('http://127.0.0.1:11434/api/tags',timeout=2) as r:models=json.load(r)['models']
         for m in models:
@@ -60,8 +61,9 @@ def effective_limits(row):
 
 def cost(row,tid):
     n=quotas.estimate_input(il.TESTS[tid]['prompt']);p=row['provider']
-    tokens=n if p=='gemini' else n+MAX_OUT
-    neurons=xp.neuron_budget(row['model'],n,MAX_OUT,row.get('neurons',0)) if p=='cloudflare' else 0
+    output=il.benchmark_settings(p,row['model'],row).get('max_output_tokens',bp.BASE_OUTPUT)
+    tokens=n if p=='gemini' else n+output
+    neurons=xp.neuron_budget(row['model'],n,output,row.get('neurons',0)) if p=='cloudflare' else 0
     return {'rpm':1,'rpd':1,'monthly':1,'tpm':tokens,'tpd':tokens,'neurons':neurons}
 
 def budget(lim,used,inc,minute=False):
@@ -83,16 +85,22 @@ def forecast(rows=None,tests=None,headroom=10,completed=None):
     tests=list(il.TESTS) if tests is None else list(dict.fromkeys(tests))
     if not tests or any(t not in il.TESTS for t in tests):raise ValueError('Teste invalide')
     rows=inventory() if rows is None else rows
+    expected={(r['provider'],r['model']):il.benchmark_settings(r['provider'],r['model'],r) for r in rows}
+    exhausted=set()
     if completed is None:
-        completed={(r['provider'],r['model'],r['test']) for r in il.records() if r['suite']==il.VERSION and not r['error'] and r['settings'].get('source')!='external/manual' and r['settings'].get('max_output_tokens')==MAX_OUT and r['usage'].get('requests')==1}
+        completed,exhausted=bp.campaign_state(il.records(),il.VERSION,expected)
     results=[];by={};shared={};model_used={};model_lim={};shared_lim={}
     def usable(lim):return {k:max(1,math.floor(v*(100-headroom)/100)) if v and k not in ('rpm','tpm') else v for k,v in lim.items()}
     for r in rows:
         p,m=r['provider'],r['model'];key=p+':'+m
         if p not in shared:shared[p]=dict(r['shared_usage']);shared_lim[p]=usable(r['shared'])
         model_used[key]=dict(r['usage']);model_lim[key]=usable(effective_limits(r))
-        costs=[cost(r,t) for t in tests];worst={k:max(c[k] for c in costs) for k in costs[0]}
-        ok,reason=feasible(r,worst)
+        costs=[cost(r,t) for t in tests]
+        feasibility=[feasible(r,c) for c in costs]
+        allowed=[c for c,(ok,_) in zip(costs,feasibility) if ok]
+        chosen=allowed or costs
+        worst={k:max(c[k] for c in chosen) for k in costs[0]}
+        ok=bool(allowed);reason='' if ok else feasibility[0][1]
         ds=[budget(model_lim[key],r['usage'],worst),budget(shared_lim[p],r['shared_usage'],worst)]
         ds=[x for x in ds if x[0] is not None];cap,lim=min(ds) if ds else (None,None)
         mins=[budget(l,{},worst,True)[0] for l in (r['limits'],r['shared'])];mins=[x for x in mins if x is not None]
@@ -101,9 +109,9 @@ def forecast(rows=None,tests=None,headroom=10,completed=None):
         if ok and cap is None and p!='ollama':ok=False;reason='nu există buget finit confirmat'
         if not ok:cap=0
         pending=[t for t in tests if (p,m,t) not in completed] if r.get('scope','text')=='text' else []
-        rec={**r,'key':key,'group':group(p,m),'reason':reason,'max_tokens_reserved':worst['tpm'],'neurons_reserved':worst['neurons'],'neuron_rate_source':('published + manual floor' if m in xp.CF_NEURONS else 'manual only') if p=='cloudflare' else None,'max_calls_budget':cap,'limiting':lim,'max_calls_per_minute':min(mins) if mins else None,'pending':len(pending),'done':len(tests)-len(pending) if r.get('scope','text')=='text' else 0,'planned':0}
+        rec={**r,'key':key,'group':group(p,m),'reason':reason,'max_tokens_reserved':worst['tpm'],'output_tokens_reserved':expected[(p,m)].get('max_output_tokens'),'timeout_seconds':expected[(p,m)].get('timeout_seconds'),'retry_exhausted':sum((p,m,t) in exhausted for t in pending),'neurons_reserved':worst['neurons'],'neuron_rate_source':('published + manual floor' if m in xp.CF_NEURONS else 'manual only') if p=='cloudflare' else None,'max_calls_budget':cap,'limiting':lim,'max_calls_per_minute':min(mins) if mins else None,'pending':len(pending),'done':len(tests)-len(pending) if r.get('scope','text')=='text' else 0,'planned':0}
         results.append(rec);by[key]=rec
-        if ok and (cap is not None or p=='ollama'):rec['_pending']=pending
+        if ok and (cap is not None or p=='ollama'):rec['_pending']=[t for t in pending if (p,m,t) not in exhausted]
     # Round-robin across endpoints by test round, shared budgets decremented exactly once.
     jobs=[]
     for tid in tests:
@@ -127,7 +135,7 @@ def forecast(rows=None,tests=None,headroom=10,completed=None):
         for r in members:
             if r['max_calls_budget'] is not None:caps[r['provider']]=max(caps.get(r['provider'],0),r['max_calls_budget'])
         group_summary.append({'name':name,'routes':keys,'combined_exclusive_budget_estimate':sum(caps.values()) if len(caps)==len({r['provider'] for r in members}) else None,'planned':sum(r['planned'] for r in members),'pending':sum(r['pending'] for r in members)})
-    return {'suite':il.VERSION,'tests':tests,'headroom':headroom,'max_output_tokens':MAX_OUT,'rows':results,'groups':{k:v for k,v in groups.items() if len(v)>1},'group_summary':group_summary,'jobs':jobs,'planned':len(jobs),'pending':sum(r['pending'] for r in results),'provider_plan':{p:sum(j['provider']==p for j in jobs) for p in shared},'note':'Buget local, estimări conservatoare; fără apeluri cloud de generare. Cotele lunare și zilnice nu se adună. Cap per model presupune folosirea exclusivă a cotei comune. Planul distribuie cota comună între modele.'}
+    return {'suite':il.VERSION,'tests':tests,'headroom':headroom,'max_output_tokens':max((s.get('max_output_tokens',0) for s in expected.values()),default=bp.BASE_OUTPUT),'retry_exhausted':sum(r['retry_exhausted'] for r in results),'rows':results,'groups':{k:v for k,v in groups.items() if len(v)>1},'group_summary':group_summary,'jobs':jobs,'planned':len(jobs),'pending':sum(r['pending'] for r in results),'provider_plan':{p:sum(j['provider']==p for j in jobs) for p in shared},'note':'Buget local, estimări conservatoare; fără apeluri cloud de generare. Cotele lunare și zilnice nu se adună. Cap per model presupune folosirea exclusivă a cotei comune. Planul distribuie cota comună între modele.'}
 
 def execute(max_calls,headroom):
     if not 1<=max_calls<=1000:raise ValueError('max-calls 1..1000')
@@ -154,7 +162,7 @@ def execute(max_calls,headroom):
             if not r or r.get('cooldown') or not fits_now(r) or not fits_now(r,False):blocked.add(key);continue
         result=il.run(p,m,t);count+=1
         print(json.dumps({k:v for k,v in result.items() if k!='answer'},ensure_ascii=False),flush=True)
-        if result['error']:blocked.add(key)
+        if result.get('error') or result.get('outcome','scored') not in bp.DELIVERED:blocked.add(key)
     return count
 
 if __name__=='__main__':

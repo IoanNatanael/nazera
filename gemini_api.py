@@ -113,7 +113,7 @@ def generate(prompt,test=False,model=None,mission=None,cap=60,metrics=None,bench
         try:
             with LOCK: USAGE['requests']+=1
             if metrics is not None and benchmark_settings is not None:metrics['requests']=metrics.get('requests',0)+1
-            with urlopen(req,timeout=120) as r: obj=json.load(r)
+            with urlopen(req,timeout=(benchmark_settings or {}).get('timeout_seconds',120)) as r: obj=json.load(r)
             break
         except HTTPError as exc:
             if exc.code in (500,502,503,504) and i==0 and benchmark_settings is None: time.sleep(2);continue
@@ -123,7 +123,9 @@ def generate(prompt,test=False,model=None,mission=None,cap=60,metrics=None,bench
                 quotas.cooldown(model,delay,f'HTTP {exc.code}');raise ModelUnavailable(f'{model}: HTTP {exc.code}; pauză {delay}s') from None
             if exc.code==404:raise ModelUnavailable(f'{model}: HTTP 404; model indisponibil') from None
             raise RuntimeError(f'{model}: HTTP {exc.code}; verifică accesul/configurația') from None
-        except (URLError,TimeoutError): raise ModelUnavailable(f'{model}: conexiune indisponibilă') from None
+        except (URLError,TimeoutError) as exc:
+            if isinstance(getattr(exc,'reason',exc),TimeoutError):raise ModelUnavailable(f'{model}: timp de răspuns API depășit') from None
+            raise ModelUnavailable(f'{model}: conexiune indisponibilă') from None
     u=obj.get('usageMetadata',{})
     if metrics is not None:metrics.update({k:v for k,v in u.items() if k in ('promptTokenCount','candidatesTokenCount','totalTokenCount','thoughtsTokenCount','cachedContentTokenCount') and type(v) is int})
     quotas.settle(call,int(u.get('promptTokenCount',0)))

@@ -53,18 +53,91 @@ $('benchmark-run').onclick=async()=>{let b=$('benchmark-run');let prompt=$('benc
 $('benchmark-copy').onclick=()=>navigator.clipboard.writeText($('benchmark-result').textContent).catch(()=>err(Error('Selectează textul și copiază manual.')));
 
 // Engineering Advanced: separate frozen suite, local records and explicit approvals.
-let ilSuite=null,ilCurrent=null,ilBusy=false,ilStop=false;
+let ilSuite=null,ilCurrent=null,ilBusy=false,ilStop=false,ilSort='overall';
+const ilStates={scored:'Evaluat',needs_lab:'Necesită Docker',invalid_format:'Format invalid',truncated:'Răspuns trunchiat',no_final_text:'Fără răspuns final',timeout:'Timeout',connection:'Conexiune indisponibilă',server_error:'Eroare server',rate_limited:'Limită API (429)',local_quota:'Cotă locală',access_denied:'Acces refuzat',model_unavailable:'Model indisponibil',policy_blocked:'Blocat de politică',provider_error:'Eroare furnizor'};
+const ilState=r=>ilStates[r.outcome]||r.outcome||'Necunoscut';
 const ilSkills=['coding','math','data','research','control','innovation','critical','planning','advanced_physics','debugging','mission_planning','uncertainty'];
 const ilLabels=['COD','MAT','DATE','RES','CTRL','R&D','CRIT','AGENT','FIZ+','DEBUG','PLAN+','INCERT'];
 function ilSelection(){return {provider:$('il-provider').value,model:$('il-model').value.trim(),test:$('il-test').value}}
 function ilPrompt(){let t=ilSuite?.tests.find(x=>x.id===$('il-test').value);$('il-prompt').textContent=t?.prompt||'';ilQuota()}
 function ilQuota(){let s=ilSelection();if(xpState[s.provider]){let p=xpState[s.provider],m=p.models[s.model];$('il-quota').textContent=m?`Local: ${m.usage.rpd} cereri/24h · ${m.enabled?'autorizat':'neautorizat'} · cote comune: ${JSON.stringify(p.shared)}`:'Configurează modelul în Furnizori AI.';return}let g=providers.gemini_status,q=g?.quotas?.find(x=>x.model===s.model);$('il-quota').textContent=s.provider==='gemini'?(q?`${q.rpd+(q.external||0)}/${q.limits[2]} RPD · ${q.rpm}/${q.limits[0]} RPM · ${q.tpm}/${q.limits[1]} TPM · ${g.enabled.includes(s.model)?'autorizat':'neautorizat'}`:'Configurează modelul și cotele înainte de rulare.'):'Fără cotă Google. Codex consumă cota abonamentului; importul manual nu face apeluri.'}
 function ilModels(){let p=$('il-provider').value,root=$('il-models');root.replaceChildren();let ms=p==='gemini'?(providers.gemini_status?.enabled||[]):p==='ollama'?(providers.models||[]):p==='codex'?['default']:Object.entries(xpState[p]?.models||{}).filter(([k,v])=>v.enabled&&v.present&&v.candidate&&xpState[p].configured).map(([k])=>k);for(let m of ms){let op=el('option');op.value=m;root.append(op)}$('il-model').value=ms[0]||'';ilQuota();$('il-run').disabled=p==='manual'||ilBusy;$('il-batch').disabled=p==='manual'||ilBusy}
-async function ilRefresh(){let s=await api('/api/intelligence/status');let root=$('il-matrix');root.replaceChildren();let table=el('table'),head=el('tr');for(let n of ['Model',...ilLabels,'Total','Profil'])head.append(el('th',n));table.append(head);for(let p of s.profiles){let tr=el('tr'),name=el('td',p.model_key);name.append(el('small',' · '+p.version+' · '+p.runs+' teste · '+(p.mean_seconds??'—')+' s medie'));tr.append(name);for(let skill of ilSkills){let v=p.scores[skill],td=el('td',v==null?'—':String(Math.round(v)));if(v!=null)td.dataset.level=v>=85?'high':v>=65?'mid':'low';tr.append(td)}tr.append(el('td',p.overall??'—'));let td=el('td'),approved=s.approved.find(x=>x.model_key===p.model_key&&x.id===p.id);let b=el('button',approved?'Revocă':'Aprobă');b.disabled=!Object.keys(p.scores).length;b.onclick=async()=>{try{if(approved){await api('/api/intelligence/revoke',{key:p.model_key})}else if(confirm('Autorizezi utilizarea acestui profil pentru rutare?')){await api('/api/intelligence/approve',{id:p.id})}await ilRefresh()}catch(e){err(e)}};td.append(b);tr.append(td);table.append(tr)}root.append(table);if(!s.profiles.length)root.append(el('p','Niciun rezultat salvat încă.','muted'));let hist=$('il-history');hist.replaceChildren();for(let r of s.results.slice(0,200)){let ev=r.evaluation,status=r.error?'Eroare API':r.score!=null?`${r.score}/100`:ev?.state==='needs_lab'?'Necesită Docker':`${ev?.automatic??'—'}/${ev?.automatic_max??'—'} automat · evaluare incompletă`;let row=entry(hist,r.model_key+' · '+r.test,(r.seconds??'—')+' s · '+(r.usage.totalTokenCount??'—')+' tokenuri · '+(r.error||status));let b=el('button','Detalii');b.onclick=()=>ilDetail(r.id).catch(err);row.append(b)}if(s.results.length>200)hist.append(el('p','Ultimele 200 rezultate afișate; exportul include toate.','muted'))}
-async function ilDetail(id){let r=await api('/api/intelligence/result/'+id);ilCurrent=r;$('il-detail').hidden=false;$('il-result-title').textContent=r.model_key+' · '+r.test;$('il-response').textContent=r.answer;$('il-evaluation').textContent=r.error||JSON.stringify(r.evaluation)+' · Scor final: '+(r.score??'necompletat');$('il-recheck').hidden=r.evaluation?.state!=='needs_lab';$('il-grade').hidden=!r.evaluation||r.evaluation.automatic==null||r.evaluation.manual_max===0;$('il-rubric').textContent=r.rubric||'';$('il-points').max=r.evaluation?.manual_max??0;$('il-points').value=r.grade?.points??'';$('il-notes').value=r.grade?.notes||'';$('il-detail').scrollIntoView({behavior:'smooth'})}
+async function ilRefresh(){
+  let s=await api('/api/intelligence/status'),root=$('il-matrix');root.replaceChildren();
+  root.append(el('p',s.version+' · Doar suita curentă contribuie la scoruri. Alege o coloană pentru clasament.','muted'));
+  let table=el('table'),head=el('tr');head.append(el('th','Model'));
+  for(let [skill,label] of [...ilSkills.map((k,i)=>[k,ilLabels[i]]),['overall','Total']]){
+    let th=el('th'),b=el('button',label+(ilSort===skill?' ↓':''),'quiet');b.type='button';
+    b.title='Sortează descrescător după '+label;b.setAttribute('aria-pressed',String(ilSort===skill));
+    b.onclick=()=>{ilSort=skill;ilRefresh().catch(err)};th.append(b);head.append(th);
+  }
+  head.append(el('th','Profil'));table.append(head);
+  const score=p=>ilSort==='overall'?p.overall:p.scores[ilSort];
+  let ranked=s.profiles.slice().sort((a,b)=>(score(b)??-1)-(score(a)??-1)||a.model_key.localeCompare(b.model_key));
+  for(let p of ranked){
+    let tr=el('tr'),name=el('td',p.model_key);
+    name.append(el('small',' · '+p.version+' · '+p.runs+' încercări · '+(p.mean_seconds??'—')+' s medie'));
+    let counts=Object.entries(p.outcomes||{}).map(([k,v])=>(ilStates[k]||k)+': '+v).join(' · ');
+    if(counts)name.append(el('small',counts));
+    tr.append(name);
+    for(let skill of ilSkills){let v=p.scores[skill],td=el('td',v==null?'—':String(Math.round(v)));if(v!=null){td.dataset.level=v>=85?'high':v>=65?'mid':'low';td.title='Probe evaluate: '+(p.samples[skill]||0)}tr.append(td)}
+    tr.append(el('td',p.overall??'—'));
+    let td=el('td'),approved=s.approved.find(x=>x.model_key===p.model_key&&x.id===p.id&&x.suite===s.version);
+    let b=el('button',approved?'Revocă':'Aprobă');b.disabled=!Object.keys(p.scores).length;
+    b.onclick=async()=>{try{if(approved){await api('/api/intelligence/revoke',{key:p.model_key})}else if(confirm('Autorizezi utilizarea acestui profil pentru rutare?')){await api('/api/intelligence/approve',{id:p.id})}await ilRefresh()}catch(e){err(e)}};td.append(b);tr.append(td);table.append(tr);
+  }
+  root.append(table);if(!s.profiles.length)root.append(el('p','Niciun rezultat în suita curentă. Istoricul este păstrat.','muted'));
+  let hist=$('il-history');hist.replaceChildren();
+  for(let r of s.results.slice(0,200)){
+    let ev=r.evaluation,status=ilState(r),historical=r.suite!==s.version;
+    if(r.score!=null)status+=' · '+r.score+'/100';
+    else if(r.outcome==='scored'&&ev)status+=' · '+ev.automatic+'/'+ev.automatic_max+' automat · necesită review';
+    else if(r.outcome==='needs_lab'&&ev?.partial_automatic!=null)status+=' · '+ev.partial_automatic+' puncte numerice provizorii';
+    if(historical)status='Istoric · '+r.suite+' · '+status;
+    let row=entry(hist,r.model_key+' · '+r.test,(r.seconds??'—')+' s · '+(r.usage.totalTokenCount??'—')+' tokenuri · '+status+(r.error?' · '+r.error:''));
+    let b=el('button','Detalii');b.onclick=()=>ilDetail(r.id).catch(err);row.append(b);
+  }
+  if(s.results.length>200)hist.append(el('p','Ultimele 200 rezultate afișate; exportul include toate.','muted'));
+}
+async function ilDetail(id){
+  let r=await api('/api/intelligence/result/'+id);ilCurrent=r;$('il-detail').hidden=false;
+  let historical=r.suite!==ilSuite?.version;
+  $('il-result-title').textContent=r.model_key+' · '+r.test+(historical?' · Istoric':'');
+  $('il-response').textContent=r.answer;
+  $('il-evaluation').textContent=ilState(r)+' · '+r.suite+' · '+(r.error||JSON.stringify(r.evaluation))+' · Scor final: '+(r.score??'necompletat');
+  $('il-recheck').hidden=historical||r.evaluation?.state!=='needs_lab';
+  $('il-grade').hidden=historical||r.evaluation?.state!=='scored'||r.evaluation.automatic==null||r.evaluation.manual_max===0;
+  $('il-rubric').textContent=r.rubric||'';$('il-points').max=r.evaluation?.manual_max??0;
+  $('il-points').value=r.grade?.points??'';$('il-notes').value=r.grade?.notes||'';
+  $('il-detail').scrollIntoView({behavior:'smooth'});
+}
 $('il-provider').onchange=ilModels;$('il-model').oninput=ilQuota;$('il-test').onchange=ilPrompt;$('il-copy').onclick=()=>navigator.clipboard.writeText($('il-prompt').textContent).catch(()=>err(Error('Copiază textul manual.')));
 $('intel-nav').onclick=async()=>{$('ecosystem').hidden=true;$('external').hidden=true;await xpRefresh(false).catch(err);selected=null;$('compose').hidden=true;$('detail').hidden=true;$('intelligence').hidden=false;try{ilSuite=await api('/api/intelligence/suite');let root=$('il-test');root.replaceChildren();for(let t of ilSuite.tests){let op=el('option',t.id+' · '+t.title);op.value=t.id;root.append(op)}if(!ilBusy)ilModels();ilPrompt();await ilRefresh()}catch(e){err(e)}};
-async function ilRun(batch){if(ilBusy)return;let s=ilSelection();if(!s.model||s.provider==='manual')return err(Error('Alege un model automat autorizat.'));let tests=batch?ilSuite.tests.map(t=>t.id):[s.test];if(!confirm(`Rulezi ${tests.length} test(e) pe ${s.model}? Se consumă cota furnizorului, fără retry automat.`))return;ilBusy=true;ilStop=false;$('il-run').disabled=$('il-batch').disabled=true;$('il-stop').hidden=false;try{for(let [i,t] of tests.entries()){if(ilStop)break;if(i&&(s.provider==='gemini'||xpState[s.provider])){for(let j=0;j<13&&!ilStop;j++){ $('il-info').textContent='Pauză RPM · '+(13-j)+' s';await new Promise(r=>setTimeout(r,1000))}}if(ilStop)break;$('il-info').textContent=`${s.model} · ${i+1}/${tests.length} · ${t}`;let r=await api('/api/intelligence/run',{...s,test:t});await ilRefresh();if(r.error){$('il-info').textContent='Oprit la '+t+': '+r.error+' · răspunsul anterior a fost păstrat';return}if(!batch)await ilDetail(r.id)}$('il-info').textContent=ilStop?'Oprit; rezultatele finalizate sunt păstrate.':'Execuție completă. Verifică evaluările nefinalizate.'}catch(e){$('il-info').textContent=e.message;err(e)}finally{ilBusy=false;$('il-stop').hidden=true;$('il-run').disabled=$('il-batch').disabled=$('il-provider').value==='manual'}}
+async function ilRun(batch){
+  if(ilBusy)return;let s=ilSelection();
+  if(!s.model||s.provider==='manual')return err(Error('Alege un model automat autorizat.'));
+  ilBusy=true;ilStop=false;$('il-run').disabled=$('il-batch').disabled=true;
+  try{
+    let plan=await api('/api/intelligence/plan',{provider:s.provider,model:s.model,tests:batch?ilSuite.tests.map(t=>t.id):[s.test]});
+    let tests=batch?plan.pending:[s.test];
+    if(!tests.length){$('il-info').textContent='Nicio probă eligibilă rămasă. '+plan.completed.length+' răspunsuri păstrate; '+plan.blocked.length+' probe blocate. Verifică istoricul sau rulează explicit un singur test.';return}
+    let budget=plan.settings.max_output_tokens??'CLI implicit',timeout=plan.settings.timeout_seconds??'CLI implicit';
+    let skipped=batch?' Omise: '+plan.completed.length+' răspunsuri deja obținute și '+plan.blocked.length+' probe blocate.':(plan.completed.length||plan.blocked.length?' Retestare explicită, păstrează și istoricul.':'');
+    if(!confirm('Rulezi '+tests.length+' test(e) pe '+s.model+'? Buget răspuns: '+budget+' tokenuri; timeout: '+timeout+' s. Se consumă cota furnizorului, fără retry automat.'+skipped))return;
+    $('il-stop').hidden=false;
+    for(let [i,t] of tests.entries()){
+      if(ilStop)break;
+      if(i&&(s.provider==='gemini'||xpState[s.provider])){for(let j=0;j<13&&!ilStop;j++){ $('il-info').textContent='Pauză RPM · '+(13-j)+' s';await new Promise(r=>setTimeout(r,1000))}}
+      if(ilStop)break;
+      $('il-info').textContent=s.model+' · '+(i+1)+'/'+tests.length+' · '+t;
+      let r=await api('/api/intelligence/run',{...s,test:t});await ilRefresh();
+      if(!batch)await ilDetail(r.id);
+      if(!['scored','needs_lab','invalid_format'].includes(r.outcome)){$('il-info').textContent='Oprit la '+t+': '+ilState(r)+(r.error?' · '+r.error:'')+' · încercarea a fost păstrată';return}
+    }
+    $('il-info').textContent=ilStop?'Oprit; rezultatele finalizate sunt păstrate.':'Execuție completă. Verifică evaluările nefinalizate.';
+  }catch(e){$('il-info').textContent=e.message;err(e)}
+  finally{ilBusy=false;$('il-stop').hidden=true;$('il-run').disabled=$('il-batch').disabled=$('il-provider').value==='manual'}
+}
 $('il-run').onclick=()=>ilRun(false);$('il-batch').onclick=()=>ilRun(true);$('il-stop').onclick=()=>{ilStop=true;$('il-info').textContent='Se oprește după solicitarea curentă.'};$('il-refresh').onclick=async()=>{try{providers=await api('/api/providers');ilQuota();await ilRefresh()}catch(e){err(e)}};
 $('il-import').onclick=async()=>{try{let s=ilSelection(),r=await api('/api/intelligence/import',{...s,answer:$('il-answer').value});$('il-answer').value='';await ilRefresh();await ilDetail(r.id)}catch(e){err(e)}};$('il-close').onclick=()=>{$('il-detail').hidden=true;ilCurrent=null};$('il-grade').onsubmit=async ev=>{ev.preventDefault();try{await api('/api/intelligence/grade',{id:ilCurrent.id,points:Number($('il-points').value),notes:$('il-notes').value});await ilRefresh();await ilDetail(ilCurrent.id)}catch(e){err(e)}};$('il-recheck').onclick=async()=>{try{let r=await api('/api/intelligence/recheck',{id:ilCurrent.id});await ilRefresh();await ilDetail(r.id)}catch(e){err(e)}};
 
@@ -83,7 +156,7 @@ function xpModels(){let root=$('xp-models'),filter=$('xp-filter').value.toLowerC
 $('external-nav').onclick=async()=>{$('ecosystem').hidden=true;selected=null;$('compose').hidden=true;$('detail').hidden=true;$('intelligence').hidden=true;$('external').hidden=false;try{await xpRefresh()}catch(e){err(e)}};$('xp-filter').oninput=xpModels;document.querySelectorAll('[name=xp-visibility],[name=xp-kind]').forEach(x=>x.onchange=xpModels);
 
 let capState=null;
-function capRender(){if(!capState)return;const d=capState,root=$('cap-table'),sel=$('cap-provider').value,dup=$('cap-dups').checked;root.replaceChildren();let visible=d.rows.filter(r=>(sel==='all'||r.provider===sel)&&(!dup||d.groups[r.group]));const labels={groq:'Groq',nvidia:'NVIDIA',gemini:'Gemini',openrouter:'OpenRouter',cohere:'Cohere',cloudflare:'Cloudflare',ollama:'Ollama',codex:'Codex'};let sum=$('cap-summary');sum.replaceChildren();for(let [n,v] of [['Endpointuri autorizate',d.rows.length],['Teste rămase',d.pending],['Planificabile în buget',d.planned],['Familii cu mai multe rute',Object.keys(d.groups).length]]){let b=el('div');b.append(el('small',n),el('strong',String(v)));sum.append(b)}let pp=el('p',Object.entries(d.provider_plan).map(([k,v])=>(labels[k]||k)+': '+v).join(' · '),'muted');root.append(pp);let table=el('table');let head=el('tr');for(let h of ['Model / furnizor','Apeluri/min*','Cap disponibil*','Teste planificate','Limitare'])head.append(el('th',h));table.append(head);for(let r of visible){let tr=el('tr'),name=el('td',r.model);name.append(el('small',(labels[r.provider]||r.provider)+(d.groups[r.group]?' · '+r.group:'')));let quotas=Object.entries(r.limits).filter(([k,v])=>v).map(([k,v])=>k.toUpperCase()+' '+v.toLocaleString('ro-RO'));let shared=Object.entries(r.shared).filter(([k,v])=>v).map(([k,v])=>k.toUpperCase()+' '+v.toLocaleString('ro-RO'));if(quotas.length)name.append(el('small',quotas.join(' · ')));if(shared.length)name.append(el('small','Comun: '+shared.join(' · ')));tr.append(name,el('td',r.max_calls_per_minute??'—'),el('td',r.max_calls_budget??(r.provider==='ollama'?'Local':'Necunoscut')),el('td',r.scope==='specialized'||r.scope==='separate'?'Separat':r.planned+' / '+r.pending),el('td',r.reason||((r.limiting||'')+(r.provider==='cloudflare'?' · '+r.neurons_reserved+' N/apel'+(r.neuron_rate_source==='manual only'?' (manual)':''):''))||'—'));table.append(tr)}root.append(table);if(dup&&d.group_summary.length){let dups=el('details');dups.open=true;dups.append(el('summary','Capacitate cumulată pe familii (estimare exclusivă)'));for(let g of d.group_summary)entry(dups,g.name,g.routes.join(' · '),String(g.combined_exclusive_budget_estimate??'Necunoscut')+' apeluri');root.append(dups)}root.append(el('p','*Cap estimat dacă modelul ar folosi singur bugetul comun. Planul alocă bugetul comun o singură dată. Răspuns rezervat: '+d.max_output_tokens+' tokenuri. Nu include cotele externe neînregistrate.','muted'));if(!visible.length)root.append(el('p','Niciun endpoint pentru acest filtru.','muted'))}
+function capRender(){if(!capState)return;const d=capState,root=$('cap-table'),sel=$('cap-provider').value,dup=$('cap-dups').checked;root.replaceChildren();let visible=d.rows.filter(r=>(sel==='all'||r.provider===sel)&&(!dup||d.groups[r.group]));const labels={groq:'Groq',nvidia:'NVIDIA',gemini:'Gemini',openrouter:'OpenRouter',cohere:'Cohere',cloudflare:'Cloudflare',ollama:'Ollama',codex:'Codex'};let sum=$('cap-summary');sum.replaceChildren();for(let [n,v] of [['Endpointuri autorizate',d.rows.length],['Teste rămase',d.pending],['Planificabile în buget',d.planned],['Probe blocate',d.retry_exhausted??0],['Familii cu mai multe rute',Object.keys(d.groups).length]]){let b=el('div');b.append(el('small',n),el('strong',String(v)));sum.append(b)}let pp=el('p',Object.entries(d.provider_plan).map(([k,v])=>(labels[k]||k)+': '+v).join(' · '),'muted');root.append(pp);let table=el('table');let head=el('tr');for(let h of ['Model / furnizor','Apeluri/min*','Cap disponibil*','Teste planificate','Limitare'])head.append(el('th',h));table.append(head);for(let r of visible){let tr=el('tr'),name=el('td',r.model);name.append(el('small',(labels[r.provider]||r.provider)+(d.groups[r.group]?' · '+r.group:'')));let quotas=Object.entries(r.limits).filter(([k,v])=>v).map(([k,v])=>k.toUpperCase()+' '+v.toLocaleString('ro-RO'));let shared=Object.entries(r.shared).filter(([k,v])=>v).map(([k,v])=>k.toUpperCase()+' '+v.toLocaleString('ro-RO'));if(quotas.length)name.append(el('small',quotas.join(' · ')));if(shared.length)name.append(el('small','Comun: '+shared.join(' · ')));if(r.output_tokens_reserved)name.append(el('small','Răspuns: '+r.output_tokens_reserved+' tokenuri · timeout '+r.timeout_seconds+' s'));if(r.retry_exhausted)name.append(el('small',r.retry_exhausted+' probe blocate'));tr.append(name,el('td',r.max_calls_per_minute??'—'),el('td',r.max_calls_budget??(r.provider==='ollama'?'Local':'Necunoscut')),el('td',r.scope==='specialized'||r.scope==='separate'?'Separat':r.planned+' / '+r.pending),el('td',r.reason||((r.limiting||'')+(r.provider==='cloudflare'?' · '+r.neurons_reserved+' N/apel'+(r.neuron_rate_source==='manual only'?' (manual)':''):''))||'—'));table.append(tr)}root.append(table);if(dup&&d.group_summary.length){let dups=el('details');dups.open=true;dups.append(el('summary','Capacitate cumulată pe familii (estimare exclusivă)'));for(let g of d.group_summary)entry(dups,g.name,g.routes.join(' · '),String(g.combined_exclusive_budget_estimate??'Necunoscut')+' apeluri');root.append(dups)}root.append(el('p','*Cap estimat dacă modelul ar folosi singur bugetul comun. Planul alocă bugetul comun o singură dată. Rezervă maximă de răspuns în plan: '+d.max_output_tokens+' tokenuri (per endpoint mai sus). Nu include cotele externe neînregistrate.','muted'));if(!visible.length)root.append(el('p','Niciun endpoint pentru acest filtru.','muted'))}
 $('cap-refresh').onclick=async()=>{let b=$('cap-refresh');b.disabled=true;try{capState=await api('/api/intelligence/capacity?reserve='+$('cap-reserve').value);let v=$('cap-provider').value;$('cap-provider').replaceChildren();for(let p of ['all',...new Set(capState.rows.map(x=>x.provider))]){let o=el('option',p==='all'?'Toți':p);o.value=p;$('cap-provider').append(o)}if([...$('cap-provider').options].some(o=>o.value===v))$('cap-provider').value=v;capRender()}catch(e){err(e)}finally{b.disabled=false}};
 $('cap-provider').onchange=capRender;$('cap-dups').onchange=capRender;$('cap-reserve').onchange=()=>$('cap-refresh').click();
 

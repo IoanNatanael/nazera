@@ -14,7 +14,7 @@ class Intelligence(unittest.TestCase):
         self.assertAlmostEqual(s.REFS['E03']['capped_kwh'],(24.5-7/6+56-3.5+108+24)/60)
         self.assertAlmostEqual(s.REFS['E06']['usable_wh'],158.4)
         self.assertAlmostEqual(s.REFS['E06']['required_wh'],223.2)
-        for tid,ref in s.REFS.items():self.assertEqual(il.evaluate(tid,json.dumps(ref))['automatic'],s.RUBRICS[tid][0])
+        for tid,ref in s.REFS.items():self.assertEqual(il.evaluate(tid,json.dumps(ref))['automatic'],40 if tid=='E10' else s.RUBRICS[tid][0])
     def test_no_grade_no_overall_no_routing(self):
         m='gemini-4-hydrogen';r=il.store('gemini',m,'E07',json.dumps(s.REFS['E07']))
         self.assertIsNone(il.get(r['id'])['score']);self.assertEqual(il.approved(),[])

@@ -146,6 +146,7 @@ class Handler(BaseHTTPRequestHandler):
                     import time
                     metrics={};start=time.monotonic();answer=xp.generate(p,body.get('model'),'Reply only: CONNECTED',metrics,{'max_output_tokens':256,'temperature':.1})
                     return self.respond(200,{'answer':answer,'seconds':round(time.monotonic()-start,2),'usage':metrics})
+            if path=='/api/intelligence/plan':return self.respond(200,il.plan_run(body.get('provider'),body.get('model'),body.get('tests')))
             if path=='/api/intelligence/run':return self.respond(200,il.run(body.get('provider'),body.get('model'),body.get('test')))
             if path=='/api/intelligence/import':return self.respond(200,il.store(body.get('provider','manual'),body.get('model'),body.get('test'),body.get('answer'),settings={'source':'external/manual','parameters':'unreported'}))
             if path=='/api/intelligence/grade':return self.respond(200,il.grade(body.get('id'),body.get('points'),body.get('notes')))

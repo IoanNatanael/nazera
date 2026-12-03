@@ -13,9 +13,11 @@ git pull --ff-only
 git switch -c feature/nume-scurt
 ```
 
-Editează pe ramura de lucru și adaugă fiecare fișier intenționat cu `git add -- <fișier>`. Revizuiește `git diff --cached` și scanează conținutul înainte de publicare. Integrează pe `main` după testare și revizuire, de preferat printr-un pull request. Folosește un tag adnotat `vX.Y.Z` pe commitul care conține versiunea respectivă în `identity.py`, după validarea finală.
+Editează pe ramura de lucru și adaugă fiecare fișier intenționat cu `git add -- <fișier>`. Revizuiește `git diff --cached` și scanează conținutul înainte de publicare. Integrează pe `main` printr-un pull request după trecerea verificărilor. Folosește un tag adnotat `vX.Y.Z` pe commitul care conține versiunea respectivă în `identity.py`, după validarea finală.
 
 ## Predarea între ChatGPT, Codex și alți agenți
+
+Responsabilitățile și criteriile minime de predare sunt în [AGENTS.md](AGENTS.md#roluri-în-colaborare).
 
 - Persoana sau agentul care începe sarcina notează obiectivul, criteriile de acceptare, ramura și SHA-ul commitului de bază. Poate furniza și un issue sau un PR accesibil colaboratorilor autorizați.
 - Agentul care editează deschide copia de lucru pentru ramura aleasă, citește instrucțiunile proiectului și verifică diferențele înainte de editare. Pentru lucru simultan, folosește ramuri și worktree-uri distincte.
@@ -106,4 +108,4 @@ Actualizează PROJECT_STATUS.md, VALIDATION.md, CHANGELOG.md și KNOWN_ISSUES.md
 
 ## CI și merge gate
 
-Rulează `py -3 -B -X utf8 ci_check.py` pentru testele izolate și selftest offline, `py -3 -B -X utf8 ci_check.py --docs-only` pentru documentație și `node --check static/ui.js`. GitHub Actions verifică Linux Python 3.12, Windows Python 3.12/3.14, Gitleaks și Quality gate. După prima rulare reușită și integrarea workflow-ului, maintainerul trebuie să configureze Settings → Rules / Branch protection pentru main: PR obligatoriu și status check Quality gate obligatoriu, fără force push și fără ștergere. Nu pretinde că regula este activă înainte de confirmare. Probele native și UI/profil rămân locale. Vezi SECURITY.md și LAB_REPRODUCIBILITY.md.
+Rulează `py -3 -B -X utf8 ci_check.py` pentru testele izolate și selftest offline, `py -3 -B -X utf8 ci_check.py --docs-only` pentru documentație și `node --check static/ui.js` când modifici JavaScript. GitHub Actions verifică Linux Python 3.12, Windows Python 3.12/3.14, Gitleaks și `Quality gate`. Protecția main cere un PR la zi și `Quality gate` de la GitHub Actions, inclusiv pentru administratori. Force push și ștergerea ramurii sunt blocate. Probele native și UI/profil rămân locale. Vezi [CODEX_RUNBOOK.md](CODEX_RUNBOOK.md) pentru verificările înainte de integrare.

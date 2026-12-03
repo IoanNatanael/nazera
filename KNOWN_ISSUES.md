@@ -1,6 +1,6 @@
 # Limitări și probleme cunoscute
 
-Stare la 3 decembrie 2026, candidat v0.12.0. Vezi VALIDATION.md pentru dovezi și ROADMAP.md pentru direcții.
+Stare la 3 decembrie 2026, versiunea stabilă v0.12.1. Vezi [VALIDATION.md](VALIDATION.md) pentru dovezi și [ROADMAP.md](ROADMAP.md) pentru direcții.
 
 | ID | Stare | Problemă / acțiune |
 |---|---|---|
@@ -15,15 +15,15 @@ Stare la 3 decembrie 2026, candidat v0.12.0. Vezi VALIDATION.md pentru dovezi ș
 | MEM-001 | Planificat | Memoria semantică nu învață încă automat din experiențe; v0.13.0. |
 | RES-001 | Limitare | Crossref metadata și NASA POWER suprafață; nu sunt acces general la literatură ori date eoliene de altitudine. |
 | VAL-001 | Limitare | Verificarea unui șablon și review AI nu certifică validitatea științifică a unei misiuni. |
-| UI-001 | Parțial remediată | Titlul demo, permisiunile și tabelele structurate îmbunătățite în v0.12; verificarea UI finală este pendinte. Istoricul autonom în sidebar și gruparea jurnalului rămân propuneri. |
+| UI-001 | Parțial remediată | Titlul demo, permisiunile și tabelele structurate au fost îmbunătățite în v0.12. Pornirea și catalogul UI au fost confirmate de maintainer. Istoricul autonom în sidebar și gruparea jurnalului rămân propuneri. |
 | HTTP-001 | Necritic | Traceback pentru respingerea așteptată a unui artefact neautorizat observat la v0.11; accesul este blocat și testul a trecut. Curăță logarea fără a relaxa protecția. |
 
 Nu trata aceste limitări ca erori demonstrate în toate situațiile; unele sunt restricții de proiectare sau teste încă neefectuate. Nu închide o problemă fără dovezi de remediere.
 
 ## Infrastructură publică v0.12.1
 
-- CI-001: Quality gate PASS la 373e292; protecția main necesită configurare de maintainer și verificarea noului HEAD.
-- LAB-001: inventarul real a fost raportat și versiunile înregistrate; captura locală, digestul bazei și buildul candidatului sunt pendinte; producția rămâne intactă. Pin-urile de versiune nu echivalează cu hashuri de wheels sau reproducibilitate binară.
+- **CI-001 — închisă.** Protecția main și sursa GitHub Actions pentru `Quality gate` au fost confirmate prin API. PR #6 a fost integrat sub regulă.
+- **LAB-001 — parțial remediată.** Captura, digestul bazei și buildul candidat au fost raportate. Inventarul 23/23 și cele 4/4 probe funcționale au trecut pe candidat. Pentru reproducere binară rămân de documentat proveniența și hashurile pachetelor wheel și SBOM-ul.
 - BENCH-002: suita E01–E12 este publică, posibil contaminată. Repo privat și teste blind noi sunt pendinte; nu reutiliza referințele publicate drept secrete.
 - DB-001: checkpoint autonom are SCHEMA=1, dar migrarea complet versionată a bazelor rămâne pentru v0.13.
-- SEC-001: verifică activarea raportării private și a regulilor GitHub. Scanarea nu garantează absența tuturor secretelor.
+- **SEC-001 — închisă pentru configurare.** Raportarea privată, Dependabot, scanarea de secrete și push protection au fost confirmate prin API. Acoperirea detectării este limitată la formatele și istoricul scanat.

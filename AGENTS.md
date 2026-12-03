@@ -5,6 +5,14 @@
 - Începe cu [PROJECT_STATUS.md](PROJECT_STATUS.md), [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md), [VALIDATION.md](VALIDATION.md) și [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Verifică HEAD, PR-ul activ și modificările locale.
 - Terminalul implicit al utilizatorului este CMD pe Windows. Folosește sintaxa CMD (`%USERPROFILE%`, `cd /d`); marchează explicit orice excepție PowerShell.
 - La fiecare etapă actualizează statusul, changelogul, dovezile de test și limitările relevante. Nu marca un test drept trecut înainte de rezultat; nu confunda un plan sau o probă simulată cu o validare reală.
+- Încheie fiecare iterație cu o recomandare pentru etapa următoare și criterii concrete de acceptare. Include baza Git, commitul rezultat, verificările efectuate și limitările rămase.
+
+## Roluri în colaborare
+
+- **ChatGPT** pregătește arhitectura, cercetarea, specificațiile, strategia și auditul.
+- **Codex** implementează, testează local, depanează, operează Git și integrează PR-urile după trecerea verificărilor.
+- **Utilizatorul** ia deciziile strategice și aprobă direcția proiectului.
+- **Alți agenți AI** pot furniza o evaluare independentă când este necesară, pe baza materialelor autorizate.
 
 ## Cod și date
 
@@ -19,6 +27,7 @@
 - Verifică starea Git și instrucțiunile din proiect înainte de editare. Păstrează modificările existente. Cere autorizare înainte de ștergeri distructive, rescrierea istoricului sau înlocuirea datelor utilizatorului.
 - Adaugă explicit fișierele intenționate. Inspectează diff-ul și fișierele din index înainte de commit. Scanează fișierele și commiturile care urmează să fie publicate. Un fișier deja urmărit necesită o remediere în Git dacă a fost adăugat din greșeală.
 - Verifică destinația publică `IoanNatanael/nazera` înainte de publicare. Rulează Gitleaks pe index și pe istoricul care urmează să fie publicat. Folosește un PR către `main` și păstrează istoricul Git fără force push.
+- Integrează toate modificările prin PR-uri la zi cu `main`, după `Quality gate` de la GitHub Actions. Regula se aplică și administratorilor, fără aprobări obligatorii sau Code Owner. Verifică regula prin API la predarea unei versiuni.
 - Leagă tagurile de versiunea din `identity.py` și de commitul verificat de pe `main`. Publică tagul de versiune după validarea finală.
 
 ## Testare și rulare

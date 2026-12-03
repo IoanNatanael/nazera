@@ -5,6 +5,7 @@ import math
 import platform
 import re
 import sqlite3
+import time
 import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -22,6 +23,9 @@ _SECRET = re.compile(r'(?:sk[-_]|g[hp][a-z]_|ghp_|aiza|xox[bp]-|bearer|password|
 _TERMINALS = ('decision_accepted', 'decision_rejected', 'decision_cancelled', 'action_rejected',
               'action_finished', 'action_failed', 'uncertain')
 _TERMINAL_SQL = ','.join('?' for _ in _TERMINALS)
+_REVISION_EVENT = 'experience_revised'
+_EXPERIENCE_EVENTS = (*_TERMINALS, _REVISION_EVENT)
+_EXPERIENCE_SQL = ','.join('?' for _ in _EXPERIENCE_EVENTS)
 _STATUSES = {'succeeded', 'failed', 'unknown', 'cancelled'}
 _COUNTERS = ('requests', 'promptTokenCount', 'candidatesTokenCount', 'totalTokenCount', 'thoughtsTokenCount')
 _LEGACY_EVIDENCE_KINDS = {'calculate', 'isa', 'research', 'data', 'inspect', 'simulate', 'lab', 'delegate'}
@@ -183,6 +187,54 @@ def terminal(inflight, status, *, errors=(), metrics=None, files=(), evidence_id
     }
 
 
+def _validate_revision(value):
+    if type(value) is not int or not 1 <= value <= 2**31 - 1:
+        raise ValueError('Invalid experience revision')
+
+
+def append_usage_revision(connection, terminal_seq, revision, metrics):
+    """Append a corrected telemetry snapshot in the caller's write transaction."""
+    _validate_revision(revision)
+    if type(terminal_seq) is not int or not 1 <= terminal_seq <= 2**63 - 1:
+        raise ValueError('Invalid terminal event sequence')
+    if not connection.in_transaction:
+        raise ValueError('Experience revision requires a write transaction')
+    original = connection.execute(
+        f'SELECT mission,payload FROM agent_events WHERE seq=? AND kind IN ({_TERMINAL_SQL})',
+        (terminal_seq, *_TERMINALS),
+    ).fetchone()
+    if original is None:
+        raise ValueError('Unknown terminal event')
+    mission, terminal_payload = original
+    terminal_record = json.loads(terminal_payload).get('journal') or {}
+    if terminal_record.get('version') != VERSION:
+        raise ValueError('Experience revision requires a versioned terminal event')
+    corrected = usage(metrics)
+    latest, previous_usage = 1, terminal_record['usage']
+    rows = connection.execute(
+        "SELECT seq,payload FROM agent_events WHERE mission=? AND kind=? "
+        "AND json_extract(payload,'$.terminal_event_seq')=? ORDER BY seq DESC",
+        (mission, _REVISION_EVENT, terminal_seq),
+    )
+    for seq, payload in rows:
+        prior = json.loads(payload)
+        if prior['revision'] == revision:
+            if prior['usage'] != corrected:
+                raise ValueError('Conflicting experience revision')
+            return seq
+        if prior['revision'] > latest:
+            latest, previous_usage = prior['revision'], prior['usage']
+    if revision != latest + 1:
+        raise ValueError('Experience revisions must be consecutive')
+    if corrected == previous_usage:
+        raise ValueError('Experience revision must change telemetry')
+    record = {'version': VERSION, 'terminal_event_seq': terminal_seq, 'revision': revision, 'usage': corrected}
+    return connection.execute(
+        'INSERT INTO agent_events(mission,created,kind,payload) VALUES(?,?,?,?)',
+        (mission, time.time(), _REVISION_EVENT, json.dumps(record, sort_keys=True)),
+    ).lastrowid
+
+
 class ExperienceReader:
     """Read committed events from one explicitly selected studio.sqlite."""
 
@@ -233,8 +285,8 @@ class ExperienceReader:
         experiences = []
         with self._snapshot() as connection:
             rows = connection.execute(
-                f'SELECT * FROM agent_events WHERE seq>? AND kind IN ({_TERMINAL_SQL}) ORDER BY seq',
-                (after, *_TERMINALS),
+                f'SELECT * FROM agent_events WHERE seq>? AND kind IN ({_EXPERIENCE_SQL}) ORDER BY seq',
+                (after, *_EXPERIENCE_EVENTS),
             )
             for row in rows:
                 cursor = self._token('position', row['seq'])
@@ -245,25 +297,30 @@ class ExperienceReader:
                     break
         return {'experiences': experiences, 'next_cursor': cursor}
 
-    def get_experience(self, experience_id):
+    def get_experience(self, experience_id, revision=None):
+        if revision is not None:
+            _validate_revision(revision)
         anchor = self._sequence(experience_id, 'experience')
         with self._snapshot() as connection:
             origin = connection.execute('SELECT mission FROM agent_events WHERE seq=?', (anchor,)).fetchone()
             if origin is None:
                 return None
             rows = connection.execute(
-                f'SELECT * FROM agent_events WHERE mission=? AND seq>=? AND kind IN ({_TERMINAL_SQL}) ORDER BY seq DESC',
-                (origin['mission'], anchor, *_TERMINALS),
+                f'SELECT * FROM agent_events WHERE mission=? AND seq>=? AND kind IN ({_EXPERIENCE_SQL}) ORDER BY seq DESC',
+                (origin['mission'], anchor, *_EXPERIENCE_EVENTS),
             )
             for row in rows:
                 item = self._experience(connection, row)
-                if item and item['experience_id'] == experience_id:
+                if item and item['experience_id'] == experience_id and (revision is None or item['revision'] == revision):
                     return item
         return None
 
-    def get_evidence(self, evidence_id):
+    def get_evidence(self, evidence_id, revision=1):
         if not isinstance(evidence_id, str) or not _HEX_ID.fullmatch(evidence_id):
             raise ValueError('Invalid evidence identifier')
+        _validate_revision(revision)
+        if revision != 1:
+            return None
         with self._snapshot() as connection:
             row = connection.execute(
                 "SELECT * FROM agent_events WHERE kind='action_finished' AND json_valid(payload) "
@@ -280,6 +337,8 @@ class ExperienceReader:
 
     def _experience(self, connection, row):
         payload = json.loads(row['payload'])
+        if row['kind'] == _REVISION_EVENT:
+            return self._revised_experience(connection, row, payload)
         record = payload.get('journal')
         legacy = record is None
         if legacy:
@@ -327,6 +386,24 @@ class ExperienceReader:
             'input_evidence_ids': dependencies, 'output_evidence_id': output,
             'artifact_digests': record.get('artifact_digests', []),
         }
+        return {**item, 'integrity_digest': _digest(item)}
+
+    def _revised_experience(self, connection, row, payload):
+        revision = payload['revision']
+        _validate_revision(revision)
+        if payload['version'] != VERSION or revision == 1:
+            raise ValueError('Unsupported experience revision event')
+        original = connection.execute(
+            f'SELECT * FROM agent_events WHERE seq=? AND mission=? AND seq<? AND kind IN ({_TERMINAL_SQL})',
+            (payload['terminal_event_seq'], row['mission'], row['seq'], *_TERMINALS),
+        ).fetchone()
+        if original is None:
+            raise ValueError('Missing terminal event for experience revision')
+        if (json.loads(original['payload']).get('journal') or {}).get('version') != VERSION:
+            raise ValueError('Experience revision requires a versioned terminal event')
+        item = self._experience(connection, original)
+        item.pop('integrity_digest')
+        item.update(revision=revision, usage=usage(payload['usage']))
         return {**item, 'integrity_digest': _digest(item)}
 
     @staticmethod

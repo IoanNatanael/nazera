@@ -20,6 +20,12 @@ Verificările au folosit profiluri temporare și date sintetice, iar cazurile fu
 - Proba Claude P2 a încheiat misiunea cu `inconclusive` și fără review. Graful a identificat ambii producători. Testul integrat verifică faptul că ruta din aceeași familie este exclusă înainte de apel și că metadatele review-ului eligibil se recitesc din SQLite. [Contractul dovezilor](docs/experience-evidence.md)
 - Prima rulare Windows a întâlnit `WinError 10053` în testul HTTP local pentru un POST fără autorizare. Suita completă a trecut la reluare.
 
+### Verificare pentru acceptarea release-ului
+
+- Testul de revizie pornește de la cursorul salvat după revizia 1, citește reviziile 2 și 3 în ordine după redeschidere și verifică istoricul prin căutare după revizie. O reîncercare identică păstrează aceeași secvență, iar o revizie conflictuală sau neconsecutivă este respinsă. Cazul testat păstrează rezultatul `unknown`.
+- Compararea cu validatorul din arhiva Worker GPT I, Core Iteration 2, a confirmat diferența de format dintre dicționarul producătorului și obiectul `Page` al consumatorului. Adaptorul de normalizare și furnizarea ansamblului de dovezi referite rămân pentru integrarea v0.13.0.
+- Suita completă a rulat 225 de teste pe fiecare platformă. Windows Python 3.13 a avut 224 trecute și 1 omis, iar Ubuntu WSL Python 3.14 a avut 221 trecute și 4 omise. Selftestul autonom a trecut 8/8 pe ambele.
+
 ## v0.12.2 — Learning Readiness
 
 ### Acceptare finală

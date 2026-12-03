@@ -11,7 +11,7 @@ import autonomous_engine as ae
 import autonomous_tools as tools
 import experience_errors as errors
 from evidence_integrity import build_evidence
-from experience_journal import ExperienceReader
+from experience_journal import ExperienceReader, append_usage_revision
 from quotas import QuotaError
 from storage_fixtures import isolated_storage
 
@@ -200,6 +200,46 @@ class ExperienceJournalTests(unittest.TestCase):
         self.assertIsNone(evidence['artifact_ref'])
         with self.assertRaises(ValueError):
             restarted.read_after(execution['experience_id'])
+
+    def test_usage_revisions_resume_after_saved_cursor_without_duplicate_events(self):
+        mid = self.mission()
+        _, inflight = self.begin_calculation(mid)
+        ae.recover()
+        reader = ExperienceReader(self.path)
+        first_page = reader.read_after()
+        original = first_page['experiences'][-1]
+        self.assertEqual(original['revision'], 1)
+        self.assertEqual(original['operational_status'], 'unknown')
+        terminal_seq = original['terminal_event_seq']
+        with ae.db() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            with self.assertRaisesRegex(ValueError, 'consecutive'):
+                append_usage_revision(connection, terminal_seq, 3, {'requests': 2})
+            rev2 = append_usage_revision(connection, terminal_seq, 2, {'requests': 1})
+            rev3 = append_usage_revision(connection, terminal_seq, 3, {'requests': 1, 'totalTokenCount': 20})
+            self.assertEqual(append_usage_revision(connection, terminal_seq, 2, {'requests': 1}), rev2)
+            self.assertEqual(append_usage_revision(connection, terminal_seq, 3, {'requests': 1, 'totalTokenCount': 20}), rev3)
+            with self.assertRaisesRegex(ValueError, 'Conflicting'):
+                append_usage_revision(connection, terminal_seq, 2, {'requests': 2})
+        resumed = ExperienceReader(self.path)
+        second_page = resumed.read_after(first_page['next_cursor'], limit=1)
+        third_page = resumed.read_after(second_page['next_cursor'], limit=1)
+        self.assertEqual(resumed.read_after(first_page['next_cursor'], limit=1), second_page)
+        self.assertEqual(resumed.read_after(third_page['next_cursor'])['experiences'], [])
+        self.assertEqual(resumed.read_after(limit=2), first_page)
+        ident = original['experience_id']
+        self.assertEqual(resumed.get_experience(ident, 1), original)
+        self.assertEqual(resumed.get_experience(ident), third_page['experiences'][0])
+        self.assertIsNone(resumed.get_experience(ident, 4))
+        self.assertIsNone(resumed.get_evidence(inflight['id'], 2))
+        for number, page, expected in ((2, second_page, {'requests': 1}),
+                                       (3, third_page, {'requests': 1, 'totalTokenCount': 20})):
+            (item,) = page['experiences']
+            self.assertEqual(resumed.get_experience(ident, number), item)
+            self.assertEqual(item['usage'], expected)
+            self.assertNotEqual(item['integrity_digest'], original['integrity_digest'])
+            for key in ('experience_id', 'terminal_event_seq', 'operational_status', 'output_evidence_id'):
+                self.assertEqual(item[key], original[key])
 
     def test_journal_never_exports_raw_provider_text_or_action_free_text(self):
         sentinel = 'synthetic confidential marker 734'

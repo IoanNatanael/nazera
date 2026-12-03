@@ -9,7 +9,8 @@ Acesta este planul de dezvoltare, nu o promisiune de funcționalități deja exi
 | v0.10.2 | Benchmark Reliability | Integrată; Engineering Advanced 2.1, separarea livrării de scor |
 | v0.11.0 | Autonomous Agent Engine | Integrată; buclă și recuperare validate offline |
 | v0.12.0 | Engineering Execution Engine | Implementată în PR #4; 8/8 probe native pe două rulări; integrare finală în așteptare |
-| v0.13.0 | Continuous Learning Engine | Următoarea etapă, propusă |
+| v0.12.1 | Public Repository & Quality Infrastructure | Candidat dependent de v0.12.0; CI, securitate, documentație, inventar/lock lab și guvernanță benchmark |
+| v0.13.0 | Continuous Learning Engine | Următoarea etapă după v0.12.1, propusă |
 | v0.14.0 | Advanced Research Engine | Planificată |
 | v0.15.0 | Independent Scientific Validation | Planificată |
 | v1.0.0 | NAZENT | Țintă; agent inginer autonom validat în misiuni delimitate |
@@ -43,3 +44,7 @@ Verificări de unități, ipoteze, condiții la limită, echilibru, convergenț�
 - Instalare, actualizare, backup și revenire validate; documentație și teste actualizate.
 
 Benchmarkul Expert (inclusiv astrofizică computațională) rămâne o direcție propusă, separată de E01–E12. Nu schimbăm suita înghețată fără versionare. Generatorul, auditorul și evaluatorul numeric trebuie să fie separați.
+
+## v0.12.1 — criterii de acceptare
+
+CI trece pe Windows și Linux, scanarea istoricului trece, documentația este lizibilă și statusul public corect. Protecția main se configurează după existența check-ului. Capturăm versiuni reale ale imaginii locale, fără a înlocui producția; buildul candidat și probele rămân verificări separate, iar hashurile de wheels/SBOM sunt extensii viitoare. Suita existentă este public-regression; repo privat și evaluări blind noi se dezvoltă separat. Migrarea SQLite versionată complet se proiectează la v0.13.0.

@@ -18,7 +18,7 @@
 - Folosește `main` pentru versiunile stabile și câte o ramură de lucru pentru fiecare funcționalitate sau corecție. Consultă [fluxul de colaborare](CONTRIBUTING.md) pentru predarea sarcinilor între agenți.
 - Verifică starea Git și instrucțiunile din proiect înainte de editare. Păstrează modificările existente. Cere autorizare înainte de ștergeri distructive, rescrierea istoricului sau înlocuirea datelor utilizatorului.
 - Adaugă explicit fișierele intenționate. Inspectează diff-ul și fișierele din index înainte de commit. Scanează fișierele și commiturile care urmează să fie publicate. Un fișier deja urmărit necesită o remediere în Git dacă a fost adăugat din greșeală.
-- Verifică destinația privată `IoanNatanael/nazera` înainte de publicare. Rulează Gitleaks pe index și pe istoricul care urmează să fie publicat. Folosește un PR către `main` și păstrează istoricul Git fără force push.
+- Verifică destinația publică `IoanNatanael/nazera` înainte de publicare. Rulează Gitleaks pe index și pe istoricul care urmează să fie publicat. Folosește un PR către `main` și păstrează istoricul Git fără force push.
 - Leagă tagurile de versiunea din `identity.py` și de commitul verificat de pe `main`. Publică tagul de versiune după validarea finală.
 
 ## Testare și rulare
@@ -33,3 +33,7 @@
 
 În v0.12.0, `simulate` acceptă exclusiv șabloane numerice validate și surse controlate de aplicație. Nu adăuga opțiuni pentru comenzi shell arbitrare, macro-uri AI pe gazdă sau căi de intrare arbitrare. Codul generat de modele rămâne în Python Lab. Păstrează Docker fără rețea, fără pull și cu imaginea locală fixată; verifică rezultatele prin referințe analitice și nu transforma diagnosticele eșuate în dovezi. Testează cu date sintetice și fără inferență. Probele native trebuie executate pe calculatorul țintă înainte de declararea compatibilității.
 
+
+## Public quality infrastructure
+
+Respectă SECURITY.md, BENCHMARKS.md și LAB_REPRODUCIBILITY.md. Nu include secrete sau fixture-uri blind în Git. Suita publică nu este evaluare blind. CI rulează offline, fără chei și cu permisiuni read-only. Nu activa pull_request_target sau runner personal pentru cod neîncrezut. Păstrează imaginea validată; buildurile candidate sunt explicite. Actualizează statusul și rezultatele numai după verificare. Protecțiile GitHub se configurează separat de workflow.

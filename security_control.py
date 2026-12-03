@@ -1,0 +1,460 @@
+"""Deterministic execution authority (v0.12.4, WP-01).
+
+Trusted application/operator code owns the ledger. AI output is data, never a
+grant, policy or lease. This module is not an OS sandbox. Callers must bind
+requests to the actual arguments and consume leases at the effect boundary.
+No implicit profile selection, model inference, or credential access.
+"""
+from contextlib import contextmanager
+from dataclasses import dataclass
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import sqlite3
+import time
+import uuid
+
+POLICY_VERSION = "execution/1.0"
+# Capability names, minimum required reservation and maximum per-operation
+# limits. Extra or unknown capabilities are never interpreted as permission.
+CAPABILITIES = frozenset({
+    "calculate", "isa", "inspect", "finish", "stop",
+    "research", "data", "lab", "simulate", "director", "delegate", "review",
+    "local_model",
+})
+MODEL_CALLS = frozenset({"director", "delegate", "review", "local_model"})
+EXTERNAL = frozenset({"research", "data"})
+CLASSES = frozenset({"PUBLIC", "LOCAL", "SENSITIVE", "SECRET"})
+MAX_ACTIONS = 1000
+MAX_CALLS = 200
+MAX_TOKENS = 2_000_000
+MAX_SECONDS = 86400
+MAX_LEASE_SECONDS = 30
+MAX_OPERATION_SECONDS = 480
+MAX_OPERATION_TOKENS = 32768
+MAX_ARGUMENT_BYTES = 512 * 1024
+ACTIVE = ("started", "cancel_requested")
+CHARGED = ("reserved", "started", "cancel_requested", "succeeded", "failed", "cancelled", "uncertain")
+
+
+class SecurityDenied(RuntimeError):
+    """Fixed diagnostic codes; never includes request data."""
+
+
+def _identifier(value):
+    return isinstance(value, str) and 0 < len(value) <= 256 and not any(ord(c) < 32 for c in value)
+
+
+def _integer(value, low, high):
+    return type(value) is int and low <= value <= high
+
+
+def _number(value):
+    return type(value) in (float, int) and math.isfinite(value)
+
+
+def _json(value):
+    try:
+        # Only the JSON data model, no custom encoders or nonfinite values.
+        def check(obj, depth=0):
+            if depth > 32:
+                raise ValueError()
+            if isinstance(obj, dict):
+                if any(type(k) is not str for k in obj):
+                    raise ValueError()
+                for v in obj.values():
+                    check(v, depth+1)
+            elif isinstance(obj, list):
+                for v in obj:
+                    check(v, depth+1)
+            elif obj is not None and type(obj) not in (str, bool, int, float):
+                raise ValueError()
+        check(value)
+        encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+        if len(encoded.encode("ascii")) > MAX_ARGUMENT_BYTES:
+            raise ValueError()
+        return encoded
+    except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+        raise SecurityDenied("invalid_arguments") from None
+
+
+@dataclass(frozen=True)
+class SecurityPolicy:
+    version: str = POLICY_VERSION
+    capabilities: frozenset = CAPABILITIES
+    max_actions: int = MAX_ACTIONS
+    max_calls: int = MAX_CALLS
+    max_tokens: int = MAX_TOKENS
+    max_seconds: int = MAX_SECONDS
+
+    @property
+    def identity(self):
+        return hashlib.sha256(_json({
+            "version": self.version, "capabilities": sorted(self.capabilities),
+            "limits": [self.max_actions, self.max_calls, self.max_tokens, self.max_seconds],
+            "operation_limits": [MAX_OPERATION_SECONDS, MAX_OPERATION_TOKENS, MAX_LEASE_SECONDS],
+            "model_calls": sorted(MODEL_CALLS), "external": sorted(EXTERNAL),
+            "classes": sorted(CLASSES),
+        }).encode("ascii")).hexdigest()
+
+
+POLICY = SecurityPolicy()
+
+
+@dataclass(frozen=True)
+class MissionGrant:
+    mission_id: str
+    capabilities: frozenset
+    routes: frozenset
+    actions: int
+    calls: int
+    tokens: int
+    seconds: int
+    deadline: float
+    cloud_data: frozenset = frozenset({"PUBLIC"})
+    policy_version: str = POLICY_VERSION
+
+
+@dataclass(frozen=True)
+class ExecutionRequest:
+    mission_id: str
+    action: str
+    arguments: str  # canonical JSON, captured before authorization
+    destination: str = ""
+    references: tuple = ()
+    data_class: str = "LOCAL"
+    calls: int = 0
+    tokens: int = 0
+    seconds: int = 1
+
+    @classmethod
+    def create(cls, mission_id, action, arguments, **kwargs):
+        if not isinstance(arguments, dict):
+            raise SecurityDenied("invalid_arguments")
+        return cls(mission_id, action, _json(arguments), **kwargs)
+
+    def validate(self):
+        if not _identifier(self.mission_id) or not _identifier(self.action):
+            raise SecurityDenied("invalid_request")
+        if type(self.arguments) is not str:
+            raise SecurityDenied("invalid_arguments")
+        try:
+            if len(self.arguments) > MAX_ARGUMENT_BYTES:
+                raise ValueError()
+            decoded = json.loads(self.arguments)
+        except (ValueError, RecursionError):
+            raise SecurityDenied("invalid_arguments") from None
+        if not isinstance(decoded, dict) or _json(decoded) != self.arguments:
+            raise SecurityDenied("invalid_arguments")
+        if self.destination != "" and not _identifier(self.destination):
+            raise SecurityDenied("invalid_destination")
+        if type(self.references) is not tuple or len(self.references) > 256 or not all(_identifier(v) for v in self.references):
+            raise SecurityDenied("invalid_references")
+        if type(self.data_class) is not str or self.data_class not in CLASSES:
+            raise SecurityDenied("unknown_data_class")
+        if not _integer(self.calls, 0, 1) or not _integer(self.tokens, 0, MAX_OPERATION_TOKENS) or not _integer(self.seconds, 1, MAX_OPERATION_SECONDS):
+            raise SecurityDenied("invalid_reservation")
+        if self.action in MODEL_CALLS:
+            if self.calls != 1 or self.tokens < 1 or not self.destination:
+                raise SecurityDenied("missing_model_reservation")
+        elif self.calls or self.tokens:
+            raise SecurityDenied("invalid_reservation")
+
+    @property
+    def fingerprint(self):
+        self.validate()
+        return hashlib.sha256(_json({
+            "mission": self.mission_id, "action": self.action,
+            "arguments": json.loads(self.arguments), "destination": self.destination,
+            "references": list(self.references), "data_class": self.data_class,
+        }).encode("ascii")).hexdigest()
+
+    @property
+    def binding(self):
+        return hashlib.sha256(_json({
+            "fingerprint": self.fingerprint, "calls": self.calls,
+            "tokens": self.tokens, "seconds": self.seconds,
+        }).encode("ascii")).hexdigest()
+
+
+@dataclass(frozen=True)
+class AuthorizationDecision:
+    verdict: str
+    reason: str
+    policy_identity: str
+    limits: tuple = ()
+
+
+@dataclass(frozen=True)
+class ExecutionLease:
+    execution_id: str
+    mission_id: str
+    binding: str
+    expires_at: float
+
+
+@dataclass(frozen=True)
+class ExecutionOutcome:
+    state: str
+    cleanup_verified: bool
+    effects_uncertain: bool = False
+    observed_calls: int = 0
+    observed_tokens: int = 0
+
+
+_SCHEMA = """
+CREATE TABLE control (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    policy TEXT NOT NULL, stopped INTEGER NOT NULL CHECK(stopped IN (0,1))
+);
+CREATE TABLE grants (
+    mission TEXT PRIMARY KEY, policy TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0,
+    capabilities TEXT NOT NULL, routes TEXT NOT NULL, cloud_data TEXT NOT NULL,
+    actions INTEGER NOT NULL, calls INTEGER NOT NULL, tokens INTEGER NOT NULL,
+    seconds INTEGER NOT NULL, deadline REAL NOT NULL
+);
+CREATE TABLE executions (
+    id TEXT PRIMARY KEY, mission TEXT NOT NULL REFERENCES grants(mission),
+    policy TEXT NOT NULL, fingerprint TEXT NOT NULL, binding TEXT NOT NULL,
+    action TEXT NOT NULL, calls INTEGER NOT NULL, tokens INTEGER NOT NULL,
+    seconds INTEGER NOT NULL, expiry REAL NOT NULL, state TEXT NOT NULL
+       CHECK(state IN ('reserved','started','cancel_requested','revoked',
+                       'succeeded','failed','cancelled','uncertain')),
+    cleanup INTEGER, observed_calls INTEGER, observed_tokens INTEGER
+);
+CREATE INDEX execution_mission ON executions(mission,state);
+CREATE INDEX execution_replay ON executions(mission,fingerprint,state);
+"""
+
+
+class SecurityControl:
+    """SQLite ledger. Creation is explicit; opening an absent ledger fails closed.
+
+    The caller must enforce one application instance before recovery. This is
+    an in-process trusted-code boundary, not protection against same-user malware.
+    """
+    def __init__(self, path, *, clock=time.time):
+        self.path = Path(path).absolute()
+        self.clock = clock
+        with self._tx() as db:
+            self._policy(db, allow_stopped=True)
+
+    @classmethod
+    def initialize(cls, path, *, clock=time.time):
+        path = Path(path).absolute()
+        # Exclusive create; never silently replace an existing/corrupt ledger.
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        db = sqlite3.connect(path)
+        try:
+            db.executescript(_SCHEMA)
+            db.execute("INSERT INTO control VALUES(1,?,0)", (POLICY.identity,))
+            db.commit()
+        finally:
+            db.close()
+        return cls(path, clock=clock)
+
+    @contextmanager
+    def _tx(self):
+        db = None
+        try:
+            if not self.path.is_file() or self.path.is_symlink():
+                raise SecurityDenied("ledger_unavailable")
+            db = sqlite3.connect(self.path.as_uri()+"?mode=rw", uri=True, timeout=5, isolation_level=None)
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("BEGIN IMMEDIATE")
+            yield db
+            db.execute("COMMIT")
+        except sqlite3.Error:
+            if db is not None and db.in_transaction:
+                db.rollback()
+            raise SecurityDenied("ledger_unavailable") from None
+        except BaseException:
+            if db is not None and db.in_transaction:
+                db.rollback()
+            raise
+        finally:
+            if db is not None:
+                db.close()
+
+    def _now(self):
+        now = self.clock()
+        if not _number(now):
+            raise SecurityDenied("clock_unavailable")
+        return now
+
+    def _policy(self, db, *, allow_stopped=False):
+        row = db.execute("SELECT policy,stopped FROM control WHERE singleton=1").fetchone()
+        if row is None or row["policy"] != POLICY.identity or row["stopped"] not in (0,1):
+            raise SecurityDenied("policy_unavailable")
+        if row["stopped"] and not allow_stopped:
+            raise SecurityDenied("emergency_stop")
+        return row
+
+    def register_grant(self, grant):
+        """Trusted operator/application entry point, never a model action."""
+        now = self._now()
+        if (type(grant) is not MissionGrant or not _identifier(grant.mission_id)
+                or grant.policy_version != POLICY.version
+                or type(grant.capabilities) is not frozenset or not grant.capabilities <= POLICY.capabilities
+                or type(grant.routes) is not frozenset or not all(_identifier(r) for r in grant.routes)
+                or type(grant.cloud_data) is not frozenset or not grant.cloud_data <= {"PUBLIC", "LOCAL", "SENSITIVE"}
+                or not _integer(grant.actions, 1, POLICY.max_actions)
+                or not _integer(grant.calls, 0, POLICY.max_calls)
+                or not _integer(grant.tokens, 0, POLICY.max_tokens)
+                or not _integer(grant.seconds, 1, POLICY.max_seconds)
+                or not _number(grant.deadline) or not now < grant.deadline <= now + POLICY.max_seconds):
+            raise SecurityDenied("invalid_grant")
+        with self._tx() as db:
+            self._policy(db)
+            if db.execute("SELECT 1 FROM grants WHERE mission=?", (grant.mission_id,)).fetchone():
+                raise SecurityDenied("grant_exists")
+            db.execute("INSERT INTO grants VALUES(?,?,0,?,?,?,?,?,?,?,?)", (
+                grant.mission_id, POLICY.identity, _json(sorted(grant.capabilities)),
+                _json(sorted(grant.routes)), _json(sorted(grant.cloud_data)),
+                grant.actions, grant.calls, grant.tokens, grant.seconds, grant.deadline,
+            ))
+
+    def _check(self, db, request, *, check_budget=True):
+        if type(request) is not ExecutionRequest:
+            raise SecurityDenied("invalid_request")
+        request.validate()
+        self._policy(db)
+        now = self._now()
+        grant = db.execute("SELECT * FROM grants WHERE mission=?", (request.mission_id,)).fetchone()
+        if grant is None or grant["revoked"] or grant["policy"] != POLICY.identity:
+            raise SecurityDenied("grant_unavailable")
+        if now + request.seconds > grant["deadline"]:
+            raise SecurityDenied("deadline")
+        if request.action not in POLICY.capabilities or request.action not in json.loads(grant["capabilities"]):
+            raise SecurityDenied("capability_denied")
+        if request.destination and request.destination not in json.loads(grant["routes"]):
+            raise SecurityDenied("route_denied")
+        if request.action in EXTERNAL and not request.destination:
+            raise SecurityDenied("route_denied")
+        if request.data_class == "SECRET":
+            raise SecurityDenied("secret_denied")
+        if request.destination and request.destination != "local" and request.data_class not in json.loads(grant["cloud_data"]):
+            raise SecurityDenied("disclosure_denied")
+        if check_budget:
+            # Expired reservations never reached dispatch; safe to revoke.
+            db.execute("UPDATE executions SET state='revoked' WHERE state='reserved' AND expiry<=?", (now,))
+            if db.execute("SELECT 1 FROM executions WHERE mission=? AND fingerprint=? AND state IN ('reserved','started','cancel_requested','uncertain')",
+                          (request.mission_id, request.fingerprint)).fetchone():
+                raise SecurityDenied("replay_or_inflight")
+            used = db.execute(
+                "SELECT COUNT(*),COALESCE(SUM(calls),0),COALESCE(SUM(tokens),0),COALESCE(SUM(seconds),0) "
+                "FROM executions WHERE mission=? AND state!='revoked'", (request.mission_id,)).fetchone()
+            for current, needed, limit in zip(used, (1,request.calls,request.tokens,request.seconds),
+                                               (grant["actions"],grant["calls"],grant["tokens"],grant["seconds"])):
+                if current + needed > limit:
+                    raise SecurityDenied("budget_exhausted")
+        return grant
+
+    def authorize(self, request):
+        """Informational only. reserve() repeats every check atomically."""
+        try:
+            with self._tx() as db:
+                grant = self._check(db, request)
+                return AuthorizationDecision("ALLOW", "authorized", POLICY.identity,
+                                             tuple(grant[k] for k in ("actions","calls","tokens","seconds")))
+        except SecurityDenied as exc:
+            return AuthorizationDecision("DENY", str(exc), POLICY.identity)
+        except (ValueError, TypeError, KeyError):
+            return AuthorizationDecision("DENY", "policy_unavailable", POLICY.identity)
+
+    def reserve(self, request, *, ttl=MAX_LEASE_SECONDS):
+        if not _integer(ttl, 1, MAX_LEASE_SECONDS):
+            raise SecurityDenied("invalid_lease_ttl")
+        with self._tx() as db:
+            grant = self._check(db, request)
+            ident = uuid.uuid4().hex
+            expiry = min(self._now()+ttl, grant["deadline"]-request.seconds)
+            if expiry <= self._now():
+                raise SecurityDenied("deadline")
+            db.execute("INSERT INTO executions(id,mission,policy,fingerprint,binding,action,calls,tokens,seconds,expiry,state) "
+                       "VALUES(?,?,?,?,?,?,?,?,?,?,'reserved')",
+                       (ident,request.mission_id,POLICY.identity,request.fingerprint,request.binding,
+                        request.action,request.calls,request.tokens,request.seconds,expiry))
+            return ExecutionLease(ident, request.mission_id, request.binding, expiry)
+
+    def dispatch(self, lease, request):
+        """Consume once, at the actual effect boundary, using the actual request."""
+        if type(lease) is not ExecutionLease:
+            raise SecurityDenied("lease_required")
+        with self._tx() as db:
+            self._check(db, request, check_budget=False)
+            row = db.execute("SELECT * FROM executions WHERE id=?", (lease.execution_id,)).fetchone()
+            if (row is None or row["state"] != "reserved" or row["policy"] != POLICY.identity
+                    or row["mission"] != request.mission_id or row["mission"] != lease.mission_id
+                    or row["binding"] != request.binding or row["binding"] != lease.binding
+                    or row["expiry"] != lease.expires_at or row["expiry"] <= self._now()):
+                raise SecurityDenied("invalid_or_consumed_lease")
+            db.execute("UPDATE executions SET state='started' WHERE id=?", (lease.execution_id,))
+            return lease.execution_id
+
+    def cancel(self, execution_id):
+        with self._tx() as db:
+            self._policy(db, allow_stopped=True)
+            row = db.execute("SELECT state FROM executions WHERE id=?", (execution_id,)).fetchone()
+            if row is None:
+                raise SecurityDenied("unknown_execution")
+            state = {"reserved":"revoked","started":"cancel_requested"}.get(row[0], row[0])
+            db.execute("UPDATE executions SET state=? WHERE id=?", (state,execution_id))
+            return state
+
+    def finalize(self, execution_id, outcome):
+        if (type(outcome) is not ExecutionOutcome or outcome.state not in ("succeeded","failed","cancelled","uncertain")
+                or type(outcome.cleanup_verified) is not bool or type(outcome.effects_uncertain) is not bool
+                or not _integer(outcome.observed_calls,0,MAX_CALLS)
+                or not _integer(outcome.observed_tokens,0,MAX_TOKENS)):
+            raise SecurityDenied("invalid_outcome")
+        with self._tx() as db:
+            self._policy(db, allow_stopped=True)
+            row = db.execute("SELECT state,calls,tokens FROM executions WHERE id=?", (execution_id,)).fetchone()
+            if row is None or row["state"] not in ACTIVE:
+                raise SecurityDenied("invalid_execution_state")
+            state = outcome.state
+            if (not outcome.cleanup_verified or outcome.effects_uncertain
+                    or (row["state"] == "cancel_requested" and state == "succeeded")
+                    or outcome.observed_calls > row["calls"] or outcome.observed_tokens > row["tokens"]):
+                state = "uncertain"
+            db.execute("UPDATE executions SET state=?,cleanup=?,observed_calls=?,observed_tokens=? WHERE id=?",
+                       (state,int(outcome.cleanup_verified),outcome.observed_calls,outcome.observed_tokens,execution_id))
+            return state
+
+    def revoke_mission(self, mission_id):
+        with self._tx() as db:
+            self._policy(db, allow_stopped=True)
+            db.execute("UPDATE grants SET revoked=1 WHERE mission=?", (mission_id,))
+            db.execute("UPDATE executions SET state='revoked' WHERE mission=? AND state='reserved'", (mission_id,))
+            db.execute("UPDATE executions SET state='cancel_requested' WHERE mission=? AND state='started'", (mission_id,))
+            return tuple(row[0] for row in db.execute("SELECT id FROM executions WHERE mission=? AND state='cancel_requested'", (mission_id,)))
+
+    def emergency_stop(self):
+        """Persist stop and revoke outstanding leases; WP-04 must kill/verify runtimes."""
+        with self._tx() as db:
+            self._policy(db, allow_stopped=True)
+            db.execute("UPDATE control SET stopped=1 WHERE singleton=1")
+            db.execute("UPDATE grants SET revoked=1")
+            db.execute("UPDATE executions SET state='revoked' WHERE state='reserved'")
+            db.execute("UPDATE executions SET state='cancel_requested' WHERE state='started'")
+            return tuple(row[0] for row in db.execute("SELECT id FROM executions WHERE state='cancel_requested'"))
+
+    def recover(self):
+        """After exclusive application startup only: never re-dispatch in-flight work."""
+        with self._tx() as db:
+            self._policy(db, allow_stopped=True)
+            db.execute("UPDATE executions SET state='revoked' WHERE state='reserved'")
+            db.execute("UPDATE executions SET state='uncertain',cleanup=0 WHERE state IN ('started','cancel_requested')")
+
+    def state(self, execution_id):
+        with self._tx() as db:
+            self._policy(db, allow_stopped=True)
+            row = db.execute("SELECT state FROM executions WHERE id=?", (execution_id,)).fetchone()
+            if row is None:
+                raise SecurityDenied("unknown_execution")
+            return row[0]

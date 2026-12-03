@@ -5,13 +5,12 @@
 | Element | Stare |
 |---|---|
 | Repository | Public, IoanNatanael/nazera; fără licență permisivă selectată |
-| Versiune stabilă | v0.12.1, tag adnotat și publicat la `dd4fafe`. v0.12.0 este publicată la `b4744b7`. |
-| Candidat tehnic | v0.12.2 Learning Readiness, verificat pe profiluri temporare. Dovezi în [VALIDATION.md](VALIDATION.md). |
-| Versiune următoare | v0.13.0 Continuous Learning Engine, planificată după Learning Readiness |
-| Ramuri | main stabilă; ramurile istorice feature/engineering-execution-engine și feature/public-quality-infrastructure integrate |
-| PR integrate | [#4](https://github.com/IoanNatanael/nazera/pull/4) la `b4744b7`, [#5](https://github.com/IoanNatanael/nazera/pull/5) la `dd4fafe` și [#6](https://github.com/IoanNatanael/nazera/pull/6) la `995f06f` |
+| Versiune stabilă | [v0.12.2 Learning Readiness](https://github.com/IoanNatanael/nazera/tree/v0.12.2), tag adnotat și publicat pe commitul de integrare `0124eb7`. Tagurile precedente indică `dd4fafe` pentru v0.12.1 și `b4744b7` pentru v0.12.0. |
+| Versiune următoare | v0.13.0 Continuous Learning Engine, arhitectură în proiectare |
+| Ramuri | `main` este ramura stabilă. `feature/learning-readiness` a fost integrată prin PR. |
+| PR de release | [#8](https://github.com/IoanNatanael/nazera/pull/8), integrat în `main` la `0124eb7` |
 | Ultimul commit v0.12.0 cu probe native | 719b12c9196defc9f3db36c04039a92eff3dddda |
-| CI v0.12.1 | Toate cele cinci joburi au trecut pe [commitul de release](https://github.com/IoanNatanael/nazera/actions/runs/47001976744) și [după PR #6](https://github.com/IoanNatanael/nazera/actions/runs/47003327604). |
+| CI v0.12.2 | Toate cele cinci joburi au trecut după integrare la `0124eb7`. [Rularea CI pe main](https://github.com/IoanNatanael/nazera/actions/runs/47006284325) |
 | Protecție main | PR obligatoriu, `Quality gate` de la GitHub Actions și ramuri la zi, inclusiv pentru administratori. Zero aprobări obligatorii. Force push și ștergerea ramurii sunt blocate. |
 | Securitate GitHub | Raportare privată, alerte și actualizări de securitate Dependabot, scanare de secrete și push protection active, confirmate prin API. |
 | Suită de benchmarkuri | engineering-advanced-2.1; 12 teste publice de regresie, nu blind |

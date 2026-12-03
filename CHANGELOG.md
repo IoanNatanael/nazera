@@ -4,6 +4,8 @@ Rezumat al etapelor documentate în README și istoricul Git. Nu este o listă e
 
 ## v0.12.2 — Learning Readiness
 
+Integrată prin [PR #8](https://github.com/IoanNatanael/nazera/pull/8) și publicată ca [tag adnotat v0.12.2](https://github.com/IoanNatanael/nazera/tree/v0.12.2) la `0124eb7`. Toate cele cinci joburi [CI pe main](https://github.com/IoanNatanael/nazera/actions/runs/47006284325) au trecut după integrare.
+
 - Checkpointuri recuperabile pentru decizii și acțiuni cu rezultat necunoscut, corelate cu jurnalul SQLite.
 - Publicare de artefacte prin descriptori verificați, limite pe lot și manifest SHA-256 pe Windows și Linux.
 - Identitatea imaginii Python Lab fixată pe execuție, cu opțiune pentru un ID aprobat și proveniență în `execution.json`.

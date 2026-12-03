@@ -1,5 +1,6 @@
 """WP-01 contract tests. No runtime, real credentials or inference."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 import sqlite3
@@ -119,7 +120,7 @@ class SecurityControlTests(unittest.TestCase):
     def test_missing_and_corrupt_policy_fail_closed(self):
         with self.assertRaises(SecurityDenied):
             SecurityControl(Path(self.temp.name)/"missing.sqlite")
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("UPDATE control SET policy='invalid'")
         self.assertEqual(self.control.authorize(self.request()).verdict, "DENY")
         with self.assertRaises(SecurityDenied):

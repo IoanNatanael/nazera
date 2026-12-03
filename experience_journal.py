@@ -112,6 +112,7 @@ def context(mission, phase, action=None, *, visible=None):
         'available_evidence_ids': _ids([item['id'] for item in mission['evidence']]),
         'recent_observations': [{'step': item['step'], 'kind': item['kind']} for item in mission['observations'][-4:]],
         'input_action': action_summary(action) if action else None,
+        'tool_identity': {'kind': action['kind'], 'adapter_version': APP_VERSION} if action else None,
     }
     if visible is not None:
         snapshot['director_view'] = {
@@ -150,7 +151,10 @@ def result_summary(kind, result):
              'reference': _numeric(metric.get('reference')), 'passed': metric.get('passed') is True}
             for metric in data.get('metrics', []) if isinstance(metric, dict)
         ]
-        return {'model': _label(data.get('model')), 'reference_checks': metrics}
+        executables = {key: value for key, value in data.get('executable_digests', {}).items()
+                       if _label(key) and isinstance(value, str) and _DIGEST.fullmatch(value)}
+        return {'model': _label(data.get('model')), 'reference_checks': metrics,
+                'template_version': _label(data.get('template_version')), 'executable_digests': executables}
     if kind == 'review' and result['review']['verdict'] in ('pass', 'revise', 'inconclusive'):
         return {'reported_verdict': result['review']['verdict']}
     return None

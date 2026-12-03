@@ -198,6 +198,24 @@ class ExperienceJournalTests(unittest.TestCase):
         for file in ae.workspace(mid).glob('steps/*/action.json'):
             self.assertNotIn(sentinel, file.read_text(encoding='utf-8'))
 
+    def test_simulation_snapshot_preserves_tool_identity_and_reference_check(self):
+        mid = self.mission()
+        ae.change(mid, lambda c, state: state.update(engineering_models=['rc_charge']))
+        state = ae.begin_decision(mid)
+        validated = ae.validate(state, action('simulate', {'model':'rc_charge', 'parameters':{}}))
+        inflight = ae.begin_action(mid, validated, {})['inflight']
+        simulated = {'model':'rc_charge', 'template_version':'synthetic-v1',
+                     'executable_digests':{'ngspice':'a'*64, 'invalid':'private/path'},
+                     'metrics':[{'name':'voltage', 'value':1, 'reference':1, 'passed':True}]}
+        ae.finish_action(mid, inflight['id'], {'summary':'Synthetic simulation', 'files':[],
+                                              'usage':{}, 'review':None, 'simulation':simulated})
+        observed = self.episodes(mid)[-1]
+        self.assertEqual(observed['context']['tool_identity']['kind'], 'simulate')
+        self.assertEqual(observed['result_summary']['template_version'], 'synthetic-v1')
+        self.assertEqual(observed['result_summary']['executable_digests'], {'ngspice':'a'*64})
+        self.assertEqual(observed['result_summary']['reference_checks'][0]['passed'], True)
+        self.assertEqual(observed['epistemic_status'], 'not_assessed')
+
     def test_legacy_conflicting_failure_is_unknown_and_unlinked_rows_are_incomplete(self):
         mid = self.mission()
         ident = 'a'*32

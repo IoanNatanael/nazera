@@ -40,6 +40,7 @@ _MESSAGES = {
     'model_unavailable': 'Model indisponibil',
     'policy_restriction': 'Acțiune restricționată de politică',
     'response_truncated': 'Răspuns trunchiat',
+    'response_size_limit': 'Răspunsul depășește limita adaptorului',
     'missing_model_response': 'Lipsește răspunsul final',
     'invalid_model_response': 'Directorul nu a returnat un obiect JSON valid',
     'invalid_decision_contract': 'Contractul acțiunii propuse este invalid',
@@ -85,6 +86,16 @@ class ExecutionError(ValueError):
         super().__init__(message(causes))
 
 
+class DeliveryError(RuntimeError):
+    """Observed failure after delivery, with metrics already available from the adapter."""
+
+    def __init__(self, status, metrics):
+        category, tag = _DELIVERY.get(status, ('unknown', 'unknown'))
+        self.causes = (Cause(category, tag, origin_code=status),)
+        self.usage = metrics
+        super().__init__(message(self.causes))
+
+
 def message(causes):
     primary = causes[0]
     label = _MESSAGES.get(primary.code, _MESSAGES['unknown'])
@@ -102,7 +113,7 @@ def _http_cause(status, certainty):
 
 
 def invocation(exc):
-    if isinstance(exc, ExecutionError):
+    if isinstance(exc, (ExecutionError, DeliveryError)):
         return exc.causes
     if isinstance(exc, HTTPError):
         return (_http_cause(exc.code, 'confirmed'),)
@@ -137,11 +148,14 @@ def invocation(exc):
 def decision_contract(exc):
     if isinstance(exc, ExecutionError):
         return exc.causes
+    if isinstance(exc, ValueError) and str(exc) == 'Nicio rută eligibilă în buget și permisiuni':
+        return (Cause('permission', 'policy_restriction', 'inferred'),
+                Cause('quota', 'local_resource_limit', 'inferred'))
     return (Cause('input', 'invalid_decision_contract'),)
 
 
 def action(exc, kind, engineering_failure):
-    if isinstance(exc, ExecutionError):
+    if isinstance(exc, (ExecutionError, DeliveryError)):
         return exc.causes
     if isinstance(exc, engineering_failure):
         code = exc.code

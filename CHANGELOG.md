@@ -7,6 +7,7 @@ Rezumat al etapelor documentate în README și istoricul Git. Nu este o listă e
 - Jurnalul autonom distinge cauzele furnizorului, transportului, cotelor, contractului decizional, calculului și verificării. Erorile ambigue păstrează certitudinea și, când sunt disponibile, mai multe cauze.
 - Pornirea și rezultatul includ contextul decizional filtrat, versiuni, referințe la dovezi și consumul observat. Cititorul local `ExperienceReader` 1.0 expune starea operațională și starea epistemică separat.
 - Jurnalul își păstrează identitatea la backup și restaurare. Evenimentele istorice rămân intacte și sunt marcate ca incomplete la citire. Recuperarea unei acțiuni incerte păstrează rezultatul necunoscut.
+- Proveniența observată a dovezilor include dependențe și limitele fragmentelor primite de reviewer. Reutilizarea textuală detectată exclude familia producătorului din selecția reviewerului. [Contractul dovezilor](docs/experience-evidence.md)
 
 ## v0.12.2 — Learning Readiness
 

@@ -14,6 +14,12 @@ Registrul precizează sursa fiecărei dovezi, fie verificare locală directă, r
 
 Verificările au folosit profiluri temporare și date sintetice, iar cazurile furnizorilor au folosit mock-uri.
 
+### Candidat integrat
+
+- Windows Python 3.13 și Ubuntu WSL Python 3.14 au rulat câte 224 de teste. Pe Windows au trecut 223, cu 1 omis, iar pe Ubuntu au trecut 220, cu 4 omise. Selftestul autonom a trecut 8/8 pe ambele.
+- Proba Claude P2 a încheiat misiunea cu `inconclusive` și fără review. Graful a identificat ambii producători. Testul integrat verifică faptul că ruta din aceeași familie este exclusă înainte de apel și că metadatele review-ului eligibil se recitesc din SQLite. [Contractul dovezilor](docs/experience-evidence.md)
+- Prima rulare Windows a întâlnit `WinError 10053` în testul HTTP local pentru un POST fără autorizare. Suita completă a trecut la reluare.
+
 ## v0.12.2 — Learning Readiness
 
 ### Acceptare finală

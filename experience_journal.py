@@ -9,6 +9,7 @@ import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from evidence_integrity import PROVIDERS, PUBLIC_MODEL, export_evidence
 from identity import VERSION as APP_VERSION
 
 
@@ -49,6 +50,17 @@ def _label(value):
     return value if isinstance(value, str) and _LABEL.fullmatch(value) and not _SECRET.search(value) else None
 
 
+def _public_model(value):
+    return value if isinstance(value, str) and PUBLIC_MODEL.fullmatch(value) else None
+
+
+def public_route(route):
+    if route == 'local':
+        return route
+    provider, _, model = route.partition(':') if isinstance(route, str) else ('', '', '')
+    return route if provider in PROVIDERS and _public_model(model) else None
+
+
 def _ids(values):
     return [value for value in values if isinstance(value, str) and _HEX_ID.fullmatch(value)]
 
@@ -85,11 +97,11 @@ def action_summary(action):
     elif kind == 'delegate':
         kept = {'role': _label(args['role'])}
     return {'kind': kind, 'args': kept, 'omitted_args': sorted(set(args) - kept.keys()),
-            'evidence': _ids(action['evidence']), 'route': _label(action['route']),
+            'evidence': _ids(action['evidence']), 'route': public_route(action['route']),
             'fingerprint': action['fingerprint']}
 
 
-def context(mission, phase, action=None, *, visible=None):
+def context(mission, phase, action=None, *, visible=None, settings=None):
     route = mission['director'] if phase == 'decision' else action['route']
     provider, _, model = route.partition(':') if route else ('', '', '')
     if route == 'local':
@@ -100,15 +112,16 @@ def context(mission, phase, action=None, *, visible=None):
         'version': VERSION, 'mode': mission['mode'], 'step': mission['used']['steps'],
         'checkpoint_schema': mission['schema'], 'decision_contract': DECISION_CONTRACT,
         'application_version': APP_VERSION, 'application_commit': None, 'python_version': platform.python_version(),
-        'provider': _label(provider), 'model': _label(model), 'model_version': None,
-        'settings': {'structured': phase == 'decision' or action['kind'] == 'review'} if provider else None,
+        'provider': provider if provider in PROVIDERS else None, 'model': _public_model(model), 'model_version': None,
+        'settings': settings if provider in PROVIDERS else None,
         'goal_reference': {'kind': 'local_mission', 'mission_id': mission['id'], 'access_class': 'restricted'},
         'limits': mission['limits'], 'reserved': mission['used'], 'deadline': mission['deadline'],
         'permissions': {'cloud': mission['cloud_confirmed'], 'public_network': mission['public_network'],
                         'lab': mission['lab'], 'review_required': mission['require_review'],
                         'engineering_models': [model for entry in mission.get('engineering_models', [])
                                                if (model := _label(entry))]},
-        'routes': [route for entry in mission['routes'][:8] if (route := _label(entry))],
+        'routes': [route for entry in mission['routes'][:8] if (route := public_route(entry))],
+        'route_count': len(mission['routes']),
         'available_evidence_ids': _ids([item['id'] for item in mission['evidence']]),
         'recent_observations': [{'step': item['step'], 'kind': item['kind']} for item in mission['observations'][-4:]],
         'input_action': action_summary(action) if action else None,
@@ -165,7 +178,7 @@ def terminal(inflight, status, *, errors=(), metrics=None, files=(), evidence_id
     return {
         'version': VERSION, 'phase': inflight['phase'], 'step': inflight['step'],
         'started_event_seq': inflight.get('started_event_seq'), 'operational_status': status,
-        'causes': list(errors), 'usage': usage(metrics), 'model_version': _label(metrics.get('modelVersion')),
+        'causes': list(errors), 'usage': usage(metrics), 'model_version': _public_model(metrics.get('modelVersion')),
         'artifact_digests': _manifest(files), 'evidence_id': evidence_id, 'result_summary': result_summary,
     }
 
@@ -261,13 +274,9 @@ class ExperienceReader:
             item = self._experience(connection, row)
             if item is None or evidence_id != item['output_evidence_id']:
                 return None
-        return {
-            'evidence_id': evidence_id, 'evidence_kind': item['action_kind'] or 'unknown',
-            'semantic_origin_ids': [], 'dependency_evidence_ids': item['input_evidence_ids'],
-            'provenance_status': 'unknown', 'verification_records': [],
-            'integrity_digest': _digest(item['artifact_digests']) if item['artifact_digests'] else None,
-            'access_class': 'restricted', 'artifact_ref': None,
-        }
+            metadata = export_evidence({'id': evidence_id, 'evidence': item['input_evidence_ids'],
+                                        'evidence_metadata': json.loads(row['payload']).get('evidence_metadata')})
+        return {**metadata, 'incomplete': metadata['legacy'] or metadata['provenance_status'] == 'incomplete'}
 
     def _experience(self, connection, row):
         payload = json.loads(row['payload'])
@@ -298,6 +307,10 @@ class ExperienceReader:
         action_fingerprint = raw_fingerprint if isinstance(raw_fingerprint, str) and _DIGEST.fullmatch(raw_fingerprint) else None
         output = record.get('evidence_id') if status == 'succeeded' else None
         dependencies = _ids(start_payload.get('evidence', []))
+        metadata = payload.get('evidence_metadata')
+        epistemic = 'not_assessed'
+        if output and metadata is not None:
+            epistemic = export_evidence({'id': output, 'evidence_metadata': metadata})['epistemic_status']
         item = {
             'schema_version': VERSION, 'source_id': self.source_id, 'mission_id': row['mission'],
             'experience_id': self._token('experience', start['seq'] if start else row['seq']), 'revision': 1,
@@ -306,7 +319,7 @@ class ExperienceReader:
             'terminal_at': row['created'], 'step': record.get('step') or start_payload.get('step'),
             'action_id': action_id, 'action_fingerprint': action_fingerprint,
             'action_kind': (action or {}).get('kind', _label(start_payload.get('kind') or payload.get('kind'))),
-            'operational_status': status, 'epistemic_status': 'not_assessed',
+            'operational_status': status, 'epistemic_status': epistemic,
             'legacy': legacy or snapshot is None, 'incomplete': legacy or snapshot is None,
             'context': snapshot, 'context_digest': _digest(snapshot) if snapshot else None,
             'causes': record.get('causes', []), 'usage': record.get('usage', {}),

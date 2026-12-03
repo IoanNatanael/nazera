@@ -10,6 +10,7 @@ from urllib.error import HTTPError, URLError
 import autonomous_engine as ae
 import autonomous_tools as tools
 import experience_errors as errors
+from evidence_integrity import build_evidence
 from experience_journal import ExperienceReader
 from quotas import QuotaError
 from storage_fixtures import isolated_storage
@@ -105,13 +106,31 @@ class ExperienceJournalTests(unittest.TestCase):
         with patch.object(tools.quotas, 'estimate_input', return_value=4801), patch.object(tools, 'urlopen') as request:
             ae.run_loop(mid)
         request.assert_not_called()
-        self.assertEqual(self.episodes(mid)[0]['causes'][0]['code'], 'local_context_limit')
+        cause = self.episodes(mid)[0]['causes'][0]
+        self.assertEqual((cause['code'],cause['certainty']), ('local_context_limit','confirmed'))
         mid = self.mission()
         with patch.object(tools, 'urlopen') as request:
             request.return_value.__enter__.return_value.read.return_value = b'<html>synthetic</html>'
             ae.run_loop(mid)
         self.assertEqual(request.call_count, 1)
         self.assertEqual(self.episodes(mid)[0]['causes'][0]['code'], 'invalid_protocol_response')
+
+    def test_adapter_records_actual_requested_settings_and_truncation_telemetry(self):
+        mid = self.mission()
+        model = ae.get(mid)['local_model']
+        body = {'model':model, 'message':{'content':'{"kind":'}, 'done_reason':'length',
+                'prompt_eval_count':12, 'eval_count':3}
+        with patch.object(tools, 'urlopen') as request:
+            request.return_value.__enter__.return_value.read.return_value = json.dumps(body).encode()
+            ae.run_loop(mid)
+        settings = tools.invocation_settings('local', True)
+        api_request = request.call_args.args[0]
+        self.assertEqual(json.loads(api_request.data)['options']['num_predict'], settings['max_output_tokens'])
+        self.assertEqual(request.call_args.kwargs['timeout'], settings['timeout_seconds'])
+        record = self.episodes(mid)[0]
+        self.assertEqual(record['context']['settings'], settings)
+        self.assertEqual(record['causes'][0]['code'], 'response_truncated')
+        self.assertEqual(record['usage']['totalTokenCount'], 15)
 
     def test_append_and_checkpoint_rollback_together(self):
         mid = self.mission()
@@ -156,6 +175,7 @@ class ExperienceJournalTests(unittest.TestCase):
         _, inflight = self.begin_calculation(mid)
         result = {'summary':'{"value":4}', 'files':[{'path':'private/synthetic.json', 'sha256':'a'*64, 'bytes':16}],
                   'usage':{'requests':1}, 'review':None}
+        result['evidence_metadata'] = build_evidence('calculate', inflight['id'], [], [], [], 'sha256:'+'a'*64)
         ae.finish_action(mid, inflight['id'], result)
         reader = ExperienceReader(self.path)
         first = reader.read_after(limit=1)
@@ -174,8 +194,9 @@ class ExperienceJournalTests(unittest.TestCase):
         self.assertEqual(restarted.get_experience(execution['experience_id']), execution)
         self.assertEqual(restarted.read_after(second['next_cursor']), {'experiences':[], 'next_cursor':second['next_cursor']})
         evidence = restarted.get_evidence(inflight['id'])
-        self.assertEqual(evidence['evidence_kind'], 'calculate')
-        self.assertEqual(evidence['provenance_status'], 'unknown')
+        self.assertEqual(evidence['evidence_kind'], 'calculation')
+        self.assertEqual(evidence['provenance_status'], 'observed')
+        self.assertEqual(evidence['access_class'], 'metadata_only')
         self.assertIsNone(evidence['artifact_ref'])
         with self.assertRaises(ValueError):
             restarted.read_after(execution['experience_id'])
@@ -215,6 +236,59 @@ class ExperienceJournalTests(unittest.TestCase):
         self.assertEqual(observed['result_summary']['executable_digests'], {'ngspice':'a'*64})
         self.assertEqual(observed['result_summary']['reference_checks'][0]['passed'], True)
         self.assertEqual(observed['epistemic_status'], 'not_assessed')
+
+    def test_observed_reuse_excludes_reviewer_family_and_persists_review_metadata(self):
+        producer = 'groq:openai/gpt-oss-120b'
+        next_producer = 'nvidia:independent'
+        same_family = 'nvidia:openai/gpt-oss-120b'
+        reviewer = 'cohere:independent'
+        route_names = [producer, next_producer, same_family, reviewer]
+        routes = [{'provider':name.split(':',1)[0], 'model':name.split(':',1)[1]} for name in route_names]
+        self.assertEqual(tools.family(producer), tools.family(same_family))
+        preview = 'Synthetic engineering analysis provides a complete and recognizable first hypothesis.'
+        claim = 'A synthetic operational conclusion'
+
+        def direct(state):
+            step = state['used']['steps']
+            if step == 1:
+                return action('delegate', {'task':'Produce a synthetic observation', 'route':producer, 'role':'general'}), {}
+            if step == 2:
+                return action('delegate', {'task':'Expand this preview: '+preview,
+                                           'route':next_producer, 'role':'general'}), {}
+            second = state['evidence'][-1]['id']
+            if step in (3, 4):
+                route = same_family if step == 3 else reviewer
+                return action('review', {'claim':claim, 'route':route}, [second]), {}
+            return action('finish', {'claim':claim}, [second]), {}
+
+        def invoke(state, route, prompt, structured=False):
+            if structured:
+                return json.dumps({'verdict':'pass', 'findings':'Synthetic review'}), {'requests':1}
+            text = preview if route == producer else 'A derivative synthetic observation supplied by a model.'
+            return text, {'requests':1}
+
+        with patch.object(tools, 'available_routes', return_value=routes):
+            mid = ae.create('Validate the evidence projection', routes=route_names, cloud_confirmed=True,
+                            require_review=True, limits={'steps':8, 'local':8, 'cloud':6})['id']
+            ae.claim(mid)
+            with patch.object(ae, 'decide', side_effect=direct), patch.object(tools, 'invoke', side_effect=invoke) as call:
+                ae.run_loop(mid)
+        self.assertEqual([attempt.args[1] for attempt in call.call_args_list], [producer, next_producer, reviewer])
+        saved = ae.get(mid)
+        self.assertEqual(saved['status'], 'completed')
+        first, second = saved['evidence']
+        review, = saved['reviews']
+        reader = ExperienceReader(self.path)
+        projected = reader.get_evidence(second['id'])
+        self.assertIn(first['id'], projected['dependency_evidence_ids'])
+        self.assertIn(first['id'], projected['observed_reuse_evidence_ids'])
+        self.assertIsNone(projected['artifact_ref'])
+        review_metadata = reader.get_evidence(review['id'])
+        self.assertEqual(review_metadata, {**review['evidence_metadata'], 'incomplete':True})
+        self.assertEqual(review_metadata['review_context']['views'][0]['evidence_id'], second['id'])
+        review_episode = next(item for item in self.episodes(mid) if item['output_evidence_id'] == review['id'])
+        self.assertEqual(review_episode['operational_status'], 'succeeded')
+        self.assertEqual(review_episode['epistemic_status'], 'uncertain')
 
     def test_legacy_conflicting_failure_is_unknown_and_unlinked_rows_are_incomplete(self):
         mid = self.mission()

@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 import benchmark_policy as bp
 import engineering_execution as engineering
 import evidence_integrity as integrity
+import experience_errors as errors
 import data_engine
 import external_providers as xp
 import gemini_api
@@ -75,48 +76,58 @@ def choose_route(m,role,requested='auto',excluded=()):
     elif requested in options:return requested
     raise ValueError('Nicio rută eligibilă în buget și permisiuni')
 
+def invocation_settings(route,structured=False):
+    if route==LOCAL:
+        return {'temperature':.2,'max_output_tokens':3000,'timeout_seconds':240,
+                'context_window_tokens':8192,'input_limit_tokens':4800,'json_mode':structured}
+    return {'temperature':.2,'max_output_tokens':4096,'timeout_seconds':180}
+
 def invoke(m,route,prompt,structured=False):
     """No hidden fallback/retry. Each invocation has a pre-reserved mission slot."""
     if len(prompt)>16000:
-        raise ValueError('Context prea mare pentru adaptor; împarte sarcina')
+        raise errors.ExecutionError(errors.Cause('quota','local_context_limit'))
+    settings=invocation_settings(route,structured)
     if route==LOCAL:
-        if quotas.estimate_input(prompt)>4800:
-            raise ValueError('Context local prea mare; restrânge dovezile')
+        if quotas.estimate_input(prompt)>settings['input_limit_tokens']:
+            raise errors.ExecutionError(errors.Cause('quota','local_context_limit'))
         model=m['local_model']
         body={'model':model,'messages':[{'role':'user','content':prompt}],'stream':False,
-              'options':{'temperature':.2,'num_ctx':8192,'num_predict':3000}}
-        if structured:body['format']='json'
+              'options':{'temperature':settings['temperature'],'num_ctx':settings['context_window_tokens'],
+                         'num_predict':settings['max_output_tokens']}}
+        if settings['json_mode']:body['format']='json'
         req=Request('http://127.0.0.1:11434/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
-        with urlopen(req,timeout=240) as response:
+        with urlopen(req,timeout=settings['timeout_seconds']) as response:
             raw=response.read(4*1024*1024+1)
-        if len(raw)>4*1024*1024:raise RuntimeError('Răspuns local prea mare')
+        if len(raw)>4*1024*1024:raise errors.ExecutionError(errors.Cause('quota','response_size_limit'))
         obj=json.loads(raw)
-        answer=obj.get('message',{}).get('content') or ''
+        if not isinstance(obj,dict) or not isinstance(obj.get('message'),dict):
+            raise errors.ExecutionError(errors.Cause('network','invalid_protocol_response'))
+        answer=obj['message'].get('content') or ''
         metrics={'requests':1,'finishReason':str(obj.get('done_reason','')),'modelVersion':str(obj.get('model',model))}
         if obj.get('model') and obj['model']!=model:
-            raise RuntimeError('Model local diferit de cel cerut')
+            raise errors.DeliveryError('policy_blocked',metrics)
         for k,v in (('promptTokenCount','prompt_eval_count'),('candidatesTokenCount','eval_count')):
             if type(obj.get(v)) is int:metrics[k]=obj[v]
         if 'promptTokenCount' in metrics and 'candidatesTokenCount' in metrics:
             metrics['totalTokenCount']=metrics['promptTokenCount']+metrics['candidatesTokenCount']
     else:
         if route not in m['routes'] or not m['cloud_confirmed']:
-            raise ValueError('Rută cloud neautorizată')
+            raise errors.ExecutionError(errors.Cause('permission','policy_restriction'))
         provider,model=route.split(':',1)
         if not any(route_id(r)==route for r in available_routes()):
-            raise RuntimeError('Ruta nu mai este disponibilă')
-        settings={'temperature':.2,'max_output_tokens':4096,'timeout_seconds':180}
+            raise errors.ExecutionError(errors.Cause('provider','model_unavailable'))
         metrics={}
         if provider=='gemini':
             answer=gemini_api.generate(prompt,model=model,mission=m['id'],cap=m['limits']['cloud'],metrics=metrics,benchmark_settings=settings)
         elif provider in xp.PROVIDERS:
             quotas.reserve_external_mission(m['id'],m['limits']['cloud'])
             answer=xp.generate(provider,model,prompt,metrics,settings)
-        else:raise ValueError('Provider neacceptat')
-    if bp.delivery(answer,metrics,None)!='delivered':
-        raise RuntimeError('Răspuns final absent sau trunchiat')
-    if not isinstance(answer,str) or not answer.strip() or len(answer)>250000:
-        raise ValueError('Răspuns invalid sau prea mare')
+        else:raise errors.ExecutionError(errors.Cause('permission','policy_restriction'))
+    outcome=bp.delivery(answer,metrics,None)
+    if outcome!='delivered':
+        raise errors.DeliveryError(outcome,metrics)
+    if len(answer)>250000:
+        raise errors.ExecutionError(errors.Cause('quota','response_size_limit'))
     usage={k:v for k,v in metrics.items() if k in ('requests','promptTokenCount','candidatesTokenCount','totalTokenCount','thoughtsTokenCount','finishReason','modelVersion')}
     return answer,usage
 

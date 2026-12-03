@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import autonomous_tools as tools
+from evidence_integrity import evidence_dependencies, export_evidence
 import experience_errors as errors
 import experience_journal as journal
 import intelligence_lab as il
@@ -205,8 +206,8 @@ def begin_decision(mid):
         reserve(c,m,'steps')
         if m['mode']=='live':reserve(c,m,'local' if m['director']=='local' else 'cloud')
         decision={'phase':'decision','step':m['used']['steps'],'route':m['director']}
-        snapshot=journal.context(m,'decision',visible=decision_state(m))
-        started=event(c,m,'decision_started',{**decision,'context':snapshot})
+        snapshot=journal.context(m,'decision',visible=decision_state(m),settings=tools.invocation_settings(m['director'],True))
+        started=event(c,m,'decision_started',{**decision,'route':journal.public_route(decision['route']),'context':snapshot})
         m['inflight']={**decision,'started_event_seq':started}
     return change(mid,op)
 
@@ -336,10 +337,10 @@ def producer_routes(m,ids):
     pending=list(ids);seen=set();routes=set()
     while pending:
         ident=pending.pop()
-        if ident in seen:continue
+        if ident in seen or ident not in by:continue
         seen.add(ident);item=by[ident]
         if item.get('route'):routes.add(item['route'])
-        pending.extend(item.get('evidence',[]))
+        pending.extend(set(item.get('evidence',())) | set(evidence_dependencies(item)))
     return routes
 
 def matching_review(m,claim,ids):
@@ -400,9 +401,10 @@ def begin_action(mid,action,usage):
         record=journal.terminal(decision,'succeeded',metrics=usage)
         event(c,m,'decision_accepted',{'id':action_id,'kind':kind,'fingerprint':action['fingerprint'],'journal':record})
         summary=journal.action_summary(action)
+        settings=tools.invocation_settings(action['route'],kind=='review') if action['route'] else None
         started=event(c,m,'action_started',{'id':action_id,'step':step,'kind':kind,'route':summary['route'],
                                            'evidence':summary['evidence'],'director_usage':journal.usage(usage),
-                                           'action':summary,'context':journal.context(m,'action',action)})
+                                           'action':summary,'context':journal.context(m,'action',action,settings=settings)})
         # Recovery reconciles by identity and fingerprint. The live action stays in memory.
         checkpoint={key:action[key] for key in ('kind','route','evidence','fingerprint')}
         m['inflight']={'phase':'action','step':step,'id':action_id,'action':checkpoint,'started_event_seq':started}
@@ -429,7 +431,7 @@ def final_report(m,action,root,folder):
     (folder/'report.md').write_text('\n\n'.join(lines),encoding='utf-8')
     return {'summary':claim,'files':tools.manifest(root,folder),'usage':{},'review':review}
 
-def record_uncertain(c,m,inflight,cause,reason,causes=()):
+def record_uncertain(c,m,inflight,cause,reason,causes=(),*,metrics=None,files=()):
     phase=inflight['phase']
     record={'phase':phase,'step':inflight['step'],'kind':'decision',
             'route':inflight.get('route'),'outcome':'unknown','cause':cause,'reason':reason[:500]}
@@ -449,10 +451,11 @@ def record_uncertain(c,m,inflight,cause,reason,causes=()):
     m['uncertain'].append(record)
     if not causes:
         causes=(errors.Cause('interruption','interrupted'),)
-    terminal=journal.terminal({**inflight,'started_event_seq':started},'unknown',errors=errors.records(causes))
-    event(c,m,'uncertain',{**record,'journal':terminal})
+    terminal=journal.terminal({**inflight,'started_event_seq':started},'unknown',errors=errors.records(causes),
+                              metrics=metrics,files=files)
+    event(c,m,'uncertain',{**record,'route':journal.public_route(record['route']),'journal':terminal})
 
-def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=None,causes=()):
+def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=None,causes=(),metrics=None):
     def op(c,m):
         f=m['inflight']
         if not f or f['phase']!='action' or f['id']!=ident:raise RuntimeError('Checkpoint acțiune invalid')
@@ -463,17 +466,20 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=N
                 m.setdefault('diagnostics',[]).append({'id':ident,'kind':kind,'reason':reason,'files':diagnostics})
             if uncertain:
                 record_uncertain(c,m,f,'execution_error',reason,
-                                 causes or (errors.Cause('unknown','unknown','unknown'),))
+                                 causes or (errors.Cause('unknown','unknown','unknown'),),
+                                 metrics=metrics,files=diagnostics or [])
                 observe(m,'action_uncertain',reason)
             else:
                 m['attempts'][a['fingerprint']][-1]='failed'
                 observe(m,'action_failed',reason)
                 record=journal.terminal(f,'failed',errors=errors.records(causes or (errors.Cause('unknown','unknown','unknown'),)),
-                                        files=diagnostics or [])
+                                        metrics=metrics,files=diagnostics or [])
                 event(c,m,'action_failed',{'id':ident,'kind':kind,'reason':reason,
                                            'diagnostic_files':len(diagnostics or []),'journal':record})
             return
         m['attempts'][a['fingerprint']][-1]='success'
+        metadata=result.get('evidence_metadata')
+        metadata=export_evidence({'id':ident,'evidence':a['evidence'],'evidence_metadata':metadata}) if metadata is not None else None
         if kind=='stop':
             message=result.get('stop_message') or a.get('args',{}).get('message') or 'Abținere solicitată'
             m.update(status='inconclusive',reason=message,pause_requested=False)
@@ -481,18 +487,23 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=N
             m['report']=next(row for row in result['files'] if row['path'].endswith('/report.md'))
             m.update(status='completed' if result['review'] else 'completed_unreviewed',reason='Raport salvat; validare științifică separată',pause_requested=False)
         elif kind=='review':
-            m['reviews'].append({**result['review'],'id':ident,'files':result['files'],'usage':result['usage']})
+            review={**result['review'],'id':ident,'files':result['files'],'usage':result['usage']}
+            if metadata is not None:
+                review['evidence_metadata']=metadata
+            m['reviews'].append(review)
             observe(m,'review_'+result['review']['verdict'],result['review']['findings'])
         else:
             item={'id':ident,'kind':kind,'route':a['route'],'evidence':a['evidence'],'summary':result['summary'],'files':result['files'],'usage':result['usage']}
             if 'simulation' in result:item['simulation']=result['simulation']
+            if metadata is not None:item['evidence_metadata']=metadata
             m['evidence'].append(item)
             observe(m,'action_success',kind+' '+ident)
-        output=(None if kind in ('stop','finish','review') else ident)
+        output=(None if kind in ('stop','finish') or kind=='review' and metadata is None else ident)
         record=journal.terminal(f,'succeeded',metrics=result.get('usage'),files=result.get('files',[]),evidence_id=output,
                                 result_summary=journal.result_summary(kind,result))
         event(c,m,'action_finished',{'id':ident,'kind':kind,'status':m['status'],'usage':record['usage'],
-                                     'review_verdict':result['review']['verdict'] if kind=='review' else None,'journal':record})
+                                     'review_verdict':result['review']['verdict'] if kind=='review' else None,
+                                     'evidence_metadata':metadata,'journal':record})
         if m['status'] in FINAL:event(c,m,m['status'],{'reason':'Abținere solicitată' if kind=='stop' else m['reason']})
     return change(mid,op)
 
@@ -503,7 +514,8 @@ def run_loop(mid):
             if m['status']!='running':return
             try:raw,usage=decide(m)
             except Exception as exc:
-                decision_failure(mid,errors.invocation(exc));return
+                usage=exc.usage if isinstance(exc,errors.DeliveryError) else None
+                decision_failure(mid,errors.invocation(exc),usage=usage);return
             try:parsed=il.parse(raw) if isinstance(raw,str) else raw
             except (ValueError,TypeError,KeyError,SyntaxError,OverflowError,RecursionError):
                 cause=errors.Cause('model','invalid_model_response')
@@ -535,7 +547,9 @@ def run_loop(mid):
                         try:diagnostics=tools.manifest(root,folder)
                         except (OSError,ValueError):pass
                 causes=errors.action(exc,a['kind'],tools.engineering.runtime.EngineeringFailure)
-                finish_action(mid,ident,error=errors.message(causes),uncertain=uncertain,diagnostics=diagnostics,causes=causes)
+                usage=exc.usage if isinstance(exc,errors.DeliveryError) else None
+                finish_action(mid,ident,error=errors.message(causes),uncertain=uncertain,diagnostics=diagnostics,
+                              causes=causes,metrics=usage)
                 continue
             if finish_action(mid,ident,result=result)['status']!='running':return
     except Exception:

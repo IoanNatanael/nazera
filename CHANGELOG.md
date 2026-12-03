@@ -2,11 +2,14 @@
 
 Rezumat al etapelor documentate în README și istoricul Git. Nu este o listă exhaustivă a fiecărui commit. Versiunile candidate sunt separate de cele integrate.
 
-## v0.12.3 — Experience Integrity & Observability (candidat)
+## v0.12.3 — Experience Integrity & Observability
+
+Integrată prin [PR #12](https://github.com/IoanNatanael/nazera/pull/12) și publicată ca [tag adnotat v0.12.3](https://github.com/IoanNatanael/nazera/tree/v0.12.3) la `2defa68`. Toate cele cinci joburi [CI pe main](https://github.com/IoanNatanael/nazera/actions/runs/47077690675) au trecut după integrare.
 
 - Jurnalul autonom distinge cauzele furnizorului, transportului, cotelor, contractului decizional, calculului și verificării. Erorile ambigue păstrează certitudinea și, când sunt disponibile, mai multe cauze.
 - Pornirea și rezultatul includ contextul decizional filtrat, versiuni, referințe la dovezi și consumul observat. Cititorul local `ExperienceReader` 1.0 expune starea operațională și starea epistemică separat.
 - Jurnalul își păstrează identitatea la backup și restaurare. Evenimentele istorice rămân intacte și sunt marcate ca incomplete la citire. Recuperarea unei acțiuni incerte păstrează rezultatul necunoscut.
+- Corecțiile de telemetrie se adaugă ca revizii consecutive și pot fi reluate de la un cursor anterior. Reîncercarea identică păstrează același eveniment.
 - Proveniența observată a dovezilor include dependențe și limitele fragmentelor primite de reviewer. Reutilizarea textuală detectată exclude familia producătorului din selecția reviewerului. [Contractul dovezilor](docs/experience-evidence.md)
 
 ## v0.12.2 — Learning Readiness

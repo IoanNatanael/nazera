@@ -1,4 +1,4 @@
-# v0.12.4 — Infrastructure Safety & Infrastructure Hardening: implementation checkpoints
+# v0.12.4 — Execution Safety & Infrastructure Hardening: implementation checkpoints
 
 Status: WORK IN PROGRESS; not a qualified candidate. Baseline `93c0a1650f9490ac53f8aee7c09654010dacc39c` (main). Approved Architect II Revision 1.0, with Project Control's P0 clarifications.
 
@@ -22,5 +22,8 @@ No direct NAZIR communication channel available in this session. Project Control
 No access to persistent user profile; no real inference; no rebranding; no merge or tag.
 
 ## Qualification
-All requirements are UNVERIFIED until evidence is recorded. HARD-07/ST-40 for lesson promotion, ST-39, ST-41 and ST-44 are P0. ST-33 explicitly pending actual v0.13.0 end-to-end integration. Mock tests do not qualify OS isolation.
+See [provisional requirement and test matrix](infrastructure-compliance-v0.12.4.md). No requirement is fully closed. HARD-07/ST-40 for lesson promotion, ST-39, ST-41 and ST-44 are P0. ST-33 explicitly pending actual v0.13.0 end-to-end integration. Mock tests do not qualify OS isolation.
 Direct GitHub connector cannot execute pre-push Gitleaks. Only synthetic authored source/docs may be committed here, with review and repository CI Gitleaks required before qualification; pre-push CLI scan not performed.
+
+## WP-01 checkpoint
+Standalone control ledger and nine contract tests: `4e5073bf`. Windows test handle fix: `7c9805272e164f14cb57c8eeff333efb0f435ffe`. [Verified CI](https://github.com/IoanNatanael/nazera/actions/runs/47136016985) passed 5/5 jobs. The ledger is not wired to existing production dispatch; WP-02 remains open. Persistent stop requests do not prove process interruption. No runtime qualification, independent audit, or release approval.

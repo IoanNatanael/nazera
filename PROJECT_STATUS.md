@@ -35,3 +35,7 @@ Dovezile și limitele sunt în [VALIDATION.md](VALIDATION.md) și [KNOWN_ISSUES.
 ## Predare rapidă
 
 Citește AGENTS.md, PROJECT_STATUS.md, ARCHITECTURE.md, ROADMAP.md, VALIDATION.md, apoi fișierele relevante și PR-ul activ. Identifică modificările locale înainte de editare. Nu restaura o versiune veche, nu porni automat campanii AI, nu inventa rezultate. Terminal implicit Windows: CMD, nu PowerShell. Director permanent: %USERPROFILE%\Desktop\NAZERA; profil %LOCALAPPDATA%\NAZERA. Cheile, bazele de date și artefactele brute nu se publică.
+
+## v0.12.4 — hardening branch (WIP, not a candidate)
+
+WP-00 inventory and WP-01 standalone deterministic control ledger are implemented. The integration of mandatory leases at actual execution boundaries, runtime cancellation, native/Docker security and remaining WPs are open. See [checkpoint inventory](docs/infrastructure-hardening-v0.12.4.md) and [provisional compliance matrix](docs/infrastructure-compliance-v0.12.4.md). CI evidence for code checkpoint `7c9805272e164f14cb57c8eeff333efb0f435ffe`: [5/5 jobs](https://github.com/IoanNatanael/nazera/actions/runs/47136016985). No release or merge authorized; v0.13.0 work remains separate.

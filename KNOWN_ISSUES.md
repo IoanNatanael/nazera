@@ -38,3 +38,7 @@ Nu trata aceste limitări ca erori demonstrate în toate situațiile; unele sunt
 ## Limite la v0.12.3
 
 - Cititorul publică revizii pentru corecții de telemetrie pe același ID. Adaptarea formatului v0.12.3 la obiectul `Page` și schema strictă din Core Iteration 2 face parte din integrarea v0.13.0.
+
+## v0.12.4 — hardening branch (WIP, not a candidate)
+
+WP-00 inventory and WP-01 standalone deterministic control ledger are implemented. The integration of mandatory leases at actual execution boundaries, runtime cancellation, native/Docker security and remaining WPs are open. See [checkpoint inventory](docs/infrastructure-hardening-v0.12.4.md) and [provisional compliance matrix](docs/infrastructure-compliance-v0.12.4.md). CI evidence for code checkpoint `7c9805272e164f14cb57c8eeff333efb0f435ffe`: [5/5 jobs](https://github.com/IoanNatanael/nazera/actions/runs/47136016985). No release or merge authorized; v0.13.0 work remains separate.

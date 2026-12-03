@@ -80,3 +80,7 @@ Integrată prin [PR #4](https://github.com/IoanNatanael/nazera/pull/4) și publi
 - Extindere Groq, NVIDIA, OpenRouter, Cohere și Cloudflare; rezultate de benchmark persistente și aprobări.
 
 Pentru detaliile istorice consultă README, tagurile și PR-urile. Starea curentă nu se deduce din exemplele istorice.
+
+## v0.12.4 — hardening branch (WIP, not a candidate)
+
+WP-00 inventory and WP-01 standalone deterministic control ledger are implemented. The integration of mandatory leases at actual execution boundaries, runtime cancellation, native/Docker security and remaining WPs are open. See [checkpoint inventory](docs/infrastructure-hardening-v0.12.4.md) and [provisional compliance matrix](docs/infrastructure-compliance-v0.12.4.md). CI evidence for code checkpoint `7c9805272e164f14cb57c8eeff333efb0f435ffe`: [5/5 jobs](https://github.com/IoanNatanael/nazera/actions/runs/47136016985). No release or merge authorized; v0.13.0 work remains separate.

@@ -1,0 +1,353 @@
+"""Versioned read-only projection of the append-only autonomous mission journal."""
+import hashlib
+import json
+import math
+import platform
+import re
+import sqlite3
+import uuid
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from identity import VERSION as APP_VERSION
+
+
+VERSION = '1.0'
+DECISION_CONTRACT = '1'
+_HEX_ID = re.compile(r'[0-9a-f]{32}')
+_DIGEST = re.compile(r'[0-9a-f]{64}')
+_LABEL = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,159}')
+_SECRET = re.compile(r'(?:sk[-_]|g[hp][a-z]_|ghp_|aiza|xox[bp]-|bearer|password|api[-_]?key)', re.I)
+_TERMINALS = ('decision_accepted', 'decision_rejected', 'decision_cancelled', 'action_rejected',
+              'action_finished', 'action_failed', 'uncertain')
+_TERMINAL_SQL = ','.join('?' for _ in _TERMINALS)
+_STATUSES = {'succeeded', 'failed', 'unknown', 'cancelled'}
+_COUNTERS = ('requests', 'promptTokenCount', 'candidatesTokenCount', 'totalTokenCount', 'thoughtsTokenCount')
+_LEGACY_EVIDENCE_KINDS = {'calculate', 'isa', 'research', 'data', 'inspect', 'simulate', 'lab', 'delegate'}
+
+
+def initialize(connection):
+    """Assign the database its own identity without rewriting existing tables."""
+    if connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_journal_meta'"
+    ).fetchone():
+        return
+    with connection:
+        connection.execute('BEGIN IMMEDIATE')
+        connection.execute('CREATE TABLE IF NOT EXISTS agent_journal_meta ('
+                           'singleton INTEGER PRIMARY KEY CHECK(singleton=1), source_id TEXT NOT NULL, '
+                           'schema_version TEXT NOT NULL)')
+        connection.execute('INSERT OR IGNORE INTO agent_journal_meta VALUES (1,?,?)', (uuid.uuid4().hex, VERSION))
+
+
+def _digest(obj):
+    canonical = json.dumps(obj, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+
+def _label(value):
+    return value if isinstance(value, str) and _LABEL.fullmatch(value) and not _SECRET.search(value) else None
+
+
+def _ids(values):
+    return [value for value in values if isinstance(value, str) and _HEX_ID.fullmatch(value)]
+
+
+def usage(metrics):
+    return {key: metrics[key] for key in _COUNTERS if type(metrics.get(key)) is int and metrics[key] >= 0}
+
+
+def _numeric(value):
+    if value is None:
+        return None
+    if type(value) is int or (type(value) is float and math.isfinite(value)):
+        return value
+    if isinstance(value, list) and all(type(x) is int or type(x) is float and math.isfinite(x) for x in value):
+        return value
+    return None
+
+
+def action_summary(action):
+    """Keep whitelisted parameters and references, excluding free-form fields."""
+    kind, args = action['kind'], action['args']
+    kept = {}
+    if kind == 'calculate':
+        expression = args['expression']
+        if re.fullmatch(r'(?:[\d.eE+*/()\s-]|sqrt|sin|cos|log|exp)+', expression):
+            kept['expression'] = expression
+    elif kind == 'isa':
+        kept = {key: _numeric(args[key]) for key in ('altitudes_m', 'wind_ms', 'area_m2', 'cp') if key in args}
+    elif kind == 'simulate':
+        kept = {'model': _label(args['model']), 'parameters': {
+            key: _numeric(value) for key, value in args['parameters'].items() if _label(key)}}
+    elif kind == 'inspect':
+        kept = {key: args[key] for key in ('offset', 'count')}
+    elif kind == 'delegate':
+        kept = {'role': _label(args['role'])}
+    return {'kind': kind, 'args': kept, 'omitted_args': sorted(set(args) - kept.keys()),
+            'evidence': _ids(action['evidence']), 'route': _label(action['route']),
+            'fingerprint': action['fingerprint']}
+
+
+def context(mission, phase, action=None, *, visible=None):
+    route = mission['director'] if phase == 'decision' else action['route']
+    provider, _, model = route.partition(':') if route else ('', '', '')
+    if route == 'local':
+        provider, model = 'ollama', mission['local_model']
+    if mission['mode'] == 'demo':
+        provider, model = None, None
+    snapshot = {
+        'version': VERSION, 'mode': mission['mode'], 'step': mission['used']['steps'],
+        'checkpoint_schema': mission['schema'], 'decision_contract': DECISION_CONTRACT,
+        'application_version': APP_VERSION, 'application_commit': None, 'python_version': platform.python_version(),
+        'provider': _label(provider), 'model': _label(model), 'model_version': None,
+        'settings': {'structured': phase == 'decision' or action['kind'] == 'review'} if provider else None,
+        'goal_reference': {'kind': 'local_mission', 'mission_id': mission['id'], 'access_class': 'restricted'},
+        'limits': mission['limits'], 'reserved': mission['used'], 'deadline': mission['deadline'],
+        'permissions': {'cloud': mission['cloud_confirmed'], 'public_network': mission['public_network'],
+                        'lab': mission['lab'], 'review_required': mission['require_review'],
+                        'engineering_models': [model for entry in mission.get('engineering_models', [])
+                                               if (model := _label(entry))]},
+        'routes': [route for entry in mission['routes'][:8] if (route := _label(entry))],
+        'available_evidence_ids': _ids([item['id'] for item in mission['evidence']]),
+        'recent_observations': [{'step': item['step'], 'kind': item['kind']} for item in mission['observations'][-4:]],
+        'input_action': action_summary(action) if action else None,
+    }
+    if visible is not None:
+        snapshot['director_view'] = {
+            'allowed_actions': visible['allowed_actions'], 'remaining': visible['remaining'],
+            'evidence_previews': [
+                {'id': item['id'], 'summary_chars': len(item['summary']), 'artifact_count': len(item['paths'])}
+                for item in visible['evidence'] if _ids([item['id']])
+            ],
+            'older_evidence_ids': _ids(visible['older_evidence_ids']),
+            'observation_steps': [item['step'] for item in visible['recent_observations']],
+            'review_count': len(visible['reviews']), 'uncertain_count': len(visible['uncertain']),
+            'text_retained': False,
+        }
+    return snapshot
+
+
+def _manifest(rows):
+    # File names are deliberately omitted at this boundary. Paths are not authorization.
+    return [{'sha256': row['sha256'], 'bytes': row['bytes']} for row in rows
+            if isinstance(row.get('sha256'), str) and _DIGEST.fullmatch(row['sha256'])
+            and type(row.get('bytes')) is int and row['bytes'] >= 0]
+
+
+def result_summary(kind, result):
+    if kind == 'calculate':
+        try:
+            data = json.loads(result.get('summary', ''))
+        except (ValueError, TypeError):
+            return None
+        if isinstance(data, dict):
+            return {'value': _numeric(data.get('value')), 'unit_verified': False}
+    if kind == 'simulate' and isinstance(result.get('simulation'), dict):
+        data = result['simulation']
+        metrics = [
+            {'name': _label(metric.get('name')), 'value': _numeric(metric.get('value')),
+             'reference': _numeric(metric.get('reference')), 'passed': metric.get('passed') is True}
+            for metric in data.get('metrics', []) if isinstance(metric, dict)
+        ]
+        return {'model': _label(data.get('model')), 'reference_checks': metrics}
+    if kind == 'review' and result['review']['verdict'] in ('pass', 'revise', 'inconclusive'):
+        return {'reported_verdict': result['review']['verdict']}
+    return None
+
+
+def terminal(inflight, status, *, errors=(), metrics=None, files=(), evidence_id=None, result_summary=None):
+    metrics = metrics or {}
+    return {
+        'version': VERSION, 'phase': inflight['phase'], 'step': inflight['step'],
+        'started_event_seq': inflight.get('started_event_seq'), 'operational_status': status,
+        'causes': list(errors), 'usage': usage(metrics), 'model_version': _label(metrics.get('modelVersion')),
+        'artifact_digests': _manifest(files), 'evidence_id': evidence_id, 'result_summary': result_summary,
+    }
+
+
+class ExperienceReader:
+    """Read committed events from one explicitly selected studio.sqlite."""
+
+    def __init__(self, path):
+        self.path = Path(path).resolve()
+        with self._snapshot() as connection:
+            self.source_id = self._identity(connection)
+
+    @staticmethod
+    def _identity(connection):
+        row = connection.execute('SELECT source_id,schema_version FROM agent_journal_meta WHERE singleton=1').fetchone()
+        if not row or not _HEX_ID.fullmatch(row['source_id']):
+            raise ValueError('Missing journal source identity')
+        if row['schema_version'] != VERSION:
+            raise ValueError('Unsupported experience journal version')
+        return row['source_id']
+
+    @contextmanager
+    def _snapshot(self):
+        with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True, timeout=20)) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute('PRAGMA query_only=ON')
+            connection.execute('BEGIN')
+            expected = getattr(self, 'source_id', None)
+            if expected is not None and self._identity(connection) != expected:
+                raise ValueError('Experience journal source changed')
+            yield connection
+
+    def _sequence(self, token, kind, initial=False):
+        if initial and token is None:
+            return 0
+        prefix = f'{self.source_id}:{kind}:'
+        seq = token.removeprefix(prefix) if isinstance(token, str) and token.startswith(prefix) else ''
+        if not re.fullmatch(r'[1-9][0-9]{0,18}', seq):
+            raise ValueError('Invalid or foreign journal cursor or identifier')
+        value = int(seq)
+        if value > 2**63 - 1:
+            raise ValueError('Invalid journal sequence')
+        return value
+
+    def _token(self, kind, seq):
+        return f'{self.source_id}:{kind}:{seq}'
+
+    def read_after(self, cursor=None, limit=100):
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError('Experience page limit must be in [1, 500]')
+        after = self._sequence(cursor, 'position', initial=True)
+        experiences = []
+        with self._snapshot() as connection:
+            rows = connection.execute(
+                f'SELECT * FROM agent_events WHERE seq>? AND kind IN ({_TERMINAL_SQL}) ORDER BY seq',
+                (after, *_TERMINALS),
+            )
+            for row in rows:
+                cursor = self._token('position', row['seq'])
+                item = self._experience(connection, row)
+                if item is not None:
+                    experiences.append(item)
+                if len(experiences) == limit:
+                    break
+        return {'experiences': experiences, 'next_cursor': cursor}
+
+    def get_experience(self, experience_id):
+        anchor = self._sequence(experience_id, 'experience')
+        with self._snapshot() as connection:
+            origin = connection.execute('SELECT mission FROM agent_events WHERE seq=?', (anchor,)).fetchone()
+            if origin is None:
+                return None
+            rows = connection.execute(
+                f'SELECT * FROM agent_events WHERE mission=? AND seq>=? AND kind IN ({_TERMINAL_SQL}) ORDER BY seq DESC',
+                (origin['mission'], anchor, *_TERMINALS),
+            )
+            for row in rows:
+                item = self._experience(connection, row)
+                if item and item['experience_id'] == experience_id:
+                    return item
+        return None
+
+    def get_evidence(self, evidence_id):
+        if not isinstance(evidence_id, str) or not _HEX_ID.fullmatch(evidence_id):
+            raise ValueError('Invalid evidence identifier')
+        with self._snapshot() as connection:
+            row = connection.execute(
+                "SELECT * FROM agent_events WHERE kind='action_finished' AND json_valid(payload) "
+                "AND json_extract(payload,'$.id')=? ORDER BY seq DESC LIMIT 1", (evidence_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            item = self._experience(connection, row)
+            if item is None or evidence_id != item['output_evidence_id']:
+                return None
+        return {
+            'evidence_id': evidence_id, 'evidence_kind': item['action_kind'] or 'unknown',
+            'semantic_origin_ids': [], 'dependency_evidence_ids': item['input_evidence_ids'],
+            'provenance_status': 'unknown', 'verification_records': [],
+            'integrity_digest': _digest(item['artifact_digests']) if item['artifact_digests'] else None,
+            'access_class': 'restricted', 'artifact_ref': None,
+        }
+
+    def _experience(self, connection, row):
+        payload = json.loads(row['payload'])
+        record = payload.get('journal')
+        legacy = record is None
+        if legacy:
+            record = self._legacy(connection, row, payload)
+            if record is None:
+                return None
+        elif record['version'] != VERSION:
+            raise ValueError('Unsupported experience journal version')
+        status = record['operational_status']
+        if status not in _STATUSES:
+            raise ValueError('Unknown operational status')
+        started = record['started_event_seq']
+        start = connection.execute(
+            'SELECT * FROM agent_events WHERE seq=? AND mission=? AND kind=? AND seq<?',
+            (started, row['mission'], record['phase'] + '_started', row['seq']),
+        ).fetchone() if started is not None else None
+        start_payload = json.loads(start['payload']) if start else {}
+        snapshot = start_payload.get('context')
+        if snapshot is not None and snapshot['version'] != VERSION:
+            raise ValueError('Unsupported experience context version')
+        action = (snapshot or {}).get('input_action')
+        action_id = start_payload.get('id') or payload.get('id')
+        action_id = action_id if isinstance(action_id, str) and _HEX_ID.fullmatch(action_id) else None
+        raw_fingerprint = (action or start_payload.get('action') or {}).get('fingerprint') or payload.get('fingerprint')
+        action_fingerprint = raw_fingerprint if isinstance(raw_fingerprint, str) and _DIGEST.fullmatch(raw_fingerprint) else None
+        output = record.get('evidence_id') if status == 'succeeded' else None
+        dependencies = _ids(start_payload.get('evidence', []))
+        item = {
+            'schema_version': VERSION, 'source_id': self.source_id, 'mission_id': row['mission'],
+            'experience_id': self._token('experience', start['seq'] if start else row['seq']), 'revision': 1,
+            'phase': record['phase'], 'started_event_seq': start['seq'] if start else None,
+            'terminal_event_seq': row['seq'], 'started_at': start['created'] if start else None,
+            'terminal_at': row['created'], 'step': record.get('step') or start_payload.get('step'),
+            'action_id': action_id, 'action_fingerprint': action_fingerprint,
+            'action_kind': (action or {}).get('kind', _label(start_payload.get('kind') or payload.get('kind'))),
+            'operational_status': status, 'epistemic_status': 'not_assessed',
+            'legacy': legacy or snapshot is None, 'incomplete': legacy or snapshot is None,
+            'context': snapshot, 'context_digest': _digest(snapshot) if snapshot else None,
+            'causes': record.get('causes', []), 'usage': record.get('usage', {}),
+            'model_version': record.get('model_version'), 'result_summary': record.get('result_summary'),
+            'input_evidence_ids': dependencies, 'output_evidence_id': output,
+            'artifact_digests': record.get('artifact_digests', []),
+        }
+        return {**item, 'integrity_digest': _digest(item)}
+
+    @staticmethod
+    def _legacy(connection, row, payload):
+        kind = row['kind']
+        phase = payload.get('phase') or ('decision' if kind in ('decision_rejected', 'action_rejected')
+                                         or kind == 'uncertain' and not payload.get('id') else 'action')
+        key = 'id' if phase == 'action' else 'step'
+        value = payload.get(key)
+        if phase == 'action' and kind != 'uncertain' and value:
+            # v0.12.1 wrote uncertain and action_failed in the same transaction.
+            if connection.execute(
+                "SELECT 1 FROM agent_events WHERE mission=? AND kind='uncertain' "
+                "AND json_valid(payload) AND json_extract(payload,'$.id')=? LIMIT 1", (row['mission'], value),
+            ).fetchone():
+                return None
+        started = payload.get('started_event_seq')
+        if started is None and phase == 'decision' and value is None:
+            previous = connection.execute(
+                "SELECT seq,kind FROM agent_events WHERE mission=? AND seq<? AND "
+                "kind IN ('decision_started','decision_rejected','action_rejected','action_started','uncertain') "
+                "ORDER BY seq DESC LIMIT 1", (row['mission'], row['seq']),
+            ).fetchone()
+            started = previous['seq'] if previous and previous['kind'] == 'decision_started' else None
+        elif started is None and value is not None:
+            rows = connection.execute(
+                'SELECT seq,payload FROM agent_events WHERE mission=? AND kind=? AND seq<? ORDER BY seq DESC',
+                (row['mission'], phase + '_started', row['seq']),
+            )
+            for candidate in rows:
+                preceding = json.loads(candidate['payload']).get(key)
+                if preceding == value:
+                    started = candidate['seq']
+                    break
+        status = {'uncertain': 'unknown', 'action_finished': 'succeeded', 'action_rejected': 'cancelled'}.get(kind, 'failed')
+        output = value if status == 'succeeded' and payload.get('kind') in _LEGACY_EVIDENCE_KINDS else None
+        causes = [{'category': 'unknown', 'code': 'unknown', 'certainty': 'unknown',
+                   'http_status': None, 'origin_code': None}]
+        return {'phase': phase, 'started_event_seq': started, 'operational_status': status,
+                'step': payload.get('step'), 'usage': usage(payload.get('usage') or {}), 'evidence_id': output,
+                'causes': causes if status in ('failed', 'unknown') else []}

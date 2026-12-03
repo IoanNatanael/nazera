@@ -11,7 +11,8 @@ Acesta este planul de dezvoltare, nu o promisiune de funcționalități deja exi
 | v0.12.0 | Engineering Execution Engine | Integrată prin PR #4, b4744b7; 182/182 teste pe HEAD #4, 8/8 probe native pe candidatul descendent |
 | v0.12.1 | Public Repository & Quality Infrastructure | Integrată prin PR #5 la `dd4fafe`, tag verificat, CI verde pe release, protecția main și setările de securitate active |
 | v0.12.2 | Learning Readiness | Acceptată, integrată prin [PR #8](https://github.com/IoanNatanael/nazera/pull/8) și publicată ca tag adnotat la `0124eb7`. CI după integrare a trecut pe toate cele trei configurații, cu Gitleaks și `Quality gate`. |
-| v0.13.0 | Continuous Learning Engine | Arhitectură în proiectare |
+| v0.12.3 | Experience Integrity & Observability | Candidat. Clasificarea cauzelor, jurnal versionat și integritatea dovezilor. |
+| v0.13.0 | Continuous Learning Engine | Integrarea fundației de învățare după acceptarea v0.12.3 |
 | v0.14.0 | Advanced Research Engine | Planificată |
 | v0.15.0 | Independent Scientific Validation | Planificată |
 | v1.0.0 | NAZENT | Țintă; agent inginer autonom validat în misiuni delimitate |
@@ -52,4 +53,4 @@ CI a trecut pe Windows și Linux, inclusiv scanarea istoricului. GitHub impune P
 
 ## Prima iterație recomandată pentru v0.13.0
 
-Proiectează schema versionată și extracția experiențelor din jurnal. Acceptarea primei iterații cere migrare nedistructivă din profiluri sintetice v0.12.1 și v0.12.2, extracție idempotentă, legături verificabile între experiențe și dovezi, păstrarea rezultatelor incerte în audit și recuperare după o întrerupere simulată. CI trebuie să treacă offline. Promovarea lecțiilor și comparația controlată memorie pornită/oprită urmează în iterații ulterioare.
+După acceptarea v0.12.3, conectează extractorul la contractul `ExperienceReader` 1.0. Acceptarea primei iterații cere salvarea atomică a cursorului și a rezultatelor consumatorului, reluare fără duplicate, referințe verificabile la dovezi și excluderea rezultatelor incerte sau istorice incomplete din promovare. CI trebuie să treacă offline. Promovarea lecțiilor și comparația controlată memorie pornită/oprită urmează în iterații ulterioare.

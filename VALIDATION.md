@@ -2,6 +2,18 @@
 
 Registrul precizează sursa fiecărei dovezi, fie verificare locală directă, rezultat raportat de maintainer sau rulare GitHub Actions verificată.
 
+## v0.12.3 — Experience Integrity & Observability (candidat)
+
+### Audit Claude și verificări Worker 1
+
+| Constatare | Verificare și rezultat |
+|---|---|
+| P1 — pierderea cauzei | Cele două scripturi Claude pentru taxonomia erorilor au confirmat pe `b6a8c89` pierderea diferenței între HTTP 429, HTTP 500 și timeout. Limita locală și corpul HTTP ne-JSON erau tratate ca decizii invalide. Testele cu mock-uri verifică separat aceste cazuri, formatarea efectiv invalidă și încălcarea contractului. |
+| P3 — context incomplet | Inspectarea schemei și a evenimentelor vechi a confirmat absența snapshotului pentru director și a referințelor la rezultatul acțiunii. Testele verifică proiecția stabilă după actualizarea checkpointului, rollback atomic, rezultat necunoscut după întrerupere și omiterea textului sensibil. |
+| P6 — persistență | Profiluri create de codul publicat v0.12.1 și v0.12.2, cu câte cinci baze SQLite. Verificarea de integritate a trecut la 5/5 în fiecare profil. Inițializarea a păstrat 23, respectiv 22 de evenimente istorice identice. Copiile SQLite restaurate au păstrat identitatea, proiecția și recuperarea. |
+
+Verificările au folosit profiluri temporare și date sintetice, iar cazurile furnizorilor au folosit mock-uri.
+
 ## v0.12.2 — Learning Readiness
 
 ### Acceptare finală

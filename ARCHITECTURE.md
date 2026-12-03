@@ -69,6 +69,16 @@ Rezultatul trece verificările analitice înainte de a deveni dovadă. La eșec,
 - Adaptorul de simulări citește artefactele din descriptorul deschis de aplicație. Linux traversează intrările relativ la descriptori de director, fără symlinkuri. Windows verifică atributele și calea finală ale handle-ului deschis. Publicarea mută lotul pregătit în directorul final după ce au trecut toate verificările de dimensiune și integritate.
 - Python Lab folosește un singur image ID și endpoint Docker local pentru containerul de intrare și cel de execuție. `execution.json` păstrează `image_id`. Vezi [configurarea ID-ului aprobat](LAB_REPRODUCIBILITY.md).
 
+## Contractul experiențelor în v0.12.3
+
+`autonomous_engine.py` salvează evenimentele și checkpointul într-o singură tranzacție SQLite. Pornirea păstrează bugetele, permisiunile, identitățile cunoscute și referințele disponibile directorului după limitarea contextului. Rezultatul consemnează consumul măsurat, cauzele, datele numerice permise și amprentele artefactelor. Obiectivul original rămâne în profilul misiunii cu acces restricționat. Cititorul operează pe câmpurile filtrate și referințe.
+
+`ExperienceReader(path_to_studio_sqlite)` citește în mod read-only. `read_after(cursor, limit)` returnează `experiences` și `next_cursor`. Cursorul este opac și legat de sursă. `get_experience(experience_id)` și `get_evidence(evidence_id)` întorc înregistrarea sau `None`. ID-ul experienței se bazează pe evenimentul de pornire când acesta poate fi identificat. Consumatorul trebuie să salveze cursorul atomic cu datele sale.
+
+Stările operaționale sunt `succeeded`, `failed`, `unknown` și `cancelled`. Starea epistemică se înregistrează independent. Experiențele istorice cu informații insuficiente sunt `legacy` și `incomplete`. Când un rezultat istoric `action_failed` coexistă cu `uncertain` pentru aceeași acțiune, cititorul emite un singur rezultat `unknown`.
+
+La prima deschidere prin motor, tabela aditivă `agent_journal_meta` primește identitatea sursei și versiunea contractului. Înainte de actualizare, oprește aplicația și păstrează un backup verificat conform [CONTRIBUTING.md](CONTRIBUTING.md). Include întregul `studio.sqlite` în backup pentru a păstra ID-urile și cursoarele. După o restaurare, verifică integritatea SQLite și identitatea sursei înainte de a relua citirea.
+
 ## Extindere viitoare
 
 Motorul de învățare va utiliza jurnalul și dovezile existente, fără a înlocui profilul sau a acorda permisiuni noi. Experiențele, lecțiile și statisticile propuse vor fi proiectate și validate separat în v0.13.0.

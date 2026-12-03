@@ -8,9 +8,9 @@ Acesta este planul de dezvoltare, nu o promisiune de funcționalități deja exi
 | v0.10.1 | Identity & Foundation | Integrată; NAZERA/NAZENT și profil persistent |
 | v0.10.2 | Benchmark Reliability | Integrată; Engineering Advanced 2.1, separarea livrării de scor |
 | v0.11.0 | Autonomous Agent Engine | Integrată; buclă și recuperare validate offline |
-| v0.12.0 | Engineering Execution Engine | Implementată în PR #4; 8/8 probe native pe două rulări; integrare finală în așteptare |
-| v0.12.1 | Public Repository & Quality Infrastructure | Candidat dependent de v0.12.0; CI, securitate, documentație, inventar/lock lab și guvernanță benchmark |
-| v0.13.0 | Continuous Learning Engine | Următoarea etapă după v0.12.1, propusă |
+| v0.12.0 | Engineering Execution Engine | Integrată prin PR #4, b4744b7; 182/182 teste pe HEAD #4, 8/8 probe native pe candidatul descendent |
+| v0.12.1 | Public Repository & Quality Infrastructure | Integrată prin PR #5, dd4fafe; CI main PASS; protecție și taguri pendinte |
+| v0.13.0 | Continuous Learning Engine | Următoarea etapă; propunere, neimplementată |
 | v0.14.0 | Advanced Research Engine | Planificată |
 | v0.15.0 | Independent Scientific Validation | Planificată |
 | v1.0.0 | NAZENT | Țintă; agent inginer autonom validat în misiuni delimitate |

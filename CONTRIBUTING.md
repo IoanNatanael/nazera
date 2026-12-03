@@ -23,7 +23,15 @@ Editează pe ramura de lucru și adaugă fiecare fișier intenționat cu `git ad
 - Când un agent are doar acces conversațional, oferă-i fișiere sau fragmente revizuite și baza Git corespunzătoare. Aplică propunerile în copia de lucru și verifică diff-ul rezultat.
 - Trimite cod și date sintetice. Păstrează datele contului, căile specifice calculatorului, cheile, misiunile și exporturile brute în stocarea locală.
 
-## Teste offline pe Windows
+## Teste offline pe Windows (CMD implicit)
+
+Comandă recomandată în Command Prompt, din directorul proiectului:
+
+```cmd
+py -3 -B -X utf8 -c "import os,subprocess,sys,tempfile; t=tempfile.TemporaryDirectory(); env=dict(os.environ,RSA_DATA=os.path.join(t.name,'data'),LOCALAPPDATA=t.name,GEMINI_API_KEY=''); r=subprocess.run([sys.executable,'-B','-X','utf8','-m','unittest','discover','-s','tests','-q'],env=env); t.cleanup(); sys.exit(r.returncode)"
+```
+
+Varianta PowerShell de mai jos este alternativă, nu terminalul implicit.
 
 Comanda folosește un director temporar pentru datele aplicației și pentru testele stocării de credențiale.
 
@@ -83,3 +91,15 @@ Păstrează căile absolute și versiunile efective în `engineering-tools.json`
 `studio.sqlite` conține și checkpointurile/jurnalul NAZENT. Backupul permanent trebuie să includă întregul workspace, inclusiv `autonomous/`. Nu copia baza SQLite în timp ce rulează serverul sau alte procese. Nu reinițializa bugetele sau acțiunile incerte după un restart. Oprirea aplicației în timpul unei acțiuni poate lăsa efecte externe nereconciliate; verifică manual cotele, artefactele și starea înainte de reluare. În această versiune, reluarea nu reexecută aceeași acțiune incertă; nu încerca să ocolești protecția reformulând cererea.
 
 Testele offline rulează cu profil temporar și folosesc răspunsuri simulate. În CMD: `py -3 -B -X utf8 autonomous_selftest.py --execute`. Pentru validarea UI folosește mai întâi Demo offline. Nicio probă live fără consimțământ și buget explicit. Pentru revenire la v0.10.2, oprește serverul, păstrează backupul complet al profilului și nu șterge tabelele agent_missions/agent_events; versiunea clasică nu le citește.
+
+
+## Execuție inginerească (v0.12.0)
+
+`engineering_runtime.py`, `engineering_specs.py`, `engineering_models.py` și `engineering_execution.py` formează frontiera dintre directorul AI și simulatoarele locale. Niciun text de model, cale sau comandă arbitrară nu ajunge în scripturile native. Nu relaxa intervalele/șabloanele sau protecțiile Docker pentru a trece o probă. Actualizează versiunea șabloanelor când modifici contractele ori referințele numerice.
+
+Validează întâi suita Python offline, apoi rulează cu serverul oprit `py -3 -B -X utf8 engineering_selftest.py --execute --keep --agent`. Rezultatele native sunt date locale, nu se comit. `--models` permite rerularea strictă a probelor nereușite. Un executabil detectat nu reprezintă un solver verificat. La timeout sau restart, inspectează procesele/containerele și logurile înaintea reluării; nu reexecuta identic acțiuni incerte. `engineering-tools.json` rămâne registrul instalărilor și probelor locale, separat de catalogul dinamic al adaptoarelor. Nu instala biblioteci sau imagini automat și nu trimite chei sau date locale către simulatoare ori modele.
+
+
+## Documentație la predare
+
+Actualizează PROJECT_STATUS.md, VALIDATION.md, CHANGELOG.md și KNOWN_ISSUES.md în funcție de schimbări. Actualizează ARCHITECTURE.md când se schimbă contractele sau persistența; ROADMAP.md și VISION.md numai când se schimbă direcția. Rezultatele brute rămân locale. Include SHA-ul verificat, comenzile și blocajele în PR. Nu trece statusul la validat înaintea dovezilor.

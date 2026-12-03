@@ -196,3 +196,22 @@ body{grid-template-columns:255px minmax(0,1fr)}main,section,nav,.entry>div{min-w
 .agent-event p{font-size:12px;margin:0}
 #agent-list .entry{flex-wrap:wrap}
 @media(max-width:700px){.agent-usage{grid-template-columns:repeat(2,minmax(0,1fr))}.agent-nav{margin-top:0}.agent-meter strong{font-size:19px}}
+
+/* Engineering evidence: compact integrated tables, with mobile horizontal scrolling. */
+#agent-title{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35;overflow-wrap:anywhere;min-width:0}
+#agent-detail>.sectionhead{align-items:flex-start;gap:12px}
+#agent-status{flex-shrink:0;max-width:45%;white-space:normal}
+#autonomous .engineering-template,#ecosystem .engineering-template{border-bottom:1px solid var(--line);padding:10px 0}
+.engineering-template summary{font-size:13px;font-weight:550}
+.engineering-template p{font-size:12px}
+.engineering-params{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:7px 12px;font-size:12px;margin:12px 0;color:var(--muted)}
+.engineering-params dt{color:var(--text);overflow-wrap:anywhere}
+.engineering-params dd{margin:0;overflow-wrap:anywhere}
+.engineering-table-wrap{max-width:100%;overflow-x:auto;margin:8px 0 12px}
+.engineering-table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;min-width:400px}
+.engineering-table td,.engineering-table th{border-bottom:1px solid var(--line);text-align:right;padding:8px 6px}
+.engineering-table th{color:var(--muted);font-weight:550}
+.engineering-table td:first-child,.engineering-table th:first-child{text-align:left}
+#agent-engineering-info{margin:0;font-size:12px}
+#agent-diagnostic-section{padding:0}
+@media(max-width:700px){#agent-detail>.sectionhead{flex-wrap:wrap}#agent-status{max-width:100%}.engineering-params{grid-template-columns:1fr 1fr}}

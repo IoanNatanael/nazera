@@ -1,0 +1,67 @@
+# Arhitectura tehnică
+
+Descrierea codului v0.12.0 din PR #4. Componentele de viitor sunt în ROADMAP.md.
+
+## Fluxuri
+
+```mermaid
+flowchart TD
+ U[Utilizator / UI locală] --> H[app.py / HTTP localhost]
+ H --> C[engine.py / DAG clasic]
+ H --> A[autonomous_engine.py / buclă serială]
+ A --> D[Director AI autorizat]
+ D --> A
+ A --> V[Validare decizie și rezervare buget]
+ V --> T[autonomous_tools.py / adaptoare]
+ T --> L[Python Lab / Docker]
+ T --> R[ISA / Crossref / NASA POWER]
+ T --> P[Specialiști AI / review]
+ T --> S[engineering_execution.py]
+ S --> N[Șabloane numerice / runtime]
+ N --> X[Simulatoare native sau OpenFOAM Docker]
+ X --> S
+ S --> T
+ T --> J[Checkpoint / evenimente / dovezi]
+ J --> A
+ J --> F[Raport sau abținere]
+```
+
+## Harta codului
+
+| Componentă | Fișiere | Responsabilitate |
+|---|---|---|
+| Identitate și profil | identity.py, storage_paths.py, credentials.py | Versiune, alegere imuabilă a profilului per sesiune, credențiale locale |
+| Interfață și API | app.py, static/index.html, static/ui.js, static/style.css | Server local, protecții HTTP, UI și operații explicite |
+| Flux clasic | engine.py | Misiuni DAG, planificare, execuție și rezultate vechi |
+| Motor autonom | autonomous_engine.py | Decizie, validare, rezervare, execuție, checkpoint, replanificare |
+| Capabilități | autonomous_tools.py | Aritmetică restrânsă, ISA, date, bibliografie, Python, delegare, review, simulate |
+| Simulatoare | engineering_specs.py, engineering_models.py, engineering_runtime.py, engineering_execution.py | Scheme numerice, șabloane, procese, parsare și referințe analitice |
+| Laborator izolat | python_lab.py, lab/Dockerfile, lab/runner.py | Cod candidat în Docker, teste și artefacte |
+| Modele și cote | gemini_api.py, external_providers.py, quotas.py, model_registry.py, tool_ecosystem.py | Rute și cote, catalog, competențe aprobate, adaptoare |
+| Benchmark | engineering_suite.py, intelligence_lab.py, benchmark_policy.py, capacity.py | Suită versionată, evaluare, livrare, bugete, reluare |
+| Cercetare și memorie | research_tools.py, data_engine.py, semantic_memory.py, specialist_tools.py | Surse publice, proveniență, embeddinguri și operații specializate |
+
+## Persistență
+
+Profilul activ este fixat la începutul sesiunii. %LOCALAPPDATA%\NAZERA conține spațiile workspace, providers, intelligence, semantic și datele auxiliare. RSA_DATA permite un profil complet izolat. Nu copia SQLite în timp ce procesele sunt active; urmează CONTRIBUTING.md.
+
+- workspace/studio.sqlite: misiuni clasice, agent_missions și agent_events; actualizare checkpoint/eveniment în tranzacție.
+- workspace/quota.sqlite: rezerve, consum și cooldown.
+- providers/providers.sqlite: date furnizori; credențiale protejate local.
+- intelligence/benchmarks.sqlite: rezultate pe suite și configurații; profile aprobate separate de rezultate brute.
+- semantic/memory.sqlite: fragmente, vectori, sursă, scope și spațiu de embedding; indexul nu este încă motor de lecții.
+- workspace/autonomous/<id>/steps/<id>/: specificații, artefacte, loguri și rapoarte; manifest cu SHA-256; diagnostics separate de evidence.
+
+## Contract autonom
+
+Directorul propune o acțiune JSON. Motorul verifică schema, permisiunile, dovezile și bugetul înainte de dispatch. Acțiunile și consumul se înregistrează; operațiunile neconfirmate nu se reexecută identic la restart. Pauza este cooperativă. Raportul cu review distinct nu este certificare științifică. Cloud, instrumente publice, laboratorul și simulatoarele sunt permisiuni explicite. Nicio inferență la simpla deschidere a interfeței.
+
+## Frontiera de execuție inginerească
+
+simulate acceptă model și parameters. Parametrii sunt numere cu unități în cheie, intervale și valori implicite. Nicio cale, macro, comandă ori sursă arbitrară de model în simulatoarele native. engineering_runtime lansează executabile fixe cu shell=False, mediu filtrat, director temporar, timeout și limite monitorizate. Nativele nu sunt un sandbox. OpenFOAM folosește imaginea locală identificată prin digest, Docker local fără rețea, fără pull și fără montare host.
+
+Rezultatul trece verificările analitice înainte de a deveni dovadă. La eșec, logurile și engineering.json rămân diagnostice. Hashurile verifică integritatea, nu validitatea științifică. Vezi README pentru cele opt șabloane.
+
+## Extindere viitoare
+
+Motorul de învățare va utiliza jurnalul și dovezile existente, fără a înlocui profilul sau a acorda permisiuni noi. Experiențele, lecțiile și statisticile propuse vor fi proiectate și validate separat în v0.13.0.

@@ -10,6 +10,7 @@ Stare la 3 decembrie 2026, versiunea stabilă v0.12.1. Vezi [VALIDATION.md](VALI
 | ENG-004 | Limitare | Procesele native nu sunt sandbox; limitele de disc și oprirea sunt best effort; digestul executabilului nu acoperă toate bibliotecile. |
 | AG-001 | Limitare | Buclă serială, obiective de maximum 5000 caractere; fără paralelism adaptiv. |
 | AG-002 | Limitare | Pauza este cooperativă, termenul nu este întrerupere hard; nu relua operațiuni incerte fără verificare. Fingerprintul nu detectează reformulări echivalente. |
+| AG-004 | Compatibilitate | Înregistrările incerte create înainte de v0.12.2 pot avea metadate reduse. Pentru extracția viitoare, corelează evenimentele vechi după ID sau pas. Un eveniment istoric `action_failed` poate coexista cu `uncertain` pentru același ID. |
 | AG-003 | Nevalidat live | Directorul real, delegarea și review cloud nu au trecut încă o campanie reală controlată. Demo și teste scriptate nu măsoară inteligența. |
 | BENCH-001 | În așteptare | Suita 2.1 nu are încă profiluri live confirmate la ultimul checkpoint. Cele 24 rezultate 2.0 sunt arhivate, nu clasament nou. |
 | MEM-001 | Planificat | Memoria semantică nu învață încă automat din experiențe; v0.13.0. |
@@ -27,3 +28,9 @@ Nu trata aceste limitări ca erori demonstrate în toate situațiile; unele sunt
 - BENCH-002: suita E01–E12 este publică, posibil contaminată. Repo privat și teste blind noi sunt pendinte; nu reutiliza referințele publicate drept secrete.
 - DB-001: checkpoint autonom are SCHEMA=1, dar migrarea complet versionată a bazelor rămâne pentru v0.13.
 - **SEC-001 — închisă pentru configurare.** Raportarea privată, Dependabot, scanarea de secrete și push protection au fost confirmate prin API. Acoperirea detectării este limitată la formatele și istoricul scanat.
+
+## Limite la v0.12.2
+
+- Publicarea verifică fișierul deschis și limitele lui. Procesele native rulează cu drepturile utilizatorului local, iar integritatea directorului de destinație depinde de contul gazdă.
+- Fixarea la un ID Docker protejează identitatea imaginii pe durata execuției. Evaluarea vulnerabilităților depinde de proveniența imaginii, dependențe și daemon.
+- Auditul HTTP acoperă interfața locală și descărcările aplicației. Deschiderea fișierelor salvate în programe externe ține de frontiera acelor programe.

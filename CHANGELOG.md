@@ -2,6 +2,14 @@
 
 Rezumat al etapelor documentate în README și istoricul Git. Nu este o listă exhaustivă a fiecărui commit. Versiunile candidate sunt separate de cele integrate.
 
+## v0.12.2 — Learning Readiness
+
+- Checkpointuri recuperabile pentru decizii și acțiuni cu rezultat necunoscut, corelate cu jurnalul SQLite.
+- Publicare de artefacte prin descriptori verificați, limite pe lot și manifest SHA-256 pe Windows și Linux.
+- Identitatea imaginii Python Lab fixată pe execuție, cu opțiune pentru un ID aprobat și proveniență în `execution.json`.
+- Descărcări HTTP cu nume UTF-8 codificate și politică CSP izolată. Auditul țintit a verificat afișarea textuală și tokenul de sesiune.
+- Regresii offline pentru recuperare, fișiere, Docker, HTTP și limitele numerice. Dovezile sunt în [VALIDATION.md](VALIDATION.md).
+
 ## v0.12.1 — Public Repository & Quality Infrastructure
 
 Integrată prin [PR #5](https://github.com/IoanNatanael/nazera/pull/5) și publicată ca tag adnotat la `dd4fafe`. [PR #6](https://github.com/IoanNatanael/nazera/pull/6) a actualizat starea după integrare.

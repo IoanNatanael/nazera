@@ -315,7 +315,8 @@ async function agentRender(id){
   for(let ev of m.events.slice().reverse()){
     const d=ev.detail||{},time=new Date(ev.created*1000).toLocaleTimeString(),main=el('div',undefined,'agent-event');
     main.append(el('small',time,'muted'),el('strong',agentEvents[ev.kind]||ev.kind));
-    let msg=[d.kind,d.route,d.reason,d.id?d.id.slice(0,8):null].filter(Boolean).join(' · ');
+    const checkpoint=ev.kind==='uncertain'?[d.step?'Pas '+d.step:null,d.started_event_seq?'Pornire #'+d.started_event_seq:null]:[];
+    let msg=[...checkpoint,d.kind,d.route,d.reason,d.id?d.id.slice(0,8):null].filter(Boolean).join(' · ');
     if(msg)main.append(el('p',msg,'muted'));events.append(main);
   }
 }

@@ -4,6 +4,7 @@ import os
 import threading
 import unittest
 from pathlib import Path
+from urllib.parse import quote
 from unittest.mock import patch
 import app
 from identity import AGENT_NAME, ORIGIN_SLOGAN, PROJECT_NAME, RELEASE, SLOGAN, VERSION
@@ -26,6 +27,9 @@ class HTTPTest(unittest.TestCase):
                         c.request('GET', '/')
                         r = c.getresponse(); body = r.read().decode('utf-8')
                         self.assertEqual(r.status, 200)
+                        self.assertEqual(r.getheader('Cache-Control'),'no-store')
+                        self.assertIn("base-uri 'none'",r.getheader('Content-Security-Policy'))
+                        self.assertIn("form-action 'self'",r.getheader('Content-Security-Policy'))
                         self.assertIn('Misiune nouă', body)
                         self.assertIn(f'<title>{PROJECT_NAME} · {AGENT_NAME}</title>', body)
                         self.assertIn(f'Versiunea {VERSION}', body)
@@ -43,6 +47,31 @@ class HTTPTest(unittest.TestCase):
                         c.close()
                     finally:
                         server.shutdown(); thread.join()
+
+    def test_artifacts_are_downloads_with_inert_http_headers(self):
+        body=b'<p>Synthetic report</p>'
+        name='output/Rezultat măsurat.txt'
+        route='/api/autonomous/'+32*'1'+'/files/'+quote(name,safe='')
+        with app.LocalServer(('127.0.0.1',0),app.Handler) as server:
+            port=server.server_address[1]
+            with patch.object(app,'PORT',port),patch.object(app.ae,'download',return_value=body):
+                thread=threading.Thread(target=server.serve_forever,daemon=True)
+                thread.start()
+                try:
+                    c=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
+                    self.addCleanup(c.close)
+                    c.request('GET',route)
+                    r=c.getresponse()
+                    self.assertEqual(r.status,200)
+                    self.assertEqual(r.getheader('Content-Type'),'application/octet-stream')
+                    self.assertEqual(r.getheader('X-Content-Type-Options'),'nosniff')
+                    self.assertIn('sandbox',r.getheader('Content-Security-Policy'))
+                    self.assertEqual(r.getheader('Content-Disposition'),
+                                     'attachment; filename="Rezultat m_surat.txt"; '
+                                     "filename*=UTF-8''Rezultat%20m%C4%83surat.txt")
+                    self.assertEqual(r.read(),body)
+                finally:
+                    server.shutdown();thread.join()
 
     @unittest.skipUnless(os.name == 'nt', 'Windows exclusive bind')
     def test_only_one_windows_server_can_bind(self):

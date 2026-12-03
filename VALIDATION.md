@@ -2,6 +2,23 @@
 
 Registrul precizează sursa fiecărei dovezi, fie verificare locală directă, rezultat raportat de maintainer sau rulare GitHub Actions verificată.
 
+## v0.12.2 — Learning Readiness
+
+Verificări locale directe pe ramura `feature/learning-readiness`, sincronizată cu `main` la `132c1f2`. Toate datele de test au fost sintetice, pe profiluri temporare.
+
+| Probă | Rezultat |
+|---|---|
+| `ci_check.py`, Windows Python 3.13 | 199 trecute, 1 skip din cauza privilegiului pentru symlink de fișier. Testul Windows cu junction a trecut. Selftest autonom 8/8. |
+| `ci_check.py`, Ubuntu WSL Python 3.14 | 196 trecute, 4 skip-uri Windows-only. Selftest autonom 8/8. |
+| Recuperare între două procese, fără inferență | PASS. Al doilea proces a corelat rezultatul necunoscut cu evenimentul de pornire. Reluarea a cerut confirmare, a păstrat bugetul și a respins același fingerprint. |
+| `engineering_selftest.py --execute --agent`, Windows | 8/8 șabloane, 30/30 verificări numerice. Proba RC a trecut 5/5 verificări prin motorul autonom cu director scriptat. |
+| `python_lab.diagnostic()`, Docker Desktop | PASS NumPy/SciPy, cu `NAZERA_LAB_IMAGE_ID` setat la ID-ul aprobat. Rezultatul a raportat același ID. Tagul local a indicat imaginea verificată înainte și după probă. |
+| HTTP și JavaScript | Descărcarea a returnat fișierul cu nume UTF-8, MIME binar, sandbox CSP și `nosniff`. Verificarea sintaxei JavaScript a trecut. |
+
+Auditul a confirmat comparația existentă a cotelor, limita de 16.000 de caractere, comparația dintre cele două meshuri și limita de deformație de 0,5%. În fluxurile UI examinate, rezultatele sunt afișate prin text sau atribute DOM, iar tokenul protejează mutațiile. Modificările HTTP tratează numele și conținutul descărcărilor. Testele au folosit zero apeluri de inferență.
+
+Prima rulare GitHub Actions pe Windows a identificat aliasurile DOS 8.3 în calea temporară a runnerului. Corecția extinde aliasul la forma lungă înainte de a compara calea cu cea a handle-ului deschis. Protecțiile pentru symlinkuri și reparse points se verifică în aceeași suită.
+
 ## v0.12.0 — validare de release
 
 Surse: [PR #4](https://github.com/IoanNatanael/nazera/pull/4), [prima rulare și corecții](https://github.com/IoanNatanael/nazera/pull/4#issuecomment-7361316988), [rerulare țintită](https://github.com/IoanNatanael/nazera/pull/4#issuecomment-7361351428).

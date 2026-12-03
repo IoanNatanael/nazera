@@ -1,8 +1,8 @@
-import json, mimetypes, os, secrets, socket, webbrowser, threading, traceback
+import json, os, secrets, socket, string, webbrowser, threading, traceback
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, unquote
+from urllib.parse import quote, urlparse, unquote
 import storage_paths
 
 # Resolve the session before engine/quotas imports can read the registry or
@@ -31,6 +31,9 @@ from identity import (
 
 TOKEN=secrets.token_urlsafe(24)
 MISSION_GATE=threading.RLock()
+PAGE_CSP="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+DOWNLOAD_CSP="sandbox; default-src 'none'; frame-ancestors 'none'"
+STATIC={'/style.css':'text/css; charset=utf-8','/ui.js':'text/javascript; charset=utf-8'}
 
 def check_legacy_idle():
     if e.ACTIVE or any(m['status'] in ('planning','running') for m in e.all_missions()):
@@ -68,20 +71,26 @@ class LocalServer(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = USER_AGENT
-    def respond(self,status,data,mime='application/json; charset=utf-8',extra=None):
+    def respond(self,status,data,mime='application/json; charset=utf-8',extra=None,csp=PAGE_CSP):
         if isinstance(data,(dict,list)): data=json.dumps(data,ensure_ascii=False).encode()
         if isinstance(data,str): data=data.encode()
         self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer')
-        self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'")
+        self.send_header('Content-Security-Policy',csp)
         for k,v in (extra or {}).items(): self.send_header(k,v)
         self.end_headers(); self.wfile.write(data)
+    def download(self,data,name,mime='application/octet-stream'):
+        name=''.join(ch for ch in Path(name).name if ch.isprintable())
+        safe=string.ascii_letters+string.digits+'._- '
+        fallback=''.join(ch if ch in safe else '_' for ch in name).strip(' .') or 'artifact'
+        disposition=f'attachment; filename="{fallback}"; filename*=UTF-8\'\'{quote(name or fallback,safe="")}'
+        return self.respond(200,data,mime,{'Content-Disposition':disposition},csp=DOWNLOAD_CSP)
     def guard(self):
         if self.headers.get('Host') not in (f'127.0.0.1:{PORT}',f'localhost:{PORT}'): raise ValueError('Host invalid')
     def do_GET(self):
         try:
             self.guard(); path=urlparse(self.path).path; parts=path.strip('/').split('/')
             if path=='/': return self.respond(200,render_index(),'text/html; charset=utf-8')
-            if path in ('/style.css','/ui.js'): return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
+            if path in STATIC:return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),STATIC[path])
             if path=='/api/intelligence/capacity':
                 from urllib.parse import parse_qs
                 reserve=int(parse_qs(urlparse(self.path).query).get('reserve',['10'])[0]);return self.respond(200,capacity.forecast(headroom=reserve))
@@ -93,9 +102,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts)==4 and parts[:3]==['api','intelligence','export'] and parts[3] in ('json','csv','md','blind'):
                 fmt = parts[3]
                 suffix = 'blind.json' if fmt == 'blind' else fmt
-                return self.respond(200, il.export(fmt), 'text/plain; charset=utf-8', {
-                    'Content-Disposition': f'attachment; filename={BENCHMARK_EXPORT}.{suffix}',
-                })
+                return self.download(il.export(fmt),f'{BENCHMARK_EXPORT}.{suffix}','text/plain; charset=utf-8')
             if path=='/api/health':
                 return self.respond(200, {
                     'project': PROJECT_NAME, 'agent': AGENT_NAME, 'version': VERSION,
@@ -110,7 +117,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts)==3 and parts[:2]==['api','autonomous']:return self.respond(200,ae.detail(parts[2]))
             if len(parts)==5 and parts[:2]==['api','autonomous'] and parts[3]=='files':
                 name=unquote(parts[4]);raw=ae.download(parts[2],name)
-                return self.respond(200,raw,'application/octet-stream',{'Content-Disposition':'attachment; filename="'+Path(name).name.replace('"','')+'"'})
+                return self.download(raw,name)
             if path=='/api/missions': return self.respond(200,e.all_missions())
             if len(parts)>=3 and parts[:2]==['api','missions']:
                 m=e.get(parts[2]); mid=m['id']
@@ -120,7 +127,7 @@ class Handler(BaseHTTPRequestHandler):
                     name=unquote(parts[4]);
                     if name not in e.artifacts(mid): raise ValueError('Fișier indisponibil')
                     p=e.workspace(mid)/name
-                    return self.respond(200,p.read_bytes(),mimetypes.guess_type(p.name)[0] or 'application/octet-stream',{'Content-Disposition': 'attachment; filename="'+Path(name).name+'"'})
+                    return self.download(p.read_bytes(),name)
             self.respond(404,{'error':'Rută necunoscută'})
         except Exception as x:
             traceback.print_exc()

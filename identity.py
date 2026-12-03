@@ -2,8 +2,8 @@
 
 PROJECT_NAME = "NAZERA"
 AGENT_NAME = "NAZENT"
-VERSION = "0.12.1"
-RELEASE = "Public Repository & Quality Infrastructure"
+VERSION = "0.12.2"
+RELEASE = "Learning Readiness"
 SLOGAN = "Think. Build. Validate. Evolve."
 ORIGIN_SLOGAN = "Born in Nazna. Built for discovery."
 PORT = 8773

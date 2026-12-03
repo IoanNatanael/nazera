@@ -6,7 +6,8 @@
 |---|---|
 | Repository | Public, IoanNatanael/nazera; fără licență permisivă selectată |
 | Versiune stabilă | v0.12.1, tag adnotat și publicat la `dd4fafe`. v0.12.0 este publicată la `b4744b7`. |
-| Versiune următoare | v0.13.0 Continuous Learning Engine, planificată |
+| Candidat tehnic | v0.12.2 Learning Readiness, verificat pe profiluri temporare. Dovezi în [VALIDATION.md](VALIDATION.md). |
+| Versiune următoare | v0.13.0 Continuous Learning Engine, planificată după Learning Readiness |
 | Ramuri | main stabilă; ramurile istorice feature/engineering-execution-engine și feature/public-quality-infrastructure integrate |
 | PR integrate | [#4](https://github.com/IoanNatanael/nazera/pull/4) la `b4744b7`, [#5](https://github.com/IoanNatanael/nazera/pull/5) la `dd4fafe` și [#6](https://github.com/IoanNatanael/nazera/pull/6) la `995f06f` |
 | Ultimul commit v0.12.0 cu probe native | 719b12c9196defc9f3db36c04039a92eff3dddda |
@@ -28,7 +29,7 @@ Verifică HEAD și starea PR înainte de a lucra; această pagină descrie un ch
 
 ## Următoarea etapă recomandată
 
-Prima iterație propusă pentru v0.13.0 acoperă schema SQLite versionată și extracția offline de experiențe cu proveniență. Acceptarea cere migrarea nedistructivă a unui profil sintetic v0.12.1, păstrarea înregistrărilor și referințelor la dovezi, extracție idempotentă și recuperare după întrerupere. Rutarea adaptivă urmează după validarea lecțiilor. Criteriile etapei complete sunt în [ROADMAP.md](ROADMAP.md).
+Prima iterație propusă pentru v0.13.0 acoperă schema SQLite versionată și extracția offline de experiențe cu proveniență. Acceptarea cere migrarea nedistructivă a profilurilor sintetice v0.12.1 și v0.12.2, păstrarea referințelor la dovezi, extracție idempotentă și recuperare după întrerupere. Rezultatele incerte rămân în audit, excluse din promovarea lecțiilor. Rutarea adaptivă urmează după validarea lecțiilor. Criteriile etapei complete sunt în [ROADMAP.md](ROADMAP.md).
 
 Dovezile și limitele sunt în [VALIDATION.md](VALIDATION.md) și [KNOWN_ISSUES.md).
 

@@ -10,7 +10,8 @@ Acesta este planul de dezvoltare, nu o promisiune de funcționalități deja exi
 | v0.11.0 | Autonomous Agent Engine | Integrată; buclă și recuperare validate offline |
 | v0.12.0 | Engineering Execution Engine | Integrată prin PR #4, b4744b7; 182/182 teste pe HEAD #4, 8/8 probe native pe candidatul descendent |
 | v0.12.1 | Public Repository & Quality Infrastructure | Integrată prin PR #5 la `dd4fafe`, tag verificat, CI verde pe release, protecția main și setările de securitate active |
-| v0.13.0 | Continuous Learning Engine | Următoarea etapă; propunere, neimplementată |
+| v0.12.2 | Learning Readiness | Checkpointuri auditabile, verificări la publicarea artefactelor, proveniența Python Lab și consolidarea HTTP |
+| v0.13.0 | Continuous Learning Engine | Etapă propusă după Learning Readiness |
 | v0.14.0 | Advanced Research Engine | Planificată |
 | v0.15.0 | Independent Scientific Validation | Planificată |
 | v1.0.0 | NAZENT | Țintă; agent inginer autonom validat în misiuni delimitate |
@@ -51,4 +52,4 @@ CI a trecut pe Windows și Linux, inclusiv scanarea istoricului. GitHub impune P
 
 ## Prima iterație recomandată pentru v0.13.0
 
-Proiectează schema versionată și extracția experiențelor din jurnal. Acceptarea primei iterații cere o migrare nedistructivă dintr-un profil sintetic v0.12.1, extracție idempotentă, legături verificabile între experiențe și dovezi, recuperare după o întrerupere simulată și CI offline verde. Promovarea lecțiilor și comparația controlată memorie pornită/oprită urmează în iterații ulterioare.
+Proiectează schema versionată și extracția experiențelor din jurnal. Acceptarea primei iterații cere migrare nedistructivă din profiluri sintetice v0.12.1 și v0.12.2, extracție idempotentă, legături verificabile între experiențe și dovezi, păstrarea rezultatelor incerte în audit și recuperare după o întrerupere simulată. CI trebuie să treacă offline. Promovarea lecțiilor și comparația controlată memorie pornită/oprită urmează în iterații ulterioare.

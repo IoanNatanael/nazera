@@ -53,7 +53,7 @@ PR-uri: [#1](https://github.com/IoanNatanael/nazera/pull/1), [#2](https://github
 
 ## v0.12.1 — candidat
 
-Baza este candidatul v0.12.0 (PR #4), încă neintegrat. [PR #5](https://github.com/IoanNatanael/nazera/pull/5) este dependent de acesta.
+Baza a fost candidatul v0.12.0 (PR #4). [PR #5](https://github.com/IoanNatanael/nazera/pull/5) a fost dezvoltat dependent de acesta; ambele sunt acum integrate în main.
 
 CI efectiv la 373e292, [run 46994817602](https://github.com/IoanNatanael/nazera/actions/runs/46994817602): Windows Python 3.12 și 3.14: 189/189 fiecare; Ubuntu Python 3.12: 185 trecute și 4 skip-uri Windows-only; selftest autonom 8/8 pe fiecare, Node, documentație și Quality gate PASS. Gitleaks 26 commituri, zero secrete detectate. Înainte de publicare, utilizatorul a raportat scanare --all: 24 commituri, zero secrete; 14 comentarii și 11 documente verificate separat.
 
@@ -71,7 +71,7 @@ Rezultate comunicate de maintainer, nu execuții din chat. SHA testat confirmat 
 - `py -3 -B -X utf8 benchmark_selftest.py --execute --candidate`: diagnostic științific PASS, 4/4 probe Docker, E01 32/32 referință și 4/32 control OFF; E10 20/20 referință și 10/20 control reject; scoruri așteptate 100, 12.5, 70, 55.
 - `py -3 -B -X utf8 engineering_selftest.py --execute --agent --keep`: 8/8 probe native în aceeași rulare, 30/30 metrici; sumă durate probe 38.252 s. Agent RC: 5/5 verificări, completed_unreviewed, 0 apeluri model, 2 rezervări director scriptat. Probele native utilizează executabile locale și OpenFOAM separat, nu imaginea Python candidată.
 
-Aceste rezultate susțin echivalența versiunilor și funcționalitatea testată, nu reproducerea binară, validarea fizică sau pilotul AI live. Imaginea de producție nu este promovată. Protecția main și integrarea rămân de confirmat.
+Aceste rezultate susțin echivalența versiunilor și funcționalitatea testată, nu reproducerea binară, validarea fizică sau pilotul AI live. Imaginea de producție nu este promovată. Protecția main rămâne de confirmat; integrarea este documentată mai jos.
 
 ### Verificare UI și persistență — 3 decembrie 2026
 
@@ -80,3 +80,7 @@ Maintainerul a raportat pornirea aplicației v0.12.1 după actualizarea la commi
 ### Regresie separată PR #4 — 3 decembrie 2026
 
 Maintainerul a raportat 182/182 teste Python în 14.412 s și Node syntax PASS, într-un worktree detached la `ca0ef819253b36bcc049981fafde50badb94ee8d`, cu profil temporar. Traceback-ul Artefact indisponibil este compatibil cu testul HTTP care cere intenționat ../secret.txt și verifică HTTP 400; suita a terminat OK. CI descendent pe e301d46: [PR](https://github.com/IoanNatanael/nazera/actions/runs/47000942661), [push](https://github.com/IoanNatanael/nazera/actions/runs/47000935504), success; Gitleaks history, toate joburile offline și Quality gate verificate success. Workflow-ul nu există pe HEAD #4, iar scanarea istoriei descendentului nu este o rulare CI separată pe #4. Probele native și UI sunt documentate pe candidatul descendent, nu rerulate în worktree.
+
+### Integrare finală — 3 decembrie 2026
+
+PR #4 merged la b4744b7f0cf36711f0c6e73d91f0a5028652b05c. PR #5 retarget către main, [CI 47001377837](https://github.com/IoanNatanael/nazera/actions/runs/47001377837) toate cele 5 joburi success, apoi merged la dd4fafe09a29004cac9b8ec1f92aa9fac53ae22a. [CI post-merge 47001976744](https://github.com/IoanNatanael/nazera/actions/runs/47001976744) success verificat direct. Maintainerul a raportat copia locală main curată și sincronizată cu dd4fafe. Nu s-au rulat noi simulări sau inferențe după merge. Protecția main și tagurile rămân operațiuni administrative pendinte la acest checkpoint.

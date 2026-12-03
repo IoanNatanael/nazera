@@ -4,6 +4,20 @@ Registrul precizează sursa fiecărei dovezi, fie verificare locală directă, r
 
 ## v0.12.2 — Learning Readiness
 
+### Acceptare finală
+
+PR-ul #8 a fost integrat la `0124eb7b070873e9a819784764b9fa02dfc0f70d`. Tagul adnotat `v0.12.2`, verificat local și pe GitHub, indică acest commit. Versiunea din `identity.py` este `0.12.2`. [PR #8](https://github.com/IoanNatanael/nazera/pull/8) · [Tag v0.12.2](https://github.com/IoanNatanael/nazera/tree/v0.12.2)
+
+Cele cinci joburi de mai jos au trecut după integrare. [GitHub Actions pe main la 0124eb7](https://github.com/IoanNatanael/nazera/actions/runs/47006284325)
+
+- Ubuntu 24.04 cu Python 3.12
+- Windows Server 2025 cu Python 3.12
+- Windows Server 2025 cu Python 3.14
+- Gitleaks pe istoricul Git
+- `Quality gate`, obligatoriu pe `main`
+
+### Verificări locale înainte de integrare
+
 Verificări locale directe pe ramura `feature/learning-readiness`, sincronizată cu `main` la `132c1f2`. Toate datele de test au fost sintetice, pe profiluri temporare.
 
 | Probă | Rezultat |

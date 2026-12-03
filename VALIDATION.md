@@ -14,9 +14,9 @@ Surse: [PR #4](https://github.com/IoanNatanael/nazera/pull/4), [prima rulare și
 | Probe native inițiale | e73ba6f | 6/8 trecute |
 | RC prin motor autonom, director scriptat | e73ba6f | 5/5, zero inferențe |
 | OpenModelica și OpenFOAM după corecții | 719b12c | 2/2 trecute |
-| Suită Python finală | HEAD candidat | 182 așteptate, pendinte |
-| Node/Gitleaks final | HEAD candidat | Pendinte |
-| Pornire, UI și date permanente | HEAD candidat | Pendinte |
+| Suită Python finală | ca0ef81 | 182/182 trecute, Windows, profil temporar |
+| Node/Gitleaks final | ca0ef81 / e301d46 | Node PASS local; Gitleaks PASS în CI descendent |
+| Pornire, UI și date permanente | dc6b142 (v0.12.1) | Verificare vizuală pe candidatul descendent |
 | Director AI real | — | Neexecutat; pilot separat |
 
 ### Probe native reușite (două rulări, nu o singură rulare completă pe același SHA)
@@ -71,8 +71,12 @@ Rezultate comunicate de maintainer, nu execuții din chat. SHA testat confirmat 
 - `py -3 -B -X utf8 benchmark_selftest.py --execute --candidate`: diagnostic științific PASS, 4/4 probe Docker, E01 32/32 referință și 4/32 control OFF; E10 20/20 referință și 10/20 control reject; scoruri așteptate 100, 12.5, 70, 55.
 - `py -3 -B -X utf8 engineering_selftest.py --execute --agent --keep`: 8/8 probe native în aceeași rulare, 30/30 metrici; sumă durate probe 38.252 s. Agent RC: 5/5 verificări, completed_unreviewed, 0 apeluri model, 2 rezervări director scriptat. Probele native utilizează executabile locale și OpenFOAM separat, nu imaginea Python candidată.
 
-Aceste rezultate susțin echivalența versiunilor și funcționalitatea testată, nu reproducerea binară, validarea fizică sau pilotul AI live. Imaginea de producție nu este promovată. Verificarea finală a PR #4 pe propriul HEAD, protecția main și integrarea rămân de confirmat.
+Aceste rezultate susțin echivalența versiunilor și funcționalitatea testată, nu reproducerea binară, validarea fizică sau pilotul AI live. Imaginea de producție nu este promovată. Protecția main și integrarea rămân de confirmat.
 
 ### Verificare UI și persistență — 3 decembrie 2026
 
 Maintainerul a raportat pornirea aplicației v0.12.1 după actualizarea la commitul documentar dc6b142. Captura UI arată serverul local, qwen3:4b disponibil și navigația. Catalogul afișează toate cele 8 șabloane detectate (detecția UI nu echivalează cu execuția). Lista Intelligence Lab păstrează 24/24 înregistrări istorice ale suitei engineering-advanced-2.0, inclusiv încercări nereușite; furnizorii configurați anterior sunt vizibili conform confirmării maintainerului. Nu s-au verificat cheile prin apeluri API și nu s-a comparat integral baza de date cu un backup. [CI PR](https://github.com/IoanNatanael/nazera/actions/runs/46999268449) și [CI push](https://github.com/IoanNatanael/nazera/actions/runs/46999258463) pe dc6b142: success, verificat în GitHub.
+
+### Regresie separată PR #4 — 3 decembrie 2026
+
+Maintainerul a raportat 182/182 teste Python în 14.412 s și Node syntax PASS, într-un worktree detached la `ca0ef819253b36bcc049981fafde50badb94ee8d`, cu profil temporar. Traceback-ul Artefact indisponibil este compatibil cu testul HTTP care cere intenționat ../secret.txt și verifică HTTP 400; suita a terminat OK. CI descendent pe e301d46: [PR](https://github.com/IoanNatanael/nazera/actions/runs/47000942661), [push](https://github.com/IoanNatanael/nazera/actions/runs/47000935504), success; Gitleaks history, toate joburile offline și Quality gate verificate success. Workflow-ul nu există pe HEAD #4, iar scanarea istoriei descendentului nu este o rulare CI separată pe #4. Probele native și UI sunt documentate pe candidatul descendent, nu rerulate în worktree.

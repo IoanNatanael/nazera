@@ -9,7 +9,7 @@ Acesta este planul de dezvoltare, nu o promisiune de funcționalități deja exi
 | v0.10.2 | Benchmark Reliability | Integrată; Engineering Advanced 2.1, separarea livrării de scor |
 | v0.11.0 | Autonomous Agent Engine | Integrată; buclă și recuperare validate offline |
 | v0.12.0 | Engineering Execution Engine | Integrată prin PR #4, b4744b7; 182/182 teste pe HEAD #4, 8/8 probe native pe candidatul descendent |
-| v0.12.1 | Public Repository & Quality Infrastructure | Integrată prin PR #5, dd4fafe; CI main PASS; protecție și taguri pendinte |
+| v0.12.1 | Public Repository & Quality Infrastructure | Integrată prin PR #5 la `dd4fafe`, tag verificat, CI verde pe release, protecția main și setările de securitate active |
 | v0.13.0 | Continuous Learning Engine | Următoarea etapă; propunere, neimplementată |
 | v0.14.0 | Advanced Research Engine | Planificată |
 | v0.15.0 | Independent Scientific Validation | Planificată |
@@ -47,4 +47,8 @@ Benchmarkul Expert (inclusiv astrofizică computațională) rămâne o direcție
 
 ## v0.12.1 — criterii de acceptare
 
-CI trece pe Windows și Linux, scanarea istoricului trece, documentația este lizibilă și statusul public corect. Protecția main se configurează după existența check-ului. Capturăm versiuni reale ale imaginii locale, fără a înlocui producția; buildul candidat și probele rămân verificări separate, iar hashurile de wheels/SBOM sunt extensii viitoare. Suita existentă este public-regression; repo privat și evaluări blind noi se dezvoltă separat. Migrarea SQLite versionată complet se proiectează la v0.13.0.
+CI a trecut pe Windows și Linux, inclusiv scanarea istoricului. GitHub impune PR și `Quality gate` pe main, cu ramuri la zi. Tagurile și setările de securitate au fost confirmate. Candidatul Docker a trecut verificarea celor 23 de versiuni și cele patru probe funcționale raportate. Diagnosticul direct al laboratorului de producție a trecut pe imaginea validată. Dovezile sunt în [VALIDATION.md](VALIDATION.md).
+
+## Prima iterație recomandată pentru v0.13.0
+
+Proiectează schema versionată și extracția experiențelor din jurnal. Acceptarea primei iterații cere o migrare nedistructivă dintr-un profil sintetic v0.12.1, extracție idempotentă, legături verificabile între experiențe și dovezi, recuperare după o întrerupere simulată și CI offline verde. Promovarea lecțiilor și comparația controlată memorie pornită/oprită urmează în iterații ulterioare.

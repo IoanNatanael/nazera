@@ -2,15 +2,20 @@
 
 Rezumat al etapelor documentate în README și istoricul Git. Nu este o listă exhaustivă a fiecărui commit. Versiunile candidate sunt separate de cele integrate.
 
-## v0.12.1 — candidat dependent de PR #4
+## v0.12.1 — Public Repository & Quality Infrastructure
+
+Integrată prin [PR #5](https://github.com/IoanNatanael/nazera/pull/5) și publicată ca tag adnotat la `dd4fafe`. [PR #6](https://github.com/IoanNatanael/nazera/pull/6) a actualizat starea după integrare.
 
 - CI Windows/Linux cu Quality gate, acțiuni pin-uite și Gitleaks verificat prin SHA-256; reguli read-only, fără inferențe.
 - README concis în engleză, istoric arhivat, SECURITY.md, BENCHMARKS.md și LAB_REPRODUCIBILITY.md.
-- Inventar real raportat (23 distribuții, CPython 3.12.16, Linux/amd64) și referință de versiuni lab/requirements.lock; buildul candidat și acceptarea rămân pendinte, imaginea validată neschimbată.
+- Inventar raportat de 23 de distribuții, CPython 3.12.16, Linux/amd64 și referință în `lab/requirements.lock`. Candidatul Docker a trecut verificarea 23/23 a versiunilor și 4/4 probe funcționale raportate. Diagnosticul laboratorului de producție a trecut separat.
 - Etichetare public-regression în API, export JSON/Markdown și UI; evaluări blind viitoare separate.
-- 7 teste offline noi; CI la 373e292 a trecut pe toate cele trei configurații, cu 4 skip-uri Windows-only pe Linux. UI/profil și integrarea finală rămân pendinte.
+- 7 teste offline noi. CI a trecut pe toate cele trei configurații, cu 4 teste specifice Windows omise pe Linux. Verificarea UI și a catalogului a fost raportată, iar cele 24 de înregistrări istorice au fost confirmate direct în SQLite.
+- Protecția main impune PR și `Quality gate` de la GitHub Actions. Raportarea privată, Dependabot și protecțiile pentru secrete au fost activate și verificate.
 
-## v0.12.0 — candidat (PR #4)
+## v0.12.0 — Engineering Execution Engine
+
+Integrată prin [PR #4](https://github.com/IoanNatanael/nazera/pull/4) și publicată ca tag adnotat la `b4744b7`.
 
 - Acțiune simulate în motorul autonom; opt șabloane, șapte simulatoare.
 - Transfer Gmsh → CalculiX cu două discretizări și verificarea volumului, deplasării și echilibrului.
@@ -19,7 +24,7 @@ Rezumat al etapelor documentate în README și istoricul Git. Nu este o listă e
 - Harness nativ și test RC prin motorul autonom cu director scriptat.
 - Corecții OpenModelica (scratch specific compilării, diagnostic detaliat) și OpenFOAM (entrypoint implicit al imaginii).
 - Documentație centralizată, runbook CMD și predare între agenți.
-- Acceptare: opt probe native trecute în două rulări; regresia finală și UI/profil încă pendinte.
+- Regresia pe ultimul commit al PR-ului #4, `ca0ef81`, a trecut 182/182 teste Windows. Cele opt probe native au trecut în două rulări și apoi împreună pe candidatul v0.12.1. Dovezile sunt în [VALIDATION.md](VALIDATION.md).
 
 ## v0.11.0 — Autonomous Agent Engine
 

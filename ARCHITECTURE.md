@@ -1,6 +1,6 @@
 # Arhitectura tehnică
 
-Descrierea codului v0.12.0 din PR #4. Componentele de viitor sunt în ROADMAP.md.
+Descrierea motorului din v0.12.0, integrat prin PR #4, și a infrastructurii de calitate din v0.12.1. Componentele propuse sunt în [ROADMAP.md](ROADMAP.md).
 
 ## Fluxuri
 
@@ -66,6 +66,6 @@ Rezultatul trece verificările analitice înainte de a deveni dovadă. La eșec,
 
 Motorul de învățare va utiliza jurnalul și dovezile existente, fără a înlocui profilul sau a acorda permisiuni noi. Experiențele, lecțiile și statisticile propuse vor fi proiectate și validate separat în v0.13.0.
 
-## Infrastructură v0.12.1 (candidat)
+## Infrastructură v0.12.1
 
 ci_check.py rulează testele în profil temporar și selftest autonom separat; .github/workflows/quality.yml orchestrează verificările fără chei, cu Quality gate. lab_reproducibility.py capturează distribuțiile din imaginea locală și construiește doar o imagine candidat; Dockerfile-ul și imaginea implicită nu se schimbă. API-ul de benchmark etichetează suita publică; nu există încă evaluator privat integrat. Vezi SECURITY.md, BENCHMARKS.md și LAB_REPRODUCIBILITY.md.

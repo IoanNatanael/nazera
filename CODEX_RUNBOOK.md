@@ -1,6 +1,6 @@
-# Misiune Codex — evaluarea modelelor pentru NAZERA
+# Runbook Codex pentru NAZERA
 
-NAZERA este ecosistemul, iar NAZENT este agentul activ. Pentru o validare offline a aplicației urmează [CONTRIBUTING.md](CONTRIBUTING.md). Instrucțiunile de campanie de mai jos se aplică numai unei sarcini care autorizează explicit benchmarkurile și apelurile de inferență. Exemplele v0.7–v0.10.0 sunt istorice, nu instrucțiuni pentru downgrade. Pentru benchmarkuri curente folosește secțiunea v0.10.2, iar pentru validare și predare folosește secțiunea v0.12.0 de la final și PROJECT_STATUS.md. Terminal implicit CMD.
+NAZERA este ecosistemul, iar NAZENT este agentul activ. Pentru validarea offline urmează [CONTRIBUTING.md](CONTRIBUTING.md). Pentru integrare și predare folosește secțiunea v0.12.1 de la final și [PROJECT_STATUS.md](PROJECT_STATUS.md). Exemplele v0.7–v0.10.0 sunt istorice. Pentru benchmarkuri curente folosește secțiunea v0.10.2 și confirmă autorizarea explicită a campaniei și a apelurilor de inferență. Terminalul implicit este CMD.
 
 Context istoric v0.7.0 (nu aplica aceste instrucțiuni unei versiuni actuale): deschide directorul instalat v0.7.0. Nu modifica suita `engineering-advanced-1.0`, nu genera note fictive, nu activa billing și nu trimite cheile API către modele. Utilizează exact ID-urile de model autorizate din interfață, nu aliasuri sau presupuneri. Dacă ești Codex ca operator, nu include baremele în prompturile modelelor evaluate. Pentru evaluarea Codex ca subiect, execută testele din contexte noi; nu folosi conversația în care ai citit baremele.
 
@@ -97,20 +97,17 @@ Pentru E01/E10 cu outcome=needs_lab, folosește Reverifică în UI după diagnos
 
 Cu serverul oprit, rulează `py -3 -B -X utf8 autonomous_selftest.py --execute`. Sunt 8 verificări deterministe, fără inferență. Demo offline în UI: 3 decizii, 2 instrumente, 0 apeluri AI, raport fără review. Pentru o misiune live cere autorizare explicită, configurează bugetele și permisiunile; nu porni automat un pilot. Nu trata o acțiune incertă ca nereușită sigur de repetat.
 
-## v0.12.0 — Operații curente (CMD)
+## v0.12.0 — Referință pentru validarea nativă (CMD)
 
-Citește PROJECT_STATUS.md și PR-ul activ. Oprește serverul cu Ctrl+C. Nu continua dacă există modificări locale neclarificate.
+Citește [PROJECT_STATUS.md](PROJECT_STATUS.md) și PR-ul activ. Oprește serverul cu Ctrl+C înainte de o probă nativă. Verifică copia de lucru și commitul pe care îl testezi.
 
 ```cmd
 cd /d "%USERPROFILE%\Desktop\NAZERA"
 git status --short --branch
-git fetch origin
-git switch feature/engineering-execution-engine
-git pull --ff-only
 git log -1 --oneline
 ```
 
-Pentru v0.12.0 candidat, rulează testele izolate din CONTRIBUTING.md (182 așteptate la acest checkpoint), apoi:
+Pentru o modificare care afectează simulatoarele, rulează testele izolate din [CONTRIBUTING.md](CONTRIBUTING.md), apoi:
 
 ```cmd
 node --check static/ui.js
@@ -124,7 +121,7 @@ Ultima comandă doar detectează. Pentru validarea nativă explicită, cu Docker
 py -3 -B -X utf8 engineering_selftest.py --execute --keep --agent
 ```
 
-Pentru rerulare punctuală: `py -3 -B -X utf8 engineering_selftest.py --execute --keep --models first_order_decay diffusion_1d`. Cele opt probe au trecut deja în două rulări pe e73ba6f și 719b12c; nu este necesară repetarea fără motiv. Nu modifica limitele sau izolarea doar pentru a obține PASS. Logurile și artefactele brute rămân local.
+Pentru rerulare punctuală folosește `py -3 -B -X utf8 engineering_selftest.py --execute --keep --models first_order_decay diffusion_1d`. Cele opt probe au trecut în două rulări pe `e73ba6f` și `719b12c`, apoi împreună pe candidatul v0.12.1. Păstrează limitele și izolarea. Logurile și artefactele brute rămân local.
 
 Pornește `START.bat`, verifică UI, catalogul și în alt CMD:
 
@@ -134,12 +131,18 @@ curl http://127.0.0.1:8773/api/storage
 py -3 -B -X utf8 -c "import intelligence_lab as il; print('Historical results:',len(il.records())); print('Active suite:',il.VERSION)"
 ```
 
-Așteptat: versiunea 0.12.0, profil NAZERA, suita 2.1, istoricul existent păstrat (24 la ultimul checkpoint). Nu expune chei sau răspunsuri brute. Raportează rezultatele, actualizează VALIDATION.md și PROJECT_STATUS.md, apoi integrează PR-ul numai după acceptare. Tagul se publică numai de pe commitul main verificat. Instrucțiunile de branch de mai sus sunt specifice candidatului v0.12; după merge consultă statusul actualizat.
+Compară versiunea afișată cu `identity.py`, verifică profilul selectat și suita activă, apoi confirmă păstrarea istoricului. În v0.12.1, profilul permanent conținea 24 de înregistrări ale suitei 2.0. Raportează rezultatele în [VALIDATION.md](VALIDATION.md) fără chei sau răspunsuri brute.
 
 ## Predare pentru v0.13.0
 
 Nu începe prin a inventa un motor de învățare deja existent. Studiază jurnalul din autonomous_engine.py și indexul din semantic_memory.py; urmează propunerea din ROADMAP.md, proiectează schemele de persistență și criteriile de promovare a lecțiilor înainte de cod. Testează fără inferențe, apoi cere autorizare pentru comparația live memorie off/on.
 
-## v0.12.1 — infrastructură publică (candidat dependent de v0.12.0)
+## v0.12.1 — integrare și predare (CMD)
 
-Citește PROJECT_STATUS.md și PR-urile. După acceptarea #4, sincronizează feature/public-quality-infrastructure și rulează `py -3 -B -X utf8 ci_check.py`, `py -3 -B -X utf8 ci_check.py --docs-only`, `node --check static/ui.js` și `gitleaks git --redact --log-opts="--all" .`. Verifică Quality gate pe SHA-ul efectiv și configurează regula main în GitHub Settings după disponibilitate. Nu porni inferențe. Pentru lockul labului folosește doar comenzile și aprobările din LAB_REPRODUCIBILITY.md; nu retaga imaginea de producție. Suita curentă este public-regression; pentru evaluare blind urmează BENCHMARKS.md. Nu începe v0.13 până la finalizarea PR-urilor și tagurilor stabile.
+1. Verifică `git status --short --branch` și `git fetch origin`. Actualizează `main` prin `git pull --ff-only` dintr-o copie curată și lucrează pe o ramură dedicată.
+2. Rulează `py -3 -B -X utf8 ci_check.py --docs-only` pentru schimbări de documentație. Pentru schimbări de cod rulează `py -3 -B -X utf8 ci_check.py` și verificările specifice componentelor afectate. Înainte de push, inspectează diff-ul și rulează `gitleaks git --staged --redact .` pe index, apoi scanează istoricul care urmează să fie publicat.
+3. Deschide PR către `main`, verifică SHA-ul și starea `Quality gate` din workflow-ul NAZERA quality. Integrează PR-ul după trecerea verificărilor și confirmă rularea post-merge pe SHA-ul rezultat. Regula impune ramura la zi și se aplică administratorilor.
+4. La acceptarea unei versiuni, verifică setările prin `gh api repos/IoanNatanael/nazera/branches/main/protection` sau REST autentificat. Pentru taguri compară tipul și ținta locală cu `git ls-remote --tags origin v0.12.0* v0.12.1*`. Sincronizează copia permanentă cu `origin/main`.
+5. Predă commitul, PR-ul, dovezile și limitările. Include recomandarea pentru etapa următoare și criterii de acceptare măsurabile, conform [AGENTS.md](AGENTS.md).
+
+Pentru laborator urmează [LAB_REPRODUCIBILITY.md](LAB_REPRODUCIBILITY.md). Pentru evaluarea blind urmează [BENCHMARKS.md](BENCHMARKS.md). Verificările de release sunt offline față de furnizorii AI.

@@ -5,15 +5,16 @@
 | Element | Stare |
 |---|---|
 | Repository | Public, IoanNatanael/nazera; fără licență permisivă selectată |
-| Versiune stabilă | v0.12.1, merge dd4fafe09a29004cac9b8ec1f92aa9fac53ae22a; CI main PASS; tag de verificat/publicat |
-| Versiune în lucru | v0.13.0 Continuous Learning Engine — planificare, implementarea nu a început |
+| Versiune stabilă | v0.12.1, tag adnotat și publicat la `dd4fafe`. v0.12.0 este publicată la `b4744b7`. |
+| Versiune următoare | v0.13.0 Continuous Learning Engine, planificată |
 | Ramuri | main stabilă; ramurile istorice feature/engineering-execution-engine și feature/public-quality-infrastructure integrate |
-| PR | [#4](https://github.com/IoanNatanael/nazera/pull/4), [#5](https://github.com/IoanNatanael/nazera/pull/5), integrate în main: b4744b7 și dd4fafe |
+| PR integrate | [#4](https://github.com/IoanNatanael/nazera/pull/4) la `b4744b7`, [#5](https://github.com/IoanNatanael/nazera/pull/5) la `dd4fafe` și [#6](https://github.com/IoanNatanael/nazera/pull/6) la `995f06f` |
 | Ultimul commit v0.12.0 cu probe native | 719b12c9196defc9f3db36c04039a92eff3dddda |
-| CI v0.12.1 | dd4fafe — CI main PASS (run 47001976744); matricea validată anterior: 189 teste Windows, 185 + 4 skip Linux |
+| CI v0.12.1 | Toate cele cinci joburi au trecut pe [commitul de release](https://github.com/IoanNatanael/nazera/actions/runs/47001976744) și [după PR #6](https://github.com/IoanNatanael/nazera/actions/runs/47003327604). |
+| Protecție main | PR obligatoriu, `Quality gate` de la GitHub Actions și ramuri la zi, inclusiv pentru administratori. Zero aprobări obligatorii. Force push și ștergerea ramurii sunt blocate. |
+| Securitate GitHub | Raportare privată, alerte și actualizări de securitate Dependabot, scanare de secrete și push protection active, confirmate prin API. |
 | Suită de benchmarkuri | engineering-advanced-2.1; 12 teste publice de regresie, nu blind |
-| Istoric confirmat ultima dată | 24 rezultate din engineering-advanced-2.0, vizibile și la v0.12.1 |
-| Următoarea etapă | v0.13.0 după închiderea administrativă a versiunilor: protecție main și taguri |
+| Istoric confirmat ultima dată | 24/24 rezultate `engineering-advanced-2.0` în profilul NAZERA, verificate în SQLite în mod read-only. |
 
 Verifică HEAD și starea PR înainte de a lucra; această pagină descrie un checkpoint, nu înlocuiește Git.
 
@@ -25,14 +26,11 @@ Verifică HEAD și starea PR înainte de a lucra; această pagină descrie un ch
 - v0.12.0: acțiune simulate și opt șabloane pentru șapte simulatoare native/Docker; toate au trecut într-o singură rulare pe candidatul v0.12.1, 30/30 metrici. RC a trecut și prin motorul autonom cu director scriptat.
 - Memorie semantică locală existentă (EmbeddingGemma); nu este încă motor de învățare din experiență.
 
-## Ce trebuie făcut imediat
+## Următoarea etapă recomandată
 
-1. Confirmă protecția main: PR și Quality gate obligatoriu, fără force push; setarea administrativă este încă pendinte.
-2. Verifică și publică tagurile adnotate v0.12.0 la b4744b7 și v0.12.1 la dd4fafe, fără suprascrierea tagurilor existente.
-3. Păstrează laboratorul de producție intact. Candidatul a trecut inventarul și probele funcționale, nu reproducerea binară sau validarea fizică.
-4. Începe v0.13.0 pe ramură separată: migrare SQLite versionată, memorie de experiență cu proveniență și validare, apoi rutare adaptivă și măsurarea progresului. Nicio inferență sau promovare automată fără condițiile de acceptare.
+Prima iterație propusă pentru v0.13.0 acoperă schema SQLite versionată și extracția offline de experiențe cu proveniență. Acceptarea cere migrarea nedistructivă a unui profil sintetic v0.12.1, păstrarea înregistrărilor și referințelor la dovezi, extracție idempotentă și recuperare după întrerupere. Rutarea adaptivă urmează după validarea lecțiilor. Criteriile etapei complete sunt în [ROADMAP.md](ROADMAP.md).
 
-Dovezi și limite: [VALIDATION.md](VALIDATION.md), [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Evaluarea blind privată și pilotul AI live rămân separate.
+Dovezile și limitele sunt în [VALIDATION.md](VALIDATION.md) și [KNOWN_ISSUES.md).
 
 ## Predare rapidă
 

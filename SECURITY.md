@@ -27,7 +27,7 @@ CI uses pull_request, not pull_request_target; hosted disposable runners, read-o
 
 Do not post exploit details, credentials or sensitive evidence in a public issue. Use the repository's private vulnerability reporting under Security if enabled. If unavailable, open a minimal public issue requesting a private contact channel without exploit details. Provide affected commit, environment, minimal synthetic reproduction, impact and proposed remediation through a private channel. Never test against other users' accounts or production data.
 
-The maintainer must enable private vulnerability reporting and branch protections in GitHub Settings if desired; the workflow file alone does not configure them. There is no guaranteed response SLA for this experimental project.
+Private vulnerability reporting, Dependabot alerts and security updates, secret scanning, and secret push protection are enabled on GitHub. The main branch requires a pull request, an up-to-date branch, and the GitHub Actions `Quality gate`, including for administrators. There is no guaranteed response SLA for this experimental project.
 
 ## Supported versions
 

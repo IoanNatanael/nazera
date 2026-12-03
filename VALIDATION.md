@@ -1,8 +1,8 @@
 # Registru de validare
 
-Rezultatele disting execuțiile locale comunicate de utilizator de rulările CI efective verificate în GitHub Actions. Nu reprezintă execuții efectuate în chat. Nu stocăm aici baze de date, loguri brute sau chei.
+Registrul precizează sursa fiecărei dovezi, fie verificare locală directă, rezultat raportat de maintainer sau rulare GitHub Actions verificată.
 
-## v0.12.0 — validare în curs
+## v0.12.0 — validare de release
 
 Surse: [PR #4](https://github.com/IoanNatanael/nazera/pull/4), [prima rulare și corecții](https://github.com/IoanNatanael/nazera/pull/4#issuecomment-7361316988), [rerulare țintită](https://github.com/IoanNatanael/nazera/pull/4#issuecomment-7361351428).
 
@@ -51,7 +51,7 @@ PR-uri: [#1](https://github.com/IoanNatanael/nazera/pull/1), [#2](https://github
 
 Înregistrează SHA, mediu, comandă, rezultat, eventuale eșecuri și limite. Nu număra testele adăugate ca trecute înainte de execuție. Distinge teste simulate, procese reale, pilot AI și validare fizică. Zero secrete detectate nu înseamnă audit exhaustiv. Folosește profil temporar în testele software; nu porni inferențe fără autorizare. Actualizează statusul și PR-ul înainte de merge/tag.
 
-## v0.12.1 — candidat
+## v0.12.1 — validare de release
 
 Baza a fost candidatul v0.12.0 (PR #4). [PR #5](https://github.com/IoanNatanael/nazera/pull/5) a fost dezvoltat dependent de acesta; ambele sunt acum integrate în main.
 
@@ -71,7 +71,7 @@ Rezultate comunicate de maintainer, nu execuții din chat. SHA testat confirmat 
 - `py -3 -B -X utf8 benchmark_selftest.py --execute --candidate`: diagnostic științific PASS, 4/4 probe Docker, E01 32/32 referință și 4/32 control OFF; E10 20/20 referință și 10/20 control reject; scoruri așteptate 100, 12.5, 70, 55.
 - `py -3 -B -X utf8 engineering_selftest.py --execute --agent --keep`: 8/8 probe native în aceeași rulare, 30/30 metrici; sumă durate probe 38.252 s. Agent RC: 5/5 verificări, completed_unreviewed, 0 apeluri model, 2 rezervări director scriptat. Probele native utilizează executabile locale și OpenFOAM separat, nu imaginea Python candidată.
 
-Aceste rezultate susțin echivalența versiunilor și funcționalitatea testată, nu reproducerea binară, validarea fizică sau pilotul AI live. Imaginea de producție nu este promovată. Protecția main rămâne de confirmat; integrarea este documentată mai jos.
+Aceste rezultate acoperă echivalența versiunilor și funcționalitatea probelor. Reproducerea binară, validarea fizică și pilotul AI live rămân verificări viitoare. Candidatul Docker a rămas în tagul dedicat.
 
 ### Verificare UI și persistență — 3 decembrie 2026
 
@@ -83,4 +83,17 @@ Maintainerul a raportat 182/182 teste Python în 14.412 s și Node syntax PASS, 
 
 ### Integrare finală — 3 decembrie 2026
 
-PR #4 merged la b4744b7f0cf36711f0c6e73d91f0a5028652b05c. PR #5 retarget către main, [CI 47001377837](https://github.com/IoanNatanael/nazera/actions/runs/47001377837) toate cele 5 joburi success, apoi merged la dd4fafe09a29004cac9b8ec1f92aa9fac53ae22a. [CI post-merge 47001976744](https://github.com/IoanNatanael/nazera/actions/runs/47001976744) success verificat direct. Maintainerul a raportat copia locală main curată și sincronizată cu dd4fafe. Nu s-au rulat noi simulări sau inferențe după merge. Protecția main și tagurile rămân operațiuni administrative pendinte la acest checkpoint.
+PR #4 a fost integrat la `b4744b7f0cf36711f0c6e73d91f0a5028652b05c`. PR #5 a trecut toate cele cinci joburi înainte de integrare și a intrat în main la `dd4fafe09a29004cac9b8ec1f92aa9fac53ae22a`. Am confirmat prin API cele cinci joburi trecute pe commitul de release. [CI PR #5](https://github.com/IoanNatanael/nazera/actions/runs/47001377837), [CI post-merge](https://github.com/IoanNatanael/nazera/actions/runs/47001976744).
+
+### Acceptare administrativă și verificări directe — 3 decembrie 2026
+
+| Verificare | Rezultat |
+|---|---|
+| Taguri Git | `v0.12.0` → `b4744b7` și `v0.12.1` → `dd4fafe`. Obiectele adnotate și commiturile țintă coincid local și pe GitHub. |
+| Protecție main | REST a confirmat PR obligatoriu, `Quality gate` de la GitHub Actions (app 15368), ramuri la zi și aplicarea regulii administratorilor. Zero aprobări obligatorii, fără Code Owner, bypass configurat, force push sau ștergere. |
+| Securitate GitHub | REST a confirmat raportare privată, alerte și actualizări de securitate Dependabot, scanare de secrete și push protection pentru secrete. |
+| PR #6 | Integrat sub protecția main la `995f06f`. Toate cele cinci joburi, inclusiv Gitleaks și `Quality gate`, au trecut înainte și după integrare. |
+| Profil permanent | Verificare SQLite în mod read-only. `quick_check` a trecut, iar suita istorică `engineering-advanced-2.0` conține 24/24 înregistrări. |
+| Laborator de producție | ID-urile imaginii de producție și ale candidatului coincid cu cele consemnate. Diagnosticul științific NumPy/SciPy a trecut pe `nazera-lab:0.5`, cu ambii pași la cod de ieșire 0. |
+
+[CI PR #6](https://github.com/IoanNatanael/nazera/actions/runs/47002290916), [CI main după PR #6](https://github.com/IoanNatanael/nazera/actions/runs/47003327604).

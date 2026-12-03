@@ -17,6 +17,8 @@ Verificări locale directe pe ramura `feature/learning-readiness`, sincronizată
 
 Auditul a confirmat comparația existentă a cotelor, limita de 16.000 de caractere, comparația dintre cele două meshuri și limita de deformație de 0,5%. În fluxurile UI examinate, rezultatele sunt afișate prin text sau atribute DOM, iar tokenul protejează mutațiile. Modificările HTTP tratează numele și conținutul descărcărilor. Testele au folosit zero apeluri de inferență.
 
+Prima rulare GitHub Actions pe Windows a identificat aliasurile DOS 8.3 în calea temporară a runnerului. Corecția extinde aliasul la forma lungă înainte de a compara calea cu cea a handle-ului deschis. Protecțiile pentru symlinkuri și reparse points se verifică în aceeași suită.
+
 ## v0.12.0 — validare de release
 
 Surse: [PR #4](https://github.com/IoanNatanael/nazera/pull/4), [prima rulare și corecții](https://github.com/IoanNatanael/nazera/pull/4#issuecomment-7361316988), [rerulare țintită](https://github.com/IoanNatanael/nazera/pull/4#issuecomment-7361351428).

@@ -45,6 +45,9 @@ def open_windows_artifact(path):
     final_path=kernel.GetFinalPathNameByHandleW
     final_path.argtypes=(wt.HANDLE,wt.LPWSTR,wt.DWORD,wt.DWORD)
     final_path.restype=wt.DWORD
+    long_path=kernel.GetLongPathNameW
+    long_path.argtypes=(wt.LPCWSTR,wt.LPWSTR,wt.DWORD)
+    long_path.restype=wt.DWORD
     close=kernel.CloseHandle
     close.argtypes=(wt.HANDLE,)
     close.restype=wt.BOOL
@@ -55,8 +58,14 @@ def open_windows_artifact(path):
     open_reparse_point=0x00200000
     file_attribute_tag_info=9
     expected=str(path)
-    extended='\\\\?\\UNC\\'+expected[2:] if expected.startswith('\\\\') else '\\\\?\\'+expected
-    handle=create(extended,generic_read,file_share_read,None,open_existing,open_reparse_point,None)
+    if not expected.startswith('\\\\?\\'):
+        expected='\\\\?\\UNC\\'+expected[2:] if expected.startswith('\\\\') else '\\\\?\\'+expected
+    # Normalize DOS short names before comparing with the handle's normalized path.
+    name=ctypes.create_unicode_buffer(32768)
+    if not 0<long_path(expected,name,len(name))<len(name):
+        raise runtime.EngineeringFailure('output')
+    expected=name.value
+    handle=create(expected,generic_read,file_share_read,None,open_existing,open_reparse_point,None)
     if handle==ctypes.c_void_p(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
@@ -64,10 +73,9 @@ def open_windows_artifact(path):
         info=(wt.DWORD*2)()
         if not attributes(handle,file_attribute_tag_info,info,ctypes.sizeof(info)):
             raise ctypes.WinError(ctypes.get_last_error())
-        name=ctypes.create_unicode_buffer(32768)
         length=final_path(handle,name,len(name),0)
         if (info[0]&stat.FILE_ATTRIBUTE_REPARSE_POINT or not 0<length<len(name)
-                or os.path.normcase(name.value)!=os.path.normcase(extended)):
+                or os.path.normcase(name.value)!=os.path.normcase(expected)):
             raise runtime.EngineeringFailure('output')
         # The descriptor owns the same validated handle; no second path lookup.
         fd=msvcrt.open_osfhandle(handle,os.O_RDONLY|os.O_BINARY)

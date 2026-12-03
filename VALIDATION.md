@@ -2,7 +2,9 @@
 
 Registrul precizează sursa fiecărei dovezi, fie verificare locală directă, rezultat raportat de maintainer sau rulare GitHub Actions verificată.
 
-## v0.12.3 — Experience Integrity & Observability (candidat)
+## v0.12.3 — Experience Integrity & Observability
+
+PR #12 a trecut `Quality gate` pe candidatul final `d0536de` și a fost integrat la `2defa6805b9d2243957f5792107cf2bccf383d24`. Toate cele cinci joburi de pe main au trecut. Tagul adnotat `v0.12.3` indică același commit local și pe GitHub. [CI PR](https://github.com/IoanNatanael/nazera/actions/runs/47076489771) · [CI main](https://github.com/IoanNatanael/nazera/actions/runs/47077690675)
 
 ### Audit Claude și verificări Worker 1
 

@@ -5,12 +5,12 @@
 | Element | Stare |
 |---|---|
 | Repository | Public, IoanNatanael/nazera; fără licență permisivă selectată |
-| Versiune stabilă | [v0.12.2 Learning Readiness](https://github.com/IoanNatanael/nazera/tree/v0.12.2), tag adnotat și publicat pe commitul de integrare `0124eb7`. Tagurile precedente indică `dd4fafe` pentru v0.12.1 și `b4744b7` pentru v0.12.0. |
-| Versiune următoare | v0.12.3 Experience Integrity & Observability, candidat pentru acceptare |
-| Ramuri | `main` este ramura stabilă. `feature/learning-readiness` a fost integrată prin PR. |
-| PR de release | [#8](https://github.com/IoanNatanael/nazera/pull/8), integrat în `main` la `0124eb7` |
+| Versiune stabilă | [v0.12.3 Experience Integrity & Observability](https://github.com/IoanNatanael/nazera/tree/v0.12.3), tag adnotat și publicat pe commitul de integrare `2defa68`. |
+| Versiune următoare | v0.13.0 Continuous Learning Engine, integrare separată planificată |
+| Ramuri | `main` este ramura stabilă. `feature/experience-journal` a fost integrată prin PR. |
+| PR de release | [#12](https://github.com/IoanNatanael/nazera/pull/12), integrat în `main` la `2defa68` |
 | Ultimul commit v0.12.0 cu probe native | 719b12c9196defc9f3db36c04039a92eff3dddda |
-| CI v0.12.2 | Toate cele cinci joburi au trecut după integrare la `0124eb7`. [Rularea CI pe main](https://github.com/IoanNatanael/nazera/actions/runs/47006284325) |
+| CI v0.12.3 | Toate cele cinci joburi au trecut după integrare la `2defa68`. [Rularea CI pe main](https://github.com/IoanNatanael/nazera/actions/runs/47077690675) |
 | Protecție main | PR obligatoriu, `Quality gate` de la GitHub Actions și ramuri la zi, inclusiv pentru administratori. Zero aprobări obligatorii. Force push și ștergerea ramurii sunt blocate. |
 | Securitate GitHub | Raportare privată, alerte și actualizări de securitate Dependabot, scanare de secrete și push protection active, confirmate prin API. |
 | Suită de benchmarkuri | engineering-advanced-2.1; 12 teste publice de regresie, nu blind |
@@ -28,7 +28,7 @@ Verifică HEAD și starea PR înainte de a lucra; această pagină descrie un ch
 
 ## Următoarea etapă recomandată
 
-Acceptarea v0.12.3 cere CI Windows și Linux verde, cauze tipizate verificate, checkpoint și jurnal atomice, restaurarea profilurilor sintetice v0.12.1 și v0.12.2 și excluderea rezultatelor incerte din dovezile de succes. După acceptare, prima iterație v0.13.0 consumă datele prin `ExperienceReader` și verifică extracția idempotentă pe profiluri sintetice. Criteriile sunt în [ROADMAP.md](ROADMAP.md).
+Prima iterație v0.13.0 adaptează formatul `ExperienceReader` la interfața din Core Iteration 2. Acceptarea cere compatibilitate testată cu validatorul consumatorului, cursor și efecte salvate atomic, procesare idempotentă pe revizii și dovezi cu proveniență și acces verificate. Criteriile sunt în [ROADMAP.md](ROADMAP.md).
 
 Dovezile și limitele sunt în [VALIDATION.md](VALIDATION.md) și [KNOWN_ISSUES.md).
 

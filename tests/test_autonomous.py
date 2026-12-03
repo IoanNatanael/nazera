@@ -153,7 +153,10 @@ class AutonomousTests(unittest.TestCase):
         self.assertNotIn('action',started['detail'])
         with ae.db() as c:
             row=c.execute('SELECT payload FROM agent_events WHERE seq=?',(started['seq'],)).fetchone()
-            self.assertEqual(json.loads(row[0])['action'],a)
+            self.assertEqual(json.loads(row[0])['action'],{
+                'kind':'calculate','route':None,'args':{'expression':'2+2'},
+                'omitted_args':['unit'],'evidence':[],'fingerprint':a['fingerprint'],
+            })
         with self.assertRaises(ValueError):ae.claim(mid)
         ae.claim(mid,True)
         with self.assertRaisesRegex(ValueError,'incertă'):ae.validate(ae.get(mid),raw)

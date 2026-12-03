@@ -2,6 +2,30 @@
 
 Registrul precizează sursa fiecărei dovezi, fie verificare locală directă, rezultat raportat de maintainer sau rulare GitHub Actions verificată.
 
+## v0.12.3 — Experience Integrity & Observability (candidat)
+
+### Audit Claude și verificări Worker 1
+
+| Constatare | Verificare și rezultat |
+|---|---|
+| P1 — pierderea cauzei | Cele două scripturi Claude pentru taxonomia erorilor au confirmat pe `b6a8c89` pierderea diferenței între HTTP 429, HTTP 500 și timeout. Limita locală și corpul HTTP ne-JSON erau tratate ca decizii invalide. Testele cu mock-uri verifică separat aceste cazuri, formatarea efectiv invalidă și încălcarea contractului. |
+| P3 — context incomplet | Inspectarea schemei și a evenimentelor vechi a confirmat absența snapshotului pentru director și a referințelor la rezultatul acțiunii. Testele verifică proiecția stabilă după actualizarea checkpointului, rollback atomic, rezultat necunoscut după întrerupere și omiterea textului sensibil. |
+| P6 — persistență | Profiluri create de codul publicat v0.12.1 și v0.12.2, cu câte cinci baze SQLite. Verificarea de integritate a trecut la 5/5 în fiecare profil. Inițializarea a păstrat 23, respectiv 22 de evenimente istorice identice. Copiile SQLite restaurate au păstrat identitatea, proiecția și recuperarea. |
+
+Verificările au folosit profiluri temporare și date sintetice, iar cazurile furnizorilor au folosit mock-uri.
+
+### Candidat integrat
+
+- Windows Python 3.13 și Ubuntu WSL Python 3.14 au rulat câte 224 de teste. Pe Windows au trecut 223, cu 1 omis, iar pe Ubuntu au trecut 220, cu 4 omise. Selftestul autonom a trecut 8/8 pe ambele.
+- Proba Claude P2 a încheiat misiunea cu `inconclusive` și fără review. Graful a identificat ambii producători. Testul integrat verifică faptul că ruta din aceeași familie este exclusă înainte de apel și că metadatele review-ului eligibil se recitesc din SQLite. [Contractul dovezilor](docs/experience-evidence.md)
+- Prima rulare Windows a întâlnit `WinError 10053` în testul HTTP local pentru un POST fără autorizare. Suita completă a trecut la reluare.
+
+### Verificare pentru acceptarea release-ului
+
+- Testul de revizie pornește de la cursorul salvat după revizia 1, citește reviziile 2 și 3 în ordine după redeschidere și verifică istoricul prin căutare după revizie. O reîncercare identică păstrează aceeași secvență, iar o revizie conflictuală sau neconsecutivă este respinsă. Cazul testat păstrează rezultatul `unknown`.
+- Compararea cu validatorul din arhiva Worker GPT I, Core Iteration 2, a confirmat diferența de format dintre dicționarul producătorului și obiectul `Page` al consumatorului. Adaptorul de normalizare și furnizarea ansamblului de dovezi referite rămân pentru integrarea v0.13.0.
+- Suita completă a rulat 225 de teste pe fiecare platformă. Windows Python 3.13 a avut 224 trecute și 1 omis, iar Ubuntu WSL Python 3.14 a avut 221 trecute și 4 omise. Selftestul autonom a trecut 8/8 pe ambele.
+
 ## v0.12.2 — Learning Readiness
 
 ### Acceptare finală

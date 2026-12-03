@@ -69,6 +69,20 @@ Rezultatul trece verificările analitice înainte de a deveni dovadă. La eșec,
 - Adaptorul de simulări citește artefactele din descriptorul deschis de aplicație. Linux traversează intrările relativ la descriptori de director, fără symlinkuri. Windows verifică atributele și calea finală ale handle-ului deschis. Publicarea mută lotul pregătit în directorul final după ce au trecut toate verificările de dimensiune și integritate.
 - Python Lab folosește un singur image ID și endpoint Docker local pentru containerul de intrare și cel de execuție. `execution.json` păstrează `image_id`. Vezi [configurarea ID-ului aprobat](LAB_REPRODUCIBILITY.md).
 
+## Contractul experiențelor în v0.12.3
+
+`autonomous_engine.py` salvează evenimentele și checkpointul într-o singură tranzacție SQLite. Pornirea păstrează bugetele, permisiunile, identitățile cunoscute și referințele disponibile directorului după limitarea contextului. Rezultatul consemnează consumul măsurat, cauzele, datele numerice permise și amprentele artefactelor. Obiectivul original rămâne în profilul misiunii cu acces restricționat. Cititorul operează pe câmpurile filtrate și referințe.
+
+`ExperienceReader(path_to_studio_sqlite)` citește în mod read-only. `read_after(cursor, limit)` returnează un dicționar cu `experiences` și `next_cursor`. Cursorul este opac și legat de sursă. `get_experience(experience_id, revision=None)` întoarce revizia exactă când este cerută și ultima revizie când argumentul este omis. `get_evidence(evidence_id, revision=1)` suportă revizia unică a dovezii. ID-ul experienței se bazează pe evenimentul de pornire când acesta poate fi identificat. Dovezile exportate au clasa `metadata_only`. [Contractul dovezilor](docs/experience-evidence.md)
+
+Motorul emite revizia 1 la finalizarea experienței. Codul intern autorizat poate adăuga o corecție de telemetrie în `agent_events`, prin `append_usage_revision`. Corecția păstrează ID-ul, evenimentul terminal, rezultatul și dovezile. Reviziile sunt consecutive. O reîncercare identică returnează secvența existentă, iar o corecție conflictuală este respinsă. `read_after` ordonează inclusiv corecțiile după secvența de jurnal. Consumatorul salvează cursorul atomic cu efectele asociate perechii `(experience_id, revision)`.
+
+Arhiva Worker GPT I, Core Iteration 2, cere o adaptare de format pentru v0.13.0. Consumatorul așteaptă un obiect `Page`, schema `nazera.experience/1.0`, ID-uri și enumerări normalizate și închiderea referințelor la dovezi. Acest adaptor este o sarcină de integrare a consumatorului. Cititorul de release păstrează formatul operațional și accesul `metadata_only`.
+
+Stările operaționale sunt `succeeded`, `failed`, `unknown` și `cancelled`. Starea epistemică se înregistrează independent. Experiențele istorice cu informații insuficiente sunt `legacy` și `incomplete`. Când un rezultat istoric `action_failed` coexistă cu `uncertain` pentru aceeași acțiune, cititorul emite un singur rezultat `unknown`.
+
+La prima deschidere prin motor, tabela aditivă `agent_journal_meta` primește identitatea sursei și versiunea contractului. Înainte de actualizare, oprește aplicația și păstrează un backup verificat conform [CONTRIBUTING.md](CONTRIBUTING.md). Include întregul `studio.sqlite` în backup pentru a păstra ID-urile și cursoarele. După o restaurare, verifică integritatea SQLite și identitatea sursei înainte de a relua citirea.
+
 ## Extindere viitoare
 
 Motorul de învățare va utiliza jurnalul și dovezile existente, fără a înlocui profilul sau a acorda permisiuni noi. Experiențele, lecțiile și statisticile propuse vor fi proiectate și validate separat în v0.13.0.

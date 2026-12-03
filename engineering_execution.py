@@ -199,4 +199,6 @@ def run(action,folder,seconds=480):
 
 def summary(record):
     checks=[{'name':x['name'],'value':x['value'],'reference':x['reference'],'unit':x['unit'],'passed':x['passed']} for x in record['metrics']]
-    return {'model':record['model'],'status':record['status'],'metrics':checks,'limitations':record['limitations']}
+    executables={name:identity['sha256'] for name,identity in record.get('executable_identity',{}).items()}
+    return {'model':record['model'],'status':record['status'],'metrics':checks,'limitations':record['limitations'],
+            'template_version':record.get('version'),'executable_digests':executables}

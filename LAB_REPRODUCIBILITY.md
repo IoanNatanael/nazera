@@ -2,6 +2,12 @@
 
 The existing nazera-lab:0.5 image is retained unchanged. Its dependencies were installed without exact pins. Do not rebuild it blindly; retain the image ID and existing validated environment until an alternative passes.
 
+## Runtime image identity
+
+Python Lab resolves the local image once per run and uses the resulting full image ID for input staging and execution. Inspect the approved image with `docker image inspect --format "{{.Id}}" nazera-lab:0.5`. To require that exact image across runs, set `NAZERA_LAB_IMAGE_ID` to the approved `sha256:` ID in the process environment before launching NAZERA. An unavailable or malformed ID stops the lab. With no override, each run resolves the locally installed default tag.
+
+`execution.json` records the ID of the image used. Trust still depends on the image's provenance, dependencies and local Docker daemon. Use a separate environment for candidate validation so that a production ID override does not select the production image during a candidate probe.
+
 ## 1. Capture exact installed versions (local, no downloads or AI)
 
 In CMD with Docker Desktop running:

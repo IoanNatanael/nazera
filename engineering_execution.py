@@ -1,9 +1,11 @@
 """Engineering adapter orchestration: isolated scratch, compact results, provenance."""
 import hashlib
 import json
-import shutil
+import os
+import stat
 import tempfile
 import time
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import engineering_runtime as runtime
@@ -28,27 +30,109 @@ def validate(action):
     model=action['model']
     return {'model':model,'parameters':specs.normalize(model,action['parameters'])}
 
+def open_windows_artifact(path):
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes as wt
+
+    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+    create=kernel.CreateFileW
+    create.argtypes=(wt.LPCWSTR,wt.DWORD,wt.DWORD,wt.LPVOID,wt.DWORD,wt.DWORD,wt.HANDLE)
+    create.restype=wt.HANDLE
+    attributes=kernel.GetFileInformationByHandleEx
+    attributes.argtypes=(wt.HANDLE,ctypes.c_int,wt.LPVOID,wt.DWORD)
+    attributes.restype=wt.BOOL
+    final_path=kernel.GetFinalPathNameByHandleW
+    final_path.argtypes=(wt.HANDLE,wt.LPWSTR,wt.DWORD,wt.DWORD)
+    final_path.restype=wt.DWORD
+    close=kernel.CloseHandle
+    close.argtypes=(wt.HANDLE,)
+    close.restype=wt.BOOL
+
+    generic_read=0x80000000
+    file_share_read=1
+    open_existing=3
+    open_reparse_point=0x00200000
+    file_attribute_tag_info=9
+    expected=str(path)
+    extended='\\\\?\\UNC\\'+expected[2:] if expected.startswith('\\\\') else '\\\\?\\'+expected
+    handle=create(extended,generic_read,file_share_read,None,open_existing,open_reparse_point,None)
+    if handle==ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        # FILE_ATTRIBUTE_TAG_INFO contains two DWORDs: attributes and reparse tag.
+        info=(wt.DWORD*2)()
+        if not attributes(handle,file_attribute_tag_info,info,ctypes.sizeof(info)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        name=ctypes.create_unicode_buffer(32768)
+        length=final_path(handle,name,len(name),0)
+        if (info[0]&stat.FILE_ATTRIBUTE_REPARSE_POINT or not 0<length<len(name)
+                or os.path.normcase(name.value)!=os.path.normcase(extended)):
+            raise runtime.EngineeringFailure('output')
+        # The descriptor owns the same validated handle; no second path lookup.
+        fd=msvcrt.open_osfhandle(handle,os.O_RDONLY|os.O_BINARY)
+    except BaseException:
+        close(handle)
+        raise
+    return fd
+
+@contextmanager
+def open_artifact(scratch,relative):
+    with ExitStack() as stack:
+        if os.name=='nt':
+            path=scratch
+            for part in ('',*relative.parts):
+                path=path/part
+                if path.lstat().st_file_attributes&stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    raise runtime.EngineeringFailure('output')
+            fd=open_windows_artifact(path)
+        else:
+            flags=os.O_RDONLY|os.O_NOFOLLOW
+            directory=os.open(scratch,flags|os.O_DIRECTORY)
+            stack.callback(os.close,directory)
+            for part in relative.parts[:-1]:
+                directory=os.open(part,flags|os.O_DIRECTORY,dir_fd=directory)
+                stack.callback(os.close,directory)
+            fd=os.open(relative.name,flags|os.O_NONBLOCK,dir_fd=directory)
+        with os.fdopen(fd,'rb') as source:
+            yield source
+
 def publish(files,scratch,folder):
-    staged=[];total=0
-    for p in files:
-        p=Path(p)
-        if not p.is_file() or p.is_symlink() or not p.resolve().is_relative_to(scratch.resolve()):
-            raise runtime.EngineeringFailure('output')
-        relative=p.relative_to(scratch)
-        if any((scratch.joinpath(*relative.parts[:i])).is_symlink() for i in range(1,len(relative.parts))):
-            raise runtime.EngineeringFailure('output')
-        size=p.stat().st_size;total+=size
-        if size>MAX_ARTIFACT or total>MAX_PUBLISHED or len(staged)>=MAX_PUBLISHED_FILES:
-            raise runtime.EngineeringFailure('resource')
-        staged.append((p,relative,size))
-    if len({r for _,r,_ in staged})!=len(staged):raise runtime.EngineeringFailure('output')
-    manifest=[]
-    for src,name,size in staged:
-        dest=folder/'artifacts'/name;dest.parent.mkdir(parents=True,exist_ok=True)
-        shutil.copyfile(src,dest)
-        raw=dest.read_bytes()
-        if len(raw)!=size:raise runtime.EngineeringFailure('output')
-        manifest.append({'path':dest.relative_to(folder).as_posix(),'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()})
+    published=folder/'artifacts'
+    manifest=[];seen=set();total=0
+    try:
+        with tempfile.TemporaryDirectory(prefix='.artifact-stage-',dir=folder) as temp:
+            stage=Path(temp)/'artifacts'
+            for path in files:
+                relative=Path(path).relative_to(scratch)
+                if (not relative.parts or relative in seen
+                        or any(part=='..' or ':' in part or '\\' in part for part in relative.parts)):
+                    raise runtime.EngineeringFailure('output')
+                if len(manifest)>=MAX_PUBLISHED_FILES:
+                    raise runtime.EngineeringFailure('resource')
+                seen.add(relative)
+                limit=min(MAX_ARTIFACT,MAX_PUBLISHED-total)
+                with open_artifact(scratch,relative) as source:
+                    before=os.fstat(source.fileno())
+                    if not stat.S_ISREG(before.st_mode) or before.st_nlink!=1:
+                        raise runtime.EngineeringFailure('output')
+                    if before.st_size>limit:raise runtime.EngineeringFailure('resource')
+                    raw=source.read(limit+1)
+                    after=os.fstat(source.fileno())
+                if len(raw)>limit:raise runtime.EngineeringFailure('resource')
+                if (len(raw),after.st_size,after.st_mtime_ns,after.st_nlink)!=(
+                        before.st_size,before.st_size,before.st_mtime_ns,before.st_nlink):
+                    raise runtime.EngineeringFailure('output')
+                dest=stage/relative
+                dest.parent.mkdir(parents=True,exist_ok=True)
+                with dest.open('xb') as target:
+                    if target.write(raw)!=len(raw):raise runtime.EngineeringFailure('output')
+                manifest.append({'path':(published/relative).relative_to(folder).as_posix(),
+                                 'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()})
+                total+=len(raw)
+            if manifest:stage.rename(published)
+    except (OSError,ValueError) as exc:
+        raise runtime.EngineeringFailure('output') from exc
     return manifest
 
 def executable_identity(path):

@@ -6,17 +6,40 @@ MAX_FILE=2*1024*1024;MAX_TOTAL=6*1024*1024;MAX_INPUT=8*1024*1024
 EXT={'.csv','.json','.txt','.md','.png','.pdf','.xlsx','.npz','.parquet','.nc'}
 INPUT_EXT=EXT|{'.py'}
 NAME=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,100}')
+IMAGE_ID=re.compile(r'sha256:[a-f0-9]{64}')
+LOCAL_DOCKER_PREFIXES=('unix:///','npipe:////./pipe/')
 RUN_LOCK=threading.BoundedSemaphore(1)
+
+def lab_image(exe):
+    """Resolve the approved reference once and bind the run to its local daemon."""
+    approved=os.environ.get('NAZERA_LAB_IMAGE_ID')
+    if approved is not None and not IMAGE_ID.fullmatch(approved):
+        raise RuntimeError('NAZERA_LAB_IMAGE_ID trebuie să fie un ID complet sha256')
+    try:
+        context=subprocess.run([exe,'context','inspect','--format','{{.Endpoints.docker.Host}}'],
+                               capture_output=True,text=True,timeout=8)
+        host=context.stdout.strip()
+        if context.returncode or not host.startswith(LOCAL_DOCKER_PREFIXES):
+            raise RuntimeError('Laboratorul necesită un context Docker local')
+        docker=[exe,'--host',host]
+        inspected=subprocess.run([*docker,'image','inspect','--format','{{.Id}} {{.Os}}',approved or IMAGE],
+                                 capture_output=True,text=True,timeout=8)
+    except (OSError,subprocess.TimeoutExpired) as exc:
+        raise RuntimeError('Docker indisponibil') from exc
+    fields=inspected.stdout.split()
+    if (inspected.returncode or len(fields)!=2 or not IMAGE_ID.fullmatch(fields[0])
+            or fields[1]!='linux' or (approved is not None and fields[0]!=approved)):
+        raise RuntimeError('Imaginea locală Linux pentru laborator este indisponibilă sau diferită de ID-ul aprobat')
+    return docker,fields[0]
 
 def status():
     exe=shutil.which('docker')
     if not exe:return {'ready':False,'reason':'Docker Desktop lipsește'}
     try:
-        info=subprocess.run([exe,'info','--format','{{.OSType}}'],capture_output=True,text=True,timeout=8)
-        if info.returncode or info.stdout.strip()!='linux': return {'ready':False,'reason':'Pornește Docker Desktop în modul Linux containers'}
-        p=subprocess.run([exe,'image','inspect',IMAGE],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=8)
-        return {'ready':p.returncode==0,'reason':'Imagine științifică locală' if p.returncode==0 else 'Rulează SETUP_LAB.bat o singură dată'}
-    except (OSError,subprocess.TimeoutExpired):return {'ready':False,'reason':'Docker indisponibil'}
+        _,image_id=lab_image(exe)
+        return {'ready':True,'reason':'Imagine științifică locală','image_id':image_id}
+    except RuntimeError as exc:
+        return {'ready':False,'reason':str(exc)}
 
 def spec(obj):
     if not isinstance(obj,dict):raise ValueError('Laboratorul cere obiect JSON')
@@ -26,25 +49,25 @@ def spec(obj):
         compile(v,k+'.py','exec') # syntax only, never executes on host
     return {k:obj[k] for k in ('code','tests')}
 
-def command(exe,name,input_container):
+def command(docker,name,input_container,image_id):
     return [
-        exe,'run','--name',name,'--pull','never','--network','none','--read-only',
+        *docker,'run','--name',name,'--pull','never','--network','none','--read-only',
         '--cap-drop','ALL','--security-opt','no-new-privileges','--user','65534:65534',
         '--memory','1g','--memory-swap','1g','--cpus','1','--pids-limit','64',
         '--ipc','none','--log-driver','none',
         '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777',
         '--tmpfs','/work:rw,noexec,nosuid,nodev,size=64m,mode=1777',
-        '--volumes-from',f'{input_container}:ro',IMAGE,
+        '--volumes-from',f'{input_container}:ro',image_id,
     ]
 
-def stage_inputs(exe,input_container,stage):
+def stage_inputs(docker,input_container,stage,image_id):
     # Copy via the Docker API so Desktop never shares an ephemeral Windows path.
     create=[
-        exe,'create','--name',input_container,'--pull','never','--network','none',
+        *docker,'create','--name',input_container,'--pull','never','--network','none',
         '--read-only','--cap-drop','ALL','--user','65534:65534',
-        '--mount','type=volume,target=/input,volume-nocopy',IMAGE,
+        '--mount','type=volume,target=/input,volume-nocopy',image_id,
     ]
-    copy=[exe,'cp',os.path.join(stage,'.'),f'{input_container}:/input']
+    copy=[*docker,'cp',os.path.join(stage,'.'),f'{input_container}:/input']
     for args in (create,copy):
         try:
             result=subprocess.run(args,capture_output=True,timeout=30)
@@ -52,15 +75,15 @@ def stage_inputs(exe,input_container,stage):
             raise RuntimeError('Timeout la transferul intrărilor către Docker') from None
         if result.returncode:
             detail=result.stderr[-1200:].decode('utf-8','replace').strip()
-            raise RuntimeError(f'Transfer intrări Docker ({args[1]}): {detail}')
+            raise RuntimeError(f'Transfer intrări Docker ({args[len(docker)]}): {detail}')
 
-def remove_container(exe,name,*options):
+def remove_container(docker,name,*options):
     try:
-        subprocess.run([exe,'rm','-f',*options,name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
+        subprocess.run([*docker,'rm','-f',*options,name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
     except (OSError,subprocess.TimeoutExpired):
         pass
 
-def bounded_run(args,exe,name):
+def bounded_run(args,docker,name):
     # Read pipe incrementally; cap output even if untrusted code floods it.
     p=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     chunks=[];size=0;overflow=False
@@ -83,7 +106,7 @@ def bounded_run(args,exe,name):
     except subprocess.TimeoutExpired:raise RuntimeError('Timeout laborator (115 secunde)') from None
     finally:
         if p.poll() is None:p.kill();p.wait()
-        remove_container(exe,name)
+        remove_container(docker,name)
         th.join(timeout=2)
         if p.stdout:p.stdout.close()
 
@@ -113,6 +136,7 @@ def run(program,inputs,attempt):
     exe=shutil.which('docker')
     if not exe:raise RuntimeError('Docker indisponibil; nu se execută pe gazdă')
     with RUN_LOCK,tempfile.TemporaryDirectory(prefix=f'{PROJECT_SLUG}-lab-') as td:
+        docker,image_id=lab_image(exe)
         stage=Path(td).resolve();data=stage/'data';data.mkdir();total=0
         for name,path in inputs:
             if not NAME.fullmatch(name) or Path(name).suffix.lower() not in INPUT_EXT or path.is_symlink() or not path.is_file():raise ValueError('Intrare invalidă')
@@ -127,16 +151,17 @@ def run(program,inputs,attempt):
         name=f'{PROJECT_SLUG}-lab-'+uuid.uuid4().hex
         input_container=name+'-input'
         try:
-            stage_inputs(exe,input_container,stage)
-            obj=bounded_run(command(exe,name,input_container),exe,name)
+            stage_inputs(docker,input_container,stage,image_id)
+            obj=bounded_run(command(docker,name,input_container,image_id),docker,name)
         finally:
-            remove_container(exe,input_container,'--volumes')
-        summary=decode_result(obj,attempt/'output');(attempt/'execution.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
+            remove_container(docker,input_container,'--volumes')
+        summary=decode_result(obj,attempt/'output')
+        summary['image_id']=image_id
+        (attempt/'execution.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
         return summary
 
 
 def diagnostic():
-    if not status()['ready']:raise RuntimeError('Laboratorul nu este pregătit; rulează SETUP_LAB.bat')
     program={'code':"import os, json, numpy as np\nfrom pathlib import Path\nfrom scipy.integrate import quad\nvalue=quad(lambda x:x*x,0,1)[0]\nPath(os.environ['STUDIO_OUTPUT'],'result.json').write_text(json.dumps({'integral':value,'sum':int(np.arange(10).sum())}))",'tests':"import os,json,math\nfrom pathlib import Path\nr=json.loads(Path(os.environ['STUDIO_OUTPUT'],'result.json').read_text())\nassert math.isclose(r['integral'],1/3,rel_tol=1e-10) and r['sum']==45"}
     with tempfile.TemporaryDirectory(prefix=f'{PROJECT_SLUG}-lab-test-') as d:
         return run(program,[],Path(d)/'diagnostic')

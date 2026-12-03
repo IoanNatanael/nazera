@@ -133,25 +133,61 @@ class AutonomousTests(unittest.TestCase):
         a=ae.validate(m,raw)
         m=ae.begin_action(mid,a,{})
         self.assertEqual(m['used']['tool'],1)
-        self.assertEqual(m['inflight']['phase'],'action')
+        inflight=m['inflight']
+        self.assertEqual(inflight['phase'],'action')
         ae.recover()
-        m=ae.get(mid)
+        ae.recover()
+        m=ae.detail(mid)
         self.assertEqual(m['status'],'interrupted')
         self.assertEqual(m['attempts'][a['fingerprint']],['uncertain'])
         self.assertIsNone(m['inflight'])
+        self.assertEqual(m['evidence'],[])
+        self.assertEqual(m['uncertain'],[{
+            'phase':'action','step':1,'kind':'calculate','route':None,'outcome':'unknown',
+            'cause':'interruption','reason':'Proces întrerupt','id':inflight['id'],
+            'fingerprint':a['fingerprint'],'evidence':[],'started_event_seq':inflight['started_event_seq'],
+        }])
+        started=next(e for e in m['events'] if e['seq']==inflight['started_event_seq'])
+        self.assertEqual(started['kind'],'action_started')
+        self.assertEqual(started['detail']['id'],inflight['id'])
+        self.assertNotIn('action',started['detail'])
+        with ae.db() as c:
+            row=c.execute('SELECT payload FROM agent_events WHERE seq=?',(started['seq'],)).fetchone()
+            self.assertEqual(json.loads(row[0])['action'],a)
         with self.assertRaises(ValueError):ae.claim(mid)
         ae.claim(mid,True)
         with self.assertRaisesRegex(ValueError,'incertă'):ae.validate(ae.get(mid),raw)
-        self.assertEqual(ae.get(mid)['used']['tool'],1)
-        ae.interrupt(mid)
+        with patch.object(at,'invoke',side_effect=AssertionError('offline test')),patch.object(
+            ae,'decide',return_value=(action('stop',{'message':'Reviewed checkpoint.'}),{}),
+        ):
+            ae.run_loop(mid)
+        resumed=ae.get(mid)
+        self.assertEqual(resumed['status'],'inconclusive')
+        self.assertEqual(resumed['used']['tool'],1)
+        self.assertEqual(resumed['uncertain'],m['uncertain'])
+
+    def test_legacy_action_checkpoint_recovers_start_event_and_route(self):
+        mid=ae.create('Legacy checkpoint')['id']
+        ae.claim(mid)
+        m=ae.begin_decision(mid)
+        a=ae.validate(m,action('delegate',{'task':'Synthetic task','role':'general','route':'local'}))
+        inflight=ae.begin_action(mid,a,{})['inflight']
+        ae.change(mid,lambda c,m:m['inflight'].pop('started_event_seq'))
+        ae.recover()
+        unknown=ae.get(mid)['uncertain'][0]
+        self.assertEqual(unknown['route'],'local')
+        self.assertEqual(unknown['started_event_seq'],inflight['started_event_seq'])
+        self.assertEqual(unknown['fingerprint'],a['fingerprint'])
 
     def test_recover_decision_reservation(self):
         m=ae.create('goal')
-        ae.claim(m['id']);ae.begin_decision(m['id'])
+        ae.claim(m['id']);pending=ae.begin_decision(m['id'])['inflight']
         ae.recover();m=ae.get(m['id'])
         self.assertEqual(m['status'],'interrupted')
         self.assertEqual(m['used']['local'],1)
         self.assertEqual(m['uncertain'][0]['kind'],'decision')
+        self.assertEqual(m['uncertain'][0]['route'],'local')
+        self.assertEqual(m['uncertain'][0]['started_event_seq'],pending['started_event_seq'])
 
     def test_one_worker_and_deadline(self):
         a=ae.create('A');b=ae.create('B')
@@ -245,10 +281,15 @@ class AutonomousTests(unittest.TestCase):
                 return action('stop',{'message':'No verified response'}),{}
             with patch.object(ae,'decide',side_effect=decide),patch.object(at,'invoke',side_effect=TimeoutError):
                 ae.claim(m['id']);ae.run_loop(m['id'])
-        m=ae.get(m['id'])
+        m=ae.detail(m['id'])
         self.assertEqual(m['status'],'inconclusive')
         self.assertEqual(m['used']['cloud'],1)
         self.assertEqual(len(m['uncertain']),1)
+        self.assertEqual(m['uncertain'][0]['outcome'],'unknown')
+        self.assertEqual(m['uncertain'][0]['cause'],'execution_error')
+        self.assertEqual(m['uncertain'][0]['route'],'groq:a')
+        self.assertIn('action_uncertain',[o['kind'] for o in m['observations']])
+        self.assertNotIn('action_failed',[e['kind'] for e in m['events']])
         self.assertEqual(m['evidence'],[])
 
 

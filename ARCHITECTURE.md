@@ -1,6 +1,6 @@
 # Arhitectura tehnică
 
-Descrierea motorului din v0.12.0, integrat prin PR #4, și a infrastructurii de calitate din v0.12.1. Componentele propuse sunt în [ROADMAP.md](ROADMAP.md).
+Descrierea componentelor din v0.12.x. Componentele propuse sunt în [ROADMAP.md](ROADMAP.md).
 
 ## Fluxuri
 
@@ -61,6 +61,13 @@ Directorul propune o acțiune JSON. Motorul verifică schema, permisiunile, dove
 simulate acceptă model și parameters. Parametrii sunt numere cu unități în cheie, intervale și valori implicite. Nicio cale, macro, comandă ori sursă arbitrară de model în simulatoarele native. engineering_runtime lansează executabile fixe cu shell=False, mediu filtrat, director temporar, timeout și limite monitorizate. Nativele nu sunt un sandbox. OpenFOAM folosește imaginea locală identificată prin digest, Docker local fără rețea, fără pull și fără montare host.
 
 Rezultatul trece verificările analitice înainte de a deveni dovadă. La eșec, logurile și engineering.json rămân diagnostice. Hashurile verifică integritatea, nu validitatea științifică. Vezi README pentru cele opt șabloane.
+
+## Contracte introduse în v0.12.2
+
+- Checkpointul și jurnalul salvează în aceeași tranzacție fiecare rezultat `unknown`, cu fază, pas, rută, cauză și referință `started_event_seq`. Pentru o acțiune, checkpointul păstrează și ID-ul, fingerprintul și ID-urile dovezilor. Argumentele complete rămân în evenimentul local `action_started`.
+- Recuperarea păstrează schema 1 și corelează checkpointurile vechi cu evenimentele de pornire existente. Reluarea după restart cere confirmare, păstrează bugetul rezervat și blochează același fingerprint. Un rezultat necunoscut rămâne în audit fără a deveni dovadă de succes sau eșec.
+- Adaptorul de simulări citește artefactele din descriptorul deschis de aplicație. Linux traversează intrările relativ la descriptori de director, fără symlinkuri. Windows verifică atributele și calea finală ale handle-ului deschis. Publicarea mută lotul pregătit în directorul final după ce au trecut toate verificările de dimensiune și integritate.
+- Python Lab folosește un singur image ID și endpoint Docker local pentru containerul de intrare și cel de execuție. `execution.json` păstrează `image_id`. Vezi [configurarea ID-ului aprobat](LAB_REPRODUCIBILITY.md).
 
 ## Extindere viitoare
 

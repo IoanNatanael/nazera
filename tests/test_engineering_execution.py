@@ -3,10 +3,12 @@ import hashlib
 import json
 import math
 import os
+import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
@@ -54,6 +56,34 @@ class EngineeringSpecsTests(unittest.TestCase):
                             ('diffusion_1d',{'left_k':300,'right_k':300.1})]:
             with self.subTest(model=name):
                 with self.assertRaises(ValueError):es.normalize(name,params)
+
+    def test_numeric_ranges_at_and_just_beyond_boundaries(self):
+        for model,template in es.MODELS.items():
+            for key,field in template['params'].items():
+                lo,hi=field['min'],field['max']
+                base={'rate_s_inv':.1} if model=='first_order_decay' and key=='duration_s' else {}
+                if field['integer']:
+                    outside=(lo-1,hi+1,float(lo))
+                else:
+                    outside=(math.nextafter(lo,-math.inf),math.nextafter(hi,math.inf))
+                for value in (lo,hi):
+                    with self.subTest(model=model,parameter=key,value=value):
+                        self.assertEqual(es.normalize(model,{**base,key:value})[key],value)
+                for value in (*outside,False,math.nan,math.inf,-math.inf,-10**500):
+                    with self.subTest(model=model,parameter=key,value=value):
+                        with self.assertRaises(ValueError):es.normalize(model,{**base,key:value})
+
+    def test_coupled_limits_accept_exact_boundaries(self):
+        for model,params in [
+            ('axial_bar',{'width_mm':5,'height_mm':5,'force_n':125,'young_mpa':1000}),
+            ('bar_mesh_fem',{'width_mm':5,'height_mm':5,'force_n':125,'young_mpa':1000}),
+            ('rc_charge',{'resistance_ohm':10,'capacitance_f':1e-8}),
+            ('rc_charge',{'resistance_ohm':10000,'capacitance_f':.01}),
+            ('first_order_decay',{'rate_s_inv':6,'duration_s':2}),
+            ('diffusion_1d',{'left_k':300,'right_k':301}),
+        ]:
+            with self.subTest(model=model,params=params):
+                self.assertEqual(es.normalize(model,params),{**es.defaults(model),**params})
 
     def test_catalog_distinguishes_detection(self):
         with patch.object(rt,'discover',side_effect=lambda name:Path(sys.executable) if name=='gmsh' else None):
@@ -311,6 +341,53 @@ class EngineeringExecutionTests(unittest.TestCase):
         file=scratch/'big';file.write_bytes(b'12345')
         with patch.object(ex,'MAX_ARTIFACT',4):
             with self.assertRaises(rt.EngineeringFailure):ex.publish([file],scratch,self.folder)
+
+    def test_artifact_batch_rejects_duplicate_and_enforces_aggregate_limits(self):
+        scratch=self.root/'scratch';scratch.mkdir()
+        a=scratch/'a.txt';a.write_bytes(b'123')
+        b=scratch/'b.txt';b.write_bytes(b'456')
+        for limits,files,error in [
+            ({},[a,a],'output'),
+            ({},[a,scratch/'..'/'scratch'/'b.txt'],'output'),
+            ({'MAX_PUBLISHED':5},[a,b],'resource'),
+            ({'MAX_PUBLISHED_FILES':1},[a,b],'resource'),
+        ]:
+            overrides=patch.multiple(ex,**limits) if limits else nullcontext()
+            with self.subTest(limits=limits,files=files),overrides:
+                with self.assertRaises(rt.EngineeringFailure) as ctx:ex.publish(files,scratch,self.folder)
+                self.assertEqual(ctx.exception.code,error)
+                self.assertEqual(list(self.folder.iterdir()),[])
+
+    def test_artifact_rejects_hard_link(self):
+        scratch=self.root/'scratch';scratch.mkdir()
+        original=scratch/'original.txt';original.write_text('fixture',encoding='utf-8')
+        link=scratch/'duplicate.txt'
+        os.link(original,link)
+        with self.assertRaises(rt.EngineeringFailure):ex.publish([link],scratch,self.folder)
+
+    def test_artifact_rejects_linked_directory(self):
+        scratch=self.root/'scratch';scratch.mkdir()
+        target=scratch/'original';target.mkdir()
+        (target/'sample.txt').write_text('fixture',encoding='utf-8')
+        link=scratch/'linked'
+        if os.name=='nt':
+            subprocess.run(['cmd.exe','/d','/c','mklink','/J',str(link),str(target)],
+                           check=True,capture_output=True,timeout=10)
+        else:
+            link.symlink_to(target,target_is_directory=True)
+        with self.assertRaises(rt.EngineeringFailure):ex.publish([link/'sample.txt'],scratch,self.folder)
+        self.assertEqual(list(self.folder.iterdir()),[])
+
+    def test_artifact_rejects_file_symlink(self):
+        scratch=self.root/'scratch';scratch.mkdir()
+        target=scratch/'original.txt';target.write_text('fixture',encoding='utf-8')
+        link=scratch/'linked.txt'
+        try:
+            link.symlink_to(target)
+        except OSError as exc:
+            if os.name=='nt' and exc.winerror==1314:self.skipTest('Windows symlink privilege unavailable')
+            raise
+        with self.assertRaises(rt.EngineeringFailure):ex.publish([link],scratch,self.folder)
 
 
 class AgentEngineeringTests(unittest.TestCase):

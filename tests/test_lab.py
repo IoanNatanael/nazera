@@ -10,6 +10,14 @@ IMAGE_ID='sha256:'+'1'*64
 HOST='unix:///var/run/docker.sock'
 
 class LabTest(unittest.TestCase):
+    def test_production_lab_cannot_be_enabled_by_image_environment(self):
+        from security_control import SecurityDenied
+        with patch.dict(os.environ,{'NAZERA_LAB_IMAGE_ID':IMAGE_ID}),patch.object(lab,'_run_impl') as effect:
+            self.assertFalse(lab.status()['ready'])
+            with self.assertRaisesRegex(SecurityDenied,'lab_runtime_not_qualified'):
+                lab.run(PROGRAM,[],Path('must-not-exist'))
+            effect.assert_not_called()
+
     def test_sandbox_flags(self):
         a=lab.command(['docker','--host',HOST],'test','test-input',IMAGE_ID)
         self.assertEqual(a[:4],['docker','--host',HOST,'run'])

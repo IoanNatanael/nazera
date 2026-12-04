@@ -33,13 +33,9 @@ def lab_image(exe):
     return docker,fields[0]
 
 def status():
-    exe=shutil.which('docker')
-    if not exe:return {'ready':False,'reason':'Docker Desktop lipsește'}
-    try:
-        _,image_id=lab_image(exe)
-        return {'ready':True,'reason':'Imagine științifică locală','image_id':image_id}
-    except RuntimeError as exc:
-        return {'ready':False,'reason':str(exc)}
+    # WP-05 gate: a local image ID is not a qualification certificate.
+    # No HTTP, mission, benchmark or environment flag can activate candidate code.
+    return {'ready':False,'reason':'Python Lab blocat până la calificarea independentă Docker / evaluator'}
 
 def spec(obj):
     if not isinstance(obj,dict):raise ValueError('Laboratorul cere obiect JSON')
@@ -156,21 +152,17 @@ def decode_result(obj,out):
     return summary
 
 def run(program,inputs,attempt):
-    import execution_authority as authority
-    normalized=spec(program)
-    active=authority.tool_sink('lab','',{'program':normalized})
-    expected=active.arguments.get('args',active.arguments)
-    if spec(expected.get('program',expected))!=normalized:
-        raise authority.SecurityDenied('lab_arguments_changed')
-    return _run_impl(normalized,inputs,attempt,checked=True)
+    from security_control import SecurityDenied
+    raise SecurityDenied('lab_runtime_not_qualified')
 
-def _run_impl(program,inputs,attempt,checked=False):
+def _run_impl(program,inputs,attempt,checked=False,*,docker_executable=None,expected_host=None):
     program=spec(program);attempt.mkdir(parents=True,exist_ok=False)
     for k,n in [('code','main.py'),('tests','tests.py')]: (attempt/n).write_text(program[k],encoding='utf-8')
-    exe=shutil.which('docker')
+    exe=docker_executable or shutil.which('docker')
     if not exe:raise RuntimeError('Docker indisponibil; nu se execută pe gazdă')
     with RUN_LOCK,tempfile.TemporaryDirectory(prefix=f'{PROJECT_SLUG}-lab-') as td:
         docker,image_id=lab_image(exe)
+        if expected_host is not None and docker[-1]!=expected_host:raise RuntimeError('Docker daemon differs from explicit approval')
         stage=Path(td).resolve();data=stage/'data';data.mkdir();total=0
         for name,source in inputs:
             if not isinstance(name,str) or not NAME.fullmatch(name) or Path(name).suffix.lower() not in INPUT_EXT:raise ValueError('Intrare invalidă')

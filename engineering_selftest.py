@@ -66,7 +66,9 @@ def main():
             folder=root/model;folder.mkdir()
             print('RUN '+model,flush=True)
             try:
-                record=ex.run({'model':model,'parameters':{}},folder)
+                import execution_authority as authority
+                action=ex.validate({'model':model,'parameters':{}})
+                record=authority.operator_call('simulate',action,lambda:ex.run(action,folder))
             except rt.EngineeringFailure as exc:
                 path=folder/'engineering.json'
                 record=json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {'status':'failed','error':exc.code,'metrics':[]}

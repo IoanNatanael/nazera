@@ -20,7 +20,7 @@ MAX_PUBLISHED_FILES=32
 def catalog():
     tools=runtime.catalog()
     detected={x['id']:Path(x['path']) if x['path'] else None for x in tools}
-    return {'version':specs.VERSION,'tools':tools,'models':[{**m,'available':all(native_registry.approved(t,detected.get(t),m['id']) for t in m['tools'])} for m in specs.catalog()]}
+    return {'version':specs.VERSION,'tools':tools,'models':[{**m,'available':(os.name=='nt' and 'openfoam' not in m['tools'] and all(native_registry.approved(t,detected.get(t),m['id']) for t in m['tools']))} for m in specs.catalog()]}
 
 def available_models():
     return [m['id'] for m in catalog()['models'] if m['available']]

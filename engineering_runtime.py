@@ -169,10 +169,12 @@ class Runner:
         authority.recheck()
         if not self.approved or exe not in self.approved or not native_registry.approved(self.approved[exe],exe,self.template):
             raise authority.SecurityDenied('native_executable_unapproved')
-        # WP-04 must implement verified process containment before production launch.
-        raise authority.SecurityDenied('native_containment_not_qualified')
+        if os.name!='nt':raise authority.SecurityDenied('native_containment_unavailable')
+        # Docker daemon processes need their own verified cleanup (WP-05).
+        if docker:raise authority.SecurityDenied('docker_containment_pending')
+        return self._call_impl(exe,args,cwd,label,stdin,docker,timeout,allow_failure,checked=True)
 
-    def _call_impl(self,exe,args,cwd,label,stdin=None,docker=False,timeout=180,allow_failure=False):
+    def _call_impl(self,exe,args,cwd,label,stdin=None,docker=False,timeout=180,allow_failure=False,checked=False):
         exe=Path(exe).resolve();cwd=Path(cwd).resolve()
         if not cwd.is_relative_to(self.scratch) or not re.fullmatch(r'[a-z0-9_-]{1,60}',label):
             raise ValueError('Context execuție invalid')
@@ -183,7 +185,7 @@ class Runner:
         log=self.logs/(label+'.log')
         started=time.monotonic();rec={'label':label,'executable':str(exe),'args':list(map(str,args)),'status':'running'}
         self.commands.append(rec)
-        p=None;reader=None;overflow=threading.Event()
+        p=None;reader=None;job=None;token=None;approved_handle=None;overflow=threading.Event()
         compiler_build=label=='openmodelica-decay' and exe.name.lower() in ('omc','omc.exe')
         scratch_bytes=OM_MAX_SCRATCH if compiler_build else MAX_SCRATCH
         scratch_files=OM_MAX_FILES if compiler_build else MAX_FILES
@@ -191,11 +193,24 @@ class Runner:
         def check_scratch():
             rec['scratch_last']=_check_scratch(self.scratch,scratch_bytes,scratch_files)
         try:
-            p=subprocess.Popen(command,cwd=str(cwd),env=_environment(exe,self.scratch,docker),
-                               stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                               stdout=subprocess.PIPE,stderr=subprocess.STDOUT,shell=False,
-                               start_new_session=os.name!='nt',
-                               creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name=='nt' else 0)
+            if checked:
+                import execution_authority as authority
+                import managed_process
+                import engineering_execution
+                import native_registry
+                # Open canonical non-reparse executable with share-read only; hold
+                # the handle through process launch to deny replacement/writes.
+                approved_handle=os.fdopen(engineering_execution.open_windows_artifact(exe),'rb')
+                def launch():
+                    if not native_registry.approved(self.approved[exe],exe,self.template):raise EngineeringFailure('unavailable')
+                    return managed_process.start_windows(command,cwd=str(cwd),env=_environment(exe,self.scratch,docker),stdin=stdin)
+                (p,job),token=authority.tracked_launch(launch,lambda pair:pair[1].terminate())
+            else:
+                p=subprocess.Popen(command,cwd=str(cwd),env=_environment(exe,self.scratch,docker),
+                                   stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE,stderr=subprocess.STDOUT,shell=False,
+                                   start_new_session=os.name!='nt',
+                                   creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name=='nt' else 0)
             def capture():
                 size=0
                 try:
@@ -213,6 +228,7 @@ class Runner:
                 except OSError:pass
             next_check=started
             while p.poll() is None:
+                if checked:authority.recheck()
                 now=time.monotonic()
                 if overflow.is_set():raise EngineeringFailure('resource',{'reason':'log_limit_or_io','max_log_bytes':MAX_LOG})
                 if now-started>=limit:raise EngineeringFailure('timeout')
@@ -234,8 +250,17 @@ class Runner:
             raise
         finally:
             rec['seconds']=round(time.monotonic()-started,3)
+            if p is None and approved_handle is not None:approved_handle.close()
             if p is not None:
-                if p.poll() is None:_kill_tree(p)
+                if job is not None:
+                    try:job.terminate()
+                    except Exception as exc:raise EngineeringFailure('cleanup') from exc
+                    finally:
+                        try:job.close()
+                        finally:
+                            authority.untrack(token)
+                            if approved_handle is not None:approved_handle.close()
+                elif p.poll() is None:_kill_tree(p)
                 try:p.wait(timeout=5)
                 except subprocess.TimeoutExpired:pass
                 if reader:reader.join(2)

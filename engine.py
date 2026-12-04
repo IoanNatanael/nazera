@@ -3,7 +3,8 @@ from contextlib import contextmanager
 import csv, json, os, re, shutil, sqlite3, subprocess, sys, threading, time, uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import Request
+from secure_http import urlopen
 from identity import AGENT_NAME, STARTUP_TITLE
 from storage_paths import workspace_data
 
@@ -66,7 +67,8 @@ def available():
     out={p:False for p in ('codex','claude')}
     gs=gemini_api.status(); out.update(gemini=gs['configured'],gemini_status=gs,chatgpt=True)
     try:
-        with urlopen('http://127.0.0.1:11434/api/tags',timeout=2) as r: names=[x['name'] for x in json.load(r)['models']]
+        from secure_http import local_inventory
+        names=[x['name'] for x in local_inventory()['models']]
         out['ollama']=MODEL in names; out['models']=names
     except Exception: out['ollama']=False; out['models']=[]
     out['external_ai']=any(s['configured'] and any(v['enabled'] and v['candidate'] and v['present'] for v in s['models'].values()) for s in xp.all_status().values());out['memory']='embeddinggemma' in out['models'] or 'embeddinggemma:latest' in out['models'];out['data']=True

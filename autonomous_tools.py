@@ -6,7 +6,8 @@ import math
 import operator
 import shutil
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import Request
+from secure_http import urlopen
 
 import benchmark_policy as bp
 import engineering_execution as engineering

@@ -4,7 +4,8 @@ are conservative rolling windows, not provider billing/account telemetry.
 """
 import base64, json, os, re, sqlite3, time
 from contextlib import contextmanager
-from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.request import Request, HTTPRedirectHandler
+from secure_http import build_opener
 from urllib.parse import urlencode
 from urllib.error import HTTPError, URLError
 import credentials, quotas

@@ -2,7 +2,8 @@
 No inference on import or registry inspection. All input is untrusted data.
 """
 import base64, json, time, uuid, math
-from urllib.request import Request, build_opener
+from urllib.request import Request
+from secure_http import build_opener
 from urllib.error import HTTPError, URLError
 import external_providers as xp
 import semantic_memory as sm

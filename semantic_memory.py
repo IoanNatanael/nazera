@@ -1,7 +1,8 @@
 """Local vector memory. Explicit ingestion; no cloud by default. Separate embedding spaces."""
 import json, math, hashlib, sqlite3, time, re
 from contextlib import contextmanager
-from urllib.request import Request, urlopen
+from urllib.request import Request
+from secure_http import urlopen
 import storage_paths
 MODEL='embeddinggemma'
 

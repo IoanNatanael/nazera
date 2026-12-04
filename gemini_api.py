@@ -2,7 +2,8 @@
 import json, os, threading, time
 from urllib.parse import urlencode
 import model_registry as registry
-from urllib.request import Request, urlopen
+from urllib.request import Request
+from secure_http import urlopen
 from urllib.error import HTTPError, URLError
 import quotas, credentials
 LOCK=threading.RLock();KEY=os.environ.get('GEMINI_API_KEY','');MODEL='gemini-4-hydrogen';TESTED=False

@@ -2,7 +2,8 @@
 import csv, datetime as dt, hashlib, json, math, uuid
 from pathlib import Path
 from urllib.parse import urlencode
-from urllib.request import Request, build_opener
+from urllib.request import Request
+from secure_http import build_opener
 from external_providers import NoRedirect
 from identity import USER_AGENT
 import storage_paths

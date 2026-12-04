@@ -2,7 +2,8 @@
 import argparse, csv, io, json, math, os, re, sqlite3, tempfile, time, uuid, hashlib, threading
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import Request
+from secure_http import urlopen
 import engineering_suite as suite
 import benchmark_policy as bp
 import quotas, gemini_api, python_lab

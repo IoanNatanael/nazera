@@ -1,0 +1,56 @@
+"""Deterministic transport tests; no Internet or real inference."""
+import threading
+import tempfile
+import unittest
+from unittest.mock import patch, Mock
+from urllib.request import Request
+from storage_fixtures import isolated_storage
+import execution_authority as auth
+import secure_http as net
+from security_control import SecurityDenied
+
+class FencedTransportTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(isolated_storage(self.enterContext(tempfile.TemporaryDirectory())))
+
+    def test_revocation_after_connect_prevents_first_write(self):
+        fake=Mock();fake.gettimeout.return_value=5
+        def effect():
+            auth.provider_sink('local','synthetic',{'model':'fixture'})
+            c=net._HTTP('127.0.0.1',11434);c._metadata=False
+            def connect():
+                c.sock=fake
+                auth.revoke_mission(auth.current().mission_id)
+            with patch.object(c,'connect',side_effect=connect):
+                with self.assertRaises(SecurityDenied):
+                    c.send(b'synthetic request')
+            c.sock=None
+        with self.assertRaises(auth.UncertainExecution):
+            auth.operator_call('local_model',{'prompt':'synthetic','model':'fixture'},effect,route='local')
+        fake.sendall.assert_not_called()
+
+    def test_send_fence_and_second_request_rejected(self):
+        fake=Mock();fake.gettimeout.return_value=5
+        def effect():
+            auth.provider_sink('local','synthetic',{'model':'fixture'})
+            c=net._HTTP('127.0.0.1',11434);c._metadata=False;c.sock=fake
+            c.send(b'headers');c.send(b'body')
+            again=net._HTTP('127.0.0.1',11434);again._metadata=False;again.sock=fake
+            with self.assertRaises(SecurityDenied):again.send(b'replay')
+            c.sock=None;again.sock=None
+            return 'ok'
+        self.assertEqual(auth.operator_call('local_model',{'prompt':'synthetic','model':'fixture'},effect,route='local'),'ok')
+        self.assertEqual(fake.sendall.call_count,2)
+
+    def test_wrong_host_and_secret_block_before_connect(self):
+        def effect():
+            auth.provider_sink('local','synthetic',{'model':'fixture'})
+            with patch.object(net,'_build_opener') as opener:
+                with self.assertRaises(SecurityDenied):
+                    net.urlopen(Request('https://example.invalid/',data=b'x'))
+                with patch('export_guard.known_secrets',return_value={'fixture-secret'}):
+                    with self.assertRaises(SecurityDenied):
+                        net.urlopen(Request('http://127.0.0.1:11434/api/chat',data=b'fixture-secret'))
+                opener.assert_not_called()
+            return 'blocked'
+        self.assertEqual(auth.operator_call('local_model',{'prompt':'synthetic','model':'fixture'},effect,route='local'),'blocked')

@@ -1,7 +1,8 @@
 """Restricted deterministic tools; never execute model-generated code."""
 import csv,json,math
 from urllib.parse import urlencode
-from urllib.request import Request,urlopen
+from urllib.request import Request
+from secure_http import urlopen
 from identity import USER_AGENT
 
 def literature(query,folder):

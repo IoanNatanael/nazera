@@ -1,5 +1,6 @@
 """Restricted deterministic tools; never execute model-generated code."""
-import csv,json,math
+import csv,json,math,io
+import safe_artifacts as safe
 from urllib.parse import urlencode
 from urllib.request import Request
 from secure_http import urlopen
@@ -17,7 +18,7 @@ def _literature_impl(query,folder,timeout=30):
     for i in items:
         records.append({'title':(i.get('title') or [''])[0],'doi':i.get('DOI'),'url':i.get('URL'),'year':(i.get('published',{}).get('date-parts') or [[None]])[0][0],'type':i.get('type')})
     if not records: raise RuntimeError('Crossref: fără rezultate')
-    (folder/'sources.json').write_text(json.dumps({'query':query,'endpoint':url,'records':records},ensure_ascii=False,indent=2),encoding='utf-8')
+    safe.write_text(folder,'sources.json',json.dumps({'query':query,'endpoint':url,'records':records},ensure_ascii=False,indent=2))
     return 'Metadate Crossref (nu text integral, nu confirmă concluzii):\n'+json.dumps(records,ensure_ascii=False,indent=2)
 
 def validate_wind(params):
@@ -55,7 +56,7 @@ def wind(params,folder):
         power=.5*rho*params['area_m2']*params['cp']*v**3/1000 if v is not None else None
         assert 0<rho<=1.23 and (power is None or math.isfinite(power) and power>=0)
         rows.append(dict(altitude_m=h,temperature_k=T,pressure_pa=p,density_kg_m3=rho,wind_ms=v,gross_power_kw=power,data_type='assumed' if v is not None else 'ISA_only'))
-    with (folder/'wind.csv').open('w',newline='',encoding='utf-8') as f:
-        w=csv.DictWriter(f,fieldnames=rows[0]);w.writeheader();w.writerows(rows)
-    (folder/'parameters.json').write_text(json.dumps(params,indent=2),encoding='utf-8')
+    f=io.StringIO(newline='');w=csv.DictWriter(f,fieldnames=rows[0]);w.writeheader();w.writerows(rows)
+    safe.write_text(folder,'wind.csv',f.getvalue())
+    safe.write_text(folder,'parameters.json',json.dumps(params,indent=2))
     return 'Python ISA 0–20 km: '+str(len(rows))+' scenarii. '+('Vânt presupus (nu observat), putere brută.' if params['wind_ms'] is not None else 'Numai atmosferă standard; puterea și vântul nu au fost calculate din lipsa datelor.')+' Altitudinea ISA este geopotențială, nu AGL.\n'+json.dumps(rows[:30],ensure_ascii=False)

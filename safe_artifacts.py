@@ -1,28 +1,103 @@
-"""Read the exact validated file descriptor; never verify then reopen a path."""
+"""Bounded snapshots and atomic publication through pinned, non-link directories."""
 import hashlib
 import os
 import stat
+import uuid
+from contextlib import contextmanager, ExitStack
 from pathlib import Path
 
-def read_snapshot(root,name,limit,*,digest=None,size=None):
+MAX_TEXT=8*1024*1024
+
+def parts(name):
     if (not isinstance(name,str) or not name or '\\' in name or ':' in name
-            or any(part in ('','.','..') for part in name.split('/'))
-            or type(limit) is not int or limit<0):
-        raise ValueError('Invalid artifact path or limit')
+            or any(p in ('','.','..') or p.endswith((' ','.'))
+                   or any(ord(c)<32 for c in p) for p in name.split('/'))):
+        raise ValueError('Invalid artifact path')
+    if os.name=='nt' and any(p.split('.')[0].upper() in
+            {'CON','PRN','AUX','NUL',*[f'COM{i}' for i in range(1,10)],*[f'LPT{i}' for i in range(1,10)]}
+            for p in name.split('/')):
+        raise ValueError('Invalid artifact path')
+    return name.split('/')
+
+@contextmanager
+def _directory(root,sub=(),create=False):
+    """Pin each ancestor, including workspace roots. Never traverse a link.
+
+    POSIX uses relative descriptor operations. Windows denies delete sharing
+    on each directory handle and checks reparse attributes before child access.
+    Same-user malware/mount manipulation is outside this host-code boundary.
+    """
     root=Path(root).absolute()
-    relative=Path(name)
-    if relative.is_absolute() or root.is_symlink():raise ValueError('Invalid artifact root')
+    if '..' in root.parts or not root.anchor:raise ValueError('Invalid artifact root')
+    with ExitStack() as stack:
+        path=Path(root.anchor)
+        if os.name=='nt':
+            import ctypes
+            from ctypes import wintypes as wt
+            api=ctypes.WinDLL('kernel32',use_last_error=True)
+            op=api.CreateFileW
+            op.argtypes=(wt.LPCWSTR,wt.DWORD,wt.DWORD,wt.LPVOID,wt.DWORD,wt.DWORD,wt.HANDLE)
+            op.restype=wt.HANDLE
+            close=api.CloseHandle
+            close.argtypes=(wt.HANDLE,);close.restype=wt.BOOL
+            attrs=api.GetFileInformationByHandleEx
+            attrs.argtypes=(wt.HANDLE,ctypes.c_int,wt.LPVOID,wt.DWORD);attrs.restype=wt.BOOL
+            final=api.GetFinalPathNameByHandleW
+            final.argtypes=(wt.HANDLE,wt.LPWSTR,wt.DWORD,wt.DWORD);final.restype=wt.DWORD
+            long=api.GetLongPathNameW
+            long.argtypes=(wt.LPCWSTR,wt.LPWSTR,wt.DWORD);long.restype=wt.DWORD
+            for part in (*root.parts[1:],*sub):
+                path=path/part
+                if create:path.mkdir(exist_ok=True)
+                name=str(path)
+                prefix='\\\\?\\UNC\\'+name[2:] if name.startswith('\\\\') else '\\\\?\\'+name
+                handle=op(prefix,0x80,3,None,3,0x02200000,None)
+                if handle==ctypes.c_void_p(-1).value:raise ctypes.WinError(ctypes.get_last_error())
+                stack.callback(close,handle)
+                info=(wt.DWORD*2)()
+                buf=ctypes.create_unicode_buffer(32768)
+                normalized=ctypes.create_unicode_buffer(32768)
+                if (not attrs(handle,9,ctypes.byref(info),ctypes.sizeof(info))
+                        or info[0]&stat.FILE_ATTRIBUTE_REPARSE_POINT or not info[0]&stat.FILE_ATTRIBUTE_DIRECTORY
+                        or not 0<final(handle,buf,len(buf),0)<len(buf)
+                        or not 0<long(prefix,normalized,len(normalized))<len(normalized)
+                        or os.path.normcase(buf.value)!=os.path.normcase(normalized.value)):
+                    raise ValueError('Unsafe artifact directory')
+            yield path,None
+        else:
+            flags=os.O_RDONLY|os.O_NOFOLLOW|os.O_DIRECTORY
+            fd=os.open(path,flags);stack.callback(os.close,fd)
+            for part in (*root.parts[1:],*sub):
+                if create:
+                    try:os.mkdir(part,dir_fd=fd)
+                    except FileExistsError:pass
+                fd=os.open(part,flags,dir_fd=fd);stack.callback(os.close,fd)
+                path=path/part
+            yield path,fd
+
+def ensure_directory(root,name=None):
+    try:
+        with _directory(root,parts(name) if name is not None else (),create=True) as (p,_):
+            return p
+    except OSError as exc:raise ValueError('Unsafe artifact directory') from exc
+
+def read_snapshot(root,name,limit,*,digest=None,size=None):
+    tokens=parts(name)
+    if type(limit) is not int or limit<0:raise ValueError('Invalid artifact limit')
     import engineering_execution as ex
     try:
-        with ex.open_artifact(root,relative) as source:
-            before=os.fstat(source.fileno())
-            if not stat.S_ISREG(before.st_mode) or before.st_nlink!=1 or before.st_size>limit:
-                raise ValueError('Artifact type or size rejected')
-            raw=source.read(limit+1)
-            after=os.fstat(source.fileno())
-        if (len(raw)>limit or len(raw)!=before.st_size or before.st_size!=after.st_size
-                or before.st_mtime_ns!=after.st_mtime_ns or before.st_ino!=after.st_ino or after.st_nlink!=1):
-            raise ValueError('Artifact changed during read')
+        with _directory(root,tokens[:-1]) as (path,dirfd):
+            fd=(ex.open_windows_artifact(path/tokens[-1]) if dirfd is None else
+                os.open(tokens[-1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=dirfd))
+            with os.fdopen(fd,'rb') as source:
+                before=os.fstat(source.fileno())
+                if not stat.S_ISREG(before.st_mode) or before.st_nlink!=1 or before.st_size>limit:
+                    raise ValueError('Artifact type or size rejected')
+                raw=source.read(limit+1)
+                after=os.fstat(source.fileno())
+            if (len(raw)>limit or len(raw)!=before.st_size or before.st_size!=after.st_size
+                    or before.st_mtime_ns!=after.st_mtime_ns or before.st_ino!=after.st_ino or after.st_nlink!=1):
+                raise ValueError('Artifact changed during read')
         if size is not None and (type(size) is not int or size!=len(raw)):
             raise ValueError('Artifact size mismatch')
         if digest is not None and hashlib.sha256(raw).hexdigest()!=digest:
@@ -30,3 +105,69 @@ def read_snapshot(root,name,limit,*,digest=None,size=None):
         return raw
     except (OSError,ex.runtime.EngineeringFailure) as exc:
         raise ValueError('Artifact unavailable or unsafe') from exc
+
+def write_snapshot(root,name,raw,*,exclusive=False,limit=MAX_TEXT):
+    """Validate bytes before publishing. Replace directory entries, not targets."""
+    from export_guard import checked_bytes
+    tokens=parts(name)
+    if not isinstance(raw,bytes) or len(raw)>limit:raise ValueError('Artifact size or type rejected')
+    checked_bytes(raw)
+    temp='.stage-'+uuid.uuid4().hex
+    try:
+        with _directory(root,tokens[:-1],create=True) as (path,fd):
+            leaf=tokens[-1]
+            def stat_leaf():
+                return (path/leaf).lstat() if fd is None else os.stat(leaf,dir_fd=fd,follow_symlinks=False)
+            try:
+                info=stat_leaf()
+                if (exclusive or not stat.S_ISREG(info.st_mode) or info.st_nlink!=1
+                        or getattr(info,'st_file_attributes',0)&getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',0)):
+                    raise ValueError('Artifact destination rejected')
+            except FileNotFoundError:pass
+            tmp=path/temp if fd is None else temp
+            dest=path/leaf if fd is None else leaf
+            opts={} if fd is None else {'dir_fd':fd}
+            stage=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_BINARY',0),0o600,**opts)
+            try:
+                with os.fdopen(stage,'wb') as out:
+                    if out.write(raw)!=len(raw):raise OSError('Short write')
+                    out.flush();os.fsync(out.fileno())
+                if fd is None:
+                    if exclusive:os.rename(tmp,dest)
+                    else:os.replace(tmp,dest)
+                elif exclusive:
+                    os.link(tmp,dest,src_dir_fd=fd,dst_dir_fd=fd,follow_symlinks=False)
+                else:os.replace(tmp,dest,src_dir_fd=fd,dst_dir_fd=fd)
+            finally:
+                try:os.unlink(tmp,**opts)
+                except FileNotFoundError:pass
+        return hashlib.sha256(raw).hexdigest()
+    except OSError as exc:raise ValueError('Artifact publication failed') from exc
+
+def write_text(root,name,text,**kw):
+    if not isinstance(text,str):raise ValueError('Expected text')
+    return write_snapshot(root,name,text.encode('utf-8'),**kw)
+
+def list_files(root,sub='',*,depth=5,maximum=1024):
+    """Bounded safe enumeration; every consumer still reads a validated snapshot."""
+    output=[]
+    def visit(prefix,remaining):
+        tokens=parts(prefix) if prefix else ()
+        with _directory(root,tokens) as (path,fd):
+            names=os.listdir(path if fd is None else fd)
+            if len(names)>maximum:raise ValueError('Too many artifact entries')
+            for name in sorted(names):
+                try:
+                    parts(name)
+                    info=(path/name).lstat() if fd is None else os.stat(name,dir_fd=fd,follow_symlinks=False)
+                except (ValueError,OSError):continue
+                if getattr(info,'st_file_attributes',0)&getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',0):continue
+                rel=prefix+'/'+name if prefix else name
+                if stat.S_ISREG(info.st_mode) and info.st_nlink==1:
+                    output.append(rel)
+                    if len(output)>maximum:raise ValueError('Too many artifact files')
+                elif stat.S_ISDIR(info.st_mode) and remaining:visit(rel,remaining-1)
+    try:visit(sub,depth)
+    except FileNotFoundError:return []
+    except OSError as exc:raise ValueError('Artifact listing unavailable') from exc
+    return output

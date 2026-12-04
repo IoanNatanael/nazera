@@ -125,3 +125,57 @@ class SecurityControlTests(unittest.TestCase):
         self.assertEqual(self.control.authorize(self.request()).verdict, "DENY")
         with self.assertRaises(SecurityDenied):
             self.control.reserve(self.request())
+
+    def test_joined_transaction_rolls_back_grant_and_activity(self):
+        other = Path(self.temp.name)/"host.sqlite"
+        with closing(sqlite3.connect(other)) as db:
+            db.execute("CREATE TABLE operational (id TEXT PRIMARY KEY)")
+            db.execute("BEGIN IMMEDIATE")
+            control = SecurityControl.in_transaction(db, install=True, clock=lambda:self.now)
+            control.register_grant(MissionGrant("joint",frozenset({"calculate"}),frozenset(),2,0,0,30,1100.0))
+            control.acquire_activity("joint","autonomous")
+            db.execute("INSERT INTO operational VALUES('joint')")
+            db.rollback()
+            self.assertEqual(db.execute("SELECT * FROM operational").fetchall(),[])
+            db.execute("BEGIN IMMEDIATE")
+            with self.assertRaises(SecurityDenied):
+                SecurityControl.in_transaction(db)
+            db.rollback()
+            db.execute("BEGIN IMMEDIATE")
+            control=SecurityControl.in_transaction(db,install=True,clock=lambda:self.now)
+            control.register_grant(MissionGrant("joint",frozenset({"calculate"}),frozenset(),2,0,0,30,1100.0))
+            control.acquire_activity("joint","autonomous")
+            db.execute("INSERT INTO operational VALUES('joint')")
+            db.commit()
+        self.assertEqual(SecurityControl(other,clock=lambda:self.now).activity(),("joint","autonomous"))
+
+    def test_activity_is_exclusive_and_owner_bound(self):
+        self.control.acquire_activity("mission","autonomous")
+        with self.assertRaises(SecurityDenied):
+            self.control.acquire_activity("future-shadow","shadow")
+        with self.assertRaises(SecurityDenied):
+            self.control.release_activity("other")
+        self.control.release_activity("mission")
+        self.control.acquire_activity("future-shadow","shadow")
+        self.assertEqual(self.control.activity(),("future-shadow","shadow"))
+        with self.assertRaises(SecurityDenied):
+            self.control.acquire_activity("classic","classic")
+
+    def test_interrupt_and_runtime_recheck(self):
+        request=self.request()
+        lease=self.control.reserve(request)
+        self.control.dispatch(lease,request)
+        self.assertTrue(self.control.check_running(lease.execution_id,"mission"))
+        self.control.revoke_mission("mission")
+        with self.assertRaises(SecurityDenied):
+            self.control.check_running(lease.execution_id,"mission")
+        self.control.interrupt_mission("mission")
+        self.assertEqual(self.control.state(lease.execution_id),"uncertain")
+
+    def test_deadline_is_not_sum_of_sequential_timeouts(self):
+        first=self.request(seconds=20)
+        lease=self.control.reserve(first)
+        self.control.dispatch(lease,first)
+        self.control.finalize(lease.execution_id,ExecutionOutcome("succeeded",True))
+        second=ExecutionRequest.create("mission","calculate",{"expression":"2+2"},seconds=20)
+        self.assertEqual(self.control.authorize(second).verdict,"ALLOW")

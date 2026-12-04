@@ -14,7 +14,12 @@ import os
 from pathlib import Path
 import sqlite3
 import time
+import threading
 import uuid
+
+# Serialize admission/actual nonblocking launch and revocation in the trusted
+# host process. SQLite remains the durable cross-thread authority.
+LAUNCH_GATE = threading.RLock()
 
 POLICY_VERSION = "execution/1.0"
 # Capability names, minimum required reservation and maximum per-operation
@@ -226,6 +231,10 @@ CREATE TABLE executions (
 );
 CREATE INDEX execution_mission ON executions(mission,state);
 CREATE INDEX execution_replay ON executions(mission,fingerprint,state);
+CREATE TABLE execution_activity (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    owner TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('autonomous','classic','shadow'))
+);
 """
 
 
@@ -238,6 +247,7 @@ class SecurityControl:
     def __init__(self, path, *, clock=time.time):
         self.path = Path(path).absolute()
         self.clock = clock
+        self._connection = None
         with self._tx() as db:
             self._policy(db, allow_stopped=True)
 
@@ -256,8 +266,49 @@ class SecurityControl:
             db.close()
         return cls(path, clock=clock)
 
+    @classmethod
+    def in_transaction(cls, db, *, install=False, clock=time.time):
+        """Join an existing host transaction; never commit or rollback its work.
+
+        Installation is allowed only at the trusted first-use boundary. All
+        tables must be absent, or all must be present. No automatic repair.
+        """
+        if not db.in_transaction:
+            raise SecurityDenied("transaction_required")
+        expected = {"control", "grants", "executions", "execution_activity"}
+        found = {row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )} & expected
+        if not found and install:
+            for stmt in _SCHEMA.split(";"):
+                if stmt.strip():
+                    db.execute(stmt)
+            db.execute("INSERT INTO control VALUES(1,?,0)", (POLICY.identity,))
+        elif found != expected:
+            raise SecurityDenied("ledger_unavailable")
+        obj = cls.__new__(cls)
+        obj.path = None
+        obj.clock = clock
+        obj._connection = db
+        with obj._tx() as tx:
+            obj._policy(tx, allow_stopped=True)
+        return obj
+
     @contextmanager
     def _tx(self):
+        if self._connection is not None:
+            db = self._connection
+            if not db.in_transaction:
+                raise SecurityDenied("transaction_required")
+            old = db.row_factory
+            db.row_factory = sqlite3.Row
+            try:
+                yield db
+            except sqlite3.Error:
+                raise SecurityDenied("ledger_unavailable") from None
+            finally:
+                db.row_factory = old
+            return
         db = None
         try:
             if not self.path.is_file() or self.path.is_symlink():
@@ -294,6 +345,43 @@ class SecurityControl:
             raise SecurityDenied("emergency_stop")
         return row
 
+    def grant_exists(self, mission_id):
+        with self._tx() as db:
+            self._policy(db)
+            row = db.execute("SELECT revoked,policy FROM grants WHERE mission=?", (mission_id,)).fetchone()
+            if row is None:
+                return False
+            if row["revoked"] or row["policy"] != POLICY.identity:
+                raise SecurityDenied("grant_unavailable")
+            return True
+
+    def acquire_activity(self, owner, kind):
+        """Exclusive host slot. No Learning Engine is started by this method."""
+        if not _identifier(owner) or kind not in ("autonomous", "classic", "shadow"):
+            raise SecurityDenied("invalid_activity")
+        with self._tx() as db:
+            self._policy(db)
+            if db.execute("SELECT 1 FROM execution_activity").fetchone():
+                raise SecurityDenied("activity_busy")
+            db.execute("INSERT INTO execution_activity VALUES(1,?,?)", (owner,kind))
+
+    def release_activity(self, owner):
+        with self._tx() as db:
+            self._policy(db, allow_stopped=True)
+            row = db.execute("SELECT owner FROM execution_activity").fetchone()
+            if row is not None and row["owner"] != owner:
+                raise SecurityDenied("activity_owner_mismatch")
+            if db.execute("SELECT 1 FROM executions WHERE mission=? AND state IN ('started','cancel_requested')",
+                          (owner,)).fetchone():
+                raise SecurityDenied("activity_inflight")
+            db.execute("DELETE FROM execution_activity WHERE owner=?", (owner,))
+
+    def activity(self):
+        with self._tx() as db:
+            self._policy(db, allow_stopped=True)
+            row = db.execute("SELECT owner,kind FROM execution_activity").fetchone()
+            return None if row is None else (row["owner"],row["kind"])
+
     def register_grant(self, grant):
         """Trusted operator/application entry point, never a model action."""
         now = self._now()
@@ -327,7 +415,7 @@ class SecurityControl:
         grant = db.execute("SELECT * FROM grants WHERE mission=?", (request.mission_id,)).fetchone()
         if grant is None or grant["revoked"] or grant["policy"] != POLICY.identity:
             raise SecurityDenied("grant_unavailable")
-        if now + request.seconds > grant["deadline"]:
+        if now + request.seconds > grant["deadline"] or request.seconds > grant["seconds"]:
             raise SecurityDenied("deadline")
         if request.action not in POLICY.capabilities or request.action not in json.loads(grant["capabilities"]):
             raise SecurityDenied("capability_denied")
@@ -346,10 +434,12 @@ class SecurityControl:
                           (request.mission_id, request.fingerprint)).fetchone():
                 raise SecurityDenied("replay_or_inflight")
             used = db.execute(
-                "SELECT COUNT(*),COALESCE(SUM(calls),0),COALESCE(SUM(tokens),0),COALESCE(SUM(seconds),0) "
+                "SELECT COUNT(*),COALESCE(SUM(calls),0),COALESCE(SUM(tokens),0) "
                 "FROM executions WHERE mission=? AND state!='revoked'", (request.mission_id,)).fetchone()
-            for current, needed, limit in zip(used, (1,request.calls,request.tokens,request.seconds),
-                                               (grant["actions"],grant["calls"],grant["tokens"],grant["seconds"])):
+            # Wall-clock budget is a deadline and per-operation ceiling, not
+            # the sum of maximum timeouts of sequential operations.
+            for current, needed, limit in zip(used, (1,request.calls,request.tokens),
+                                               (grant["actions"],grant["calls"],grant["tokens"])):
                 if current + needed > limit:
                     raise SecurityDenied("budget_exhausted")
         return grant
@@ -395,6 +485,26 @@ class SecurityControl:
                 raise SecurityDenied("invalid_or_consumed_lease")
             db.execute("UPDATE executions SET state='started' WHERE id=?", (lease.execution_id,))
             return lease.execution_id
+
+    def check_running(self, execution_id, mission_id):
+        """Recheck the live grant immediately before each subsidiary launch."""
+        with self._tx() as db:
+            self._policy(db)
+            row = db.execute("SELECT e.state,e.mission,e.expiry,e.seconds,g.revoked,g.deadline,g.policy "
+                             "FROM executions e JOIN grants g ON e.mission=g.mission WHERE e.id=?",
+                             (execution_id,)).fetchone()
+            if (row is None or row["mission"] != mission_id or row["state"] != "started"
+                    or row["revoked"] or row["policy"] != POLICY.identity
+                    or self._now() >= row["deadline"]):
+                raise SecurityDenied("execution_inactive")
+            return True
+
+    def interrupt_mission(self, mission_id):
+        """Retain charges of any possibly dispatched work, release unused leases."""
+        with self._tx() as db:
+            self._policy(db, allow_stopped=True)
+            db.execute("UPDATE executions SET state='revoked' WHERE mission=? AND state='reserved'", (mission_id,))
+            db.execute("UPDATE executions SET state='uncertain',cleanup=0 WHERE mission=? AND state IN ('started','cancel_requested')", (mission_id,))
 
     def cancel(self, execution_id):
         with self._tx() as db:
@@ -450,6 +560,7 @@ class SecurityControl:
             self._policy(db, allow_stopped=True)
             db.execute("UPDATE executions SET state='revoked' WHERE state='reserved'")
             db.execute("UPDATE executions SET state='uncertain',cleanup=0 WHERE state IN ('started','cancel_requested')")
+            db.execute("DELETE FROM execution_activity")
 
     def state(self, execution_id):
         with self._tx() as db:

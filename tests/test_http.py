@@ -75,6 +75,18 @@ class HTTPTest(unittest.TestCase):
                 finally:
                     server.shutdown();thread.join()
 
+    def test_text_export_is_available_at_actual_download_boundary(self):
+        payload='{"result":"fixture"}'
+        with app.LocalServer(('127.0.0.1',0),app.Handler) as server:
+            port=server.server_address[1]
+            with patch.object(app,'PORT',port),patch.object(app.il,'export',return_value=payload),patch.object(app.export_guard,'known_secrets',return_value=set()):
+                thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+                try:
+                    c=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
+                    c.request('GET','/api/intelligence/export/json',headers={'X-Studio-Token':app.TOKEN})
+                    r=c.getresponse();self.assertEqual(r.status,200);self.assertEqual(r.read(),payload.encode());c.close()
+                finally:server.shutdown();thread.join()
+
     def test_known_secret_is_blocked_at_actual_download_boundary(self):
         marker='fixture-only-credential'
         route='/api/intelligence/export/json'
@@ -101,8 +113,11 @@ class HTTPTest(unittest.TestCase):
                     until=time.monotonic()+2
                     while server._request_slots._value and time.monotonic()<until:time.sleep(.01)
                     self.assertEqual(server._request_slots._value,0)
-                    c=http.client.HTTPConnection('127.0.0.1',port,timeout=2)
-                    c.request('GET','/api/health');r=c.getresponse();self.assertEqual(r.status,503);r.read();c.close()
+                    # Admission precedes HTTP parsing. Do not send unread bytes that
+                    # make Winsock reset the connection rather than deliver 503.
+                    with socket.create_connection(('127.0.0.1',port),timeout=5) as refused:
+                        refused.shutdown(socket.SHUT_WR)
+                        self.assertTrue(refused.recv(1024).startswith(b'HTTP/1.1 503'))
                     slow.close()
                     until=time.monotonic()+2
                     while not server._request_slots._value and time.monotonic()<until:time.sleep(.01)

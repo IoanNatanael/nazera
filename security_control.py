@@ -596,7 +596,7 @@ class SecurityControl:
                 raise SecurityDenied("invalid_execution_state")
             state = outcome.state
             if (not outcome.cleanup_verified or outcome.effects_uncertain
-                    or (row["state"] == "cancel_requested" and state == "succeeded")
+                    or row["state"] == "cancel_requested"
                     or outcome.observed_calls > row["calls"] or outcome.observed_tokens > row["tokens"]):
                 state = "uncertain"
             db.execute("UPDATE executions SET state=?,cleanup=?,observed_calls=?,observed_tokens=? WHERE id=?",

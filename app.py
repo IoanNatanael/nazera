@@ -115,6 +115,7 @@ class Handler(BaseHTTPRequestHandler):
         for k,v in (extra or {}).items(): self.send_header(k,v)
         self.end_headers(); self.wfile.write(data)
     def download(self,data,name,mime='application/octet-stream'):
+        if isinstance(data,str):data=data.encode('utf-8')
         if not export_guard.downloadable(name,data,extra=(TOKEN,)):
             return self.respond(403,{'error':'Export blocat: format opac sau verificare credențiale nereușită'})
         name=''.join(ch for ch in Path(name).name if ch.isprintable())
@@ -295,4 +296,6 @@ if __name__=='__main__':
     e.recover(); ae.recover(); authority.startup_recover(); print(f'http://127.0.0.1:{PORT} - Ctrl+C pentru oprire', flush=True)
     threading.Timer(.5,lambda:webbrowser.open(f'http://127.0.0.1:{PORT}')).start()
     try: server.serve_forever()
-    except KeyboardInterrupt: server.server_close()
+    except KeyboardInterrupt:
+        try:authority.emergency_stop()
+        finally:server.server_close()

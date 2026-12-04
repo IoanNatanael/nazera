@@ -265,6 +265,11 @@ def status():
 def startup_recover():
     """Only call after acquiring the exclusive application socket."""
     import engine
+    if current() is not None or engine.ACTIVE:
+        raise SecurityDenied('recovery_requires_idle_owner')
+    import autonomous_engine
+    if autonomous_engine.ACTIVE:
+        raise SecurityDenied('recovery_requires_idle_owner')
     with LAUNCH_GATE,engine.conn() as db:
         db.execute("BEGIN IMMEDIATE")
         ledger=install_for_mission(db,{"id":"operator:startup"})

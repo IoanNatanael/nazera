@@ -26,8 +26,14 @@ def request_url(args):
 
 def fetch(args,confirmed=False):
     if confirmed is not True:raise ValueError('Confirmă descărcarea din sursa publică NASA POWER')
+    request_url(args)
+    import execution_authority as authority
+    active=authority.tool_sink('data','nasa_power',args)
+    return _fetch_impl(args,timeout=min(90,active.seconds))
+
+def _fetch_impl(args,timeout=90):
     url,ps,start,end=request_url(args)
-    with build_opener(NoRedirect()).open(Request(url,headers={'Accept':'application/json','User-Agent':USER_AGENT}),timeout=90) as r:
+    with build_opener(NoRedirect()).open(Request(url,headers={'Accept':'application/json','User-Agent':USER_AGENT}),timeout=timeout) as r:
         raw=r.read(8*1024*1024+1)
     if len(raw)>8*1024*1024:raise ValueError('Date prea mari')
     obj=json.loads(raw);values=obj['properties']['parameter'];header=obj.get('header',{});fill=header.get('fill_value',-999)

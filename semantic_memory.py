@@ -25,11 +25,25 @@ def vector(v):
     return [x/norm for x in v]
 
 def embed_local(texts):
+    import execution_authority as authority
+    active=authority.tool_sink('memory','local',{'texts':texts})
     req=Request('http://127.0.0.1:11434/api/embed',data=json.dumps({'model':MODEL,'input':texts,'truncate':False}).encode(),headers={'Content-Type':'application/json'})
-    with urlopen(req,timeout=120) as r:obj=json.load(r)
+    with urlopen(req,timeout=min(120,active.seconds)) as r:obj=json.load(r)
     return obj['embeddings']
 
-def add(source,text,scope='global',embed=embed_local,space='ollama:embeddinggemma'):
+def add(source,text,scope='global',embed=embed_local,space='ollama:embeddinggemma',*,authorized=False):
+    if embed is not embed_local:
+        return _add_impl(source,text,scope,embed,space)
+    if authorized is not True:raise PermissionError('Ingestion requires explicit operator authorization')
+    if not isinstance(text,str) or not text.strip() or len(text)>200000:raise ValueError('Text 1–200000 caractere')
+    import execution_authority as authority
+    calls=((len(text)+1399)//1400+7)//8
+    with authority.operator_session({'memory'},{'local'},calls,calls) as session:
+        def guarded(batch):
+            return authority.operator_leaf(session,'memory',{'texts':batch},lambda:embed_local(batch),route='local')
+        return _add_impl(source,text,scope,guarded,space)
+
+def _add_impl(source,text,scope,embed,space):
     if not isinstance(text,str) or not text.strip() or len(text)>200000:raise ValueError('Text 1–200000 caractere')
     if not isinstance(source,str) or not source.strip() or len(source)>500 or not isinstance(scope,str) or not re.fullmatch(r'global|[a-f0-9]{12}',scope):raise ValueError('Sursă sau scope invalid')
     chunks=[text[i:i+1600] for i in range(0,len(text),1400)]

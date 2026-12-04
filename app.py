@@ -147,10 +147,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,xp.authorize_special(body.get('model'),body.get('enabled')))
             if path=='/api/ecosystem/call':return self.respond(200,st.call(body.get('model'),body.get('args'),body.get('confirmed')))
             if path=='/api/ecosystem/benchmark':return self.respond(200,te.benchmark(body.get('model'),body.get('confirmed')))
-            if path=='/api/ecosystem/memory/add':return self.respond(200,sm.add(body.get('source'),body.get('text')))
-            if path=='/api/ecosystem/memory/search':return self.respond(200,sm.search(body.get('query')))
+            if path=='/api/ecosystem/memory/add':return self.respond(200,sm.add(body.get('source'),body.get('text'),authorized=True))
+            if path=='/api/ecosystem/memory/search':return self.respond(200,authority.operator_call('memory',{'query':body.get('query')},lambda:sm.search(body.get('query')),route='local'))
             if path=='/api/ecosystem/memory/delete':return self.respond(200,{'deleted':sm.delete(body.get('source'))})
-            if path=='/api/ecosystem/data/fetch':return self.respond(200,de.fetch(body.get('args'),body.get('confirmed')))
+            if path=='/api/ecosystem/data/fetch':
+                if body.get('confirmed') is not True:raise ValueError('Confirmă descărcarea din sursa publică NASA POWER')
+                return self.respond(200,authority.operator_call('data',body.get('args'),lambda:de.fetch(body.get('args'),True),route='nasa_power'))
             if path=='/api/ecosystem/data/verify':return self.respond(200,de.verify(body.get('id')))
             if path=='/api/ecosystem/data/attach':
                 import base64

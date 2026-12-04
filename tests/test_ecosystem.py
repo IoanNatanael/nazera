@@ -61,7 +61,7 @@ class EcosystemTest(unittest.TestCase):
         self.assertEqual(sm.search('q',embed=lambda xs:[[1,0]])[0]['text'],'original')
     def test_nasa_manifest_and_tamper(self):
         args={'latitude':45,'longitude':25,'start':'2024-01-01','end':'2024-01-01','parameters':['WS10M']};r=MagicMock();r.open.return_value.__enter__.return_value.read.return_value=json.dumps({'properties':{'parameter':{'WS10M':{'2024010100':4.2}}},'header':{'fill_value':-999}}).encode()
-        with patch.object(de,'build_opener',return_value=r):m=de.fetch(args,True)
+        with patch.object(de,'build_opener',return_value=r):m=de._fetch_impl(args)
         self.assertEqual(m['rows'],24);self.assertEqual(m['missing']['WS10M'],23);self.assertTrue(de.verify(m['id'])['integrity']);(de.root()/m['id']/'data.csv').write_text('tamper');self.assertFalse(de.verify(m['id'])['integrity'])
     def test_no_fetch_without_consent(self):
         with patch.object(de,'build_opener') as req:

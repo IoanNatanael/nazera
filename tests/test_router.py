@@ -36,7 +36,7 @@ class RouterTest(unittest.TestCase):
     def test_crossref(self):
         fake={'message':{'items':[{'title':['Sample metadata'],'DOI':'10.0/test','URL':'https://doi.org/10.0/test','published':{'date-parts':[[2020]]}}]}}
         with tempfile.TemporaryDirectory() as d,patch.object(r,'urlopen',return_value=io.BytesIO(json.dumps(fake).encode())):
-            p=Path(d); self.assertIn('nu text integral',r.literature('wind',p)); self.assertEqual(json.loads((p/'sources.json').read_text())['records'][0]['doi'],'10.0/test')
+            p=Path(d); self.assertIn('nu text integral',r._literature_impl('wind',p)); self.assertEqual(json.loads((p/'sources.json').read_text())['records'][0]['doi'],'10.0/test')
     def test_review_revision_once(self):
         raw={'tasks':[dict(id='work',title='Work',prompt='Compute',provider='ollama',deps=[]),dict(id='review',title='Review',prompt='Review',provider='ollama',deps=['work'],kind='review')]}
         def wait(mid,states):

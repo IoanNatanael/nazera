@@ -307,7 +307,7 @@ def run(provider,model,tid,*,authorized=False):
         elif provider=='ollama':
             body={'model':model,'messages':[{'role':'user','content':t['prompt']}],'stream':False,'options':{'temperature':settings['temperature'],'num_ctx':8192,'num_predict':settings['max_output_tokens']}}
             metrics['requests']=1
-            active=authority.provider_sink('local',t['prompt'],settings)
+            active=authority.provider_sink('local',t['prompt'],{**settings,'model':model})
             authority.recheck()
             with urlopen(Request('http://127.0.0.1:11434/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'}),timeout=min(settings['timeout_seconds'],active.seconds)) as r:obj=json.load(r)
             answer=obj.get('message',{}).get('content') or ''

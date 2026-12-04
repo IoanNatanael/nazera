@@ -98,9 +98,10 @@ def benchmark(model,prompt):
 def generate(prompt,test=False,model=None,mission=None,cap=60,metrics=None,benchmark_settings=None):
     import execution_authority as authority
     with LOCK: selected=model or MODEL
-    active=authority.provider_sink('gemini:'+selected,prompt,benchmark_settings)
+    active=authority.recheck()
     settings=dict(benchmark_settings or {'max_output_tokens':4096,'temperature':.2})
     settings['timeout_seconds']=min(settings.get('timeout_seconds',120),active.seconds)
+    authority.provider_sink('gemini:'+selected,prompt,settings)
     return _generate_impl(prompt,test,selected,mission,cap,metrics,settings,checked=True)
 
 def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None,benchmark_settings=None,checked=False):

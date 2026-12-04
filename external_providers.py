@@ -411,8 +411,9 @@ def reserve(p,model,prompt,max_output,special=False):
 
 def generate(p,model,prompt,metrics,settings):
     import execution_authority as authority
-    active=authority.provider_sink(p+':'+model,prompt,settings)
+    active=authority.recheck()
     settings={**settings,'timeout_seconds':min(settings.get('timeout_seconds',120),active.seconds)}
+    authority.provider_sink(p+':'+model,prompt,settings)
     return _generate_impl(p,model,prompt,metrics,settings,checked=True)
 
 def _generate_impl(p,model,prompt,metrics,settings,checked=False):

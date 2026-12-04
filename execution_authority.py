@@ -68,7 +68,7 @@ def request(m, kind, args, *, route="", refs=()):
           "delegate":240 if route=="local" else 180,
           "review":240 if route=="local" else 180,
           "local_model":240,"memory":90,
-          "simulate":480,"lab":180,"research":45,"data":90}
+          "simulate":480,"lab":180,"research":45,"data":90,"metadata":120}
     if remaining<1:
         raise SecurityDenied("deadline")
     model=kind in ("director","delegate","review","local_model","memory")
@@ -88,13 +88,16 @@ class ActiveExecution:
     model_used: bool = False
     prompt_digest: str = ""
     effect_used: bool = False
+    arguments: dict = None
+    local_model: str = ""
 
 
 @contextmanager
-def scope(mission_id, execution_id, action, route="", seconds=1):
+def scope(mission_id, execution_id, action, route="", seconds=1, args=None, local_model=""):
     if _ACTIVE.get() is not None:
         raise SecurityDenied("nested_execution")
-    active=ActiveExecution(mission_id,execution_id,action,route,seconds)
+    active=ActiveExecution(mission_id,execution_id,action,route,seconds,
+                           arguments=json.loads(json.dumps(args or {},allow_nan=False)),local_model=local_model)
     token=_ACTIVE.set(active)
     try:
         recheck(active)
@@ -134,7 +137,8 @@ def provider_sink(route,prompt,settings=None):
         active=recheck()
         digest=hashlib.sha256(prompt.encode("utf-8")).hexdigest()
         if (not active.model_used or active.route!=route or active.prompt_digest!=digest
-                or active.effect_used):
+                or active.effect_used or (route=="local" and active.local_model
+                                          and (settings or {}).get("model")!=active.local_model)):
             raise SecurityDenied("provider_effect_denied")
         control().bind_effect(active.execution_id,active.mission_id,route,
                               {"prompt_sha256":digest,"settings":settings or {}})
@@ -146,6 +150,13 @@ def tool_sink(kind,route,payload):
         active=recheck()
         if active.action!=kind or active.route!=route or active.effect_used:
             raise SecurityDenied("tool_effect_denied")
+        expected=active.arguments.get("args",active.arguments)
+        if kind=="research" and expected.get("query")!=payload.get("query"):
+            raise SecurityDenied("tool_arguments_changed")
+        if kind=="data" and expected!=payload:
+            raise SecurityDenied("tool_arguments_changed")
+        if kind=="memory" and payload.get("texts")!=expected.get("texts",[expected.get("query")]):
+            raise SecurityDenied("tool_arguments_changed")
         control().bind_effect(active.execution_id,active.mission_id,route,payload)
         active.effect_used=True
         return active
@@ -245,7 +256,7 @@ def classic_call(mid,kind,args,callback,route=""):
         lease=ledger.reserve(req)
         ledger.dispatch(lease,req)
     try:
-        with scope(mid,lease.execution_id,kind,route,req.seconds):
+        with scope(mid,lease.execution_id,kind,route,req.seconds,args=args,local_model=args.get("model","")):
             if kind in ("local_model","delegate","review"):
                 use_model(m,route,args["prompt"])
             result=callback()
@@ -263,16 +274,20 @@ def classic_call(mid,kind,args,callback,route=""):
     return result
 
 
-def operator_call(kind,args,callback,route=""):
-    """Trusted explicit operator boundary, never exposed as a model action.
+@dataclass(frozen=True)
+class OperatorSession:
+    owner: str
+    deadline: float
 
-    A single operation owns the host activity slot. The exact leaf adapter
-    consumes its effect binding; a router cannot use this lease twice.
-    """
+
+@contextmanager
+def operator_session(capabilities,routes,actions,calls):
+    """Exclusive trusted operator activity; bounded, no candidate access."""
     import engine
+    if current() is not None:
+        raise SecurityDenied("nested_execution")
     mid="operator:"+uuid.uuid4().hex
-    deadline=time.time()+MAX_SECONDS
-    req=request({"id":mid,"deadline":deadline},kind,args,route=route)
+    deadline=time.time()+7200
     with LAUNCH_GATE,engine.conn() as db:
         db.execute("BEGIN IMMEDIATE")
         ledger=install_for_mission(db,{"id":mid})
@@ -283,26 +298,50 @@ def operator_call(kind,args,callback,route=""):
             if table in tables and any(json.loads(r[0])["status"] in ("running","planning")
                                        for r in db.execute("SELECT payload FROM "+table)):
                 raise SecurityDenied("activity_busy")
-        ledger.register_grant(MissionGrant(mid,frozenset({kind}),frozenset({route} if route else ()),
-                              1,req.calls,req.tokens,req.seconds,deadline,
+        ledger.register_grant(MissionGrant(mid,frozenset(capabilities),frozenset(routes),
+                              actions,calls,min(MAX_TOKENS,calls*MAX_OPERATION_TOKENS),7200,deadline,
                               frozenset({"LOCAL","PUBLIC"})))
         ledger.acquire_activity(mid,"operator")
+    try:
+        yield OperatorSession(mid,deadline)
+    finally:
+        with engine.conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger=SecurityControl.in_transaction(db)
+            ledger.interrupt_mission(mid)
+            ledger.release_activity(mid)
+
+
+def operator_leaf(session,kind,args,callback,route=""):
+    import engine
+    if type(session) is not OperatorSession:
+        raise SecurityDenied("operator_session_required")
+    mid=session.owner
+    req=request({"id":mid,"deadline":session.deadline},kind,args,route=route)
+    with LAUNCH_GATE,engine.conn() as db:
+        db.execute("BEGIN IMMEDIATE")
+        ledger=SecurityControl.in_transaction(db)
+        if ledger.activity()!=(mid,"operator"):
+            raise SecurityDenied("activity_owner_mismatch")
         lease=ledger.reserve(req)
         ledger.dispatch(lease,req)
     state="uncertain"
     try:
-        with scope(mid,lease.execution_id,kind,route,req.seconds):
+        with scope(mid,lease.execution_id,kind,route,req.seconds,args=args,local_model=args.get("model","")):
             if kind in ("local_model","delegate","review","director"):
                 use_model({"id":mid},route,args["prompt"])
             result=callback()
         state="succeeded"
     finally:
-        with engine.conn() as db:
-            db.execute("BEGIN IMMEDIATE")
-            ledger=SecurityControl.in_transaction(db)
-            state=ledger.finalize(lease.execution_id,ExecutionOutcome(state,state=="succeeded",
+        state=control().finalize(lease.execution_id,ExecutionOutcome(state,state=="succeeded",
                                    state!="succeeded",observed_calls=req.calls if state=="succeeded" else 0))
-            ledger.release_activity(mid)
     if state!="succeeded":
         raise UncertainExecution("execution_uncertain_no_retry")
     return result
+
+
+def operator_call(kind,args,callback,route=""):
+    """One explicit operator effect, using the same single authority."""
+    calls=int(kind in ("director","delegate","review","local_model","memory"))
+    with operator_session({kind},{route} if route else (),1,calls) as session:
+        return operator_leaf(session,kind,args,callback,route)

@@ -27,10 +27,10 @@ POLICY_VERSION = "execution/1.0"
 CAPABILITIES = frozenset({
     "calculate", "isa", "inspect", "finish", "stop",
     "research", "data", "lab", "simulate", "director", "delegate", "review",
-    "local_model", "memory",
+    "local_model", "memory", "metadata",
 })
 MODEL_CALLS = frozenset({"director", "delegate", "review", "local_model", "memory"})
-EXTERNAL = frozenset({"research", "data"})
+EXTERNAL = frozenset({"research", "data", "metadata"})
 CLASSES = frozenset({"PUBLIC", "LOCAL", "SENSITIVE", "SECRET"})
 MAX_ACTIONS = 1000
 MAX_CALLS = 200

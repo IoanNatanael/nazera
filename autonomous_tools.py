@@ -92,7 +92,8 @@ def invoke(m,route,prompt,structured=False):
         return _invoke_impl(m,route,prompt,structured,timeout=active.seconds)
     fresh=ae.admit_decision(m['id'],route,prompt,structured)
     f=fresh['inflight']
-    with authority.scope(fresh['id'],f['security_execution'],'director',route,f['security_seconds']):
+    with authority.scope(fresh['id'],f['security_execution'],'director',route,f['security_seconds'],
+                         args={'prompt':prompt},local_model=fresh['local_model'] if route=='local' else ''):
         active=authority.use_model(fresh,route,prompt)
         return _invoke_impl(fresh,route,prompt,structured,timeout=active.seconds)
 
@@ -111,7 +112,7 @@ def _invoke_impl(m,route,prompt,structured=False,timeout=None):
                          'num_predict':settings['max_output_tokens']}}
         if settings['json_mode']:body['format']='json'
         req=Request('http://127.0.0.1:11434/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
-        authority.provider_sink('local',prompt,settings)
+        authority.provider_sink('local',prompt,{**settings,'model':model})
         authority.recheck()
         with urlopen(req,timeout=settings['timeout_seconds']) as response:
             raw=response.read(4*1024*1024+1)
@@ -247,7 +248,8 @@ def execute(m,action,root,folder):
     fresh=ae.admit_action(fresh['id'],action)
     f=fresh['inflight']
     route=action.get('route') or {'research':'crossref','data':'nasa_power'}.get(action['kind'],'')
-    with authority.scope(fresh['id'],f['security_execution'],action['kind'],route,f['security_seconds']):
+    with authority.scope(fresh['id'],f['security_execution'],action['kind'],route,f['security_seconds'],
+                         args=action,local_model=fresh['local_model'] if route=='local' else ''):
         return _execute_impl(fresh,action,root,folder)
 
 def _execute_impl(m,action,root,folder):

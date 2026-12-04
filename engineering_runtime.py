@@ -152,15 +152,27 @@ def _check_scratch(root,max_bytes=None,max_files=None):
     return {'bytes':total,'files':count}
 
 class Runner:
-    def __init__(self,scratch,logs,deadline):
+    def __init__(self,scratch,logs,deadline,approved=None,template=None):
         self.scratch=Path(scratch).resolve()
         self.logs=Path(logs)
         self.deadline=deadline
         self.commands=[]
+        self.approved=approved
+        self.template=template
         self.logs.mkdir(parents=True,exist_ok=True)
     def remaining(self):
         return self.deadline-time.monotonic()
     def call(self,exe,args,cwd,label,stdin=None,docker=False,timeout=180,allow_failure=False):
+        exe=Path(exe).resolve();cwd=Path(cwd).resolve()
+        import execution_authority as authority
+        import native_registry
+        authority.recheck()
+        if not self.approved or exe not in self.approved or not native_registry.approved(self.approved[exe],exe,self.template):
+            raise authority.SecurityDenied('native_executable_unapproved')
+        # WP-04 must implement verified process containment before production launch.
+        raise authority.SecurityDenied('native_containment_not_qualified')
+
+    def _call_impl(self,exe,args,cwd,label,stdin=None,docker=False,timeout=180,allow_failure=False):
         exe=Path(exe).resolve();cwd=Path(cwd).resolve()
         if not cwd.is_relative_to(self.scratch) or not re.fullmatch(r'[a-z0-9_-]{1,60}',label):
             raise ValueError('Context execuție invalid')

@@ -506,15 +506,16 @@ class SecurityControl:
                        (self._now()+request.seconds,lease.execution_id))
             return lease.execution_id
 
-    def check_running(self, execution_id, mission_id):
+    def check_running(self, execution_id, mission_id, *, binding=None):
         """Recheck the live grant immediately before each subsidiary launch."""
         with self._tx() as db:
             self._policy(db)
-            row = db.execute("SELECT e.state,e.mission,e.operation_deadline,g.revoked,g.deadline,g.policy "
+            row = db.execute("SELECT e.state,e.mission,e.binding,e.operation_deadline,g.revoked,g.deadline,g.policy "
                              "FROM executions e JOIN grants g ON e.mission=g.mission WHERE e.id=?",
                              (execution_id,)).fetchone()
             if (row is None or row["mission"] != mission_id or row["state"] != "started"
                     or row["revoked"] or row["policy"] != POLICY.identity
+                    or (binding is not None and row["binding"]!=binding)
                     or row["operation_deadline"] is None
                     or self._now() >= min(row["deadline"],row["operation_deadline"])):
                 raise SecurityDenied("execution_inactive")
@@ -544,6 +545,13 @@ class SecurityControl:
             db.execute("UPDATE executions SET effect_binding=?,effect_identity=? WHERE id=?",
                        (binding,identity,execution_id))
         return binding
+
+    def verify_effect(self,execution_id,effect):
+        binding=hashlib.sha256(_json(effect).encode('ascii')).hexdigest()
+        with self._tx() as db:
+            self._policy(db)
+            row=db.execute('SELECT effect_binding FROM executions WHERE id=?',(execution_id,)).fetchone()
+            if row is None or row[0]!=binding:raise SecurityDenied('effect_binding_mismatch')
 
     def record_quota(self, execution_id, mission_id, receipt):
         if not _identifier(receipt):

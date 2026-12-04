@@ -93,7 +93,17 @@ class HostConnection(sqlite3.Connection):
                 super().rollback()
                 raise
             return cursor
+        self._start_write(sql)
         return super().execute(sql,parameters)
+
+    def _start_write(self,sql):
+        if sql.lstrip().split(None,1)[0].upper() in ('INSERT','REPLACE','UPDATE','DELETE') and not self._checked:
+            if self.in_transaction:raise deny()
+            self.execute('BEGIN IMMEDIATE')
+
+    def executemany(self,sql,parameters):
+        self._start_write(sql)
+        return super().executemany(sql,parameters)
 
     def commit(self):
         if self._checked:

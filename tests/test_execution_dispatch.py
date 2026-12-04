@@ -201,3 +201,29 @@ class DispatchTests(unittest.TestCase):
             with self.assertRaises(SecurityDenied):auth.begin_transport()
             return 'ok'
         self.assertEqual(auth.operator_call('delegate',{'prompt':'synthetic'},effect,route='gemini:gemini-4-hydrogen'),'ok')
+
+    def test_scope_and_mutated_arguments_match_consumed_lease(self):
+        import execution_authority as auth
+        m,a,root,folder=self.pending()
+        f=ae.admit_action(m['id'],a)['inflight']
+        ident=f['security_execution'];seconds=f['security_seconds']
+        for changed in ({**a,'args':{'expression':'99','unit':'1'}},{}):
+            with self.assertRaises(SecurityDenied):
+                with auth.scope(m['id'],ident,a['kind'],seconds=seconds,args=changed,refs=a['evidence']):pass
+        with auth.scope(m['id'],ident,a['kind'],seconds=seconds,args=a,refs=a['evidence']) as active:
+            self.assertIs(auth.recheck(),active)
+            active.arguments['args']['expression']='99'
+            with self.assertRaises(SecurityDenied):auth.recheck()
+
+    def test_stop_marker_blocks_effect_before_watchdog_or_database_update(self):
+        import execution_authority as auth,stop_signal
+        import threading
+        m,a,root,folder=self.pending()
+        f=ae.admit_action(m['id'],a)['inflight']
+        with patch.object(auth,'_STOP',threading.Event()):
+            with auth.scope(m['id'],f['security_execution'],a['kind'],seconds=f['security_seconds'],args=a,refs=a['evidence']):
+                stop_signal.request(ae.storage_paths.workspace_data())
+                with self.assertRaises(SecurityDenied):auth.recheck()
+            auth.startup_recover()
+            self.assertTrue(auth.control().status()['stopped'])
+            with self.assertRaises(SecurityDenied):auth.operator_call('calculate',{},lambda:self.fail('unexpected'))

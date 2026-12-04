@@ -163,6 +163,7 @@ def claim(mid,acknowledge=False):
         for row, in c.execute('SELECT payload FROM agent_missions WHERE id<>?',(mid,)):
             if json.loads(row)['status']=='running':raise ValueError('O altă misiune autonomă este activă')
         if m['deadline'] is None:m['deadline']=time.time()+m['limits']['seconds']
+        if authority.is_stopped():raise SecurityDenied('emergency_stop')
         control=authority.install_for_mission(c,m)
         if m.get('security_granted'):
             if not control.grant_exists(mid):raise SecurityDenied('grant_unavailable')
@@ -622,7 +623,7 @@ def run_loop(mid):
                 if a['kind'] in ('stop','finish'):
                     m=admit_action(mid,a)
                     f=m['inflight']
-                    with authority.scope(mid,f['security_execution'],a['kind'],seconds=f['security_seconds']):
+                    with authority.scope(mid,f['security_execution'],a['kind'],seconds=f['security_seconds'],args=a,refs=a['evidence']):
                         if a['kind']=='stop':result={'stop_message':a['args']['message']}
                         else:result=final_report(m,a,root,folder)
                 else:result=tools.execute(m,a,root,folder)

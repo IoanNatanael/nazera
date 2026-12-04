@@ -313,7 +313,9 @@ if __name__=='__main__':
         raise SystemExit(f'Port {PORT} unavailable. Close the other instance and try again. ({exc})')
     e.recover(); ae.recover(); authority.startup_recover(); print(f'http://127.0.0.1:{PORT} - Ctrl+C pentru oprire', flush=True)
     threading.Timer(.5,lambda:webbrowser.open(f'http://127.0.0.1:{PORT}')).start()
+    done=threading.Event()
+    watcher=threading.Thread(target=authority.watch_stop,args=(done,paths.workspace),daemon=True)
+    watcher.start()
     try: server.serve_forever()
-    except KeyboardInterrupt:
-        try:authority.emergency_stop()
-        finally:server.server_close()
+    except KeyboardInterrupt:authority.emergency_stop()
+    finally:done.set();watcher.join(2);server.server_close()

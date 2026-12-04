@@ -20,11 +20,15 @@ from security_control import (
     LAUNCH_GATE, MAX_OPERATION_TOKENS, MAX_TOKENS, MAX_SECONDS, ExecutionOutcome,
 )
 import storage_paths
+import stop_signal
 
 _ACTIVE = ContextVar("nazera_execution", default=None)
 _STOP = threading.Event()
 _LIVE = {}
 
+
+def is_stopped():
+    return _STOP.is_set() or stop_signal.requested(storage_paths.workspace_data())
 
 def control():
     return SecurityControl(storage_paths.workspace_data()/"studio.sqlite",anchored=True)
@@ -66,7 +70,7 @@ def autonomous_grant(m):
 def request(m, kind, args, *, route="", refs=()):
     # Mission and provider quotas are ceilings on the same invocation, not
     # additive usage counters. The execution ledger stores one reservation.
-    if _STOP.is_set():raise SecurityDenied('emergency_stop')
+    if is_stopped():raise SecurityDenied('emergency_stop')
     remaining=math.floor(m["deadline"]-time.time())-1
     caps={"director":240 if route=="local" else 180,
           "delegate":240 if route=="local" else 180,
@@ -96,14 +100,16 @@ class ActiveExecution:
     transport_claimed: bool = False
     arguments: dict = None
     local_model: str = ""
+    references: tuple = ()
+    effect_payload: dict = None
 
 
 @contextmanager
-def scope(mission_id, execution_id, action, route="", seconds=1, args=None, local_model=""):
+def scope(mission_id, execution_id, action, route="", seconds=1, args=None, local_model="", refs=()):
     if _ACTIVE.get() is not None:
         raise SecurityDenied("nested_execution")
     active=ActiveExecution(mission_id,execution_id,action,route,seconds,
-                           arguments=json.loads(json.dumps(args or {},allow_nan=False)),local_model=local_model)
+                           arguments=json.loads(json.dumps(args or {},allow_nan=False)),local_model=local_model,references=tuple(refs))
     token=_ACTIVE.set(active)
     try:
         recheck(active)
@@ -118,11 +124,15 @@ def current():
 
 def recheck(active=None):
     active=active or current()
-    if _STOP.is_set():raise SecurityDenied('emergency_stop')
+    if is_stopped():raise SecurityDenied('emergency_stop')
     if active is None:
         raise SecurityDenied("lease_required")
     ledger=control()
-    ledger.check_running(active.execution_id,active.mission_id)
+    model=active.action in ('director','delegate','review','local_model','memory')
+    req=ExecutionRequest.create(active.mission_id,active.action,active.arguments,destination=active.route,
+            references=active.references,data_class='LOCAL',calls=int(model),tokens=MAX_OPERATION_TOKENS if model else 0,
+            seconds=active.seconds)
+    ledger.check_running(active.execution_id,active.mission_id,binding=req.binding)
     slot=ledger.activity()
     if slot is None or slot[0]!=active.mission_id:
         raise SecurityDenied("activity_owner_mismatch")
@@ -132,7 +142,8 @@ def recheck(active=None):
 def use_model(m,route,prompt):
     active=recheck()
     if (active.mission_id!=m["id"] or active.action not in ("director","delegate","review","local_model")
-            or active.route!=route or active.model_used or not isinstance(prompt,str)):
+            or active.route!=route or active.model_used or not isinstance(prompt,str)
+            or ("prompt" in active.arguments and active.arguments["prompt"]!=prompt)):
         raise SecurityDenied("model_dispatch_denied")
     active.model_used=True
     active.prompt_digest=hashlib.sha256(prompt.encode("utf-8")).hexdigest()
@@ -150,9 +161,10 @@ def provider_sink(route,prompt,settings=None):
         import export_guard
         if not export_guard.permitted(prompt.encode("utf-8")):
             raise SecurityDenied("known_secret_or_registry_unavailable")
-        control().bind_effect(active.execution_id,active.mission_id,route,
-                              {"prompt_sha256":digest,"settings":settings or {}},
+        payload={"prompt_sha256":digest,"settings":settings or {}}
+        control().bind_effect(active.execution_id,active.mission_id,route,payload,
                               identity={"prompt_sha256":digest})
+        active.effect_payload=json.loads(json.dumps(payload,allow_nan=False))
         active.effect_used=True
         return active
 
@@ -172,8 +184,16 @@ def tool_sink(kind,route,payload):
         if not export_guard.permitted(json.dumps(payload,ensure_ascii=False,allow_nan=False).encode()):
             raise SecurityDenied('known_secret_or_registry_unavailable')
         control().bind_effect(active.execution_id,active.mission_id,route,payload)
+        active.effect_payload=json.loads(json.dumps(payload,allow_nan=False))
         active.effect_used=True
         return active
+
+
+def effect_payload():
+    active=recheck()
+    if not active.effect_used or active.effect_payload is None:raise SecurityDenied('effect_not_bound')
+    control().verify_effect(active.execution_id,active.effect_payload)
+    return active.effect_payload
 
 
 def provider_reservation(route):
@@ -259,6 +279,7 @@ def emergency_stop():
     pending=()
     persisted=False
     try:
+        stop_signal.request(storage_paths.workspace_data())
         import engine
         with LAUNCH_GATE,engine.conn() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -270,6 +291,15 @@ def emergency_stop():
     return {"stopped":True,"persisted":persisted,"pending":len(pending),"cleanup_errors":errors,
             "note":"Remote in-flight effects may be uncertain; no automatic replay."}
 
+def watch_stop(done,workspace):
+    """Independent of HTTP admission and model execution. Stop once, then exit."""
+    while not done.wait(.1):
+        if stop_signal.requested(workspace):
+            try:emergency_stop()
+            except Exception:_STOP.set()
+            return
+
+
 def revoke_mission(mid):
     with LAUNCH_GATE:
         pending=control().revoke_mission(mid)
@@ -279,7 +309,7 @@ def revoke_mission(mid):
 def status():
     try:
         result=control().status()
-        return {**result,"stopped":result["stopped"] or _STOP.is_set(),"available":True}
+        return {**result,"stopped":result["stopped"] or is_stopped(),"available":True}
     except Exception:
         return {"stopped":True,"available":False,"pending":None}
 
@@ -291,6 +321,7 @@ def startup_recover():
     import autonomous_engine
     if autonomous_engine.ACTIVE:
         raise SecurityDenied('recovery_requires_idle_owner')
+    if stop_signal.requested(storage_paths.workspace_data()):emergency_stop()
     with LAUNCH_GATE,engine.conn() as db:
         db.execute("BEGIN IMMEDIATE")
         ledger=install_for_mission(db,{"id":"operator:startup"})
@@ -333,6 +364,7 @@ def classic_grant(m):
 
 
 def claim_classic(db,m):
+    if is_stopped():raise SecurityDenied('emergency_stop')
     ledger=install_for_mission(db,m)
     if m.get("security_granted"):
         if not ledger.grant_exists(m["id"]):
@@ -411,6 +443,7 @@ def operator_session(capabilities,routes,actions,calls):
     import engine
     if current() is not None:
         raise SecurityDenied("nested_execution")
+    if is_stopped():raise SecurityDenied('emergency_stop')
     mid="operator:"+uuid.uuid4().hex
     deadline=time.time()+7200
     with LAUNCH_GATE,engine.conn() as db:
@@ -475,7 +508,7 @@ def operator_mutation(session,callback):
     if type(session) is not OperatorSession:raise SecurityDenied('operator_session_required')
     with LAUNCH_GATE:
         ledger=control()
-        if (_STOP.is_set() or ledger.status()['stopped'] or ledger.activity()!=(session.owner,'operator')
+        if (is_stopped() or ledger.status()['stopped'] or ledger.activity()!=(session.owner,'operator')
                 or not ledger.grant_exists(session.owner)):
             raise SecurityDenied('operator_configuration_denied')
         return callback()

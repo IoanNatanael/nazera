@@ -94,7 +94,7 @@ def invoke(m,route,prompt,structured=False):
     fresh=ae.admit_decision(m['id'],route,prompt,structured)
     f=fresh['inflight']
     with authority.scope(fresh['id'],f['security_execution'],'director',route,f['security_seconds'],
-                         args={'prompt':prompt},local_model=fresh['local_model'] if route=='local' else ''):
+                         args={'prompt':prompt,'structured':structured},local_model=fresh['local_model'] if route=='local' else ''):
         active=authority.use_model(fresh,route,prompt)
         return _invoke_impl(fresh,route,prompt,structured,timeout=active.seconds)
 
@@ -249,7 +249,7 @@ def execute(m,action,root,folder):
     f=fresh['inflight']
     route=action.get('route') or {'research':'crossref','data':'nasa_power'}.get(action['kind'],'')
     with authority.scope(fresh['id'],f['security_execution'],action['kind'],route,f['security_seconds'],
-                         args=action,local_model=fresh['local_model'] if route=='local' else ''):
+                         args=action,local_model=fresh['local_model'] if route=='local' else '',refs=action['evidence']):
         return _execute_impl(fresh,action,root,folder)
 
 def _execute_impl(m,action,root,folder):

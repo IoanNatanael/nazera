@@ -447,5 +447,9 @@ def operator_call(kind,args,callback,route=""):
 
 def operator_configuration(callback):
     """Explicit trusted operator mutation, exclusive with execution/SHADOW."""
-    with operator_session(set(),set(),1,0):
-        return callback()
+    with operator_session(set(),set(),1,0) as session:
+        with LAUNCH_GATE:
+            ledger=control()
+            if _STOP.is_set() or ledger.status()['stopped'] or ledger.activity()!=(session.owner,'operator'):
+                raise SecurityDenied('operator_configuration_denied')
+            return callback()

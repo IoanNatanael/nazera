@@ -520,5 +520,9 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description='Cataloguri și cote locale, fără afișarea cheilor')
     parser.add_argument('command',choices=['status','discover']);parser.add_argument('--provider',choices=list(PROVIDERS));args=parser.parse_args()
     if args.command=='discover' and not args.provider:parser.error('--provider este obligatoriu')
-    result=discover(args.provider) if args.command=='discover' else status(args.provider) if args.provider else all_status()
-    print(json.dumps(result,ensure_ascii=False,indent=2))
+    import export_guard
+    if args.command=='discover':
+        import execution_authority as authority
+        result=authority.operator_call('metadata',{'provider':args.provider},lambda:discover(args.provider),route='metadata:'+args.provider)
+    else:result=status(args.provider) if args.provider else all_status()
+    print(export_guard.checked_text(json.dumps(result,ensure_ascii=False,indent=2)))

@@ -179,3 +179,19 @@ class SecurityControlTests(unittest.TestCase):
         self.control.finalize(lease.execution_id,ExecutionOutcome("succeeded",True))
         second=ExecutionRequest.create("mission","calculate",{"expression":"2+2"},seconds=20)
         self.assertEqual(self.control.authorize(second).verdict,"ALLOW")
+
+    def test_sqlite_backup_retains_uncertain_and_stop_latch(self):
+        request=self.cloud(data_class="PUBLIC")
+        lease=self.control.reserve(request)
+        self.control.dispatch(lease,request)
+        self.control.emergency_stop()
+        self.control.recover()
+        restored=Path(self.temp.name)/"restored.sqlite"
+        with closing(sqlite3.connect(self.path)) as source,closing(sqlite3.connect(restored)) as target:
+            source.backup(target)
+            self.assertEqual(target.execute("PRAGMA quick_check").fetchone()[0],"ok")
+        ledger=SecurityControl(restored,clock=lambda:self.now)
+        self.assertTrue(ledger.status()["stopped"])
+        self.assertEqual(ledger.state(lease.execution_id),"uncertain")
+        with self.assertRaises(SecurityDenied):
+            ledger.reserve(request)

@@ -514,8 +514,9 @@ def main():
                 if r['outcome'] not in bp.DELIVERED:break
             return
     elif a.cmd=='import':o=store(a.provider,a.model,a.test,Path(a.file).read_text(encoding='utf-8'),settings={'source':'external/manual','parameters':'unreported'})
-    elif a.cmd=='grade':o=grade(a.id,a.points,a.notes)
-    elif a.cmd=='approve':o=approve(a.id)
+    elif a.cmd in ('grade','approve'):
+        import execution_authority as authority
+        o=authority.operator_configuration(lambda:grade(a.id,a.points,a.notes) if a.cmd=='grade' else approve(a.id))
     elif a.cmd=='export':
         txt=export(a.format)
         if a.file:Path(a.file).write_text(txt,encoding='utf-8');return

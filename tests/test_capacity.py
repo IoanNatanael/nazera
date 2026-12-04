@@ -47,7 +47,7 @@ class CapacityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d,isolated_storage(d):
             try:
                 xp.configure(p,'fake-key',account='a'*32,confirmed=True)
-                with patch.object(xp,'request',return_value={'success':True,'result':[{'name':m,'task':{'name':'Text Generation'}}]}):xp.discover(p)
+                with patch.object(xp,'request',return_value={'success':True,'result':[{'name':m,'task':{'name':'Text Generation'}}]}):xp._discover_impl(p)
                 xp.authorize(p,m,True,{},1)
                 with patch.object(xp,'request',return_value={'choices':[{'message':{'content':'ok'}}],'usage':{'prompt_tokens':100,'completion_tokens':200,'total_tokens':300}}):xp._generate_impl(p,m,'test',{}, {'max_output_tokens':4096})
                 used=xp.status(p)['usage'];self.assertEqual(used['tpd'],300);self.assertEqual(used['neurons'],xp.neuron_budget(m,100,200,1))

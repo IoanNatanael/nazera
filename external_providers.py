@@ -445,8 +445,7 @@ def _generate_impl(p,model,prompt,metrics,settings,checked=False):
     max_output=settings.get('max_output_tokens',4096)
     # Price may have changed since discovery. Refresh exact catalog pricing before each OpenRouter inference.
     if p=='openrouter':
-        if checked:_discover_impl(p)
-        else:discover(p)
+        _discover_impl(p)
     x=reserve(p,model,prompt,max_output);metrics['requests']=1
     if checked:
         import execution_authority as authority

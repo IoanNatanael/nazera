@@ -46,7 +46,7 @@ class ExternalTest(unittest.TestCase):
             'usage':{'cost':0.01,'prompt_tokens':8,'completion_tokens':2,'total_tokens':10},
         }
         metrics={}
-        with patch.object(xp,'discover'),patch.object(xp,'request',return_value=response):
+        with patch.object(xp,'_discover_impl'),patch.object(xp,'request',return_value=response):
             with self.assertRaisesRegex(RuntimeError,'Cost neașteptat'):
                 xp._generate_impl(provider,model,'x',metrics,{'max_output_tokens':10})
         self.assertFalse(xp.status(provider)['configured'])

@@ -90,3 +90,8 @@ Motorul de învățare va utiliza jurnalul și dovezile existente, fără a înl
 ## Infrastructură v0.12.1
 
 ci_check.py rulează testele în profil temporar și selftest autonom separat; .github/workflows/quality.yml orchestrează verificările fără chei, cu Quality gate. lab_reproducibility.py capturează distribuțiile din imaginea locală și construiește doar o imagine candidat; Dockerfile-ul și imaginea implicită nu se schimbă. API-ul de benchmark etichetează suita publică; nu există încă evaluator privat integrat. Vezi SECURITY.md, BENCHMARKS.md și LAB_REPRODUCIBILITY.md.
+
+
+## v0.12.4 restricted audit candidate
+
+The common execution ledger joins the operational transaction before dispatch. Provider-specific quota rows carry a unique execution link; transport requires the persisted receipt. First-byte and subsequent socket writes recheck the grant under a host launch fence. An uncertain effect identity blocks exact replay across sessions without claiming semantic deduplication. Trusted configuration and activity (including a future SHADOW slot) are mutually exclusive. No Learning code, promotion authority or ExperienceReader changes. Candidate Python Lab is denied pending independent Docker/evaluator qualification. Trusted native Windows execution uses a fixed command contract, explicit executable identity and Job Object containment, not OS-level isolation from a malicious same-user executable. See [hardening implementation](docs/infrastructure-hardening-v0.12.4.md).

@@ -44,3 +44,14 @@ Code checkpoint `f29f4ab000e2cca8ee980877cd875d99f05cd275`: [GitHub CI run 47429
 ## Learning compatibility constraints (Project Control)
 
 Compared contents of experience_journal.py, evidence_integrity.py and docs/experience-evidence.md to baseline 93c0a165: all identical. No ExperienceReader projection fields changed. Global authority is the intended future parent of Learning budgets; delegation and exact single accounting still need integration evidence. Exclusive activity primitive can support SHADOW, but no SHADOW scheduler or Learning Engine was integrated. Candidate code has no new promotion authority. Operator configuration is excluded during active execution at guarded HTTP entry points; full routing-write inventory remains open. ST-33 is deferred to actual v0.13.0 end-to-end integration. No independent audit, real provider requests, user-profile access, or Codex runtime qualification performed. No merge, release, version bump, rebrand or Learning integration.
+
+## Resume checkpoint — restricted audit handoff
+
+Code checkpoint `6ce9db00b39593196a54a5dc92abb036aa6e1569` passed [CI run 47437930194](https://github.com/IoanNatanael/nazera/actions/runs/47437930194) on all five jobs. Subsequent code checkpoint `49725ce3631786c5079c3ee395758d7e0c72a260` is the proposed audit target; its CI must be checked separately.
+
+- WP-02/04: `e3e3acd`, `234b46f` — durable quota receipt, unique provider ledger linkage, effect identity, first-send and subsequent write fence; no automatic retry after uncertain dispatch.
+- WP-06: `6fccc46`, `74ce169` — exact known-secret guard for text exports, opaque format withholding, exact descriptor snapshots for data and lab inputs.
+- WP-03/04/06/07: `2f48420`, `83a6caf`, `eb7f03a` — fixed command contract, executable approval fields, bounded HTTP admission, Windows overload regression fix and positive download test. Ctrl+C persists stop.
+- WP-05/07: `6ce9db0` — production lab fail closed regardless of configured image; fixed synthetic Docker probe; actual Gemini adapter with mock timeout checks persistent single reservation.
+- WP-06/08: `49725ce` — trusted configuration fence, CLI and UI handling, synthetic restore regression. Check its CI separately.
+- WP-09: [matrix](infrastructure-compliance-v0.12.4.md), [local qualification runbook](hardening-local-qualification.md). No Learning changes or promotion authorization; audit target only.

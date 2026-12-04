@@ -155,6 +155,21 @@ PR #4 a fost integrat la `b4744b7f0cf36711f0c6e73d91f0a5028652b05c`. PR #5 a tre
 
 [CI PR #6](https://github.com/IoanNatanael/nazera/actions/runs/47002290916), [CI main după PR #6](https://github.com/IoanNatanael/nazera/actions/runs/47003327604).
 
-## v0.12.4 — hardening branch (WIP, not a candidate)
+## v0.12.4 — restricted audit candidate, not qualified for release
 
-WP-00 inventory and WP-01 standalone deterministic control ledger are implemented. The integration of mandatory leases at actual execution boundaries, runtime cancellation, native/Docker security and remaining WPs are open. See [checkpoint inventory](docs/infrastructure-hardening-v0.12.4.md) and [provisional compliance matrix](docs/infrastructure-compliance-v0.12.4.md). CI evidence for code checkpoint `7c9805272e164f14cb57c8eeff333efb0f435ffe`: [5/5 jobs](https://github.com/IoanNatanael/nazera/actions/runs/47136016985). No release or merge authorized; v0.13.0 work remains separate.
+[Draft PR #14](https://github.com/IoanNatanael/nazera/pull/14). Code checkpoint `6ce9db00b39593196a54a5dc92abb036aa6e1569` passed [CI run 47437930194](https://github.com/IoanNatanael/nazera/actions/runs/47437930194) on all five jobs. Subsequent code checkpoint `49725ce3631786c5079c3ee395758d7e0c72a260` is the proposed audit target; its CI must be checked separately. No merge, tag, release, rebrand, persistent profile access or Learning integration. See the [implementation checkpoints](docs/infrastructure-hardening-v0.12.4.md), [compliance matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated local qualification runbook](docs/hardening-local-qualification.md). Independent audit and target-runtime verification are required. The Python Lab production path, OpenFOAM, POSIX native solver launches, Codex/Claude CLI and opaque binary downloads remain blocked. 
+
+### Evidence classification
+
+| Checkpoint | GitHub Actions | Evidence |
+|---|---|---|
+| e06eb925 | [47429769500](https://github.com/IoanNatanael/nazera/actions/runs/47429769500) | Accepted prior checkpoint, green |
+| e3e3acd | [47435587888](https://github.com/IoanNatanael/nazera/actions/runs/47435587888) | 5/5, quota linkage and replay tests |
+| 234b46f | [47435835841](https://github.com/IoanNatanael/nazera/actions/runs/47435835841) | 5/5, transport guard with synthetic socket |
+| 6fccc46 | [47436365932](https://github.com/IoanNatanael/nazera/actions/runs/47436365932) | 5/5, export guard |
+| 74ce169 | [47436631497](https://github.com/IoanNatanael/nazera/actions/runs/47436631497) | 5/5, artifact snapshot |
+| 83a6caf | [47437246475](https://github.com/IoanNatanael/nazera/actions/runs/47437246475) | FAIL Windows 3.14 overload probe (TCP close race), superseded |
+| eb7f03a | [47437680142](https://github.com/IoanNatanael/nazera/actions/runs/47437680142) | 5/5 after fix; positive text-download control |
+| 6ce9db0 | [47437930194](https://github.com/IoanNatanael/nazera/actions/runs/47437930194) | 5/5, actual Gemini adapter with simulated timeout, disabled candidate lab |
+
+Windows CI Job Object fixture exercises real Windows processes, not the installed engineering solvers. Network failures are synthetic; no provider charged. Docker selftest has not been executed. No independent audit, target machine, or persistent profile checks performed.

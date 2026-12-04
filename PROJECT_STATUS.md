@@ -1,12 +1,12 @@
 # Starea proiectului — predare între agenți
 
-**Ultima actualizare: 3 decembrie 2026.**
+**Ultima actualizare: 5 decembrie 2026 — ramura de hardening; versiunea stabilă neschimbată.**
 
 | Element | Stare |
 |---|---|
 | Repository | Public, IoanNatanael/nazera; fără licență permisivă selectată |
 | Versiune stabilă | [v0.12.3 Experience Integrity & Observability](https://github.com/IoanNatanael/nazera/tree/v0.12.3), tag adnotat și publicat pe commitul de integrare `2defa68`. |
-| Versiune următoare | v0.13.0 Continuous Learning Engine, integrare separată planificată |
+| Versiune următoare | v0.12.4 Infrastructure Hardening — audit separat înainte de v0.13.0 |
 | Ramuri | `main` este ramura stabilă. `feature/experience-journal` a fost integrată prin PR. |
 | PR de release | [#12](https://github.com/IoanNatanael/nazera/pull/12), integrat în `main` la `2defa68` |
 | Ultimul commit v0.12.0 cu probe native | 719b12c9196defc9f3db36c04039a92eff3dddda |
@@ -36,6 +36,6 @@ Dovezile și limitele sunt în [VALIDATION.md](VALIDATION.md) și [KNOWN_ISSUES.
 
 Citește AGENTS.md, PROJECT_STATUS.md, ARCHITECTURE.md, ROADMAP.md, VALIDATION.md, apoi fișierele relevante și PR-ul activ. Identifică modificările locale înainte de editare. Nu restaura o versiune veche, nu porni automat campanii AI, nu inventa rezultate. Terminal implicit Windows: CMD, nu PowerShell. Director permanent: %USERPROFILE%\Desktop\NAZERA; profil %LOCALAPPDATA%\NAZERA. Cheile, bazele de date și artefactele brute nu se publică.
 
-## v0.12.4 — hardening branch (WIP, not a candidate)
+## v0.12.4 — restricted audit candidate, not qualified for release
 
-[Draft PR #14](https://github.com/IoanNatanael/nazera/pull/14), code checkpoint `f29f4ab000e2cca8ee980877cd875d99f05cd275`: [CI 5/5 jobs](https://github.com/IoanNatanael/nazera/actions/runs/47429309121). WP-00/01 accepted by Project Control; WP-02–08 partial integration and tests; WP-09 checkpoint reporting. See [checkpoint inventory](docs/infrastructure-hardening-v0.12.4.md) and [provisional compliance matrix](docs/infrastructure-compliance-v0.12.4.md). Actual runtime qualification, complete P0 acceptance, independent audit and Learning integration are outstanding. No merge, release, or rebrand authorized. ExperienceReader files and contract remain unchanged.
+[Draft PR #14](https://github.com/IoanNatanael/nazera/pull/14). Code checkpoint `6ce9db00b39593196a54a5dc92abb036aa6e1569` passed [CI run 47437930194](https://github.com/IoanNatanael/nazera/actions/runs/47437930194) on all five jobs. Subsequent code checkpoint `49725ce3631786c5079c3ee395758d7e0c72a260` is the proposed audit target; its CI must be checked separately. No merge, tag, release, rebrand, persistent profile access or Learning integration. See the [implementation checkpoints](docs/infrastructure-hardening-v0.12.4.md), [compliance matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated local qualification runbook](docs/hardening-local-qualification.md). Independent audit and target-runtime verification are required. The Python Lab production path, OpenFOAM, POSIX native solver launches, Codex/Claude CLI and opaque binary downloads remain blocked. 

@@ -81,6 +81,12 @@ Integrată prin [PR #4](https://github.com/IoanNatanael/nazera/pull/4) și publi
 
 Pentru detaliile istorice consultă README, tagurile și PR-urile. Starea curentă nu se deduce din exemplele istorice.
 
-## v0.12.4 — hardening branch (WIP, not a candidate)
+## v0.12.4 — restricted audit candidate, not qualified for release
 
-WP-00 inventory and WP-01 standalone deterministic control ledger are implemented. The integration of mandatory leases at actual execution boundaries, runtime cancellation, native/Docker security and remaining WPs are open. See [checkpoint inventory](docs/infrastructure-hardening-v0.12.4.md) and [provisional compliance matrix](docs/infrastructure-compliance-v0.12.4.md). CI evidence for code checkpoint `7c9805272e164f14cb57c8eeff333efb0f435ffe`: [5/5 jobs](https://github.com/IoanNatanael/nazera/actions/runs/47136016985). No release or merge authorized; v0.13.0 work remains separate.
+[Draft PR #14](https://github.com/IoanNatanael/nazera/pull/14). Code checkpoint `6ce9db00b39593196a54a5dc92abb036aa6e1569` passed [CI run 47437930194](https://github.com/IoanNatanael/nazera/actions/runs/47437930194) on all five jobs. Subsequent code checkpoint `49725ce3631786c5079c3ee395758d7e0c72a260` is the proposed audit target; its CI must be checked separately. No merge, tag, release, rebrand, persistent profile access or Learning integration. See the [implementation checkpoints](docs/infrastructure-hardening-v0.12.4.md), [compliance matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated local qualification runbook](docs/hardening-local-qualification.md). Independent audit and target-runtime verification are required. The Python Lab production path, OpenFOAM, POSIX native solver launches, Codex/Claude CLI and opaque binary downloads remain blocked. 
+
+- Transport HTTP cu reverificare la scriere, fără redirect/proxy implicit, limite de răspuns și cote corelate cu execuția.
+- Identitate de efect incertă persistentă; rezervare unică și refuzul replay-ului identic inclusiv într-o misiune nouă.
+- Comenzi native fixe, aprobări explicite și Windows Job Objects. Proba nativă efectivă rămâne locală.
+- Export textual filtrat, citire prin descriptor, snapshot de intrări și API autentificat cu limite de admitere.
+- Oprire de urgență independentă de model, mutații operator serializate, regresii și probe locale explicite. Ctrl+C în server activează oprirea persistentă.

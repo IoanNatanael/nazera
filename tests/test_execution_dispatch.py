@@ -68,3 +68,33 @@ class DispatchTests(unittest.TestCase):
             with self.assertRaises(SecurityDenied):
                 at.execute(m,a,root,folder)
             effect.assert_not_called()
+
+    def test_classic_direct_model_and_cross_engine_exclusion(self):
+        import engine
+        m={'id':'0123456789ab','mode':'live','goal':'synthetic','providers':[],
+           'status':'planning','events':[],'tasks':[],'budget':2}
+        with patch.object(engine,'urlopen') as effect:
+            with self.assertRaises(SecurityDenied):
+                engine.ollama('unapproved')
+            effect.assert_not_called()
+        engine.save(m,admit=True)
+        other=ae.create('synthetic',mode='demo')
+        with self.assertRaises((SecurityDenied,ValueError)):
+            ae.claim(other['id'])
+        from execution_authority import classic_call
+        with patch.object(engine,'ollama',return_value='synthetic response') as effect:
+            self.assertEqual(engine.classic_model(m,'approved'),'synthetic response')
+            with self.assertRaises(SecurityDenied):
+                engine.classic_model(m,'approved')
+            self.assertEqual(effect.call_count,1)
+        with self.assertRaises(SecurityDenied):
+            classic_call(m['id'],'research',{'query':'unauthorized'},lambda:self.fail('unexpected effect'),route='crossref')
+        m['status']='approval';engine.save(m)
+        ae.claim(other['id'])
+
+    def test_native_cli_is_fail_closed(self):
+        import engine
+        with patch.object(engine.subprocess,'run') as effect:
+            with self.assertRaises(SecurityDenied):
+                engine.cli_response('codex','synthetic',ae.storage_paths.workspace_data())
+            effect.assert_not_called()

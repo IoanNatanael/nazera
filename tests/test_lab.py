@@ -101,7 +101,7 @@ class LabTest(unittest.TestCase):
     def test_dataset_and_lab_retry_end_to_end(self):
         with tempfile.TemporaryDirectory() as d,isolated_storage(d),patch.object(lab,'status',return_value={'ready':True}),patch.object(e,'ollama',return_value=json.dumps(PROGRAM)),patch.object(lab,'run') as run:
             def fake(program,inputs,attempt):
-                attempt.mkdir(parents=True);self.assertIn('measurements.csv',[n for n,_ in inputs]);self.assertEqual(next(p for n,p in inputs if n=='measurements.csv').read_bytes(),b'x,y\n1,2\n')
+                attempt.mkdir(parents=True);self.assertIn('measurements.csv',[n for n,_ in inputs]);self.assertEqual(next(p for n,p in inputs if n=='measurements.csv'),b'x,y\n1,2\n')
                 if run.call_count==1:return {'success':False,'stages':[{'stage':'main','exit_code':1,'log':'NameError'}],'files':[]}
                 (attempt/'output').mkdir();(attempt/'output'/'results.json').write_text('{"sum":285}')
                 return {'success':True,'stages':[{'stage':'main','exit_code':0,'log':''},{'stage':'tests','exit_code':0,'log':''}],'files':['results.json']}

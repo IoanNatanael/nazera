@@ -92,6 +92,10 @@ class LocalServer(ThreadingHTTPServer):
         try:super().process_request_thread(request,client_address)
         finally:self._request_slots.release()
 
+    def handle_error(self,request,client_address):
+        # Never log arbitrary exception data or raw HTTP request bytes.
+        pass
+
     def server_bind(self):
         if os.name == 'nt':
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)

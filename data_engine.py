@@ -54,11 +54,30 @@ def _fetch_impl(args,timeout=90):
     meta={'id':ident,'source':'NASA POWER','url':url,'retrieved_at':dt.datetime.now(dt.timezone.utc).isoformat(),'sha256':{n:hashlib.sha256((folder/n).read_bytes()).hexdigest() for n in ('raw.json','data.csv')},'rows':len(expected),'missing':missing,'parameters':{p:obj.get('parameters',{}).get(p,{}) for p in ps},'header':header,'geometry':obj.get('geometry'),'kind':'gridded/reanalysis-derived estimates; not direct site observations; not high-altitude wind','request':args}
     (folder/'manifest.json').write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding='utf-8');return meta
 
-def verify(ident):
+def _snapshots(ident):
+    from safe_artifacts import read_snapshot
     if not isinstance(ident,str) or len(ident)!=32 or any(c not in '0123456789abcdef' for c in ident):raise ValueError('ID invalid')
-    folder=root()/ident;meta=json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
-    checks={n:hashlib.sha256((folder/n).read_bytes()).hexdigest()==meta['sha256'][n] for n in ('raw.json','data.csv')}
+    base=root()
+    manifest=read_snapshot(base,ident+'/manifest.json',1024*1024)
+    meta=json.loads(manifest)
+    if meta.get('id')!=ident or set(meta.get('sha256',{}))!={'raw.json','data.csv'}:
+        raise ValueError('Manifest invalid')
+    snapshots={'manifest.json':manifest}
+    for n in ('raw.json','data.csv'):
+        snapshots[n]=read_snapshot(base,ident+'/'+n,16*1024*1024)
+    checks={n:hashlib.sha256(snapshots[n]).hexdigest()==meta['sha256'][n] for n in ('raw.json','data.csv')}
+    return meta,snapshots,checks
+
+def verify(ident):
+    meta,_,checks=_snapshots(ident)
     return {'manifest':meta,'checks':checks,'integrity':all(checks.values())}
+
+def verified_snapshot(ident,expected_hashes=None):
+    meta,snapshots,checks=_snapshots(ident)
+    if not all(checks.values()) or (expected_hashes is not None and meta['sha256']!=expected_hashes):
+        raise ValueError('Dataset integrity mismatch')
+    return meta,snapshots
+
 def inventory():
     result=[]
     for p in sorted(root().glob('*/manifest.json')):

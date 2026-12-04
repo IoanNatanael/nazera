@@ -355,7 +355,7 @@ class AutonomousTests(unittest.TestCase):
         def fake(program,inputs,target):
             self.assertEqual(program['code'],'print(123)')
             self.assertEqual({name.split('-',1)[1] for name,_ in inputs},{'wind.csv','parameters.json'})
-            self.assertTrue(all(path.resolve().is_relative_to(root.resolve()) for _,path in inputs))
+            self.assertTrue(all(isinstance(raw,bytes) and raw for _,raw in inputs))
             out=target/'output';out.mkdir(parents=True)
             (out/'result.json').write_text('{"value":123}',encoding='utf-8')
             return {'success':True,'files':['result.json']}

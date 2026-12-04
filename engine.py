@@ -272,10 +272,9 @@ def execute_task(m,t):
         if errors:log(m,'Router extern: '+'; '.join(errors))
     elif t['provider']=='memory':output=json.dumps(classic_tool(m,'memory',{'query':t['prompt'],'k':5},lambda:sm.search(t['prompt'],k=5),route='local'),ensure_ascii=False,indent=2)
     elif t['provider']=='data':
-        result=classic_tool(m,'data',t['params'],lambda:de.fetch(t['params'],True),route='nasa_power');verified=de.verify(result['id'])
-        if not verified['integrity']:raise RuntimeError('Integritate NASA invalidă')
-        src=de.root()/result['id']
-        for filename in ('data.csv','manifest.json','raw.json'):shutil.copy2(src/filename,folder/filename)
+        result=classic_tool(m,'data',t['params'],lambda:de.fetch(t['params'],True),route='nasa_power')
+        _,snapshots=de.verified_snapshot(result['id'],expected_hashes=result['sha256'])
+        for filename,raw in snapshots.items():(folder/filename).write_bytes(raw)
         output='NASA POWER — date de reanaliză/grilă, nu observații directe și nu profil la mare altitudine.\n'+json.dumps(result,ensure_ascii=False,indent=2)
     elif t['provider']=='research': output=classic_tool(m,'research',{'query':t['prompt'],'task':t['id']},lambda:research_tools.literature(t['prompt'],folder),route='crossref')
     elif t['provider']=='python': output=classic_tool(m,'isa',{'params':t.get('params'),'task':t['id']},lambda:research_tools.wind(t.get('params'),folder))

@@ -196,22 +196,21 @@ def manifest(root,folder):
         if not p.is_file():continue
         name=p.relative_to(root).as_posix()
         safe_path(root,name)
-        size=p.stat().st_size;total+=size
-        if size>MAX_FILE or total>MAX_TOTAL or len(rows)>=40:
-            raise ValueError('Limita de artefacte a acțiunii a fost depășită')
-        rows.append({'path':name,'bytes':size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()})
+        from safe_artifacts import read_snapshot
+        raw=read_snapshot(root,name,min(MAX_FILE,MAX_TOTAL-total))
+        size=len(raw);total+=size
+        if len(rows)>=40:raise ValueError('Limita de artefacte a acțiunii a fost depășită')
+        rows.append({'path':name,'bytes':size,'sha256':hashlib.sha256(raw).hexdigest()})
     return rows
 
 def verify_file(root,row):
-    p=safe_path(root,row['path'])
+    from safe_artifacts import read_snapshot
     size=row['bytes']
-    if type(size) is not int or not 0<=size<=MAX_FILE or not p.is_file():
+    if type(size) is not int or not 0<=size<=MAX_FILE:
         raise ValueError('Artefact lipsă sau modificat')
-    with p.open('rb') as f:
-        raw=f.read(size+1)
-    if len(raw)!=size or hashlib.sha256(raw).hexdigest()!=row['sha256']:
-        raise ValueError('Hash artefact diferit; oprește utilizarea dovezii')
-    return raw
+    try:return read_snapshot(root,row['path'],MAX_FILE,size=size,digest=row['sha256'])
+    except ValueError as exc:raise ValueError('Hash artefact diferit sau cale nesigură; oprește utilizarea dovezii') from exc
+
 
 def evidence_bundle(m,ids,root,limit):
     """Keep the rendered excerpts and their delivery metadata aligned."""
@@ -272,8 +271,9 @@ def _execute_impl(m,action,root,folder):
             origins=integrity.document_origins(records)
     elif kind=='data':
         meta=data_engine.fetch(args,True)
-        if not data_engine.verify(meta['id'])['integrity']:raise RuntimeError('Integritate NASA invalidă')
-        for n in ('raw.json','data.csv','manifest.json'):shutil.copy2(data_engine.root()/meta['id']/n,folder/n)
+        try:_,snapshots=data_engine.verified_snapshot(meta['id'],expected_hashes=meta['sha256'])
+        except ValueError as exc:raise RuntimeError('Integritate invalidă după copiere; datele nu au fost publicate') from exc
+        for n,raw in snapshots.items():(folder/n).write_bytes(raw)
         dataset_hashes={name:meta['sha256'][name] for name in ('raw.json','data.csv')}
         origins=[integrity.NASA_ORIGIN]
         period={key:args[key] for key in ('start','end')}
@@ -299,10 +299,10 @@ def _execute_impl(m,action,root,folder):
             for row in item['files']:
                 p=safe_path(root,row['path'])
                 if p.suffix.lower() not in python_lab.INPUT_EXT- {'.py'} or p.name in ('result.txt','action.json'):continue
-                verify_file(root,row)
+                raw=verify_file(root,row)
                 name=item['id'][:8]+'-'+p.name
                 if not python_lab.NAME.fullmatch(name):raise ValueError('Nume intrare laborator invalid')
-                inputs.append((name,p))
+                inputs.append((name,raw))
         report=python_lab.run({'code':args['code'],'tests':args['tests']},inputs,folder/'lab')
         if not report['success']:raise RuntimeError('Codul sau testele proprii din Docker au eșuat')
         runtime_id=report.get('image_id')

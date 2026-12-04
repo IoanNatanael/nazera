@@ -142,8 +142,8 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts)==5 and parts[3]=='files':
                     name=unquote(parts[4]);
                     if name not in e.artifacts(mid): raise ValueError('Fișier indisponibil')
-                    p=e.workspace(mid)/name
-                    return self.download(p.read_bytes(),name)
+                    from safe_artifacts import read_snapshot
+                    return self.download(read_snapshot(e.workspace(mid),name,16*1024*1024),name)
             self.respond(404,{'error':'Rută necunoscută'})
         except Exception as x:
             self.respond(400,{'error':export_guard.diagnostic(x)[:500],'version':VERSION})
@@ -175,9 +175,8 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/ecosystem/data/verify':return self.respond(200,de.verify(body.get('id')))
             if path=='/api/ecosystem/data/attach':
                 import base64
-                ident=body.get('id');verified=de.verify(ident)
-                if not verified['integrity']:raise ValueError('Integritatea datelor nu este validă')
-                return self.respond(200,e.upload_dataset(body.get('mission'),'nasa-'+ident[:12]+'.csv',base64.b64encode((de.root()/ident/'data.csv').read_bytes()).decode()))
+                ident=body.get('id');_,snapshots=de.verified_snapshot(ident)
+                return self.respond(200,e.upload_dataset(body.get('mission'),'nasa-'+ident[:12]+'.csv',base64.b64encode(snapshots['data.csv']).decode()))
             if len(parts)==4 and parts[:2]==['api','missions'] and parts[3]=='config': return self.respond(200,e.configure_mission(parts[2],body.get('profile'),body.get('budget'),body.get('use_current_models',False)))
             if len(parts)==4 and parts[:2]==['api','missions'] and parts[3]=='dataset': return self.respond(200,e.upload_dataset(parts[2],body.get('name'),body.get('content')))
             if len(parts)==4 and parts[:2]==['api','external']:

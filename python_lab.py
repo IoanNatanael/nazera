@@ -172,13 +172,20 @@ def _run_impl(program,inputs,attempt,checked=False):
     with RUN_LOCK,tempfile.TemporaryDirectory(prefix=f'{PROJECT_SLUG}-lab-') as td:
         docker,image_id=lab_image(exe)
         stage=Path(td).resolve();data=stage/'data';data.mkdir();total=0
-        for name,path in inputs:
-            if not NAME.fullmatch(name) or Path(name).suffix.lower() not in INPUT_EXT or path.is_symlink() or not path.is_file():raise ValueError('Intrare invalidă')
-            size=path.stat().st_size;total+=size
+        for name,source in inputs:
+            if not isinstance(name,str) or not NAME.fullmatch(name) or Path(name).suffix.lower() not in INPUT_EXT:raise ValueError('Intrare invalidă')
+            if isinstance(source,bytes):raw=source
+            else:
+                from safe_artifacts import read_snapshot
+                path=Path(source).absolute()
+                raw=read_snapshot(path.parent,path.name,MAX_INPUT-total)
+            total+=len(raw)
             if total>MAX_INPUT:raise ValueError('Intrări laborator > 8 MiB; redu setul de date')
+            import export_guard
+            export_guard.checked_bytes(raw)
             dst=data/name
-            if dst.exists():raise ValueError('Nume intrare duplicat')
-            shutil.copyfile(path,dst);dst.chmod(0o444)
+            with dst.open('xb') as target:target.write(raw)
+            dst.chmod(0o444)
         for n in ('main.py','tests.py'):
             shutil.copyfile(attempt/n,stage/n);(stage/n).chmod(0o444)
         stage.chmod(0o755);data.chmod(0o755)

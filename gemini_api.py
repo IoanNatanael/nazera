@@ -125,7 +125,12 @@ def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None
     if benchmark_settings is not None:body['generationConfig']['temperature']=benchmark_settings['temperature']
     req=Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',data=json.dumps(body).encode(),headers={'Content-Type':'application/json','x-goog-api-key':key})
     for i in range(1):
-        call=quotas.reserve(model,estimated,mission,cap)
+        if checked:
+            import execution_authority as authority
+            ident=authority.provider_reservation('gemini:'+model)
+            call=quotas.reserve(model,estimated,mission,cap,execution_id=ident)
+            authority.record_quota('gemini:'+model,'gemini:'+str(call))
+        else:call=quotas.reserve(model,estimated,mission,cap)
         try:
             with LOCK: USAGE['requests']+=1
             if metrics is not None and benchmark_settings is not None:metrics['requests']=metrics.get('requests',0)+1

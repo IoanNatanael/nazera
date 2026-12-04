@@ -46,6 +46,7 @@ def db():
     c=sqlite3.connect(root()/'providers.sqlite',timeout=30)
     c.execute('CREATE TABLE IF NOT EXISTS config (provider TEXT PRIMARY KEY, payload TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS usage (provider TEXT, model TEXT, ts REAL, tokens INTEGER, neurons INTEGER)')
+    c.execute('CREATE TABLE IF NOT EXISTS usage_execution_links (execution_id TEXT PRIMARY KEY, usage_id INTEGER NOT NULL UNIQUE)')
     c.execute('CREATE TABLE IF NOT EXISTS telemetry (provider TEXT, model TEXT, payload TEXT, PRIMARY KEY(provider,model))')
     try:
         with c:yield c
@@ -413,7 +414,7 @@ def neuron_budget(model,input_tokens,output_tokens,manual):
     rate=CF_NEURONS.get(model)
     return max(manual,math.ceil(1.2*(input_tokens*rate[0]+output_tokens*rate[1])/1000000)) if rate else manual
 
-def reserve(p,model,prompt,max_output,special=False):
+def reserve(p,model,prompt,max_output,special=False,*,execution_id=None):
     with db() as c:
         c.execute('BEGIN IMMEDIATE');x=read(c,p);m=x['models'].get(model)
         if not m or not m['enabled'] or not m['present'] or not (is_text_candidate(p,model,m) or (special and p=='nvidia' and model in NVIDIA_SPECIAL)) or m['zero_price'] is False or not x['confirmed'] or not secret(p,x):raise ValueError('Model neautorizat')
@@ -432,6 +433,9 @@ def reserve(p,model,prompt,max_output,special=False):
         for k in ('rpd','tpm'):
             if k in live and inc[k]>live[k]['remaining']:raise RuntimeError('Limită raportată de API '+k+' — '+p+'/'+model)
         x['_reservation_id']=c.execute('INSERT INTO usage VALUES (?,?,?,?,?)',(p,model,now,tokens,neurons)).lastrowid
+        if execution_id is not None:
+            try:c.execute('INSERT INTO usage_execution_links VALUES (?,?)',(execution_id,x['_reservation_id']))
+            except sqlite3.IntegrityError:raise RuntimeError('Execution reservation already recorded') from None
     return x
 
 def generate(p,model,prompt,metrics,settings):
@@ -446,10 +450,13 @@ def _generate_impl(p,model,prompt,metrics,settings,checked=False):
     # Price may have changed since discovery. Refresh exact catalog pricing before each OpenRouter inference.
     if p=='openrouter':
         _discover_impl(p)
-    x=reserve(p,model,prompt,max_output);metrics['requests']=1
     if checked:
         import execution_authority as authority
-        authority.recheck()
+        ident=authority.provider_reservation(p+':'+model)
+        x=reserve(p,model,prompt,max_output,execution_id=ident)
+        authority.record_quota(p+':'+model,p+':'+str(x['_reservation_id']))
+    else:x=reserve(p,model,prompt,max_output)
+    metrics['requests']=1
     body={'model':model,'messages':[{'role':'user','content':prompt}],'temperature':settings.get('temperature',.1),'max_tokens':max_output,'stream':False}
     if p=='groq':body['max_completion_tokens']=body.pop('max_tokens')
     if p=='openrouter':body['provider']={'max_price':{'prompt':0,'completion':0,'request':0,'image':0},'allow_fallbacks':False}

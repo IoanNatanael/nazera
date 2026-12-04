@@ -138,7 +138,7 @@ def _invoke_impl(m,route,prompt,structured=False,timeout=None):
         if provider=='gemini':
             answer=gemini_api.generate(prompt,model=model,mission=m['id'],cap=m['limits']['cloud'],metrics=metrics,benchmark_settings=settings)
         elif provider in xp.PROVIDERS:
-            quotas.reserve_external_mission(m['id'],m['limits']['cloud'])
+            quotas.reserve_external_mission(m['id'],m['limits']['cloud'],execution_id=authority.recheck().execution_id)
             answer=xp.generate(provider,model,prompt,metrics,settings)
         else:raise errors.ExecutionError(errors.Cause('permission','policy_restriction'))
     outcome=bp.delivery(answer,metrics,None)

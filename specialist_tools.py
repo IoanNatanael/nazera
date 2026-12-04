@@ -64,12 +64,18 @@ def call(model,args,confirmed=False,*,authorized=False):
     def effect():
         active=authority.provider_sink('nvidia:'+model,digest,{'specialist':model})
         return _call_impl(model,args,active.seconds)
+    import export_guard
+    if not export_guard.permitted(json.dumps(args,ensure_ascii=False,allow_nan=False).encode()):
+        raise authority.SecurityDenied('known_secret_or_registry_unavailable')
     return authority.operator_call('delegate',{'prompt':digest,'model':model},effect,route='nvidia:'+model)
 
 def _call_impl(model,args,seconds=120):
     url,data,mime=build(model,args)
     # Count the actual request once; reserve text conservatively, image tokens unknown.
-    x=xp.reserve('nvidia',model,json.dumps({k:v for k,v in args.items() if k!='image_base64'}),2048,special=True)
+    import execution_authority as authority
+    ident=authority.provider_reservation('nvidia:'+model)
+    x=xp.reserve('nvidia',model,json.dumps({k:v for k,v in args.items() if k!='image_base64'}),2048,special=True,execution_id=ident)
+    authority.record_quota('nvidia:'+model,'nvidia:'+str(x['_reservation_id']))
     key=xp.secret('nvidia',x);req=Request(url,data=data,headers={'Authorization':'Bearer '+key,'Content-Type':mime,'Accept':'application/json','User-Agent':xp.USER_AGENT})
     try:
         with build_opener(xp.NoRedirect()).open(req,timeout=min(120,seconds)) as r:

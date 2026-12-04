@@ -225,13 +225,15 @@ CREATE TABLE executions (
     policy TEXT NOT NULL, fingerprint TEXT NOT NULL, binding TEXT NOT NULL,
     action TEXT NOT NULL, destination TEXT NOT NULL, calls INTEGER NOT NULL, tokens INTEGER NOT NULL,
     seconds INTEGER NOT NULL, expiry REAL NOT NULL, operation_deadline REAL,
-    effect_binding TEXT, state TEXT NOT NULL
+    effect_binding TEXT, effect_identity TEXT, quota_receipt TEXT, transport_started INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL
        CHECK(state IN ('reserved','started','cancel_requested','revoked',
                        'succeeded','failed','cancelled','uncertain')),
     cleanup INTEGER, observed_calls INTEGER, observed_tokens INTEGER
 );
 CREATE INDEX execution_mission ON executions(mission,state);
 CREATE INDEX execution_replay ON executions(mission,fingerprint,state);
+CREATE INDEX execution_effect_replay ON executions(destination,effect_identity,state);
 CREATE TABLE execution_activity (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
     owner TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('autonomous','classic','shadow','operator'))
@@ -512,9 +514,10 @@ class SecurityControl:
                 raise SecurityDenied("execution_inactive")
             return True
 
-    def bind_effect(self, execution_id, mission_id, destination, effect):
+    def bind_effect(self, execution_id, mission_id, destination, effect, identity=None):
         """One irreversible network effect per execution; stores only a digest."""
         binding=hashlib.sha256(_json(effect).encode("ascii")).hexdigest()
+        identity=hashlib.sha256(_json(effect if identity is None else identity).encode("ascii")).hexdigest()
         with self._tx() as db:
             self._policy(db)
             row=db.execute("SELECT e.*,g.revoked,g.deadline AS mission_deadline,g.policy AS grant_policy "
@@ -526,8 +529,42 @@ class SecurityControl:
                     or row["operation_deadline"] is None
                     or self._now()>=min(row["mission_deadline"],row["operation_deadline"])):
                 raise SecurityDenied("effect_not_authorized")
-            db.execute("UPDATE executions SET effect_binding=? WHERE id=?",(binding,execution_id))
+            # Conservative exact-effect exclusion across missions and restarts.
+            if destination and db.execute(
+                "SELECT 1 FROM executions WHERE destination=? AND effect_identity=? AND id!=? "
+                "AND state IN ('started','cancel_requested','uncertain')",
+                (destination,identity,execution_id)).fetchone():
+                raise SecurityDenied("unresolved_effect")
+            db.execute("UPDATE executions SET effect_binding=?,effect_identity=? WHERE id=?",
+                       (binding,identity,execution_id))
         return binding
+
+    def record_quota(self, execution_id, mission_id, receipt):
+        if not _identifier(receipt):
+            raise SecurityDenied("invalid_quota_receipt")
+        with self._tx() as db:
+            self._policy(db)
+            row=db.execute("SELECT mission,state,effect_binding,quota_receipt,transport_started FROM executions WHERE id=?",(execution_id,)).fetchone()
+            if (row is None or row["mission"]!=mission_id or row["state"]!="started"
+                    or row["effect_binding"] is None or row["quota_receipt"] is not None or row["transport_started"]):
+                raise SecurityDenied("quota_binding_denied")
+            db.execute("UPDATE executions SET quota_receipt=? WHERE id=?",(receipt,execution_id))
+
+    def begin_transport(self, execution_id, mission_id, destination, quota_required):
+        """One irreversible transport claim. Called under LAUNCH_GATE at first send."""
+        with self._tx() as db:
+            self._policy(db)
+            row=db.execute("SELECT e.*,g.revoked,g.deadline AS mission_deadline,g.policy AS grant_policy "
+                           "FROM executions e JOIN grants g ON e.mission=g.mission WHERE e.id=?",(execution_id,)).fetchone()
+            slot=db.execute("SELECT owner FROM execution_activity").fetchone()
+            if (row is None or slot is None or slot[0]!=mission_id or row["mission"]!=mission_id
+                    or row["state"]!="started" or row["revoked"] or row["grant_policy"]!=POLICY.identity
+                    or row["destination"]!=destination or row["effect_binding"] is None or row["transport_started"]
+                    or (quota_required and row["quota_receipt"] is None)
+                    or row["operation_deadline"] is None
+                    or self._now()>=min(row["mission_deadline"],row["operation_deadline"])):
+                raise SecurityDenied("transport_not_authorized")
+            db.execute("UPDATE executions SET transport_started=1 WHERE id=?",(execution_id,))
 
     def interrupt_mission(self, mission_id):
         """Retain charges of any possibly dispatched work, release unused leases."""

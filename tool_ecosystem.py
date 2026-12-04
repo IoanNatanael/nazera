@@ -63,7 +63,7 @@ def routed(prompt,role,providers,mission_id,budget,exclude=None,allowed=None):
         def effect():
             if p=='gemini':
                 return gemini_api.generate(prompt,model=m,mission=mission_id,cap=budget,metrics=metrics,benchmark_settings=settings)
-            quotas.reserve_external_mission(mission_id,budget)
+            quotas.reserve_external_mission(mission_id,budget,execution_id=authority.recheck().execution_id)
             return xp.generate(p,m,prompt,metrics,settings)
         answer=authority.classic_call(mission_id,'delegate',{'prompt':prompt,'settings':settings},
                                       effect,route=p+':'+m)

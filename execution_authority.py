@@ -93,6 +93,7 @@ class ActiveExecution:
     prompt_digest: str = ""
     effect_used: bool = False
     transport_used: bool = False
+    transport_claimed: bool = False
     arguments: dict = None
     local_model: str = ""
 
@@ -146,8 +147,12 @@ def provider_sink(route,prompt,settings=None):
                 or active.effect_used or (route=="local" and active.local_model
                                           and (settings or {}).get("model")!=active.local_model)):
             raise SecurityDenied("provider_effect_denied")
+        import export_guard
+        if not export_guard.permitted(prompt.encode("utf-8")):
+            raise SecurityDenied("known_secret_or_registry_unavailable")
         control().bind_effect(active.execution_id,active.mission_id,route,
-                              {"prompt_sha256":digest,"settings":settings or {}})
+                              {"prompt_sha256":digest,"settings":settings or {}},
+                              identity={"prompt_sha256":digest})
         active.effect_used=True
         return active
 
@@ -163,10 +168,35 @@ def tool_sink(kind,route,payload):
             raise SecurityDenied("tool_arguments_changed")
         if kind=="memory" and payload.get("texts")!=expected.get("texts",[expected.get("query")]):
             raise SecurityDenied("tool_arguments_changed")
+        import export_guard
+        if not export_guard.permitted(json.dumps(payload,ensure_ascii=False,allow_nan=False).encode()):
+            raise SecurityDenied('known_secret_or_registry_unavailable')
         control().bind_effect(active.execution_id,active.mission_id,route,payload)
         active.effect_used=True
         return active
 
+
+def provider_reservation(route):
+    active=recheck()
+    if active.route!=route or not active.effect_used or active.transport_claimed:
+        raise SecurityDenied("quota_binding_denied")
+    return active.execution_id
+
+def record_quota(route,receipt):
+    with LAUNCH_GATE:
+        active=recheck()
+        if active.route!=route or not active.effect_used:
+            raise SecurityDenied("quota_binding_denied")
+        control().record_quota(active.execution_id,active.mission_id,receipt)
+
+def begin_transport():
+    """Called under launch gate at the actual first byte of a request."""
+    active=recheck()
+    if not active.effect_used or active.transport_claimed:
+        raise SecurityDenied("transport_not_authorized")
+    quota_required=active.action in ("director","delegate","review","local_model") and active.route!="local"
+    control().begin_transport(active.execution_id,active.mission_id,active.route,quota_required)
+    active.transport_claimed=True
 
 def guarded_launch(launch,*args,**kwargs):
     """Fence a nonblocking launch against trusted host revocation.

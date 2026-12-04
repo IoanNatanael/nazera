@@ -156,3 +156,43 @@ class DispatchTests(unittest.TestCase):
         ae.interrupt(m['id'])
         auth.operator_configuration(lambda:marker.append('operator'))
         self.assertEqual(marker,['operator'])
+
+    def test_unknown_effect_cannot_be_replayed_in_new_operator_session(self):
+        import execution_authority as auth
+        seen=[]
+        def interrupted():
+            auth.provider_sink('groq:a','synthetic',{'timeout_seconds':15})
+            auth.record_quota('groq:a','fixture:1')
+            auth.begin_transport()
+            seen.append('dispatch')
+            raise TimeoutError('synthetic')
+        with self.assertRaises(TimeoutError):
+            auth.operator_call('delegate',{'prompt':'synthetic'},interrupted,route='groq:a')
+        auth.startup_recover()
+        def replay():
+            auth.provider_sink('groq:a','synthetic',{'timeout_seconds':10})
+            seen.append('duplicate')
+        with self.assertRaises(SecurityDenied):
+            auth.operator_call('delegate',{'prompt':'synthetic'},replay,route='groq:a')
+        self.assertEqual(seen,['dispatch'])
+
+    def test_quota_reservation_rolls_back_duplicate_execution_link(self):
+        import quotas
+        ident='synthetic-reservation'
+        quotas.reserve_external_mission('mission',3,execution_id=ident)
+        with self.assertRaises(quotas.QuotaError):
+            quotas.reserve_external_mission('mission',3,execution_id=ident)
+        with quotas.connection() as c:
+            self.assertEqual(quotas.mission_count(c,'mission'),1)
+            self.assertEqual(c.execute('SELECT count(*) FROM quota_execution_links').fetchone()[0],1)
+
+    def test_transport_requires_durable_quota_receipt_and_is_single_use(self):
+        import execution_authority as auth
+        def effect():
+            auth.provider_sink('groq:a','synthetic',{})
+            with self.assertRaises(SecurityDenied):auth.begin_transport()
+            auth.record_quota('groq:a','fixture:1')
+            auth.begin_transport()
+            with self.assertRaises(SecurityDenied):auth.begin_transport()
+            return 'ok'
+        self.assertEqual(auth.operator_call('delegate',{'prompt':'synthetic'},effect,route='groq:a'),'ok')

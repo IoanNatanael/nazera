@@ -292,10 +292,14 @@ def plan_run(provider,model,tids=None):
             'blocked':[t for t in tids if (provider,model,t) in blocked]}
 
 
-def run(provider,model,tid):
+def run(provider,model,tid,*,authorized=False):
+    if authorized is not True:
+        raise RuntimeError('Explicit operator benchmark authorization required')
+    import execution_authority as authority
     model_id(provider,model);t=test(tid);start=time.monotonic();metrics={};answer='';error=None
     settings=benchmark_settings(provider,model)
-    try:
+    def effect():
+        nonlocal answer
         if provider=='gemini':
             metrics['requests']=0;answer=gemini_api.generate(t['prompt'],model=model,metrics=metrics,benchmark_settings=settings)
         elif provider in xp.PROVIDERS:
@@ -303,7 +307,9 @@ def run(provider,model,tid):
         elif provider=='ollama':
             body={'model':model,'messages':[{'role':'user','content':t['prompt']}],'stream':False,'options':{'temperature':settings['temperature'],'num_ctx':8192,'num_predict':settings['max_output_tokens']}}
             metrics['requests']=1
-            with urlopen(Request('http://127.0.0.1:11434/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'}),timeout=settings['timeout_seconds']) as r:obj=json.load(r)
+            active=authority.provider_sink('local',t['prompt'],settings)
+            authority.recheck()
+            with urlopen(Request('http://127.0.0.1:11434/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'}),timeout=min(settings['timeout_seconds'],active.seconds)) as r:obj=json.load(r)
             answer=obj.get('message',{}).get('content') or ''
             if not isinstance(answer,str):raise RuntimeError('Răspuns Ollama invalid')
             metrics.update({k:obj[v] for k,v in [('promptTokenCount','prompt_eval_count'),('candidatesTokenCount','eval_count')] if type(obj.get(v)) is int})
@@ -315,6 +321,12 @@ def run(provider,model,tid):
             metrics['requests']=1
             with tempfile.TemporaryDirectory(prefix='engineering-codex-') as td:answer=engine.cli_response('codex',t['prompt'],Path(td))
         else:raise ValueError('Pentru manual folosește import')
+        return answer
+    try:
+        if provider=='codex':raise authority.SecurityDenied('native_cli_disabled')
+        route='local' if provider=='ollama' else provider+':'+model
+        kind='local_model' if provider=='ollama' else 'delegate'
+        answer=authority.operator_call(kind,{'prompt':t['prompt'],'model':model,'settings':settings},effect,route=route)
     except Exception as exc:error=str(exc)[:400]
     return store(provider,model,tid,answer,round(time.monotonic()-start,3),metrics,error,settings)
 
@@ -482,7 +494,7 @@ def main():
             if not math.isfinite(a.pause) or a.pause<0:raise ValueError('Invalid pause')
             for i,tid in enumerate(selected):
                 if i:time.sleep(a.pause)
-                r=run(a.provider,a.model,tid);print(json.dumps({k:v for k,v in r.items() if k!='answer'},ensure_ascii=False),flush=True)
+                r=run(a.provider,a.model,tid,authorized=True);print(json.dumps({k:v for k,v in r.items() if k!='answer'},ensure_ascii=False),flush=True)
                 if r['outcome'] not in bp.DELIVERED:break
             return
     elif a.cmd=='import':o=store(a.provider,a.model,a.test,Path(a.file).read_text(encoding='utf-8'),settings={'source':'external/manual','parameters':'unreported'})

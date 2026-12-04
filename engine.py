@@ -79,6 +79,8 @@ def ollama(prompt, structured=False):
     payload={'model':MODEL,'messages':[{'role':'user','content':prompt}], 'stream':False,'options':{'temperature':0.2,'num_ctx':8192,'num_predict':3000}}
     if structured: payload['format']='json'
     req=Request('http://127.0.0.1:11434/api/chat',data=json.dumps(payload).encode(),headers={'Content-Type':'application/json'})
+    authority.provider_sink('local',prompt,{'model':MODEL,'structured':structured})
+    authority.recheck()
     with urlopen(req,timeout=min(240,active.seconds)) as r: return json.load(r)['message']['content']
 
 def classic_model(m,prompt,structured=False):

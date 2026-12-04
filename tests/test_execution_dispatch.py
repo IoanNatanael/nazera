@@ -98,3 +98,28 @@ class DispatchTests(unittest.TestCase):
             with self.assertRaises(SecurityDenied):
                 engine.cli_response('codex','synthetic',ae.storage_paths.workspace_data())
             effect.assert_not_called()
+
+    def test_provider_effect_requires_authority_and_is_single_use(self):
+        import execution_authority as auth
+        import gemini_api as g
+        import external_providers as xp
+        with patch.object(g,'urlopen') as net,patch.object(xp,'request') as remote:
+            with self.assertRaises(SecurityDenied):
+                g.generate('unapproved',model='gemini-4-hydrogen')
+            with self.assertRaises(SecurityDenied):
+                xp.generate('groq','a','unapproved',{}, {})
+            net.assert_not_called();remote.assert_not_called()
+        def effect():
+            auth.provider_sink('groq:a','synthetic',{})
+            with self.assertRaises(SecurityDenied):
+                auth.provider_sink('groq:a','synthetic',{})
+            return 'ok'
+        self.assertEqual(auth.operator_call('delegate',{'prompt':'synthetic'},effect,route='groq:a'),'ok')
+
+    def test_provider_effect_rejects_changed_prompt(self):
+        import execution_authority as auth
+        def effect():
+            with self.assertRaises(SecurityDenied):
+                auth.provider_sink('groq:a','changed',{})
+            return 'blocked'
+        self.assertEqual(auth.operator_call('delegate',{'prompt':'synthetic'},effect,route='groq:a'),'blocked')

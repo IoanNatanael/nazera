@@ -12,11 +12,14 @@ class AgentTest(unittest.TestCase):
 
     def test_api_retry_and_usage(self):
         fake={'candidates':[{'content':{'parts':[{'thought':True,'text':'hidden'},{'text':'CONNECTED'}]}}],'usageMetadata':{'promptTokenCount':4,'candidatesTokenCount':2,'totalTokenCount':8}}
-        with patch.object(g,'FREE',True),patch.object(g,'ENABLED',{'gemini-4-hydrogen'}),patch.object(g,'VERIFIED',set()),patch.object(g,'KEY','fake-key'),patch.object(g,'MODEL','gemini-4-hydrogen'),patch.object(g,'TESTED',False),patch.object(g,'USAGE',dict.fromkeys(g.USAGE,0)),patch.object(g,'urlopen',side_effect=[HTTPError('https://example.invalid',503,'busy',{},None),io.BytesIO(json.dumps(fake).encode())]) as u,patch.object(g.time,'sleep'):
-            self.assertEqual(g.generate('test',True),'CONNECTED');self.assertEqual(u.call_count,2);self.assertEqual(g.status()['usage']['total_tokens'],8);self.assertTrue(g.status()['tested']);self.assertNotIn('fake-key',str(g.status()));self.assertNotIn('fake-key',u.call_args.args[0].full_url)
+        with patch.object(g,'FREE',True),patch.object(g,'ENABLED',{'gemini-4-hydrogen'}),patch.object(g,'VERIFIED',set()),patch.object(g,'KEY','fake-key'),patch.object(g,'MODEL','gemini-4-hydrogen'),patch.object(g,'TESTED',False),patch.object(g,'USAGE',dict.fromkeys(g.USAGE,0)),patch.object(g,'urlopen',return_value=io.BytesIO(json.dumps(fake).encode())) as u:
+            self.assertEqual(g._generate_impl('test',True),'CONNECTED');self.assertEqual(u.call_count,1);self.assertEqual(g.status()['usage']['total_tokens'],8);self.assertTrue(g.status()['tested']);self.assertNotIn('fake-key',str(g.status()));self.assertNotIn('fake-key',u.call_args.args[0].full_url)
+        with patch.object(g,'FREE',True),patch.object(g,'ENABLED',{'gemini-4-hydrogen'}),patch.object(g,'KEY','fake-key'),patch.object(g,'urlopen',side_effect=HTTPError('https://example.invalid',503,'busy',{},None)) as u:
+            with self.assertRaises(g.ModelUnavailable):g._generate_impl('test')
+            self.assertEqual(u.call_count,1)
     def test_quota_no_retry(self):
         with patch.object(g,'FREE',True),patch.object(g,'ENABLED',{'gemini-4-hydrogen'}),patch.object(g,'VERIFIED',set()),patch.object(g,'KEY','fake-key'),patch.object(g,'urlopen',side_effect=HTTPError('https://example.invalid',429,'quota',{},None)) as u:
-            with self.assertRaisesRegex(RuntimeError,'429'): g.generate('test')
+            with self.assertRaisesRegex(RuntimeError,'429'): g._generate_impl('test')
             self.assertEqual(u.call_count,1)
     def test_manual_chain(self):
         def wait(mid,states):

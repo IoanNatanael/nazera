@@ -208,7 +208,7 @@ def request(p,x,path,body=None,timeout_seconds=None):
     key=secret(p,x)
     if not key or not x.get('confirmed'):raise ValueError('Configurează mai întâi furnizorul')
     req=Request(base+path,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':'Bearer '+key,'Content-Type':'application/json','Accept':'application/json','User-Agent':USER_AGENT})
-    timeout=(timeout_seconds if type(timeout_seconds) is int and 30<=timeout_seconds<=300 else 120) if body is not None else 35
+    timeout=(timeout_seconds if type(timeout_seconds) is int and 1<=timeout_seconds<=300 else 120) if body is not None else 35
     deadline=time.monotonic()+timeout
     try:
         with build_opener(NoRedirect()).open(req,timeout=timeout) as r:
@@ -410,11 +410,20 @@ def reserve(p,model,prompt,max_output,special=False):
     return x
 
 def generate(p,model,prompt,metrics,settings):
+    import execution_authority as authority
+    active=authority.provider_sink(p+':'+model,prompt,settings)
+    settings={**settings,'timeout_seconds':min(settings.get('timeout_seconds',120),active.seconds)}
+    return _generate_impl(p,model,prompt,metrics,settings,checked=True)
+
+def _generate_impl(p,model,prompt,metrics,settings,checked=False):
     max_output=settings.get('max_output_tokens',4096)
     # Price may have changed since discovery. Refresh exact catalog pricing before each OpenRouter inference.
     if p=='openrouter':
         discover(p)
     x=reserve(p,model,prompt,max_output);metrics['requests']=1
+    if checked:
+        import execution_authority as authority
+        authority.recheck()
     body={'model':model,'messages':[{'role':'user','content':prompt}],'temperature':settings.get('temperature',.1),'max_tokens':max_output,'stream':False}
     if p=='groq':body['max_completion_tokens']=body.pop('max_tokens')
     if p=='openrouter':body['provider']={'max_price':{'prompt':0,'completion':0,'request':0,'image':0},'allow_fallbacks':False}

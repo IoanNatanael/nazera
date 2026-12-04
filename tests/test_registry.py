@@ -39,7 +39,7 @@ class RegistryTest(unittest.TestCase):
     def test_removed_model_blocks_generation(self):
         m='gemini-4-hydrogen';r.replace_catalog([metadata(m)]);r.replace_catalog([metadata('gemini-3.7-flash')]);self.assertFalse(r.load()['catalog'][m]['present'])
         with patch.object(g,'KEY','fake'),patch.object(g,'FREE',True),patch.object(g,'ENABLED',{m}),patch.object(g,'urlopen') as u:
-            with self.assertRaises(g.ModelUnavailable):g.generate('x',model=m)
+            with self.assertRaises(g.ModelUnavailable):g._generate_impl('x',model=m)
             u.assert_not_called()
 
     def test_benchmark_saved_and_explicit_model(self):

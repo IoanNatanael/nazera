@@ -19,12 +19,12 @@ class ExternalTest(unittest.TestCase):
         self.setup_model();self.assertNotIn('test-secret',json.dumps(xp.status('groq')));self.assertNotIn(b'test-secret',(xp.root()/'providers.sqlite').read_bytes())
     def test_no_generation_before_authorization(self):
         self.setup_model()
-        with self.assertRaises(ValueError):xp.generate('groq','openai/gpt-oss-120b','x',{}, {'max_output_tokens':10})
+        with self.assertRaises(ValueError):xp._generate_impl('groq','openai/gpt-oss-120b','x',{}, {'max_output_tokens':10})
     def test_generate_and_limit(self):
         self.setup_model();m='openai/gpt-oss-120b';xp.authorize('groq',m,True,{'rpd':1});metrics={}
         with patch.object(xp,'request',return_value={'choices':[{'message':{'content':'CONNECTED'},'finish_reason':'stop'}],'model':m,'usage':{'prompt_tokens':5,'completion_tokens':1,'total_tokens':6}}) as req:
-            self.assertEqual(xp.generate('groq',m,'x',metrics,{'max_output_tokens':10}),'CONNECTED');self.assertEqual(metrics['totalTokenCount'],6);self.assertEqual(req.call_args.args[3]['max_completion_tokens'],10)
-            with self.assertRaises(RuntimeError):xp.generate('groq',m,'x',{}, {'max_output_tokens':10})
+            self.assertEqual(xp._generate_impl('groq',m,'x',metrics,{'max_output_tokens':10}),'CONNECTED');self.assertEqual(metrics['totalTokenCount'],6);self.assertEqual(req.call_args.args[3]['max_completion_tokens'],10)
+            with self.assertRaises(RuntimeError):xp._generate_impl('groq',m,'x',{}, {'max_output_tokens':10})
         self.assertEqual(xp.status('groq')['usage']['rpd'],1)
     def test_shared_quota(self):
         self.setup_model('openrouter','test/model:free',{'rpm':1,'rpd':1});p='openrouter';m='test/model:free';xp.authorize(p,m,True,{})
@@ -33,7 +33,7 @@ class ExternalTest(unittest.TestCase):
     def test_price_blocks_and_refresh_disables(self):
         p='openrouter';m='test/model:free';self.setup_model(p,m);xp.authorize(p,m,True,{})
         with patch.object(xp,'request',return_value={'data':[{'id':m,'architecture':{'input_modalities':['text'],'output_modalities':['text']},'pricing':{'prompt':'1','completion':'0'}}]}):
-            with self.assertRaises(ValueError):xp.generate(p,m,'x',{}, {'max_output_tokens':10})
+            with self.assertRaises(ValueError):xp._generate_impl(p,m,'x',{}, {'max_output_tokens':10})
         self.assertFalse(xp.status(p)['models'][m]['enabled']);self.assertEqual(xp.status(p)['usage']['rpd'],0)
     def test_openrouter_cost_guard_applies_to_empty_answers(self):
         provider='openrouter'
@@ -48,7 +48,7 @@ class ExternalTest(unittest.TestCase):
         metrics={}
         with patch.object(xp,'discover'),patch.object(xp,'request',return_value=response):
             with self.assertRaisesRegex(RuntimeError,'Cost neașteptat'):
-                xp.generate(provider,model,'x',metrics,{'max_output_tokens':10})
+                xp._generate_impl(provider,model,'x',metrics,{'max_output_tokens':10})
         self.assertFalse(xp.status(provider)['configured'])
         self.assertEqual(metrics['finishReason'],'length')
         self.assertEqual(metrics['totalTokenCount'],10)
@@ -70,7 +70,7 @@ class ExternalTest(unittest.TestCase):
         self.assertEqual(il.model_id(p,m),p+':'+m)
     def test_intelligence_records_external(self):
         with patch.object(xp,'generate',return_value='{}'):
-            r=il.run('groq','test/model','E02');self.assertEqual(r['provider'],'groq');self.assertIsNone(r['error']);self.assertEqual(il.get(r['id'])['model'],'test/model')
+            r=il.run('groq','test/model','E02',authorized=True);self.assertEqual(r['provider'],'groq');self.assertIsNone(r['error']);self.assertEqual(il.get(r['id'])['model'],'test/model')
     def test_bulk_does_not_authorize_unknown(self):
         self.setup_model();p='groq';m='openai/gpt-oss-120b';self.assertEqual(xp.bulk_authorize(p)['authorized'],1);self.assertTrue(xp.status(p)['models'][m]['enabled'])
     def test_key_rotation_revokes(self):

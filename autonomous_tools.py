@@ -88,12 +88,12 @@ def invoke(m,route,prompt,structured=False):
     """Model sink: requires a live, single-use director or action checkpoint."""
     import autonomous_engine as ae
     if authority.current() is not None:
-        active=authority.use_model(m,route)
+        active=authority.use_model(m,route,prompt)
         return _invoke_impl(m,route,prompt,structured,timeout=active.seconds)
     fresh=ae.admit_decision(m['id'],route,prompt,structured)
     f=fresh['inflight']
     with authority.scope(fresh['id'],f['security_execution'],'director',route,f['security_seconds']):
-        active=authority.use_model(fresh,route)
+        active=authority.use_model(fresh,route,prompt)
         return _invoke_impl(fresh,route,prompt,structured,timeout=active.seconds)
 
 def _invoke_impl(m,route,prompt,structured=False,timeout=None):
@@ -111,6 +111,8 @@ def _invoke_impl(m,route,prompt,structured=False,timeout=None):
                          'num_predict':settings['max_output_tokens']}}
         if settings['json_mode']:body['format']='json'
         req=Request('http://127.0.0.1:11434/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
+        authority.provider_sink('local',prompt,settings)
+        authority.recheck()
         with urlopen(req,timeout=settings['timeout_seconds']) as response:
             raw=response.read(4*1024*1024+1)
         if len(raw)>4*1024*1024:raise errors.ExecutionError(errors.Cause('quota','response_size_limit'))

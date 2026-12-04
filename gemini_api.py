@@ -96,6 +96,14 @@ def benchmark(model,prompt):
     return registry.save_benchmark(model,prompt,answer,time.monotonic()-start,metrics)
 
 def generate(prompt,test=False,model=None,mission=None,cap=60,metrics=None,benchmark_settings=None):
+    import execution_authority as authority
+    with LOCK: selected=model or MODEL
+    active=authority.provider_sink('gemini:'+selected,prompt,benchmark_settings)
+    settings=dict(benchmark_settings or {'max_output_tokens':4096,'temperature':.2})
+    settings['timeout_seconds']=min(settings.get('timeout_seconds',120),active.seconds)
+    return _generate_impl(prompt,test,selected,mission,cap,metrics,settings,checked=True)
+
+def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None,benchmark_settings=None,checked=False):
     global TESTED
     with LOCK: key,model=KEY,model or MODEL;allowed=FREE and model in ENABLED
     if not key or not allowed: raise RuntimeError('Configurează cheia și confirmă Free Tier / modelul permis')
@@ -108,15 +116,17 @@ def generate(prompt,test=False,model=None,mission=None,cap=60,metrics=None,bench
     body={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'maxOutputTokens':maxout}}
     if benchmark_settings is not None:body['generationConfig']['temperature']=benchmark_settings['temperature']
     req=Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',data=json.dumps(body).encode(),headers={'Content-Type':'application/json','x-goog-api-key':key})
-    for i in range(1 if benchmark_settings is not None else 2):
+    for i in range(1):
         call=quotas.reserve(model,estimated,mission,cap)
         try:
             with LOCK: USAGE['requests']+=1
             if metrics is not None and benchmark_settings is not None:metrics['requests']=metrics.get('requests',0)+1
+            if checked:
+                import execution_authority as authority
+                authority.recheck()
             with urlopen(req,timeout=(benchmark_settings or {}).get('timeout_seconds',120)) as r: obj=json.load(r)
             break
         except HTTPError as exc:
-            if exc.code in (500,502,503,504) and i==0 and benchmark_settings is None: time.sleep(2);continue
             if exc.code in (429,500,502,503,504):
                 try: delay=max(1,min(3600,int(exc.headers.get('Retry-After',60 if exc.code==429 else 20))))
                 except (TypeError,ValueError,AttributeError): delay=60 if exc.code==429 else 20

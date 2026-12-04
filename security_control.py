@@ -223,8 +223,9 @@ CREATE TABLE grants (
 CREATE TABLE executions (
     id TEXT PRIMARY KEY, mission TEXT NOT NULL REFERENCES grants(mission),
     policy TEXT NOT NULL, fingerprint TEXT NOT NULL, binding TEXT NOT NULL,
-    action TEXT NOT NULL, calls INTEGER NOT NULL, tokens INTEGER NOT NULL,
-    seconds INTEGER NOT NULL, expiry REAL NOT NULL, state TEXT NOT NULL
+    action TEXT NOT NULL, destination TEXT NOT NULL, calls INTEGER NOT NULL, tokens INTEGER NOT NULL,
+    seconds INTEGER NOT NULL, expiry REAL NOT NULL, operation_deadline REAL,
+    effect_binding TEXT, state TEXT NOT NULL
        CHECK(state IN ('reserved','started','cancel_requested','revoked',
                        'succeeded','failed','cancelled','uncertain')),
     cleanup INTEGER, observed_calls INTEGER, observed_tokens INTEGER
@@ -233,7 +234,7 @@ CREATE INDEX execution_mission ON executions(mission,state);
 CREATE INDEX execution_replay ON executions(mission,fingerprint,state);
 CREATE TABLE execution_activity (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-    owner TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('autonomous','classic','shadow'))
+    owner TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('autonomous','classic','shadow','operator'))
 );
 """
 
@@ -357,7 +358,7 @@ class SecurityControl:
 
     def acquire_activity(self, owner, kind):
         """Exclusive host slot. No Learning Engine is started by this method."""
-        if not _identifier(owner) or kind not in ("autonomous", "classic", "shadow"):
+        if not _identifier(owner) or kind not in ("autonomous", "classic", "shadow", "operator"):
             raise SecurityDenied("invalid_activity")
         with self._tx() as db:
             self._policy(db)
@@ -469,10 +470,10 @@ class SecurityControl:
             expiry = min(self._now()+ttl, grant["deadline"]-request.seconds)
             if expiry <= self._now():
                 raise SecurityDenied("deadline")
-            db.execute("INSERT INTO executions(id,mission,policy,fingerprint,binding,action,calls,tokens,seconds,expiry,state) "
-                       "VALUES(?,?,?,?,?,?,?,?,?,?,'reserved')",
+            db.execute("INSERT INTO executions(id,mission,policy,fingerprint,binding,action,destination,calls,tokens,seconds,expiry,state) "
+                       "VALUES(?,?,?,?,?,?,?,?,?,?,?,'reserved')",
                        (ident,request.mission_id,POLICY.identity,request.fingerprint,request.binding,
-                        request.action,request.calls,request.tokens,request.seconds,expiry))
+                        request.action,request.destination,request.calls,request.tokens,request.seconds,expiry))
             return ExecutionLease(ident, request.mission_id, request.binding, expiry)
 
     def dispatch(self, lease, request):
@@ -487,21 +488,40 @@ class SecurityControl:
                     or row["binding"] != request.binding or row["binding"] != lease.binding
                     or row["expiry"] != lease.expires_at or row["expiry"] <= self._now()):
                 raise SecurityDenied("invalid_or_consumed_lease")
-            db.execute("UPDATE executions SET state='started' WHERE id=?", (lease.execution_id,))
+            db.execute("UPDATE executions SET state='started',operation_deadline=? WHERE id=?",
+                       (self._now()+request.seconds,lease.execution_id))
             return lease.execution_id
 
     def check_running(self, execution_id, mission_id):
         """Recheck the live grant immediately before each subsidiary launch."""
         with self._tx() as db:
             self._policy(db)
-            row = db.execute("SELECT e.state,e.mission,e.expiry,e.seconds,g.revoked,g.deadline,g.policy "
+            row = db.execute("SELECT e.state,e.mission,e.operation_deadline,g.revoked,g.deadline,g.policy "
                              "FROM executions e JOIN grants g ON e.mission=g.mission WHERE e.id=?",
                              (execution_id,)).fetchone()
             if (row is None or row["mission"] != mission_id or row["state"] != "started"
                     or row["revoked"] or row["policy"] != POLICY.identity
-                    or self._now() >= row["deadline"]):
+                    or row["operation_deadline"] is None
+                    or self._now() >= min(row["deadline"],row["operation_deadline"])):
                 raise SecurityDenied("execution_inactive")
             return True
+
+    def bind_effect(self, execution_id, mission_id, destination, effect):
+        """One irreversible network effect per execution; stores only a digest."""
+        binding=hashlib.sha256(_json(effect).encode("ascii")).hexdigest()
+        with self._tx() as db:
+            self._policy(db)
+            row=db.execute("SELECT e.*,g.revoked,g.deadline AS mission_deadline,g.policy AS grant_policy "
+                           "FROM executions e JOIN grants g ON e.mission=g.mission WHERE e.id=?",(execution_id,)).fetchone()
+            slot=db.execute("SELECT owner FROM execution_activity").fetchone()
+            if (row is None or slot is None or slot[0]!=mission_id or row["mission"]!=mission_id
+                    or row["state"]!="started" or row["revoked"] or row["grant_policy"]!=POLICY.identity
+                    or row["destination"]!=destination or row["effect_binding"] is not None
+                    or row["operation_deadline"] is None
+                    or self._now()>=min(row["mission_deadline"],row["operation_deadline"])):
+                raise SecurityDenied("effect_not_authorized")
+            db.execute("UPDATE executions SET effect_binding=? WHERE id=?",(binding,execution_id))
+        return binding
 
     def interrupt_mission(self, mission_id):
         """Retain charges of any possibly dispatched work, release unused leases."""

@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 import math
 import json
+import hashlib
+import uuid
 import time
 
 from security_control import (
@@ -84,6 +86,8 @@ class ActiveExecution:
     route: str
     seconds: int
     model_used: bool = False
+    prompt_digest: str = ""
+    effect_used: bool = False
 
 
 @contextmanager
@@ -115,13 +119,36 @@ def recheck(active=None):
     return active
 
 
-def use_model(m,route):
+def use_model(m,route,prompt):
     active=recheck()
     if (active.mission_id!=m["id"] or active.action not in ("director","delegate","review","local_model")
-            or active.route!=route or active.model_used):
+            or active.route!=route or active.model_used or not isinstance(prompt,str)):
         raise SecurityDenied("model_dispatch_denied")
     active.model_used=True
+    active.prompt_digest=hashlib.sha256(prompt.encode("utf-8")).hexdigest()
     return active
+
+def provider_sink(route,prompt,settings=None):
+    """Last trusted adapter check before an external/local inference request."""
+    with LAUNCH_GATE:
+        active=recheck()
+        digest=hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        if (not active.model_used or active.route!=route or active.prompt_digest!=digest
+                or active.effect_used):
+            raise SecurityDenied("provider_effect_denied")
+        control().bind_effect(active.execution_id,active.mission_id,route,
+                              {"prompt_sha256":digest,"settings":settings or {}})
+        active.effect_used=True
+        return active
+
+def tool_sink(kind,route,payload):
+    with LAUNCH_GATE:
+        active=recheck()
+        if active.action!=kind or active.route!=route or active.effect_used:
+            raise SecurityDenied("tool_effect_denied")
+        control().bind_effect(active.execution_id,active.mission_id,route,payload)
+        active.effect_used=True
+        return active
 
 
 def guarded_launch(launch,*args,**kwargs):
@@ -219,6 +246,8 @@ def classic_call(mid,kind,args,callback,route=""):
         ledger.dispatch(lease,req)
     try:
         with scope(mid,lease.execution_id,kind,route,req.seconds):
+            if kind in ("local_model","delegate","review"):
+                use_model(m,route,args["prompt"])
             result=callback()
     except Exception as exc:
         uncertain=kind in ("local_model","memory","delegate","review","lab","research","data","simulate")
@@ -229,6 +258,51 @@ def classic_call(mid,kind,args,callback,route=""):
         raise
     state=control().finalize(lease.execution_id,ExecutionOutcome("succeeded",True,
                                                                observed_calls=req.calls))
+    if state!="succeeded":
+        raise UncertainExecution("execution_uncertain_no_retry")
+    return result
+
+
+def operator_call(kind,args,callback,route=""):
+    """Trusted explicit operator boundary, never exposed as a model action.
+
+    A single operation owns the host activity slot. The exact leaf adapter
+    consumes its effect binding; a router cannot use this lease twice.
+    """
+    import engine
+    mid="operator:"+uuid.uuid4().hex
+    deadline=time.time()+MAX_SECONDS
+    req=request({"id":mid,"deadline":deadline},kind,args,route=route)
+    with LAUNCH_GATE,engine.conn() as db:
+        db.execute("BEGIN IMMEDIATE")
+        ledger=install_for_mission(db,{"id":mid})
+        if ledger.activity() is not None:
+            raise SecurityDenied("activity_busy")
+        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        for table in ("missions","agent_missions"):
+            if table in tables and any(json.loads(r[0])["status"] in ("running","planning")
+                                       for r in db.execute("SELECT payload FROM "+table)):
+                raise SecurityDenied("activity_busy")
+        ledger.register_grant(MissionGrant(mid,frozenset({kind}),frozenset({route} if route else ()),
+                              1,req.calls,req.tokens,req.seconds,deadline,
+                              frozenset({"LOCAL","PUBLIC"})))
+        ledger.acquire_activity(mid,"operator")
+        lease=ledger.reserve(req)
+        ledger.dispatch(lease,req)
+    state="uncertain"
+    try:
+        with scope(mid,lease.execution_id,kind,route,req.seconds):
+            if kind in ("local_model","delegate","review","director"):
+                use_model({"id":mid},route,args["prompt"])
+            result=callback()
+        state="succeeded"
+    finally:
+        with engine.conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger=SecurityControl.in_transaction(db)
+            state=ledger.finalize(lease.execution_id,ExecutionOutcome(state,state=="succeeded",
+                                   state!="succeeded",observed_calls=req.calls if state=="succeeded" else 0))
+            ledger.release_activity(mid)
     if state!="succeeded":
         raise UncertainExecution("execution_uncertain_no_retry")
     return result

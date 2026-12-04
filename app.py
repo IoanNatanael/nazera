@@ -24,6 +24,7 @@ import tool_ecosystem as te
 import specialist_tools as st
 import semantic_memory as sm
 import data_engine as de
+import execution_authority as authority
 from identity import (
     AGENT_NAME, BENCHMARK_EXPORT, ORIGIN_SLOGAN, PORT, PROJECT_NAME,
     RELEASE, SLOGAN, STARTUP_TITLE, USER_AGENT, VERSION,
@@ -169,10 +170,12 @@ class Handler(BaseHTTPRequestHandler):
                 if action=='authorize':return self.respond(200,xp.authorize(p,body.get('model'),body.get('enabled'),body.get('limits'),body.get('neuron_reserve',0)))
                 if action=='probe':
                     import time
-                    metrics={};start=time.monotonic();answer=xp.generate(p,body.get('model'),'Reply only: CONNECTED',metrics,{'max_output_tokens':256,'temperature':.1})
+                    metrics={};start=time.monotonic();model=body.get('model');prompt='Reply only: CONNECTED'
+                    answer=authority.operator_call('delegate',{'prompt':prompt,'model':model},
+                        lambda:xp.generate(p,model,prompt,metrics,{'max_output_tokens':256,'temperature':.1}),route=p+':'+model)
                     return self.respond(200,{'answer':answer,'seconds':round(time.monotonic()-start,2),'usage':metrics})
             if path=='/api/intelligence/plan':return self.respond(200,il.plan_run(body.get('provider'),body.get('model'),body.get('tests')))
-            if path=='/api/intelligence/run':return self.respond(200,il.run(body.get('provider'),body.get('model'),body.get('test')))
+            if path=='/api/intelligence/run':return self.respond(200,il.run(body.get('provider'),body.get('model'),body.get('test'),authorized=True))
             if path=='/api/intelligence/import':return self.respond(200,il.store(body.get('provider','manual'),body.get('model'),body.get('test'),body.get('answer'),settings={'source':'external/manual','parameters':'unreported'}))
             if path=='/api/intelligence/grade':return self.respond(200,il.grade(body.get('id'),body.get('points'),body.get('notes')))
             if path=='/api/intelligence/recheck':return self.respond(200,il.recheck(body.get('id')))
@@ -184,12 +187,18 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/gemini/config': return self.respond(200,e.gemini_api.configure(body.get('key',''),body.get('model',''),body.get('enabled'),body.get('free')))
             if path=='/api/gemini/forget': return self.respond(200,e.gemini_api.forget())
             if path=='/api/gemini/discover': return self.respond(200,e.gemini_api.discover())
-            if path=='/api/gemini/benchmark': return self.respond(200,e.gemini_api.benchmark(body.get('model'),body.get('prompt')))
+            if path=='/api/gemini/benchmark':
+                model=body.get('model');prompt=body.get('prompt')
+                return self.respond(200,authority.operator_call('delegate',{'prompt':prompt,'model':model},
+                    lambda:e.gemini_api.benchmark(model,prompt),route='gemini:'+model))
             if path=='/api/gemini/profile':
                 model=body.get('model');e.quotas.refresh_catalog()
                 if model not in e.quotas.LIMITS:raise ValueError('Model necunoscut')
                 return self.respond(200,e.gemini_api.registry.set_profile(model,body.get('scores'),body.get('notes',''),body.get('samples',1)))
-            if path=='/api/gemini/test': return self.respond(200,e.gemini_api.probe(body.get('model')))
+            if path=='/api/gemini/test':
+                model=body.get('model')
+                return self.respond(200,authority.operator_call('delegate',{'prompt':'Reply only: CONNECTED','model':model},
+                    lambda:e.gemini_api.probe(model),route='gemini:'+model))
             if len(parts)==5 and parts[:2]==['api','missions'] and parts[3]=='answer':
                 with MISSION_GATE:
                     check_agent_idle();return self.respond(200,e.submit_manual(parts[2],parts[4],body.get('answer')))

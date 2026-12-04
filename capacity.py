@@ -160,7 +160,7 @@ def execute(max_calls,headroom):
             time.sleep(61)
             r=next((x for x in inventory() if (x['provider'],x['model'])==key),None)
             if not r or r.get('cooldown') or not fits_now(r) or not fits_now(r,False):blocked.add(key);continue
-        result=il.run(p,m,t);count+=1
+        result=il.run(p,m,t,authorized=True);count+=1
         print(json.dumps({k:v for k,v in result.items() if k!='answer'},ensure_ascii=False),flush=True)
         if result.get('error') or result.get('outcome','scored') not in bp.DELIVERED:blocked.add(key)
     return count

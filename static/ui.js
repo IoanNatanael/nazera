@@ -362,3 +362,6 @@ setInterval(async()=>{if(agentPolling||!agentSelected||$('autonomous').hidden)re
 agentMode();
 
 for(const link of document.querySelectorAll('a[href^="/api/intelligence/export/"]')){let path=link.getAttribute('href');link.onclick=ev=>{ev.preventDefault();downloadFile(path,'nazera-benchmark.'+(path.endsWith('/blind')?'blind.json':path.split('/').pop())).catch(err)}}
+
+async function securityState(){let s=await api('/api/security/status');$('security-state').textContent=!s.available?'Autoritate indisponibilă':s.stopped?'Execuții blocate':'Execuție autorizabilă';$('emergency-stop').disabled=s.available&&s.stopped}
+$('emergency-stop').onclick=async()=>{if(!confirm('Oprești toate execuțiile și revoci granturile? Oprirea rămâne activă după repornire.'))return;try{await api('/api/security/emergency-stop',{});await securityState()}catch(e){err(e)}};securityState().catch(err);

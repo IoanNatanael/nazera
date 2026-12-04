@@ -383,6 +383,12 @@ class SecurityControl:
             row = db.execute("SELECT owner,kind FROM execution_activity").fetchone()
             return None if row is None else (row["owner"],row["kind"])
 
+    def status(self):
+        with self._tx() as db:
+            self._policy(db,allow_stopped=True)
+            row=db.execute("SELECT stopped FROM control WHERE singleton=1").fetchone()
+            return {"stopped":bool(row[0]),"pending":db.execute("SELECT COUNT(*) FROM executions WHERE state IN ('started','cancel_requested')").fetchone()[0]}
+
     def register_grant(self, grant):
         """Trusted operator/application entry point, never a model action."""
         now = self._now()

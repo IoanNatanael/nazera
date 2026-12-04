@@ -225,6 +225,13 @@ def revoke_mission(mid):
     errors=_cancel_all(_cancel_callbacks(mid))
     return {"revoked":True,"pending":len(pending),"cleanup_errors":errors}
 
+def status():
+    try:
+        result=control().status()
+        return {**result,"stopped":result["stopped"] or _STOP.is_set(),"available":True}
+    except Exception:
+        return {"stopped":True,"available":False,"pending":None}
+
 def startup_recover():
     """Only call after acquiring the exclusive application socket."""
     import engine

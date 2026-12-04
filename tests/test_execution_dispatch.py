@@ -123,3 +123,25 @@ class DispatchTests(unittest.TestCase):
                 auth.provider_sink('groq:a','changed',{})
             return 'blocked'
         self.assertEqual(auth.operator_call('delegate',{'prompt':'synthetic'},effect,route='groq:a'),'blocked')
+
+    def test_emergency_stop_is_model_independent_and_latched(self):
+        import execution_authority as auth
+        import threading
+        events=[]
+        with patch.object(auth,'_STOP',threading.Event()),patch.object(auth,'_LIVE',{}):
+            def effect():
+                obj,token=auth.tracked_launch(lambda:'synthetic-process',lambda h:events.append(h))
+                result=auth.emergency_stop()
+                self.assertTrue(result['stopped'])
+                self.assertTrue(result['persisted'])
+                self.assertEqual(events,['synthetic-process'])
+                with self.assertRaises(SecurityDenied):
+                    auth.tracked_launch(lambda:events.append('unexpected'),lambda h:None)
+                auth.untrack(token)
+            with self.assertRaises(SecurityDenied):
+                auth.operator_call('calculate',{'fixture':True},effect)
+            self.assertTrue(auth.control().status()['stopped'])
+            self.assertEqual(events,['synthetic-process'])
+            with self.assertRaises(SecurityDenied):
+                auth.operator_call('calculate',{'fixture':False},lambda:events.append('unexpected'))
+            self.assertEqual(events,['synthetic-process'])

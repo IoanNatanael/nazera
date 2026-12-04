@@ -104,6 +104,7 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith('/api/') and path!='/api/health' and self.headers.get('X-Studio-Token')!=TOKEN:return self.respond(403,{'error':'Token invalid'})
             if path=='/': return self.respond(200,render_index(),'text/html; charset=utf-8')
             if path in STATIC:return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),STATIC[path])
+            if path=='/api/security/status':return self.respond(200,authority.status())
             if path=='/api/intelligence/capacity':
                 from urllib.parse import parse_qs
                 reserve=int(parse_qs(urlparse(self.path).query).get('reserve',['10'])[0]);return self.respond(200,capacity.forecast(headroom=reserve))

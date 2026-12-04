@@ -75,6 +75,19 @@ class HTTPTest(unittest.TestCase):
                 finally:
                     server.shutdown();thread.join()
 
+    def test_known_secret_is_blocked_at_actual_download_boundary(self):
+        marker='fixture-only-credential'
+        route='/api/intelligence/export/json'
+        with app.LocalServer(('127.0.0.1',0),app.Handler) as server:
+            port=server.server_address[1]
+            with patch.object(app,'PORT',port),patch.object(app.il,'export',return_value=('result='+marker).encode()),patch.object(app.export_guard,'known_secrets',return_value={marker}):
+                thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+                try:
+                    c=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
+                    c.request('GET',route,headers={'X-Studio-Token':app.TOKEN})
+                    r=c.getresponse();self.assertEqual(r.status,403);self.assertNotIn(marker.encode(),r.read());c.close()
+                finally:server.shutdown();thread.join()
+
     @unittest.skipUnless(os.name == 'nt', 'Windows exclusive bind')
     def test_only_one_windows_server_can_bind(self):
         with app.LocalServer(('127.0.0.1', 0), app.Handler) as server:

@@ -27,7 +27,7 @@ _LIVE = {}
 
 
 def control():
-    return SecurityControl(storage_paths.workspace_data()/"studio.sqlite")
+    return SecurityControl(storage_paths.workspace_data()/"studio.sqlite",anchored=True)
 
 
 def install_for_mission(db, mission):

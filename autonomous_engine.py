@@ -31,7 +31,8 @@ MAX_INVALID=3
 
 @contextmanager
 def db():
-    c=sqlite3.connect(storage_paths.workspace_data()/'studio.sqlite',timeout=20)
+    from security_state import connect
+    c=connect(storage_paths.workspace_data()/'studio.sqlite',timeout=20)
     c.execute('PRAGMA foreign_keys=ON')
     c.execute('CREATE TABLE IF NOT EXISTS missions (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS agent_missions (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')

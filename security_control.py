@@ -247,10 +247,12 @@ class SecurityControl:
     The caller must enforce one application instance before recovery. This is
     an in-process trusted-code boundary, not protection against same-user malware.
     """
-    def __init__(self, path, *, clock=time.time):
+    def __init__(self, path, *, clock=time.time, anchored=False):
         self.path = Path(path).absolute()
         self.clock = clock
         self._connection = None
+        from security_state import anchor_path
+        self.anchored = anchored or anchor_path(self.path).exists()
         with self._tx() as db:
             self._policy(db, allow_stopped=True)
 
@@ -316,12 +318,16 @@ class SecurityControl:
         try:
             if not self.path.is_file() or self.path.is_symlink():
                 raise SecurityDenied("ledger_unavailable")
-            db = sqlite3.connect(self.path.as_uri()+"?mode=rw", uri=True, timeout=5, isolation_level=None)
+            if self.anchored:
+                from security_state import connect
+                db=connect(self.path,timeout=5,isolation_level=None,must_exist=True)
+            else:
+                db = sqlite3.connect(self.path.as_uri()+"?mode=rw", uri=True, timeout=5, isolation_level=None)
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("BEGIN IMMEDIATE")
             yield db
-            db.execute("COMMIT")
+            db.commit()
         except sqlite3.Error:
             if db is not None and db.in_transaction:
                 db.rollback()

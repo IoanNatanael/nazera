@@ -20,7 +20,8 @@ ACTIVE = set()
 
 @contextmanager
 def conn():
-    c=sqlite3.connect(workspace_data()/'studio.sqlite', timeout=20)
+    from security_state import connect
+    c=connect(workspace_data()/'studio.sqlite', timeout=20)
     c.execute('PRAGMA foreign_keys=ON')
     c.execute('CREATE TABLE IF NOT EXISTS missions (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
     try:

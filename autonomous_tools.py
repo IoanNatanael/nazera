@@ -273,7 +273,8 @@ def _execute_impl(m,action,root,folder):
         meta=data_engine.fetch(args,True)
         try:_,snapshots=data_engine.verified_snapshot(meta['id'],expected_hashes=meta['sha256'])
         except ValueError as exc:raise RuntimeError('Integritate invalidă după copiere; datele nu au fost publicate') from exc
-        for n,raw in snapshots.items():(folder/n).write_bytes(raw)
+        from safe_artifacts import write_snapshot
+        for n,raw in snapshots.items():write_snapshot(folder,n,raw)
         dataset_hashes={name:meta['sha256'][name] for name in ('raw.json','data.csv')}
         origins=[integrity.NASA_ORIGIN]
         period={key:args[key] for key in ('start','end')}
@@ -323,7 +324,8 @@ def _execute_impl(m,action,root,folder):
     if not text.strip():raise ValueError('Rezultat gol')
     output=folder/'result.txt'
     import export_guard
-    output.write_text(export_guard.checked_text(text),encoding='utf-8')
+    from safe_artifacts import write_text
+    write_text(output.parent,output.name,text)
     files=manifest(root,folder)
     if dataset_hashes:
         file_hashes={row['path']:row['sha256'] for row in files}

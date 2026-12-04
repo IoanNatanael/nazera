@@ -271,7 +271,7 @@ def store(provider,model,tid,answer,seconds=None,usage=None,error=None,settings=
     evaluation=evaluate(tid,answer) if delivery=='delivered' else None
     outcome=evaluation['state'] if evaluation is not None else delivery
     rec={'id':uuid.uuid4().hex,'created':time.time(),'suite':VERSION,'test':tid,'model_key':key,'provider':provider,'model':model,'prompt_hash':hashlib.sha256(t['prompt'].encode()).hexdigest(),'answer':answer,'seconds':seconds,'usage':usage,'settings':settings or {},'error':error,'outcome':outcome,'evaluation':evaluation}
-    with db() as c:c.execute('INSERT INTO results VALUES (?,?,?)',(rec['id'],rec['created'],json.dumps(rec,ensure_ascii=False)))
+    with db() as c:c.execute('INSERT INTO results VALUES (?,?,?)',(rec['id'],rec['created'],export_guard.checked_record(rec)))
     return rec
 
 
@@ -357,7 +357,8 @@ def grade(rid,points,notes):
     r=get(rid);ev=r['evaluation']
     if r['suite']!=VERSION or not ev or ev.get('state')!='scored' or ev['automatic'] is None or type(points) not in (int,float) or not math.isfinite(points) or not 0<=points<=ev['manual_max']:raise ValueError('Punctajul manual depășește baremul sau evaluarea automată lipsește')
     if not isinstance(notes,str) or not notes.strip() or len(notes)>8000:raise ValueError('Justificare obligatorie (max 8000 caractere)')
-    with db() as c:c.execute('INSERT INTO grades(run_id,created,points,notes) VALUES(?,?,?,?)',(rid,time.time(),points,notes))
+    from export_guard import checked_text
+    with db() as c:c.execute('INSERT INTO grades(run_id,created,points,notes) VALUES(?,?,?,?)',(rid,time.time(),points,checked_text(notes)))
     return get(rid)
 
 
@@ -398,7 +399,8 @@ def approved():
 
 def write_memory():
     p=storage()/'agent_memory.json';tmp=p.with_suffix('.tmp')
-    tmp.write_text(json.dumps({'suite':VERSION,'approved_profiles':approved()},ensure_ascii=False,indent=2),encoding='utf-8');os.replace(tmp,p)
+    from safe_artifacts import write_text
+    write_text(p.parent,p.name,json.dumps({'suite':VERSION,'approved_profiles':approved()},ensure_ascii=False,indent=2))
 
 
 def approve(pid):
@@ -406,7 +408,8 @@ def approve(pid):
     if not p or not p['scores']:raise ValueError('Profil fără scoruri complete pe cel puțin un domeniu')
     p={**p,'approved_at':time.time(),'suite':VERSION,'catalog_version':gemini_api.registry.load()['catalog'].get(p['model'],{}).get('version','') if p['provider']=='gemini' else ''}
     with MEMORY_LOCK:
-        with db() as c:c.execute('INSERT OR REPLACE INTO approvals VALUES (?,?)',(p['model_key'],json.dumps(p,ensure_ascii=False)))
+        from export_guard import checked_record
+        with db() as c:c.execute('INSERT OR REPLACE INTO approvals VALUES (?,?)',(p['model_key'],checked_record(p)))
         write_memory()
     return p
 
@@ -449,7 +452,8 @@ def recheck(rid):
             payload['outcome']=evaluation['state']
             payload['rechecks']=payload.get('rechecks',0)+1
             payload['last_evaluated']=time.time()
-            c.execute('UPDATE results SET payload=? WHERE id=?',(json.dumps(payload,ensure_ascii=False),rid))
+            from export_guard import checked_record
+            c.execute('UPDATE results SET payload=? WHERE id=?',(checked_record(payload),rid))
         return get(rid)
 
 def memory_prompt():

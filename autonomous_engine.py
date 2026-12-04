@@ -16,6 +16,8 @@ import experience_journal as journal
 import intelligence_lab as il
 import storage_paths
 import execution_authority as authority
+import export_guard
+import safe_artifacts as safe
 from security_control import SecurityControl, SecurityDenied, ExecutionOutcome, LAUNCH_GATE
 
 SCHEMA=1
@@ -63,11 +65,11 @@ def load(c,mid):
 
 def event(c,m,kind,detail=None):
     return c.execute('INSERT INTO agent_events(mission,created,kind,payload) VALUES(?,?,?,?)',
-                     (m['id'],time.time(),kind,dump(detail or {}))).lastrowid
+                     (m['id'],time.time(),kind,export_guard.checked_text(dump(detail or {})))).lastrowid
 
 def save(c,m):
     m['updated']=time.time()
-    c.execute('UPDATE agent_missions SET payload=? WHERE id=?',(dump(m),m['id']))
+    c.execute('UPDATE agent_missions SET payload=? WHERE id=?',(export_guard.checked_text(dump(m)),m['id']))
 
 def change(mid,fn):
     with db() as c:
@@ -112,6 +114,7 @@ def create(goal,mode='live',limits=None,routes=None,director='local',cloud_confi
     if mode=='demo':goal=DEMO_GOAL
     if not isinstance(goal,str) or not 1<=len(goal.strip())<=MAX_GOAL:
         raise ValueError('Obiectiv autonom: 1–5000 caractere; împarte misiunile mai lungi')
+    export_guard.checked_text(goal)
     if limits is None:limits={}
     if not isinstance(limits,dict) or set(limits)-set(LIMITS):raise ValueError('Bugete invalide')
     cfg={}
@@ -145,10 +148,10 @@ def create(goal,mode='live',limits=None,routes=None,director='local',cloud_confi
        'status':'ready','created':now,'updated':now,'deadline':None,'pause_requested':False,
        'inflight':None,'invalid':0,'attempts':{},'evidence':[],'reviews':[],'observations':[],
        'uncertain':[],'diagnostics':[],'report':None,'reason':''}
-    folder=workspace(mid);folder.mkdir(parents=True,exist_ok=False)
-    (folder/'mission.md').write_text(goal,encoding='utf-8')
+    folder=workspace(mid)
+    safe.write_text(folder,'mission.md',goal,exclusive=True)
     with db() as c:
-        c.execute('INSERT INTO agent_missions VALUES (?,?)',(mid,dump(m)))
+        c.execute('INSERT INTO agent_missions VALUES (?,?)',(mid,export_guard.checked_text(dump(m))))
         event(c,m,'created',{'director':director,'limits':cfg,'routes':routes,'mode':mode,'engineering_models':allowed_engineering})
     return m
 
@@ -337,6 +340,8 @@ def text_arg(value,limit):
 def validate(m,raw):
     if not isinstance(raw,dict) or set(raw)!= {'kind','reason','args','evidence'}:
         raise ValueError('Contract decizie invalid')
+    if not export_guard.permitted(dump(raw).encode('utf-8')):
+        raise ValueError('Decision withheld: known credential or registry unavailable')
     kind=raw['kind'];args=raw['args'];ids=raw['evidence']
     if not isinstance(kind,str) or kind not in ACTIONS or not isinstance(args,dict):raise ValueError('Acțiune necunoscută')
     reason=text_arg(raw['reason'],500)
@@ -417,7 +422,7 @@ def matching_review(m,claim,ids):
     return None
 
 def observe(m,kind,message):
-    m['observations'].append({'step':m['used']['steps'],'kind':kind,'message':message[:500]})
+    m['observations'].append({'step':m['used']['steps'],'kind':kind,'message':export_guard.diagnostic(message)[:500]})
 
 def decision_failure(mid,causes,*,replan=False,usage=None):
     message=errors.message(causes)
@@ -497,7 +502,7 @@ def final_report(m,action,root,folder):
     lines.extend(['## Review',review_note,'## Limite',
                   'Integritatea fișierelor nu demonstrează corectitudinea științifică. Review AI nu este validare experimentală. Calculele depind de date și ipoteze.',
                   'Acțiuni incerte anterioare: '+str(len(m['uncertain']))+'. Resurse rezervate: '+dump(m['used'])])
-    (folder/'report.md').write_text('\n\n'.join(lines),encoding='utf-8')
+    safe.write_text(folder,'report.md','\n\n'.join(lines),exclusive=True)
     return {'summary':claim,'files':tools.manifest(root,folder),'usage':{},'review':review}
 
 def record_uncertain(c,m,inflight,cause,reason,causes=(),*,metrics=None,files=()):
@@ -525,6 +530,11 @@ def record_uncertain(c,m,inflight,cause,reason,causes=(),*,metrics=None,files=()
     event(c,m,'uncertain',{**record,'route':journal.public_route(record['route']),'journal':terminal})
 
 def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=None,causes=(),metrics=None):
+    if error is not None:error=export_guard.diagnostic(error)
+    if result is not None and not export_guard.permitted(dump(result).encode('utf-8')):
+        result=None;error='Result withheld: known credential or registry unavailable';uncertain=True
+    if diagnostics is not None and not export_guard.permitted(dump(diagnostics).encode('utf-8')):
+        diagnostics=None;uncertain=True
     def op(c,m):
         nonlocal uncertain,error
         f=m['inflight']
@@ -608,8 +618,7 @@ def run_loop(mid):
             ident=m['inflight']['id'];root=workspace(mid);folder=None
             try:
                 folder=tools.safe_path(root,'steps/'+ident)
-                folder.mkdir(parents=True,exist_ok=False)
-                (folder/'action.json').write_text(dump(journal.action_summary(a)),encoding='utf-8')
+                safe.write_text(root,'steps/'+ident+'/action.json',dump(journal.action_summary(a)),exclusive=True)
                 if a['kind'] in ('stop','finish'):
                     m=admit_action(mid,a)
                     f=m['inflight']
@@ -643,6 +652,7 @@ def run_loop(mid):
         with LOCK:ACTIVE.discard(mid)
 
 def interrupt(mid,reason='Proces întrerupt',causes=()):
+    reason=export_guard.diagnostic(reason)
     def op(c,m):
         if m['status']!='running':return
         f=m['inflight']

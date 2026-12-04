@@ -101,9 +101,12 @@ def benchmark(model,confirmed=False):
             text=result['content'].lower();score=25*sum(x in text for x in ('p-204','3.7','245','62'))
         else:
             calls+=1;payload=kumo_fixture(model);result=st.call(model,{'payload':payload},True,authorized=True);pred=result['predictions'];score=100*sum(str(x.get('prediction')).lower() in ('yes','true') for x in pred)/len(pred) if len(pred)==1 else None
-    except Exception as exc:error=str(exc)[:500]
+    except Exception as exc:
+        from export_guard import diagnostic
+        error=diagnostic(exc)[:500]
     rec={'id':uuid.uuid4().hex,'version':'Specialist Smoke 1.0','model':model,'kind':kind,'score':score,'seconds':round(time.monotonic()-start,3),'calls_attempted':calls,'result':result,'error':error,'created':time.time(),'note':'Small deterministic synthetic fixture; not a full capability benchmark.'}
-    (bench_root()/(rec['id']+'.json')).write_text(json.dumps(rec,ensure_ascii=False,indent=2),encoding='utf-8');return rec
+    from safe_artifacts import write_text
+    write_text(bench_root(),rec['id']+'.json',json.dumps(rec,ensure_ascii=False,indent=2),exclusive=True);return rec
 
 def kumo_fixture(model):
     rel=model.endswith('relational');key='instance_id' if rel else 'row_id'

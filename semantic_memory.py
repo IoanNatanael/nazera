@@ -42,11 +42,13 @@ def add(source,text,scope='global',embed=embed_local,space='ollama:embeddinggemm
     with authority.operator_session({'memory'},{'local'},calls,calls) as session:
         def guarded(batch):
             return authority.operator_leaf(session,'memory',{'texts':batch},lambda:embed_local(batch),route='local')
-        return _add_impl(source,text,scope,guarded,space)
+        return _add_impl(source,text,scope,guarded,space,session=session)
 
-def _add_impl(source,text,scope,embed,space):
+def _add_impl(source,text,scope,embed,space,session=None):
     if not isinstance(text,str) or not text.strip() or len(text)>200000:raise ValueError('Text 1–200000 caractere')
     if not isinstance(source,str) or not source.strip() or len(source)>500 or not isinstance(scope,str) or not re.fullmatch(r'global|[a-f0-9]{12}',scope):raise ValueError('Sursă sau scope invalid')
+    from export_guard import checked_record
+    checked_record({'source':source,'text':text,'scope':scope,'space':space})
     chunks=[text[i:i+1600] for i in range(0,len(text),1400)]
     records=[];dimension=None
     for i in range(0,len(chunks),8):
@@ -57,10 +59,16 @@ def _add_impl(source,text,scope,embed,space):
             if dimension is not None and dimension!=len(v):raise ValueError('Dimensiuni vectori incompatibile')
             dimension=len(v);ident=hashlib.sha256((scope+'\0'+source+'\0'+t).encode()).hexdigest()
             records.append((ident,space,source,scope,t,json.dumps(v),time.time()))
-    with db() as c:
-        c.execute('BEGIN IMMEDIATE')
-        c.execute('DELETE FROM chunks WHERE source=? AND scope=? AND space=?',(source,scope,space))
-        c.executemany('INSERT OR REPLACE INTO chunks VALUES (?,?,?,?,?,?,?)',records)
+    def persist():
+        checked_record(records)
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            c.execute('DELETE FROM chunks WHERE source=? AND scope=? AND space=?',(source,scope,space))
+            c.executemany('INSERT OR REPLACE INTO chunks VALUES (?,?,?,?,?,?,?)',records)
+    if session is None:persist()  # trusted injected fixture embedder only
+    else:
+        import execution_authority as authority
+        authority.operator_mutation(session,persist)
     return {'chunks':len(chunks),'space':space,'source':source}
 
 def search(query,scope='global',k=5,embed=embed_local,space='ollama:embeddinggemma'):
@@ -79,4 +87,7 @@ def status():
     return {'path':str(root()),'indexes':[{'space':s,'scope':p,'chunks':n} for s,p,n in rows],'local_model':MODEL}
 
 def delete(source,scope='global'):
-    with db() as c:return c.execute('DELETE FROM chunks WHERE source=? AND scope=?',(source,scope)).rowcount
+    import execution_authority as authority
+    def persist():
+        with db() as c:return c.execute('DELETE FROM chunks WHERE source=? AND scope=?',(source,scope)).rowcount
+    return authority.operator_configuration(persist)

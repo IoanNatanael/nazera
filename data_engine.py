@@ -1,5 +1,6 @@
 """Bounded acquisition from an explicit scientific source. Raw data and hash preserved."""
-import csv, datetime as dt, hashlib, json, math, uuid
+import csv, datetime as dt, hashlib, json, math, uuid, io
+import safe_artifacts as safe
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request
@@ -40,9 +41,10 @@ def _fetch_impl(args,timeout=90):
     obj=json.loads(raw);values=obj['properties']['parameter'];header=obj.get('header',{});fill=header.get('fill_value',-999)
     expected=[(dt.datetime.combine(start,dt.time())+dt.timedelta(hours=i)).strftime('%Y%m%d%H') for i in range(((end-start).days+1)*24)]
     if any(not isinstance(values.get(p),dict) for p in ps):raise ValueError('Parametri absenți din răspuns')
-    ident=uuid.uuid4().hex;folder=root()/ident;folder.mkdir();(folder/'raw.json').write_bytes(raw)
+    ident=uuid.uuid4().hex;folder=root()/ident
+    raw_digest=safe.write_snapshot(folder,'raw.json',raw,exclusive=True)
     missing={p:0 for p in ps}
-    with (folder/'data.csv').open('w',encoding='utf-8',newline='') as f:
+    with io.StringIO(newline='') as f:
         w=csv.writer(f);w.writerow(['time_utc',*ps]);
         for t in expected:
             row=[]
@@ -51,8 +53,9 @@ def _fetch_impl(args,timeout=90):
                 if type(v) not in (int,float) or not math.isfinite(v) or v==fill or v==-999:missing[p]+=1;v=''
                 row.append(v)
             w.writerow([t,*row])
-    meta={'id':ident,'source':'NASA POWER','url':url,'retrieved_at':dt.datetime.now(dt.timezone.utc).isoformat(),'sha256':{n:hashlib.sha256((folder/n).read_bytes()).hexdigest() for n in ('raw.json','data.csv')},'rows':len(expected),'missing':missing,'parameters':{p:obj.get('parameters',{}).get(p,{}) for p in ps},'header':header,'geometry':obj.get('geometry'),'kind':'gridded/reanalysis-derived estimates; not direct site observations; not high-altitude wind','request':args}
-    (folder/'manifest.json').write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding='utf-8');return meta
+        csv_digest=safe.write_text(folder,'data.csv',f.getvalue(),exclusive=True)
+    meta={'id':ident,'source':'NASA POWER','url':url,'retrieved_at':dt.datetime.now(dt.timezone.utc).isoformat(),'sha256':{'raw.json':raw_digest,'data.csv':csv_digest},'rows':len(expected),'missing':missing,'parameters':{p:obj.get('parameters',{}).get(p,{}) for p in ps},'header':header,'geometry':obj.get('geometry'),'kind':'gridded/reanalysis-derived estimates; not direct site observations; not high-altitude wind','request':args}
+    safe.write_text(folder,'manifest.json',json.dumps(meta,ensure_ascii=False,indent=2),exclusive=True);return meta
 
 def _snapshots(ident):
     from safe_artifacts import read_snapshot

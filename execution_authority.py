@@ -450,11 +450,16 @@ def operator_call(kind,args,callback,route=""):
     with operator_session({kind},{route} if route else (),1,calls) as session:
         return operator_leaf(session,kind,args,callback,route)
 
+def operator_mutation(session,callback):
+    if type(session) is not OperatorSession:raise SecurityDenied('operator_session_required')
+    with LAUNCH_GATE:
+        ledger=control()
+        if (_STOP.is_set() or ledger.status()['stopped'] or ledger.activity()!=(session.owner,'operator')
+                or not ledger.grant_exists(session.owner)):
+            raise SecurityDenied('operator_configuration_denied')
+        return callback()
+
 def operator_configuration(callback):
     """Explicit trusted operator mutation, exclusive with execution/SHADOW."""
     with operator_session(set(),set(),1,0) as session:
-        with LAUNCH_GATE:
-            ledger=control()
-            if _STOP.is_set() or ledger.status()['stopped'] or ledger.activity()!=(session.owner,'operator'):
-                raise SecurityDenied('operator_configuration_denied')
-            return callback()
+        return operator_mutation(session,callback)

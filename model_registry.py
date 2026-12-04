@@ -18,7 +18,8 @@ def load():
         return {k:x.get(k,{} if k!='updated' else None) for k in ('catalog','profiles','probes','updated')}
 
 def save(x):
-    f=path();tmp=f.with_suffix('.tmp');tmp.write_text(json.dumps(x,ensure_ascii=False,indent=2),encoding='utf-8');os.replace(tmp,f)
+    from safe_artifacts import write_text
+    f=path();write_text(f.parent,f.name,json.dumps(x,ensure_ascii=False,indent=2))
 
 def normalize(raw):
     name=raw.get('name','')
@@ -51,6 +52,8 @@ def set_profile(model,scores,notes='',samples=1):
     return x['profiles'][model]
 
 def record_probe(model,seconds,ok,usage=None,error=''):
+    from export_guard import diagnostic
+    error=diagnostic(error)
     with LOCK:
         x=load();p=x['probes'].get(model,{});n=p.get('attempts',0)+1;success=p.get('success',0)+int(ok)
         avg=p.get('mean_success_seconds',0)

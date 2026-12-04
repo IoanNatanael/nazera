@@ -33,6 +33,7 @@ from identity import (
 )
 
 TOKEN=secrets.token_urlsafe(24)
+export_guard.register_secret(TOKEN)
 MISSION_GATE=threading.RLock()
 PAGE_CSP="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 DOWNLOAD_CSP="sandbox; default-src 'none'; frame-ancestors 'none'"
@@ -225,7 +226,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/ecosystem/benchmark':return self.respond(200,te.benchmark(body.get('model'),body.get('confirmed')))
             if path=='/api/ecosystem/memory/add':return self.respond(200,sm.add(body.get('source'),body.get('text'),authorized=True))
             if path=='/api/ecosystem/memory/search':return self.respond(200,authority.operator_call('memory',{'query':body.get('query')},lambda:sm.search(body.get('query')),route='local'))
-            if path=='/api/ecosystem/memory/delete':return self.respond(200,authority.operator_configuration(lambda:{'deleted':sm.delete(body.get('source'))}))
+            if path=='/api/ecosystem/memory/delete':return self.respond(200,{'deleted':sm.delete(body.get('source'))})
             if path=='/api/ecosystem/data/fetch':
                 if body.get('confirmed') is not True:raise ValueError('Confirmă descărcarea din sursa publică NASA POWER')
                 return self.respond(200,authority.operator_call('data',body.get('args'),lambda:de.fetch(body.get('args'),True),route='nasa_power'))

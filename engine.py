@@ -46,7 +46,7 @@ def save(m,*,admit=False):
                 ledger.release_activity(m['id'])
         elif m['status'] in ('running','planning'):
             raise SecurityDenied('classic_mission_not_authorized')
-        c.execute('INSERT OR REPLACE INTO missions VALUES (?,?)',(m['id'],json.dumps(m,ensure_ascii=False)))
+        c.execute('INSERT OR REPLACE INTO missions VALUES (?,?)',(m['id'],export_guard.checked_record(m)))
 
 def get(mid):
     with conn() as c: r=c.execute('SELECT payload FROM missions WHERE id=?',(mid,)).fetchone()
@@ -98,6 +98,7 @@ def classic_tool(m,kind,args,callback,route=''):
 
 def validate_plan(raw, providers):
     if not isinstance(raw,dict) or not isinstance(raw.get('tasks'),list): raise ValueError('Planul trebuie să conțină tasks')
+    export_guard.checked_record(raw)
     tasks=raw['tasks']; allowed=set(providers)|{'ollama'}
     if not 2<=len(tasks)<=24: raise ValueError('Planul trebuie să aibă 2–24 sarcini')
     seen=set(); result=[]
@@ -196,6 +197,7 @@ def parse_json(text):
 
 def create(goal,mode,providers,profile='balanced',advisor=False,budget=60):
     if not isinstance(goal,str) or not goal.strip() or len(goal)>200000: raise ValueError('Misiune invalidă (max. 200000 caractere)')
+    export_guard.checked_text(goal)
     if mode not in ('demo','live') or not isinstance(providers,list) or any(p not in PROVIDERS for p in providers): raise ValueError('Configurare invalidă')
     if profile not in ('eco','balanced','max') or type(budget) is not int or not 1<=budget<=200 or type(advisor) is not bool: raise ValueError('Configurare router invalidă')
     if mode=='demo': providers=[];advisor=False
@@ -379,6 +381,7 @@ def lab_task(m,t,prompt,folder):
 def check_review(t,output):
     t.pop('review',None)
     r=parse_json(output)
+    export_guard.checked_record(r)
     if not isinstance(r,dict) or r.get('verdict') not in ('pass','revise') or not isinstance(r.get('findings'),str): raise ValueError('Review invalid: verdict și findings obligatorii')
     t['review']=r
     if r['verdict']=='revise': raise RuntimeError('Review cere revizuire: '+r['findings'][:500])
@@ -439,7 +442,7 @@ def start(mid,retry=False,resume=False):
                             t['status']='waiting' if t['artifact'] is None else 'done'
                             log(m,('Așteaptă răspuns ChatGPT: ' if t['status']=='waiting' else 'Finalizat: ')+t['title'])
                         except Exception as e:
-                            t['status']='failed'; t['error']=str(e)[:600]; log(m,'Eroare: '+t['title']+' — '+t['error'])
+                            t['status']='failed'; t['error']=export_guard.diagnostic(e)[:600]; log(m,'Eroare: '+t['title']+' — '+t['error'])
                             if t.get('review',{}).get('verdict')=='revise' and not t.get('revision_attempt'):
                                 targets=[x for x in m['tasks'] if x['id'] in t['deps'] and x['provider'] in ('ollama','gemini') and x.get('kind')!='review']
                                 # Only revise when no sibling is executing, to avoid stale artifacts.
@@ -476,6 +479,7 @@ def manual_prompt(mid,tid):
 
 def submit_manual(mid,tid,answer):
     if not isinstance(answer,str) or not answer.strip() or len(answer)>300000: raise ValueError('Răspuns invalid (max. 300000 caractere)')
+    export_guard.checked_text(answer)
     with LOCK:
         m=get(mid)
         if mid in ACTIVE or m['status']!='waiting': raise ValueError('Așteaptă oprirea execuției automate')

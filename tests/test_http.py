@@ -60,6 +60,8 @@ class HTTPTest(unittest.TestCase):
                 try:
                     c=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
                     self.addCleanup(c.close)
+                    c.request('GET',route)
+                    r=c.getresponse();self.assertEqual(r.status,403);r.read()
                     c.request('GET',route,headers={'X-Studio-Token':app.TOKEN})
                     r=c.getresponse()
                     self.assertEqual(r.status,200)

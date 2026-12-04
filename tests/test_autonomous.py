@@ -324,16 +324,16 @@ class AutonomousTests(unittest.TestCase):
                     self.assertEqual(code,200)
                     deadline=time.monotonic()+10
                     while time.monotonic()<deadline:
-                        code,raw=call('GET','/api/autonomous/'+mid)
+                        code,raw=call('GET','/api/autonomous/'+mid,authorized=True)
                         self.assertEqual(code,200)
                         m=json.loads(raw)
                         if m['status']!='running' and mid not in ae.ACTIVE:break
                         time.sleep(.025)
                     self.assertEqual(m['status'],'completed_unreviewed')
-                    code,report=call('GET','/api/autonomous/'+mid+'/files/'+quote(m['report']['path'],safe=''))
+                    code,report=call('GET','/api/autonomous/'+mid+'/files/'+quote(m['report']['path'],safe=''),authorized=True)
                     self.assertEqual(code,200)
                     self.assertIn(b'SHA-256',report)
-                    code,_=call('GET','/api/autonomous/'+mid+'/files/'+quote('../secret.txt',safe=''))
+                    code,_=call('GET','/api/autonomous/'+mid+'/files/'+quote('../secret.txt',safe=''),authorized=True)
                     self.assertEqual(code,400)
                     model.assert_not_called()
                 finally:

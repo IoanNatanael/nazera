@@ -2,7 +2,8 @@ import json, os, secrets, socket, string, webbrowser, threading, traceback
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, urlparse, unquote
+from urllib.parse import quote
+from http_routes import parse as parse_route
 import storage_paths
 
 # Resolve the session before engine/quotas imports can read the registry or
@@ -101,13 +102,26 @@ class Handler(BaseHTTPRequestHandler):
     def setup(self):
         self.request.settimeout(5)
         super().setup()
+    def validated_route(self):
+        # BaseHTTPRequestHandler normalizes leading // before dispatch.
+        # Validate the original request-line target instead.
+        words=self.requestline.split()
+        if len(words)!=3 or words[0]!=self.command or words[1]!=self.path or words[2] not in ('HTTP/1.0','HTTP/1.1'):
+            raise ValueError('Invalid request line')
+        self.route=parse_route(self.command,words[1])
+        return self.route
+
+    def send_error(self,code,message=None,explain=None):
+        # Parser/method errors never reflect attacker-controlled request text.
+        self.close_connection=True
+        super().send_error(code,'Invalid or unsupported HTTP request','Request rejected')
+
     def respond(self,status,data,mime='application/json; charset=utf-8',extra=None,csp=PAGE_CSP):
         if isinstance(data,(dict,list)): data=json.dumps(data,ensure_ascii=False).encode()
         if isinstance(data,str): data=data.encode()
         # The HTML bootstrap intentionally carries the session token. All API
         # bodies and downloads must be checked without changing artifact bytes.
-        if (urlparse(self.path).path.startswith('/api/') and urlparse(self.path).path!='/api/health'
-                and status!=403 and not export_guard.permitted(data,extra=(TOKEN,))):
+        if getattr(getattr(self,'route',None),'private',False) and not export_guard.permitted(data,extra=(TOKEN,)):
             status=403;data=b'{"error":"Export blocat: credentiale cunoscute sau verificare indisponibila"}'
             mime='application/json; charset=utf-8';extra=None;csp=PAGE_CSP
         self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer')
@@ -131,14 +145,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Sec-Fetch-Site')=='cross-site':raise ValueError('Cross-site request denied')
     def do_GET(self):
         try:
-            self.guard(); path=urlparse(self.path).path; parts=path.strip('/').split('/')
-            if path.startswith('/api/') and path!='/api/health' and not secrets.compare_digest(self.headers.get('X-Studio-Token',''),TOKEN):return self.respond(403,{'error':'Token invalid'})
+            route=self.validated_route();self.guard();path=route.path;parts=list(route.parts)
+            if route.private and not secrets.compare_digest(self.headers.get('X-Studio-Token',''),TOKEN):return self.respond(403,{'error':'Token invalid'})
             if path=='/': return self.respond(200,render_index(),'text/html; charset=utf-8')
             if path in STATIC:return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),STATIC[path])
             if path=='/api/security/status':return self.respond(200,authority.status())
             if path=='/api/intelligence/capacity':
-                from urllib.parse import parse_qs
-                reserve=int(parse_qs(urlparse(self.path).query).get('reserve',['10'])[0]);return self.respond(200,capacity.forecast(headroom=reserve))
+                return self.respond(200,capacity.forecast(headroom=route.reserve))
             if path=='/api/ecosystem':return self.respond(200,te.catalog())
             if path=='/api/ecosystem/routes':return self.respond(200,te.route_preview())
             if path=='/api/intelligence/suite':return self.respond(200,il.public())
@@ -161,7 +174,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/autonomous':return self.respond(200,ae.list_missions())
             if len(parts)==3 and parts[:2]==['api','autonomous']:return self.respond(200,ae.detail(parts[2]))
             if len(parts)==5 and parts[:2]==['api','autonomous'] and parts[3]=='files':
-                name=unquote(parts[4]);raw=ae.download(parts[2],name)
+                name=route.artifact;raw=ae.download(parts[2],name)
                 return self.download(raw,name)
             if path=='/api/missions': return self.respond(200,e.all_missions())
             if len(parts)>=3 and parts[:2]==['api','missions']:
@@ -169,7 +182,7 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts)==5 and parts[3]=='prompt': return self.respond(200,{'prompt':e.manual_prompt(mid,parts[4])})
                 if len(parts)==3: return self.respond(200,{**m,'artifacts':e.artifacts(mid)})
                 if len(parts)==5 and parts[3]=='files':
-                    name=unquote(parts[4]);
+                    name=route.artifact;
                     if name not in e.artifacts(mid): raise ValueError('Fișier indisponibil')
                     from safe_artifacts import read_snapshot
                     return self.download(read_snapshot(e.workspace(mid),name,16*1024*1024),name)
@@ -178,14 +191,14 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(400,{'error':export_guard.diagnostic(x)[:500],'version':VERSION})
     def do_POST(self):
         try:
-            self.guard()
+            route=self.validated_route();self.guard()
             if not secrets.compare_digest(self.headers.get('X-Studio-Token',''),TOKEN): return self.respond(403,{'error':'Token invalid'})
             lengths=self.headers.get_all('Content-Length',[])
             if len(lengths)!=1 or not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0])>9 or self.headers.get('Transfer-Encoding'):
                 raise ValueError('Invalid request framing')
             if self.headers.get_content_type()!='application/json':raise ValueError('JSON required')
             n=int(lengths[0])
-            if not 0<=n<=(12*1024*1024 if urlparse(self.path).path.endswith('/dataset') else 1600000): raise ValueError('Cerere prea mare')
+            if not 0<=n<=(12*1024*1024 if route.path.endswith('/dataset') else 1600000): raise ValueError('Cerere prea mare')
             raw=self.rfile.read(n)
             if len(raw)!=n:raise ValueError('Incomplete body')
             def unique(pairs):
@@ -197,7 +210,7 @@ class Handler(BaseHTTPRequestHandler):
             def reject_constant(value):raise ValueError('Invalid JSON constant')
             body=json.loads(raw or b'{}',object_pairs_hook=unique,parse_constant=reject_constant)
             if not isinstance(body,dict):raise ValueError('JSON object required')
-            path=urlparse(self.path).path; parts=path.strip('/').split('/')
+            path=route.path;parts=list(route.parts)
             if path=='/api/security/emergency-stop':return self.respond(200,authority.emergency_stop())
             if path=='/api/security/revoke':
                 mid=body.get('mission')
@@ -212,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/ecosystem/benchmark':return self.respond(200,te.benchmark(body.get('model'),body.get('confirmed')))
             if path=='/api/ecosystem/memory/add':return self.respond(200,sm.add(body.get('source'),body.get('text'),authorized=True))
             if path=='/api/ecosystem/memory/search':return self.respond(200,authority.operator_call('memory',{'query':body.get('query')},lambda:sm.search(body.get('query')),route='local'))
-            if path=='/api/ecosystem/memory/delete':return self.respond(200,{'deleted':sm.delete(body.get('source'))})
+            if path=='/api/ecosystem/memory/delete':return self.respond(200,authority.operator_configuration(lambda:{'deleted':sm.delete(body.get('source'))}))
             if path=='/api/ecosystem/data/fetch':
                 if body.get('confirmed') is not True:raise ValueError('Confirmă descărcarea din sursa publică NASA POWER')
                 return self.respond(200,authority.operator_call('data',body.get('args'),lambda:de.fetch(body.get('args'),True),route='nasa_power'))
@@ -242,7 +255,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/intelligence/run':return self.respond(200,il.run(body.get('provider'),body.get('model'),body.get('test'),authorized=True))
             if path=='/api/intelligence/import':return self.respond(200,il.store(body.get('provider','manual'),body.get('model'),body.get('test'),body.get('answer'),settings={'source':'external/manual','parameters':'unreported'}))
             if path=='/api/intelligence/grade':return self.respond(200,authority.operator_configuration(lambda:il.grade(body.get('id'),body.get('points'),body.get('notes'))))
-            if path=='/api/intelligence/recheck':return self.respond(200,il.recheck(body.get('id')))
+            if path=='/api/intelligence/recheck':return self.respond(200,authority.operator_configuration(lambda:il.recheck(body.get('id'))))
             if path=='/api/intelligence/approve':return self.respond(200,authority.operator_configuration(lambda:il.approve(body.get('id'))))
             if path=='/api/intelligence/revoke':return self.respond(200,authority.operator_configuration(lambda:il.revoke(body.get('key'))))
             if path=='/api/lab/test': return self.respond(200,e.python_lab.diagnostic())

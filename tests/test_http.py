@@ -131,3 +131,45 @@ class HTTPTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 with app.LocalServer(server.server_address, app.Handler):
                     self.fail('Duplicate binding to the same port')
+
+    def test_noncanonical_request_rejected_before_data_access(self):
+        import socket
+        mid='1'*12
+        with app.LocalServer(('127.0.0.1',0),app.Handler) as server:
+            port=server.server_address[1]
+            with patch.object(app,'PORT',port),patch.object(app.e,'get',return_value={'id':mid,'goal':'synthetic'}) as get,patch.object(app.e,'artifacts',return_value=[]),patch.object(app.export_guard,'known_secrets',return_value=set()):
+                thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+                try:
+                    for target in ('api/missions/'+mid,'//api/missions/'+mid,'/api/missions/'+mid+'/',
+                                   '/api/missions/'+mid+'/unknown','http://localhost/api/missions/'+mid,
+                                   '/api/missions/'+mid+'?ignored=1','/api/%6dissions/'+mid):
+                        with self.subTest(target=target),socket.create_connection(('127.0.0.1',port),timeout=5) as sock:
+                            sock.sendall(('GET '+target+' HTTP/1.1\r\nHost: 127.0.0.1:'+str(port)+'\r\nConnection: close\r\n\r\n').encode())
+                            raw=b''
+                            while True:
+                                block=sock.recv(4096)
+                                if not block:break
+                                raw+=block
+                            self.assertIn(b' 400 ',raw.split(b'\r\n')[0])
+                    get.assert_not_called()
+                    c=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
+                    c.request('GET','/api/missions/'+mid)
+                    r=c.getresponse();self.assertEqual(r.status,403);r.read()
+                    get.assert_not_called()
+                    c.request('GET','/api/missions/'+mid,headers={'X-Studio-Token':app.TOKEN})
+                    r=c.getresponse();self.assertEqual(r.status,200);self.assertEqual(json.loads(r.read())['goal'],'synthetic')
+                    get.assert_called_once_with(mid);c.close()
+                finally:server.shutdown();thread.join()
+
+    def test_validated_route_controls_secret_filter_even_on_error(self):
+        mid='1'*12
+        marker='fixture-only-credential'
+        with app.LocalServer(('127.0.0.1',0),app.Handler) as server:
+            port=server.server_address[1]
+            with patch.object(app,'PORT',port),patch.object(app.e,'get',return_value={'id':mid,'goal':marker}),patch.object(app.e,'artifacts',return_value=[]),patch.object(app.export_guard,'known_secrets',return_value={marker}):
+                thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+                try:
+                    c=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
+                    c.request('GET','/api/missions/'+mid,headers={'X-Studio-Token':app.TOKEN})
+                    r=c.getresponse();self.assertEqual(r.status,403);self.assertNotIn(marker.encode(),r.read());c.close()
+                finally:server.shutdown();thread.join()

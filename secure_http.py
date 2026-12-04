@@ -31,6 +31,88 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
         return None
 
+def _body(raw):
+    def unique(items):
+        result={}
+        for k,v in items:
+            if k in result:raise ValueError('duplicate key')
+            result[k]=v
+        return result
+    def reject(_):raise ValueError('invalid constant')
+    try:
+        obj=json.loads(raw,object_pairs_hook=unique,parse_constant=reject)
+        if not isinstance(obj,dict):raise ValueError('body')
+        return obj
+    except (ValueError,TypeError,UnicodeError,RecursionError):
+        raise SecurityDenied('transport_body_denied') from None
+
+
+def _wire_effect(active,request,url,method,path):
+    import execution_authority as authority
+    effect=authority.effect_payload()
+    if method=='GET':
+        if active.route=='crossref':
+            from urllib.parse import urlencode
+            expected=urlencode({'query.bibliographic':effect['query'][:500],'rows':8,'select':'DOI,title,author,published,URL,type'})
+            if url.query!=expected:raise SecurityDenied('transport_effect_denied')
+        elif active.route=='nasa_power':
+            import data_engine
+            if request.full_url!=data_engine.request_url(effect)[0]:raise SecurityDenied('transport_effect_denied')
+        else:
+            # Catalog reads only. No arbitrary provider GET paths or payloads.
+            if active.action!='metadata' and active.route.split(':',1)[0]!='openrouter':raise SecurityDenied('transport_effect_denied')
+            provider=active.route.split(':',1)[1] if active.action=='metadata' else 'openrouter'
+            permitted={'gemini':'/v1beta/models','groq':'/openai/v1/models','nvidia':'/v1/models',
+                       'openrouter':'/api/v1/models','cohere':'/v1/models'}
+            import re
+            if provider=='cloudflare':
+                ok=re.fullmatch(r'/client/v4/accounts/[0-9a-fA-F]{32}/ai/models/search',path) is not None
+            else:ok=path==permitted.get(provider)
+            if not ok or request.data is not None:raise SecurityDenied('metadata_path_denied')
+        return
+    settings=effect.get('settings',{})
+    if settings.get('specialist'):
+        if (settings.get('wire_url')!=request.full_url or settings.get('wire_sha256')!=hashlib.sha256(request.data or b'').hexdigest()
+                or settings.get('wire_mime')!=request.get_header('Content-type')):
+            raise SecurityDenied('transport_effect_denied')
+        return
+    body=_body(request.data)
+    if active.action=='memory':
+        if body!={'model':'embeddinggemma','input':effect.get('texts'),'truncate':False}:
+            raise SecurityDenied('transport_effect_denied')
+        return
+    def text_digest(text):
+        return hashlib.sha256(text.encode('utf-8')).hexdigest() if isinstance(text,str) else None
+    if active.route.startswith('gemini:'):
+        contents=body.get('contents')
+        try:text=contents[0]['parts'][0]['text']
+        except (KeyError,IndexError,TypeError):raise SecurityDenied('transport_effect_denied') from None
+        cfg=body.get('generationConfig')
+        if (set(body)!={'contents','generationConfig'} or contents!=[{'parts':[{'text':text}]}]
+                or not isinstance(cfg,dict) or set(cfg)!={'maxOutputTokens','temperature'}
+                or type(cfg['maxOutputTokens']) is not int or not 1<=cfg['maxOutputTokens']<=settings.get('max_output_tokens',4096)
+                or cfg['temperature']!=settings.get('temperature',.2)):
+            raise SecurityDenied('transport_effect_denied')
+    else:
+        messages=body.get('messages')
+        try:text=messages[0]['content']
+        except (KeyError,IndexError,TypeError):raise SecurityDenied('transport_effect_denied') from None
+        if messages!=[{'role':'user','content':text}] or body.get('stream') is not False:
+            raise SecurityDenied('transport_effect_denied')
+        if active.route=='local':
+            expected={'model':settings.get('model'),'messages':messages,'stream':False,
+                      'options':{'temperature':.2,'num_ctx':8192,'num_predict':3000}}
+            if settings.get('json_mode',settings.get('structured',False)):expected['format']='json'
+        else:
+            provider,model=active.route.split(':',1)
+            token_key='max_completion_tokens' if provider=='groq' else 'max_tokens'
+            expected={'model':model,'messages':messages,'stream':False,'temperature':settings.get('temperature',.1),
+                      token_key:settings.get('max_output_tokens',4096)}
+            if provider=='openrouter':expected['provider']={'max_price':{'prompt':0,'completion':0,'request':0,'image':0},'allow_fallbacks':False}
+        if body!=expected:raise SecurityDenied('transport_effect_denied')
+    if text_digest(text)!=effect.get('prompt_sha256'):raise SecurityDenied('transport_effect_denied')
+
+
 def _admit(request):
     import execution_authority as authority
     import export_guard
@@ -78,6 +160,7 @@ def _admit(request):
     # Only payload/query, not authorization headers containing adapter credentials.
     if not export_guard.permitted((url.query.encode('utf-8')+b'\n'+(data or b''))):
         raise SecurityDenied('known_secret_or_registry_unavailable')
+    _wire_effect(active,request,url,method,path)
     return active,method
 
 class _FencedSend:
@@ -149,6 +232,9 @@ class _BoundedResponse:
 def urlopen(request,timeout=120):
     import execution_authority as authority
     if not isinstance(request,Request):request=Request(request)
+    # Copy the validated request into an application-owned object; never retain
+    # the caller's mutable Request through the transport boundary.
+    request=Request(request.full_url,data=request.data,headers=dict(request.header_items()),method=request.get_method())
     active,method=_admit(request)
     metadata=active.action=='metadata' or (active.route.startswith('openrouter:') and method=='GET')
     if metadata:

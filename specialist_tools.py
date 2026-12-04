@@ -62,16 +62,19 @@ def call(model,args,confirmed=False,*,authorized=False):
     import hashlib
     import execution_authority as authority
     digest=hashlib.sha256(json.dumps(args,sort_keys=True,allow_nan=False).encode()).hexdigest()
+    wire=build(model,args)
     def effect():
-        active=authority.provider_sink('nvidia:'+model,digest,{'specialist':model})
-        return _call_impl(model,args,active.seconds)
+        active=authority.provider_sink('nvidia:'+model,digest,{'specialist':model,'wire_url':wire[0],
+                        'wire_sha256':hashlib.sha256(wire[1]).hexdigest(),'wire_mime':wire[2]})
+        return _call_impl(model,args,active.seconds,wire=wire)
     import export_guard
     if not export_guard.permitted(json.dumps(args,ensure_ascii=False,allow_nan=False).encode()):
         raise authority.SecurityDenied('known_secret_or_registry_unavailable')
     return authority.operator_call('delegate',{'prompt':digest,'model':model},effect,route='nvidia:'+model)
 
-def _call_impl(model,args,seconds=120):
-    url,data,mime=build(model,args)
+def _call_impl(model,args,seconds=120,*,wire=None):
+    if wire is None:raise PermissionError('Wire binding required')
+    url,data,mime=wire
     # Count the actual request once; reserve text conservatively, image tokens unknown.
     import execution_authority as authority
     ident=authority.provider_reservation('nvidia:'+model)

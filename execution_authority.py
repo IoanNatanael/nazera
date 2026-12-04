@@ -133,6 +133,13 @@ def recheck(active=None):
             references=active.references,data_class='LOCAL',calls=int(model),tokens=MAX_OPERATION_TOKENS if model else 0,
             seconds=active.seconds)
     ledger.check_running(active.execution_id,active.mission_id,binding=req.binding)
+    if active.route=='local' and active.action in ('director','delegate','review','local_model'):
+        expected=active.arguments.get('model')
+        if expected is None and not active.mission_id.startswith('operator:') and len(active.mission_id)==32:
+            import autonomous_engine
+            expected=autonomous_engine.get(active.mission_id)['local_model']
+        if expected is not None and active.local_model!=expected:
+            raise SecurityDenied('model_binding_mismatch')
     slot=ledger.activity()
     if slot is None or slot[0]!=active.mission_id:
         raise SecurityDenied("activity_owner_mismatch")

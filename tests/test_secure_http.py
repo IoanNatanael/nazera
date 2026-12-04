@@ -54,3 +54,19 @@ class FencedTransportTests(unittest.TestCase):
                 opener.assert_not_called()
             return 'blocked'
         self.assertEqual(auth.operator_call('local_model',{'prompt':'synthetic','model':'fixture'},effect,route='local'),'blocked')
+
+    def test_wire_payload_and_model_must_match_bound_effect(self):
+        import json
+        def operation():
+            auth.provider_sink('local','synthetic',{'model':'fixture'})
+            body={'model':'fixture','messages':[{'role':'user','content':'synthetic'}],
+                  'stream':False,'options':{'temperature':.2,'num_ctx':8192,'num_predict':3000}}
+            def req(obj):return Request('http://127.0.0.1:11434/api/chat',data=json.dumps(obj).encode())
+            self.assertEqual(net._admit(req(body))[1],'POST')
+            for changed in ({**body,'model':'other'},{**body,'messages':[{'role':'user','content':'changed'}]},
+                            {**body,'options':{'temperature':2}}, {**body,'tools':[]}):
+                with self.assertRaises(SecurityDenied):net._admit(req(changed))
+            auth.current().effect_payload['settings']['model']='other'
+            with self.assertRaises(SecurityDenied):net._admit(req(body))
+            return 'ok'
+        self.assertEqual(auth.operator_call('local_model',{'prompt':'synthetic','model':'fixture'},operation,route='local'),'ok')

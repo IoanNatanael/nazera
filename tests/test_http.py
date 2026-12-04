@@ -173,3 +173,28 @@ class HTTPTest(unittest.TestCase):
                     c.request('GET','/api/missions/'+mid,headers={'X-Studio-Token':app.TOKEN})
                     r=c.getresponse();self.assertEqual(r.status,403);self.assertNotIn(marker.encode(),r.read());c.close()
                 finally:server.shutdown();thread.join()
+
+    def test_independent_stop_signal_with_http_slots_saturated(self):
+        import socket,subprocess,sys,tempfile,time
+        from storage_fixtures import isolated_storage
+        with tempfile.TemporaryDirectory() as td,isolated_storage(td),patch.object(app,'MAX_HTTP_WORKERS',1),app.LocalServer(('127.0.0.1',0),app.Handler) as server:
+            app.authority.startup_recover()
+            port=server.server_address[1]
+            done=threading.Event()
+            watcher=threading.Thread(target=app.authority.watch_stop,args=(done,Path(td)),daemon=True)
+            watcher.start()
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            slow=socket.create_connection(('127.0.0.1',port),timeout=2)
+            try:
+                slow.sendall(b'GET / HTTP/1.1\r\n')
+                until=time.monotonic()+2
+                while server._request_slots._value and time.monotonic()<until:time.sleep(.01)
+                self.assertEqual(server._request_slots._value,0)
+                result=subprocess.run([sys.executable,'-B','-X','utf8','stop_signal.py','--workspace',str(Path(td).resolve())],capture_output=True,text=True,timeout=10)
+                self.assertEqual(result.returncode,0,result.stderr)
+                watcher.join(5);self.assertFalse(watcher.is_alive())
+                self.assertTrue(app.authority.control().status()['stopped'])
+                from security_control import SecurityDenied
+                with self.assertRaises(SecurityDenied):
+                    app.authority.operator_call('calculate',{},lambda:self.fail('unexpected'))
+            finally:done.set();watcher.join(2);slow.close();server.shutdown();thread.join()

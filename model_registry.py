@@ -81,4 +81,5 @@ def save_benchmark(model,prompt,answer,seconds,usage):
     if not re.fullmatch(r'[a-zA-Z0-9._-]{1,150}',model) or model in ('.','..'):raise ValueError('Model invalid')
     run=uuid.uuid4().hex;folder=path().parent/'model_benchmarks'/model;folder.mkdir(parents=True,exist_ok=True)
     record={'id':run,'model':model,'prompt':prompt,'answer':answer,'seconds':round(seconds,3),'usage':usage,'created':time.time()}
-    target=folder/(run+'.json');target.write_text(json.dumps(record,ensure_ascii=False,indent=2),encoding='utf-8');return record
+    import export_guard
+    target=folder/(run+'.json');target.write_text(export_guard.checked_text(json.dumps(record,ensure_ascii=False,indent=2)),encoding='utf-8');return record

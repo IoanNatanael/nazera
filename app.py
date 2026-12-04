@@ -87,6 +87,8 @@ class Handler(BaseHTTPRequestHandler):
         for k,v in (extra or {}).items(): self.send_header(k,v)
         self.end_headers(); self.wfile.write(data)
     def download(self,data,name,mime='application/octet-stream'):
+        if not export_guard.downloadable(name,data,extra=(TOKEN,)):
+            return self.respond(403,{'error':'Export blocat: format opac sau verificare credențiale nereușită'})
         name=''.join(ch for ch in Path(name).name if ch.isprintable())
         safe=string.ascii_letters+string.digits+'._- '
         fallback=''.join(ch if ch in safe else '_' for ch in name).strip(' .') or 'artifact'
@@ -144,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.download(p.read_bytes(),name)
             self.respond(404,{'error':'Rută necunoscută'})
         except Exception as x:
-            self.respond(400,{'error':str(x)[:500],'version':VERSION})
+            self.respond(400,{'error':export_guard.diagnostic(x)[:500],'version':VERSION})
     def do_POST(self):
         try:
             self.guard()
@@ -237,7 +239,7 @@ class Handler(BaseHTTPRequestHandler):
                     check_agent_idle();return self.respond(200,e.start(parts[2],parts[3]=='retry'))
             self.respond(404,{'error':'Rută necunoscută'})
         except Exception as x:
-            self.respond(400,{'error':str(x)[:500],'version':VERSION})
+            self.respond(400,{'error':export_guard.diagnostic(x)[:500],'version':VERSION})
     def log_message(self,*args): pass
 if __name__=='__main__':
     print(f'{STARTUP_TITLE} · {RELEASE} · {AGENT_NAME}', flush=True)

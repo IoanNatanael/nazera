@@ -60,7 +60,8 @@ def workspace(mid):
 
 def log(m,msg):
     with LOCK:
-        m['events'].append({'time':time.strftime('%H:%M:%S'),'text':msg}); save(m)
+        import export_guard
+        m['events'].append({'time':time.strftime('%H:%M:%S'),'text':export_guard.diagnostic(msg)}); save(m)
 
 def available():
     # Arbitrary agent CLI is disabled until an independently qualified runtime exists.
@@ -282,7 +283,8 @@ def execute_task(m,t):
     elif t['provider']=='chatgpt': return None
     else: output=cli_response(t['provider'],prompt,folder)
     if not output.strip(): raise RuntimeError('Răspuns gol')
-    name=t['id']+'.md'; (base/name).write_text(output,encoding='utf-8')
+    import export_guard
+    name=t['id']+'.md'; (base/name).write_text(export_guard.checked_text(output),encoding='utf-8')
     if t.get('kind')=='review':
         check_review(t,output)
     return name

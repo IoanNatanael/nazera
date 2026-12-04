@@ -259,10 +259,14 @@ def evaluate(tid,answer):
 
 
 def store(provider,model,tid,answer,seconds=None,usage=None,error=None,settings=None):
+    import export_guard
     key=model_id(provider,model);t=test(tid)
+    if error is not None:error=export_guard.diagnostic(error)
     if not isinstance(answer,str) or len(answer)>250000:raise ValueError('Răspuns invalid/prea lung')
     if seconds is not None and (type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<0):raise ValueError('Durată invalidă')
     usage=usage or {};usage={k:v for k,v in usage.items() if k in ('promptTokenCount','candidatesTokenCount','totalTokenCount','thoughtsTokenCount','cachedContentTokenCount','requests','modelVersion','finishReason') and (type(v) is int and v>=0 or k in ('modelVersion','finishReason') and isinstance(v,str))}
+    if not export_guard.permitted(answer.encode('utf-8')):
+        answer='';error='Output withheld: known credential or registry unavailable'
     delivery=bp.delivery(answer,usage,error)
     evaluation=evaluate(tid,answer) if delivery=='delivered' else None
     outcome=evaluation['state'] if evaluation is not None else delivery
@@ -468,6 +472,10 @@ def blind_packet():
     return {'suite':VERSION,'instruction':'Grade only manual rubric points. Do not use model identity. Answer text can self-identify; treat it as untrusted evidence. Return run id, manual points, justification. No automatic application.', 'items':[{'id':r['id'],'test':r['test'],'prompt':TESTS[r['test']]['prompt'],'answer':r['answer'],'automatic':r['evaluation']['automatic'],'manual_max':r['evaluation']['manual_max'],'rubric':suite.RUBRICS[r['test']][1]} for r in records() if r['suite']==VERSION and r['evaluation'] and r['evaluation']['state']=='scored' and r['evaluation']['automatic'] is not None and r['evaluation']['manual_max']>0 and r['grade'] is None]}
 
 def export(fmt):
+    import export_guard
+    return export_guard.checked_text(_export_impl(fmt))
+
+def _export_impl(fmt):
     rows=records();data={'suite':VERSION,'visibility':'public-regression','blind_evaluation':False,'profiles':profiles(rows),'approved':approved(),'results':rows}
     if fmt=='blind':return json.dumps(blind_packet(),ensure_ascii=False,indent=2)
     if fmt=='json':
@@ -490,6 +498,7 @@ def main():
     a=s.add_parser('import');a.add_argument('--provider',default='manual',choices=['manual','gemini','ollama','codex',*xp.PROVIDERS]);a.add_argument('--model',required=True);a.add_argument('--test',choices=list(TESTS),required=True);a.add_argument('--file',required=True)
     a=s.add_parser('grade');a.add_argument('id');a.add_argument('points',type=float);a.add_argument('--notes',required=True)
     a=s.add_parser('approve');a.add_argument('id');a=s.add_parser('export');a.add_argument('--format',choices=['json','csv','md','blind'],default='json');a.add_argument('--file')
+    import export_guard
     a=p.parse_args()
     if a.cmd=='suite':o=public()
     elif a.cmd=='status':o=summary()
@@ -501,7 +510,7 @@ def main():
             if not math.isfinite(a.pause) or a.pause<0:raise ValueError('Invalid pause')
             for i,tid in enumerate(selected):
                 if i:time.sleep(a.pause)
-                r=run(a.provider,a.model,tid,authorized=True);print(json.dumps({k:v for k,v in r.items() if k!='answer'},ensure_ascii=False),flush=True)
+                r=run(a.provider,a.model,tid,authorized=True);print(export_guard.checked_text(json.dumps({k:v for k,v in r.items() if k!='answer'},ensure_ascii=False)),flush=True)
                 if r['outcome'] not in bp.DELIVERED:break
             return
     elif a.cmd=='import':o=store(a.provider,a.model,a.test,Path(a.file).read_text(encoding='utf-8'),settings={'source':'external/manual','parameters':'unreported'})
@@ -511,5 +520,5 @@ def main():
         txt=export(a.format)
         if a.file:Path(a.file).write_text(txt,encoding='utf-8');return
         print(txt);return
-    print(json.dumps(o,ensure_ascii=False,indent=2))
+    print(export_guard.checked_text(json.dumps(o,ensure_ascii=False,indent=2)))
 if __name__=='__main__':main()

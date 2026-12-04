@@ -322,7 +322,8 @@ def _execute_impl(m,action,root,folder):
     else:raise ValueError('Instrument neacceptat')
     if not text.strip():raise ValueError('Rezultat gol')
     output=folder/'result.txt'
-    output.write_text(text,encoding='utf-8')
+    import export_guard
+    output.write_text(export_guard.checked_text(text),encoding='utf-8')
     files=manifest(root,folder)
     if dataset_hashes:
         file_hashes={row['path']:row['sha256'] for row in files}

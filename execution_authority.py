@@ -182,11 +182,28 @@ def provider_reservation(route):
         raise SecurityDenied("quota_binding_denied")
     return active.execution_id
 
+def validate_quota(active,receipt):
+    if not isinstance(receipt,str) or ':' not in receipt or ':' not in active.route:
+        raise SecurityDenied('quota_binding_denied')
+    provider,model=active.route.split(':',1)
+    source,_,ident=receipt.partition(':')
+    if source!=provider or not ident.isascii() or not ident.isdecimal() or len(ident)>18 or int(ident)<1:
+        raise SecurityDenied('quota_binding_denied')
+    if provider=='gemini':
+        import quotas
+        valid=quotas.reservation_matches(active.execution_id,model,int(ident))
+    else:
+        import external_providers as xp
+        valid=xp.reservation_matches(active.execution_id,provider,model,int(ident))
+    if not valid:raise SecurityDenied('quota_binding_denied')
+
+
 def record_quota(route,receipt):
     with LAUNCH_GATE:
         active=recheck()
         if active.route!=route or not active.effect_used:
             raise SecurityDenied("quota_binding_denied")
+        validate_quota(active,receipt)
         control().record_quota(active.execution_id,active.mission_id,receipt)
 
 def begin_transport():
@@ -194,8 +211,12 @@ def begin_transport():
     active=recheck()
     if not active.effect_used or active.transport_claimed:
         raise SecurityDenied("transport_not_authorized")
-    quota_required=active.action in ("director","delegate","review","local_model") and active.route!="local"
-    control().begin_transport(active.execution_id,active.mission_id,active.route,quota_required)
+    quota_required=active.action in ('director','delegate','review','local_model') and active.route!='local'
+    # NVIDIA specialized operator calls also consume an external reservation.
+    quota_required=quota_required or (active.route.startswith('nvidia:') and active.action!='metadata')
+    ledger=control()
+    if quota_required:validate_quota(active,ledger.quota_receipt(active.execution_id))
+    ledger.begin_transport(active.execution_id,active.mission_id,active.route,quota_required)
     active.transport_claimed=True
 
 def guarded_launch(launch,*args,**kwargs):

@@ -159,21 +159,23 @@ class DispatchTests(unittest.TestCase):
 
     def test_unknown_effect_cannot_be_replayed_in_new_operator_session(self):
         import execution_authority as auth
+        import quotas
         seen=[]
         def interrupted():
-            auth.provider_sink('groq:a','synthetic',{'timeout_seconds':15})
-            auth.record_quota('groq:a','fixture:1')
+            auth.provider_sink('gemini:gemini-4-hydrogen','synthetic',{'timeout_seconds':15})
+            row=quotas.reserve('gemini-4-hydrogen',100,execution_id=auth.current().execution_id)
+            auth.record_quota('gemini:gemini-4-hydrogen','gemini:'+str(row))
             auth.begin_transport()
             seen.append('dispatch')
             raise TimeoutError('synthetic')
         with self.assertRaises(TimeoutError):
-            auth.operator_call('delegate',{'prompt':'synthetic'},interrupted,route='groq:a')
+            auth.operator_call('delegate',{'prompt':'synthetic'},interrupted,route='gemini:gemini-4-hydrogen')
         auth.startup_recover()
         def replay():
-            auth.provider_sink('groq:a','synthetic',{'timeout_seconds':10})
+            auth.provider_sink('gemini:gemini-4-hydrogen','synthetic',{'timeout_seconds':10})
             seen.append('duplicate')
         with self.assertRaises(SecurityDenied):
-            auth.operator_call('delegate',{'prompt':'synthetic'},replay,route='groq:a')
+            auth.operator_call('delegate',{'prompt':'synthetic'},replay,route='gemini:gemini-4-hydrogen')
         self.assertEqual(seen,['dispatch'])
 
     def test_quota_reservation_rolls_back_duplicate_execution_link(self):
@@ -188,11 +190,14 @@ class DispatchTests(unittest.TestCase):
 
     def test_transport_requires_durable_quota_receipt_and_is_single_use(self):
         import execution_authority as auth
+        import quotas
         def effect():
-            auth.provider_sink('groq:a','synthetic',{})
+            auth.provider_sink('gemini:gemini-4-hydrogen','synthetic',{})
             with self.assertRaises(SecurityDenied):auth.begin_transport()
-            auth.record_quota('groq:a','fixture:1')
+            with self.assertRaises(SecurityDenied):auth.record_quota('gemini:gemini-4-hydrogen','gemini:1')
+            row=quotas.reserve('gemini-4-hydrogen',100,execution_id=auth.current().execution_id)
+            auth.record_quota('gemini:gemini-4-hydrogen','gemini:'+str(row))
             auth.begin_transport()
             with self.assertRaises(SecurityDenied):auth.begin_transport()
             return 'ok'
-        self.assertEqual(auth.operator_call('delegate',{'prompt':'synthetic'},effect,route='groq:a'),'ok')
+        self.assertEqual(auth.operator_call('delegate',{'prompt':'synthetic'},effect,route='gemini:gemini-4-hydrogen'),'ok')

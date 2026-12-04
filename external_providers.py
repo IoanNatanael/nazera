@@ -44,12 +44,15 @@ def root():
 
 @contextmanager
 def db():
-    c=sqlite3.connect(root()/'providers.sqlite',timeout=30)
+    from security_state import connect
+    c=connect(root()/'providers.sqlite',timeout=30)
+    c.execute('BEGIN IMMEDIATE')
     c.execute('CREATE TABLE IF NOT EXISTS config (provider TEXT PRIMARY KEY, payload TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS usage (provider TEXT, model TEXT, ts REAL, tokens INTEGER, neurons INTEGER)')
     c.execute('CREATE TABLE IF NOT EXISTS usage_execution_links (execution_id TEXT PRIMARY KEY, usage_id INTEGER NOT NULL UNIQUE)')
     c.execute('CREATE TABLE IF NOT EXISTS telemetry (provider TEXT, model TEXT, payload TEXT, PRIMARY KEY(provider,model))')
     try:
+        c.commit()
         with c:yield c
     finally:c.close()
 
@@ -469,6 +472,7 @@ def _generate_impl(p,model,prompt,metrics,settings,checked=False):
     actual=pairs.get('totalTokenCount')
     if type(actual) is int and actual>0 and actual>=(pairs.get('promptTokenCount') or 0)+(pairs.get('candidatesTokenCount') or 0):
         with db() as c:
+            c.execute('BEGIN IMMEDIATE')
             c.execute('UPDATE usage SET tokens=? WHERE rowid=?',(actual,x['_reservation_id']))
             # Release excess reserved Neurons only for a published rate and complete usage.
             if p=='cloudflare' and model in CF_NEURONS and type(pairs.get('promptTokenCount')) is int and type(pairs.get('candidatesTokenCount')) is int:
@@ -526,3 +530,9 @@ if __name__=='__main__':
         result=authority.operator_call('metadata',{'provider':args.provider},lambda:discover(args.provider),route='metadata:'+args.provider)
     else:result=status(args.provider) if args.provider else all_status()
     print(export_guard.checked_text(json.dumps(result,ensure_ascii=False,indent=2)))
+
+def reservation_matches(execution_id,provider,model,row):
+    with db() as c:
+        return c.execute("SELECT 1 FROM usage_execution_links l JOIN usage u ON u.rowid=l.usage_id "
+                         "WHERE l.execution_id=? AND l.usage_id=? AND u.provider=? AND u.model=?",
+                         (execution_id,row,provider,model)).fetchone() is not None

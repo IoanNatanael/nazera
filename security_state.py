@@ -14,24 +14,31 @@ import tempfile
 
 TABLES=('control','grants','executions','execution_activity')
 ANCHOR='.nazera-security-state.json'
+RELATED={
+    'quota.sqlite':('.nazera-quota-state.json',('calls','external_calls','quota_execution_links','cooldown'),'quota_execution_links'),
+    'providers.sqlite':('.nazera-provider-state.json',('config','usage','usage_execution_links','telemetry'),'usage_execution_links'),
+}
 
 def deny():
     from security_control import SecurityDenied
     return SecurityDenied('security_state_reconciliation_required')
 
 def anchor_path(path):
-    return Path(path).parent/ANCHOR
+    path=Path(path)
+    return path.parent/RELATED.get(path.name,(ANCHOR,TABLES,None))[0]
 
 def snapshot(db):
     found={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    present=set(TABLES)&found
-    if not present:return None
-    if present!=set(TABLES):raise deny()
+    _,tables,activation=RELATED.get(db.host_path.name,(ANCHOR,TABLES,None))
+    present=set(tables)&found
+    if not present or activation is not None and activation not in found:return None
+    if present!=set(tables):raise deny()
     h=hashlib.sha256()
-    for table in TABLES:
+    for table in tables:
         schema=db.execute("SELECT sql FROM sqlite_master WHERE name=?",(table,)).fetchone()
         h.update(json.dumps(tuple(schema),ensure_ascii=True).encode()+b'\n')
-        for row in db.execute('SELECT * FROM '+table+' ORDER BY 1'):
+        query=('SELECT rowid,* FROM '+table+' ORDER BY rowid' if activation else 'SELECT * FROM '+table+' ORDER BY 1')
+        for row in db.execute(query):
             h.update(json.dumps(tuple(row),ensure_ascii=True,allow_nan=False,separators=(',',':')).encode()+b'\n')
     return h.hexdigest()
 

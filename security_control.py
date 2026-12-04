@@ -556,6 +556,13 @@ class SecurityControl:
                 raise SecurityDenied("quota_binding_denied")
             db.execute("UPDATE executions SET quota_receipt=? WHERE id=?",(receipt,execution_id))
 
+    def quota_receipt(self,execution_id):
+        with self._tx() as db:
+            self._policy(db)
+            row=db.execute('SELECT quota_receipt FROM executions WHERE id=?',(execution_id,)).fetchone()
+            if row is None:raise SecurityDenied('quota_binding_denied')
+            return row[0]
+
     def begin_transport(self, execution_id, mission_id, destination, quota_required):
         """One irreversible transport claim. Called under LAUNCH_GATE at first send."""
         with self._tx() as db:

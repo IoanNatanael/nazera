@@ -414,3 +414,8 @@ def operator_call(kind,args,callback,route=""):
     calls=int(kind in ("director","delegate","review","local_model","memory"))
     with operator_session({kind},{route} if route else (),1,calls) as session:
         return operator_leaf(session,kind,args,callback,route)
+
+def operator_configuration(callback):
+    """Explicit trusted operator mutation, exclusive with execution/SHADOW."""
+    with operator_session(set(),set(),1,0):
+        return callback()

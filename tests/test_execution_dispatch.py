@@ -145,3 +145,14 @@ class DispatchTests(unittest.TestCase):
             with self.assertRaises(SecurityDenied):
                 auth.operator_call('calculate',{'fixture':False},lambda:events.append('unexpected'))
             self.assertEqual(events,['synthetic-process'])
+
+    def test_operator_configuration_excludes_active_execution(self):
+        import execution_authority as auth
+        marker=[]
+        m,a,root,folder=self.pending()
+        with self.assertRaises(SecurityDenied):
+            auth.operator_configuration(lambda:marker.append('unexpected'))
+        self.assertEqual(marker,[])
+        ae.interrupt(m['id'])
+        auth.operator_configuration(lambda:marker.append('operator'))
+        self.assertEqual(marker,['operator'])

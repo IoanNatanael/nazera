@@ -101,7 +101,7 @@ def _wire_effect(active,request,url,method,path):
             raise SecurityDenied('transport_effect_denied')
         if active.route=='local':
             expected={'model':settings.get('model'),'messages':messages,'stream':False,
-                      'options':{'temperature':.2,'num_ctx':8192,'num_predict':3000}}
+                      'options':{'temperature':settings.get('temperature',.2),'num_ctx':settings.get('context_window_tokens',8192),'num_predict':settings.get('max_output_tokens',3000)}}
             if settings.get('json_mode',settings.get('structured',False)):expected['format']='json'
         else:
             provider,model=active.route.split(':',1)

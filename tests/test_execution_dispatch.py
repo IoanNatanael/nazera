@@ -227,3 +227,12 @@ class DispatchTests(unittest.TestCase):
             auth.startup_recover()
             self.assertTrue(auth.control().status()['stopped'])
             with self.assertRaises(SecurityDenied):auth.operator_call('calculate',{},lambda:self.fail('unexpected'))
+
+    def test_recovery_cannot_clear_idle_leaf_of_live_operator_session(self):
+        import execution_authority as auth
+        with auth.operator_session({'calculate'},set(),2,0) as session:
+            with self.assertRaises(SecurityDenied):auth.startup_recover()
+            self.assertEqual(auth.control().activity(),(session.owner,'operator'))
+            self.assertEqual(auth.operator_leaf(session,'calculate',{'fixture':1},lambda:7),7)
+        auth.startup_recover()
+        self.assertIsNone(auth.control().activity())

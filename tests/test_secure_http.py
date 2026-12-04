@@ -70,3 +70,15 @@ class FencedTransportTests(unittest.TestCase):
             with self.assertRaises(SecurityDenied):net._admit(req(body))
             return 'ok'
         self.assertEqual(auth.operator_call('local_model',{'prompt':'synthetic','model':'fixture'},operation,route='local'),'ok')
+
+    def test_nondefault_local_settings_are_bound_to_actual_payload(self):
+        import json
+        def effect():
+            auth.provider_sink('local','synthetic',{'model':'fixture','temperature':.1,'max_output_tokens':4096})
+            body={'model':'fixture','messages':[{'role':'user','content':'synthetic'}],
+                  'stream':False,'options':{'temperature':.1,'num_ctx':8192,'num_predict':4096}}
+            def req():return Request('http://127.0.0.1:11434/api/chat',data=json.dumps(body).encode())
+            self.assertEqual(net._admit(req())[1],'POST')
+            body['options']['num_predict']=3000
+            with self.assertRaises(SecurityDenied):net._admit(req())
+        auth.operator_call('local_model',{'prompt':'synthetic','model':'fixture'},effect,route='local')

@@ -189,8 +189,7 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts)==5 and parts[3]=='files':
                     name=route.artifact;
                     if name not in e.artifacts(mid): raise ValueError('Fișier indisponibil')
-                    from safe_artifacts import read_snapshot
-                    return self.download(read_snapshot(e.workspace(mid),name,16*1024*1024),name)
+                    return self.download(e.read_artifact(mid,name),name)
             self.respond(404,{'error':'Rută necunoscută'})
         except Exception as x:
             self.respond(400,{'error':export_guard.diagnostic(x)[:500],'version':VERSION})
@@ -258,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(200,{'answer':answer,'seconds':round(time.monotonic()-start,2),'usage':metrics})
             if path=='/api/intelligence/plan':return self.respond(200,il.plan_run(body.get('provider'),body.get('model'),body.get('tests')))
             if path=='/api/intelligence/run':return self.respond(200,il.run(body.get('provider'),body.get('model'),body.get('test'),authorized=True))
-            if path=='/api/intelligence/import':return self.respond(200,il.store(body.get('provider','manual'),body.get('model'),body.get('test'),body.get('answer'),settings={'source':'external/manual','parameters':'unreported'}))
+            if path=='/api/intelligence/import':return self.respond(200,authority.operator_configuration(lambda:il.store(body.get('provider','manual'),body.get('model'),body.get('test'),body.get('answer'),settings={'source':'external/manual','parameters':'unreported'})))
             if path=='/api/intelligence/grade':return self.respond(200,authority.operator_configuration(lambda:il.grade(body.get('id'),body.get('points'),body.get('notes'))))
             if path=='/api/intelligence/recheck':return self.respond(200,authority.operator_configuration(lambda:il.recheck(body.get('id'))))
             if path=='/api/intelligence/approve':return self.respond(200,authority.operator_configuration(lambda:il.approve(body.get('id'))))

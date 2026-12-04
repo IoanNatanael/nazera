@@ -12,8 +12,8 @@ def simulate(path):
     p=Path(path);safe.write_text(p.parent,p.name,f.getvalue())
     return rows
 
-def verify(path):
-    p=Path(path);rows=list(csv.DictReader(io.StringIO(safe.read_snapshot(p.parent,p.name,safe.MAX_TEXT).decode('utf-8'))))
+def verify(path,*,digest=None):
+    p=Path(path);rows=list(csv.DictReader(io.StringIO(safe.read_snapshot(p.parent,p.name,safe.MAX_TEXT,digest=digest).decode('utf-8'))))
     if len(rows)!=7: raise ValueError('Număr de scenarii greșit')
     last=2
     for r in rows:

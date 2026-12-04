@@ -5,6 +5,17 @@ import stat
 import uuid
 from contextlib import contextmanager, ExitStack
 from pathlib import Path
+from contextvars import ContextVar
+
+_WRITES=ContextVar('artifact_writes',default=None)
+
+@contextmanager
+def capture_writes(root):
+    """Record digests of the exact bytes published by this trusted task."""
+    result={}
+    token=_WRITES.set((Path(root).absolute(),result))
+    try:yield result
+    finally:_WRITES.reset(token)
 
 MAX_TEXT=8*1024*1024
 
@@ -112,6 +123,7 @@ def write_snapshot(root,name,raw,*,exclusive=False,limit=MAX_TEXT):
     tokens=parts(name)
     if not isinstance(raw,bytes) or len(raw)>limit:raise ValueError('Artifact size or type rejected')
     checked_bytes(raw)
+    checked_bytes(name.encode('utf-8'))
     temp='.stage-'+uuid.uuid4().hex
     try:
         with _directory(root,tokens[:-1],create=True) as (path,fd):
@@ -141,7 +153,13 @@ def write_snapshot(root,name,raw,*,exclusive=False,limit=MAX_TEXT):
             finally:
                 try:os.unlink(tmp,**opts)
                 except FileNotFoundError:pass
-        return hashlib.sha256(raw).hexdigest()
+        digest=hashlib.sha256(raw).hexdigest()
+        receipt=_WRITES.get()
+        if receipt is not None:
+            base,entries=receipt
+            published=Path(root).absolute().joinpath(*tokens)
+            if published.is_relative_to(base):entries[published.relative_to(base).as_posix()]=digest
+        return digest
     except OSError as exc:raise ValueError('Artifact publication failed') from exc
 
 def write_text(root,name,text,**kw):

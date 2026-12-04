@@ -25,6 +25,7 @@ import stop_signal
 _ACTIVE = ContextVar("nazera_execution", default=None)
 _STOP = threading.Event()
 _LIVE = {}
+_OPERATOR_OWNERS = set()
 
 
 def is_stopped():
@@ -323,16 +324,15 @@ def status():
 def startup_recover():
     """Only call after acquiring the exclusive application socket."""
     import engine
-    if current() is not None or engine.ACTIVE:
-        raise SecurityDenied('recovery_requires_idle_owner')
     import autonomous_engine
-    if autonomous_engine.ACTIVE:
-        raise SecurityDenied('recovery_requires_idle_owner')
-    if stop_signal.requested(storage_paths.workspace_data()):emergency_stop()
-    with LAUNCH_GATE,engine.conn() as db:
-        db.execute("BEGIN IMMEDIATE")
-        ledger=install_for_mission(db,{"id":"operator:startup"})
-        ledger.recover()
+    with LAUNCH_GATE:
+        if current() is not None or engine.ACTIVE or autonomous_engine.ACTIVE or _OPERATOR_OWNERS or _LIVE:
+            raise SecurityDenied('recovery_requires_idle_owner')
+        if stop_signal.requested(storage_paths.workspace_data()):emergency_stop()
+        with engine.conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger=install_for_mission(db,{"id":"operator:startup"})
+            ledger.recover()
 
 
 
@@ -453,28 +453,34 @@ def operator_session(capabilities,routes,actions,calls):
     if is_stopped():raise SecurityDenied('emergency_stop')
     mid="operator:"+uuid.uuid4().hex
     deadline=time.time()+7200
-    with LAUNCH_GATE,engine.conn() as db:
-        db.execute("BEGIN IMMEDIATE")
-        ledger=install_for_mission(db,{"id":mid})
-        if ledger.activity() is not None:
-            raise SecurityDenied("activity_busy")
-        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        for table in ("missions","agent_missions"):
-            if table in tables and any(json.loads(r[0])["status"] in ("running","planning")
-                                       for r in db.execute("SELECT payload FROM "+table)):
+    with LAUNCH_GATE:
+        with engine.conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger=install_for_mission(db,{"id":mid})
+            if ledger.activity() is not None:
                 raise SecurityDenied("activity_busy")
-        ledger.register_grant(MissionGrant(mid,frozenset(capabilities),frozenset(routes),
-                              actions,calls,min(MAX_TOKENS,calls*MAX_OPERATION_TOKENS),7200,deadline,
-                              frozenset({"LOCAL","PUBLIC"})))
-        ledger.acquire_activity(mid,"operator")
+            tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            for table in ("missions","agent_missions"):
+                if table in tables and any(json.loads(r[0])["status"] in ("running","planning")
+                                           for r in db.execute("SELECT payload FROM "+table)):
+                    raise SecurityDenied("activity_busy")
+            ledger.register_grant(MissionGrant(mid,frozenset(capabilities),frozenset(routes),
+                                  actions,calls,min(MAX_TOKENS,calls*MAX_OPERATION_TOKENS),7200,deadline,
+                                  frozenset({"LOCAL","PUBLIC"})))
+            ledger.acquire_activity(mid,"operator")
+        _OPERATOR_OWNERS.add(mid)
     try:
         yield OperatorSession(mid,deadline)
     finally:
-        with engine.conn() as db:
-            db.execute("BEGIN IMMEDIATE")
-            ledger=SecurityControl.in_transaction(db)
-            ledger.interrupt_mission(mid)
-            ledger.release_activity(mid)
+        with LAUNCH_GATE:
+            try:
+                with engine.conn() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    ledger=SecurityControl.in_transaction(db)
+                    ledger.interrupt_mission(mid)
+                    ledger.release_activity(mid)
+            finally:
+                _OPERATOR_OWNERS.discard(mid)
 
 
 def operator_leaf(session,kind,args,callback,route=""):

@@ -54,3 +54,12 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(engine.read_result(m,'one',root),'expected')
             safe.write_text(root,'one.md','changed')
             with self.assertRaises(ValueError):engine.read_result(m,'one',root)
+
+    def test_write_receipt_matches_published_bytes_not_reopened_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            with safe.capture_writes(root) as receipts:
+                digest=safe.write_text(root,'one/result.txt','synthetic')
+            self.assertEqual(receipts,{'one/result.txt':digest})
+            safe.write_text(root,'one/result.txt','replacement')
+            with self.assertRaises(ValueError):safe.read_snapshot(root,'one/result.txt',64,digest=receipts['one/result.txt'])

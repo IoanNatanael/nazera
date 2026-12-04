@@ -207,7 +207,7 @@ def create(goal,mode,providers,profile='balanced',advisor=False,budget=60):
     models=gemini_api.status()['enabled'] if 'gemini' in providers else []
     m=dict(id=uuid.uuid4().hex[:12],goal=goal,mode=mode,providers=list(dict.fromkeys(providers)),profile=profile,advisor=advisor,budget=budget,models=models,status='planning',tasks=[],events=[],created=time.strftime('%Y-%m-%d %H:%M'))
     if 'external_ai' in providers:m['external_routes']=[r['provider']+':'+r['model'] for r in te.route_preview(providers=[*xp.PROVIDERS,*(['gemini'] if 'gemini' in providers else [])])]
-    m['title']=mission_title(goal);safe.write_text(workspace(m['id']),'mission.md',goal,exclusive=True); save(m,admit=True)
+    m['title']=mission_title(goal);m['mission_digest']=safe.write_text(workspace(m['id']),'mission.md',goal,exclusive=True); save(m,admit=True)
     def plan():
         try:
             m['tasks']=make_plan(m); m['status']='approval'; log(m,'Plan pregătit. Așteaptă aprobarea ta.')
@@ -218,7 +218,7 @@ def cli_response(provider,prompt,folder):
     """Native AI CLI has no approved isolation or launch lifecycle in v0.12.4."""
     raise SecurityDenied('native_cli_disabled')
 
-def demo_task(t,folder):
+def demo_task(t,folder,mission=None):
     if t['id']=='scope': return 'DEMO — scenariu sintetic, nu date meteorologice observate. Atmosferă ISA sub 11 km, Cp=0,4, suprafață 100 m², viteze ipotetice.'
     if t['id']=='model':
         from wind_demo import simulate
@@ -226,7 +226,9 @@ def demo_task(t,folder):
         return 'DEMO — '+str(len(rows))+' scenarii calculate în wind.csv. Vitezele sunt ipotetice; nu reprezintă ERA5. Puterea este brută, fără cablu și flotabilitate.'
     if t['id']=='review':
         from wind_demo import verify
-        return 'DEMO — verificări numerice locale: '+verify(folder/'wind.csv')+'; fără validare independentă AI sau măsurători.'
+        digest=artifact_receipts(mission or {}).get('wind.csv')
+        if not digest:raise ValueError('Demo artifact provenance unavailable')
+        return 'DEMO — verificări numerice locale: '+verify(folder/'wind.csv',digest=digest)+'; fără validare independentă AI sau măsurători.'
     return 'DEMO — consultă wind.csv și wind_demo.py pentru reproducere. Nu interpreta rezultatele ca un studiu de fezabilitate.'
 
 def task_context(m,t):
@@ -241,6 +243,12 @@ def task_context(m,t):
     return '\n[fragment]\n'.join(parts[i] for i in sorted(keep))+'\n[Context parțial; obiectivul complet este în mission.md.]'
 
 def execute_task(m,t):
+    with safe.capture_writes(workspace(m['id'])) as receipts:
+        result=_execute_task_impl(m,t)
+    t['artifact_files']=receipts
+    return result
+
+def _execute_task_impl(m,t):
     fresh=authority.classic_state(m['id'])
     saved=next((x for x in fresh['tasks'] if x['id']==t['id']),None)
     if (fresh['status']!='running' or saved is None or saved['status']!='running'
@@ -256,7 +264,7 @@ def execute_task(m,t):
     if t.get('kind')=='review': prompt+='\nReturnează exclusiv JSON cu verdict (pass sau revise) și findings (text). Nu declara verificări neexecutate.'
     if t.get('feedback'): prompt+='\nFeedback de corectat: '+t['feedback'][:2500]
     t['prompt_digest']=safe.write_text(folder,'prompt.txt',prompt)
-    if t['provider']=='demo': output=classic_tool(m,'calculate',{'task':t['id']},lambda:demo_task(t,base))
+    if t['provider']=='demo': output=classic_tool(m,'calculate',{'task':t['id']},lambda:demo_task(t,base,fresh))
     elif t['provider']=='ollama': output=classic_model(m,prompt)
     elif t['provider']=='gemini':
         allowed=m.get('models')
@@ -325,16 +333,19 @@ def lab_inputs(m,t):
         digest=m.get('datasets',{}).get(leaf)
         if not digest:raise ValueError('Dataset provenance unavailable')
         inputs.append((leaf,safe.read_snapshot(b,name,python_lab.MAX_INPUT,digest=digest)))
+    receipts=artifact_receipts(m)
     for dep in t['deps']:
         inputs.append((dep+'.md',read_result(m,dep,b).encode('utf-8')))
         for name in safe.list_files(b,dep,depth=0):
             p=Path(name)
             if p.suffix.lower() in python_lab.EXT and p.name not in ('prompt.txt','answer.txt'):
-                inputs.append((dep+'_'+p.name,safe.read_snapshot(b,name,python_lab.MAX_INPUT)))
+                if name not in receipts:raise ValueError('Artifact provenance unavailable')
+                inputs.append((dep+'_'+p.name,safe.read_snapshot(b,name,python_lab.MAX_INPUT,digest=receipts[name])))
         previous=next(x for x in m['tasks'] if x['id']==dep)
         if previous.get('lab_attempt'):
             for name in safe.list_files(b,dep+'/'+previous['lab_attempt']+'/output',depth=0):
-                inputs.append((dep+'_'+Path(name).name,safe.read_snapshot(b,name,python_lab.MAX_INPUT)))
+                if name not in receipts:raise ValueError('Artifact provenance unavailable')
+                inputs.append((dep+'_'+Path(name).name,safe.read_snapshot(b,name,python_lab.MAX_INPUT,digest=receipts[name])))
     return inputs
 
 def lab_task(m,t,prompt,folder):
@@ -455,7 +466,7 @@ def start(mid,retry=False,resume=False):
             m['status']='done' if all(t['status']=='done' for t in m['tasks']) else 'waiting' if any(t['status']=='waiting' for t in m['tasks']) else 'failed'
             if m['status']=='done':
                 b = workspace(mid)
-                safe.write_text(b,'mission.md',m['goal'])
+                m['mission_digest']=safe.write_text(b,'mission.md',m['goal'])
                 sections = [
                     '# ' + m.get('title', mission_title(m['goal'])),
                     f'{STARTUP_TITLE} · {AGENT_NAME}',
@@ -463,7 +474,8 @@ def start(mid,retry=False,resume=False):
                     'Mod: ' + m['mode'] + ' — rezultatele AI necesită verificare.',
                 ]
                 for t in m['tasks']:sections+=['## '+t['title'],read_result(m,t['id'],b)]
-                safe.write_text(b,'final_report.md' if any(t['artifact']=='report.md' for t in m['tasks']) else 'report.md','\n\n'.join(sections))
+                name='final_report.md' if any(t['artifact']=='report.md' for t in m['tasks']) else 'report.md'
+                m['final_artifact']={'name':name,'digest':safe.write_text(b,name,'\n\n'.join(sections))}
             log(m,'Stare finală: '+m['status'])
         except Exception as e: m['status']='failed'; log(m,'Eroare orchestrator: '+str(e)[:500])
         finally:
@@ -498,3 +510,22 @@ def recover():
 def artifacts(mid):
     b=workspace(mid)
     return sorted(name for name in safe.list_files(b) if Path(name).name not in ('prompt.txt','answer.txt') and Path(name).suffix.lower() in python_lab.INPUT_EXT)
+
+
+def artifact_receipts(m):
+    result={}
+    if m.get('mission_digest'):result['mission.md']=m['mission_digest']
+    for task in m.get('tasks',[]):
+        if task.get('status')!='done':continue
+        result.update(task.get('artifact_files',{}))
+        if task.get('artifact') and task.get('artifact_digest'):
+            result[task['artifact']]=task['artifact_digest']
+    for name,digest in m.get('datasets',{}).items():result['datasets/'+name]=digest
+    if m.get('status')=='done' and m.get('final_artifact'):
+        final=m['final_artifact'];result[final['name']]=final['digest']
+    return result
+
+def read_artifact(mid,name):
+    digest=artifact_receipts(get(mid)).get(name)
+    if not digest:raise ValueError('Artifact provenance unavailable')
+    return safe.read_snapshot(workspace(mid),name,16*1024*1024,digest=digest)

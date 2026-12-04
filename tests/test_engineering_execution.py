@@ -273,7 +273,8 @@ class RuntimeTests(unittest.TestCase):
             with self.assertRaises(rt.EngineeringFailure) as ctx:
                 self.runner._call_impl(Path(sys.executable),['-c','print("x"*50000)'],self.scratch,'overflow')
         self.assertEqual(ctx.exception.code,'resource')
-        self.assertLessEqual((self.root/'logs'/'overflow.log').stat().st_size,1024)
+        # An incomplete byte stream cannot be scanned reliably; no raw prefix is published.
+        self.assertFalse((self.root/'logs'/'overflow.log').exists())
 
     def test_scratch_diagnostics_and_compiler_specific_limits(self):
         (self.scratch/'large').write_bytes(b'x'*100)

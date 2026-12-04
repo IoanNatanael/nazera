@@ -8,6 +8,7 @@ import json
 import os
 import re
 import stat
+from datetime import datetime, timezone
 from pathlib import Path
 import storage_paths
 
@@ -40,15 +41,17 @@ def digest_file(path):
         raise ValueError('Executable changed during verification')
     return digest.hexdigest()
 
-def approved(tool,path,template):
+def approved(tool,path,template,profile='trusted-native'):
     if path is None:return False
     try:
         rec=_records().get(tool)
-        if (not isinstance(rec,dict) or set(rec)!={'path','sha256','version','templates','profile'}
-            or rec['profile']!='trusted-native' or not isinstance(rec['version'],str) or not rec['version'].strip()
+        if (not isinstance(rec,dict) or set(rec)!={'path','sha256','version','templates','profile','status','approved_at'}
+            or rec['profile']!=profile or rec['status']!='approved' or not isinstance(rec['version'],str) or not rec['version'].strip()
             or not isinstance(rec['templates'],list) or template not in rec['templates']
             or not isinstance(rec['sha256'],str) or not re.fullmatch('[a-f0-9]{64}',rec['sha256'])):
             return False
+        timestamp=datetime.fromisoformat(rec['approved_at'])
+        if timestamp.tzinfo is None or timestamp.timestamp()>datetime.now(timezone.utc).timestamp()+300:return False
         path=Path(path)
         if not isinstance(rec['path'],str) or Path(rec['path'])!=path or not path.is_absolute():return False
         return digest_file(path)==rec['sha256']

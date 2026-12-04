@@ -86,7 +86,7 @@ class WindowsJob:
                 handle=self.handle;self.handle=None
                 if not self.k.CloseHandle(handle):raise JobFailure('Job handle close failed')
 
-def start_windows(command,*,cwd,env,stdin=None,stdout=subprocess.PIPE,stderr=subprocess.STDOUT):
+def start_windows(command,*,cwd,env,stdin=None,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,before_start=None):
     """Start trusted bootstrap, assign before solver dispatch, then open gate."""
     job=WindowsJob()
     p=None
@@ -94,6 +94,7 @@ def start_windows(command,*,cwd,env,stdin=None,stdout=subprocess.PIPE,stderr=sub
         p=subprocess.Popen([sys.executable,'-I','-S','-c',_BOOTSTRAP,*command],
                            cwd=cwd,env=env,stdin=subprocess.PIPE,stdout=stdout,stderr=stderr,shell=False)
         job.assign(p)
+        if before_start is not None:before_start()
         p.stdin.write(b'G');p.stdin.flush()
         if stdin is None:p.stdin.close()
         return p,job

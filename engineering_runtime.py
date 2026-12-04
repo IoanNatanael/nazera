@@ -28,6 +28,27 @@ NAMES={
 }
 PREFIX={'freecad':'freecad','openmodelica':'openmodelica','gmsh':'gmsh','calculix':'calculix','ngspice':'ngspice','paraview':'paraview'}
 
+
+# Fixed application-owned argv/stdin contracts, no extra flags or repeat step.
+_RECT=('mesh.geo','-2','-format','msh2','-o','mesh.msh','-nt','1','-v','3')
+_BAR=('bar.geo','-3','-format','msh2','-o','bar.msh','-nt','1','-v','3')
+_CCAD="exec(compile(open('model.py',encoding='utf-8').read(),'model.py','exec'))\nexit()\n"
+NATIVE_COMMANDS={
+    'cad_box':{'freecad':('freecad',('-c',),_CCAD)},
+    'mesh_rectangle':{'gmsh-rectangle':('gmsh',_RECT,None)},
+    'axial_bar':{'calculix-bar':('calculix',('-i','bar'),None)},
+    'bar_mesh_fem':{
+        'gmsh-coarse':('gmsh',_BAR,None),'gmsh-fine':('gmsh',_BAR,None),
+        'calculix-coarse':('calculix',('-i','bar'),None),'calculix-fine':('calculix',('-i','bar'),None)},
+    'rc_charge':{'ngspice-rc':('ngspice',('-b','rc.cir'),None)},
+    'first_order_decay':{'openmodelica-decay':('openmodelica',('run.mos',),None)},
+    'volume_integral':{'paraview-integral':('paraview',('integrate.py',),None)},
+}
+
+def native_command_allowed(template,tool,args,label,stdin):
+    return (isinstance(args,(list,tuple)) and all(type(x) is str for x in args)
+            and NATIVE_COMMANDS.get(template,{}).get(label)==(tool,tuple(args),stdin))
+
 class EngineeringFailure(RuntimeError):
     """Fixed diagnostic codes safe to include in a model context."""
     MESSAGES={
@@ -166,10 +187,15 @@ class Runner:
         exe=Path(exe).resolve();cwd=Path(cwd).resolve()
         import execution_authority as authority
         import native_registry
-        authority.recheck()
+        active=authority.recheck()
+        expected=active.arguments.get('args',active.arguments)
+        if active.action!='simulate' or not active.effect_used or expected.get('model')!=self.template:
+            raise authority.SecurityDenied('native_action_mismatch')
         if not self.approved or exe not in self.approved or not native_registry.approved(self.approved[exe],exe,self.template):
             raise authority.SecurityDenied('native_executable_unapproved')
         if os.name!='nt':raise authority.SecurityDenied('native_containment_unavailable')
+        if (not native_command_allowed(self.template,self.approved[exe],args,label,stdin) or any(row['label']==label for row in self.commands)):
+            raise authority.SecurityDenied('native_command_denied')
         # Docker daemon processes need their own verified cleanup (WP-05).
         if docker:raise authority.SecurityDenied('docker_containment_pending')
         return self._call_impl(exe,args,cwd,label,stdin,docker,timeout,allow_failure,checked=True)
@@ -203,7 +229,7 @@ class Runner:
                 approved_handle=os.fdopen(engineering_execution.open_windows_artifact(exe),'rb')
                 def launch():
                     if not native_registry.approved(self.approved[exe],exe,self.template):raise EngineeringFailure('unavailable')
-                    return managed_process.start_windows(command,cwd=str(cwd),env=_environment(exe,self.scratch,docker),stdin=stdin)
+                    return managed_process.start_windows(command,cwd=str(cwd),env=_environment(exe,self.scratch,docker),stdin=stdin,before_start=authority.recheck)
                 (p,job),token=authority.tracked_launch(launch,lambda pair:pair[1].terminate())
             else:
                 p=subprocess.Popen(command,cwd=str(cwd),env=_environment(exe,self.scratch,docker),

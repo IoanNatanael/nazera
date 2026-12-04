@@ -13,6 +13,7 @@ import json
 import hashlib
 import uuid
 import time
+import threading
 
 from security_control import (
     ExecutionRequest, MissionGrant, SecurityControl, SecurityDenied,
@@ -21,6 +22,8 @@ from security_control import (
 import storage_paths
 
 _ACTIVE = ContextVar("nazera_execution", default=None)
+_STOP = threading.Event()
+_LIVE = {}
 
 
 def control():
@@ -63,6 +66,7 @@ def autonomous_grant(m):
 def request(m, kind, args, *, route="", refs=()):
     # Mission and provider quotas are ceilings on the same invocation, not
     # additive usage counters. The execution ledger stores one reservation.
+    if _STOP.is_set():raise SecurityDenied('emergency_stop')
     remaining=math.floor(m["deadline"]-time.time())-1
     caps={"director":240 if route=="local" else 180,
           "delegate":240 if route=="local" else 180,
@@ -113,6 +117,7 @@ def current():
 
 def recheck(active=None):
     active=active or current()
+    if _STOP.is_set():raise SecurityDenied('emergency_stop')
     if active is None:
         raise SecurityDenied("lease_required")
     ledger=control()
@@ -172,6 +177,62 @@ def guarded_launch(launch,*args,**kwargs):
     with LAUNCH_GATE:
         recheck()
         return launch(*args,**kwargs)
+
+def tracked_launch(launch,cancel):
+    """Atomically register a trusted nonblocking child launch before releasing the fence."""
+    with LAUNCH_GATE:
+        active=recheck()
+        handle=launch()
+        token=uuid.uuid4().hex
+        _LIVE[token]=(active.mission_id,active.execution_id,lambda:cancel(handle))
+        return handle,token
+
+def untrack(token):
+    with LAUNCH_GATE:
+        _LIVE.pop(token,None)
+
+def _cancel_callbacks(mid=None):
+    with LAUNCH_GATE:
+        return [fn for owner,_,fn in _LIVE.values() if mid is None or mid==owner]
+
+def _cancel_all(callbacks):
+    errors=0
+    for callback in callbacks:
+        try:callback()
+        except Exception:errors+=1
+    return errors
+
+def emergency_stop():
+    """Model-independent latched stop. On ledger error stay stopped in memory."""
+    _STOP.set()
+    pending=()
+    persisted=False
+    try:
+        import engine
+        with LAUNCH_GATE,engine.conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger=install_for_mission(db,{"id":"operator:stop"})
+            pending=ledger.emergency_stop()
+        persisted=True
+    finally:
+        errors=_cancel_all(_cancel_callbacks())
+    return {"stopped":True,"persisted":persisted,"pending":len(pending),"cleanup_errors":errors,
+            "note":"Remote in-flight effects may be uncertain; no automatic replay."}
+
+def revoke_mission(mid):
+    with LAUNCH_GATE:
+        pending=control().revoke_mission(mid)
+    errors=_cancel_all(_cancel_callbacks(mid))
+    return {"revoked":True,"pending":len(pending),"cleanup_errors":errors}
+
+def startup_recover():
+    """Only call after acquiring the exclusive application socket."""
+    import engine
+    with LAUNCH_GATE,engine.conn() as db:
+        db.execute("BEGIN IMMEDIATE")
+        ledger=install_for_mission(db,{"id":"operator:startup"})
+        ledger.recover()
+
 
 
 class UncertainExecution(SecurityDenied):

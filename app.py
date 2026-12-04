@@ -140,6 +140,11 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if not 0<=n<=(12*1024*1024 if urlparse(self.path).path.endswith('/dataset') else 1600000): raise ValueError('Cerere prea mare')
             body=json.loads(self.rfile.read(n) or b'{}'); path=urlparse(self.path).path; parts=path.strip('/').split('/')
+            if path=='/api/security/emergency-stop':return self.respond(200,authority.emergency_stop())
+            if path=='/api/security/revoke':
+                mid=body.get('mission')
+                if not isinstance(mid,str) or not mid:raise ValueError('Mission required')
+                return self.respond(200,authority.revoke_mission(mid))
             if path=='/api/ecosystem/register':return self.respond(200,xp.register_nvidia())
             if path=='/api/ecosystem/safety':return self.respond(200,xp.set_nvidia_safety(body.get('calls')))
             if path=='/api/ecosystem/authorize':
@@ -232,7 +237,7 @@ if __name__=='__main__':
         server=LocalServer(('127.0.0.1',PORT),Handler)
     except OSError as exc:
         raise SystemExit(f'Port {PORT} unavailable. Close the other instance and try again. ({exc})')
-    e.recover(); ae.recover(); print(f'http://127.0.0.1:{PORT} - Ctrl+C pentru oprire', flush=True)
+    e.recover(); ae.recover(); authority.startup_recover(); print(f'http://127.0.0.1:{PORT} - Ctrl+C pentru oprire', flush=True)
     threading.Timer(.5,lambda:webbrowser.open(f'http://127.0.0.1:{PORT}')).start()
     try: server.serve_forever()
     except KeyboardInterrupt: server.server_close()

@@ -561,7 +561,7 @@ class SecurityControl:
             return state
 
     def revoke_mission(self, mission_id):
-        with self._tx() as db:
+        with LAUNCH_GATE,self._tx() as db:
             self._policy(db, allow_stopped=True)
             db.execute("UPDATE grants SET revoked=1 WHERE mission=?", (mission_id,))
             db.execute("UPDATE executions SET state='revoked' WHERE mission=? AND state='reserved'", (mission_id,))
@@ -569,8 +569,8 @@ class SecurityControl:
             return tuple(row[0] for row in db.execute("SELECT id FROM executions WHERE mission=? AND state='cancel_requested'", (mission_id,)))
 
     def emergency_stop(self):
-        """Persist stop and revoke outstanding leases; WP-04 must kill/verify runtimes."""
-        with self._tx() as db:
+        """Persist stop and revoke outstanding leases; host owns runtime cleanup."""
+        with LAUNCH_GATE,self._tx() as db:
             self._policy(db, allow_stopped=True)
             db.execute("UPDATE control SET stopped=1 WHERE singleton=1")
             db.execute("UPDATE grants SET revoked=1")

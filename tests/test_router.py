@@ -36,7 +36,7 @@ class RouterTest(unittest.TestCase):
     def test_crossref(self):
         fake={'message':{'items':[{'title':['Sample metadata'],'DOI':'10.0/test','URL':'https://doi.org/10.0/test','published':{'date-parts':[[2020]]}}]}}
         with tempfile.TemporaryDirectory() as d,patch.object(r,'urlopen',return_value=io.BytesIO(json.dumps(fake).encode())):
-            p=Path(d); self.assertIn('nu text integral',r.literature('wind',p)); self.assertEqual(json.loads((p/'sources.json').read_text())['records'][0]['doi'],'10.0/test')
+            p=Path(d); self.assertIn('nu text integral',r._literature_impl('wind',p)); self.assertEqual(json.loads((p/'sources.json').read_text())['records'][0]['doi'],'10.0/test')
     def test_review_revision_once(self):
         raw={'tasks':[dict(id='work',title='Work',prompt='Compute',provider='ollama',deps=[]),dict(id='review',title='Review',prompt='Review',provider='ollama',deps=['work'],kind='review')]}
         def wait(mid,states):
@@ -49,6 +49,7 @@ class RouterTest(unittest.TestCase):
             mid=e.create('Test review','live',[])['id'];self.assertEqual(wait(mid,{'approval','failed'})['status'],'approval');e.start(mid);m=wait(mid,{'done','failed'});self.assertEqual(m['status'],'done');self.assertEqual(llm.call_count,5);self.assertIn('fix error',llm.call_args_list[3].args[0]);self.assertEqual(m['tasks'][1]['revision_attempt'],1)
     def test_plan_advisor(self):
         raw={'tasks':[dict(id='one',title='One',prompt='p',provider='ollama',deps=[]),dict(id='two',title='Two',prompt='p',provider='ollama',deps=['one'])]}
-        with patch.object(g,'routed',return_value=('```json\n'+json.dumps(raw)+'\n```','gemma-4-31b-it',[])) as gen,patch.object(e,'log'):
-            m={'id':'0123456789ab','mode':'live','goal':'test','providers':['gemini'],'advisor':True,'models':['gemma-4-31b-it']}
+        with tempfile.TemporaryDirectory() as td,isolated_storage(td),patch.object(g,'routed',return_value=('```json\n'+json.dumps(raw)+'\n```','gemma-4-31b-it',[])) as gen,patch.object(e,'log'):
+            m={'id':'0123456789ab','mode':'live','goal':'test','providers':['gemini'],'advisor':True,'models':['gemma-4-31b-it'],'status':'planning','events':[],'tasks':[]}
+            e.save(m,admit=True)
             self.assertEqual(len(e.make_plan(m)),2);self.assertEqual(gen.call_args.args[1],'planning')

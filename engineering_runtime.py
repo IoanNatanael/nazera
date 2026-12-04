@@ -28,6 +28,27 @@ NAMES={
 }
 PREFIX={'freecad':'freecad','openmodelica':'openmodelica','gmsh':'gmsh','calculix':'calculix','ngspice':'ngspice','paraview':'paraview'}
 
+
+# Fixed application-owned argv/stdin contracts, no extra flags or repeat step.
+_RECT=('mesh.geo','-2','-format','msh2','-o','mesh.msh','-nt','1','-v','3')
+_BAR=('bar.geo','-3','-format','msh2','-o','bar.msh','-nt','1','-v','3')
+_CCAD="exec(compile(open('model.py',encoding='utf-8').read(),'model.py','exec'))\nexit()\n"
+NATIVE_COMMANDS={
+    'cad_box':{'freecad':('freecad',('-c',),_CCAD)},
+    'mesh_rectangle':{'gmsh-rectangle':('gmsh',_RECT,None)},
+    'axial_bar':{'calculix-bar':('calculix',('-i','bar'),None)},
+    'bar_mesh_fem':{
+        'gmsh-coarse':('gmsh',_BAR,None),'gmsh-fine':('gmsh',_BAR,None),
+        'calculix-coarse':('calculix',('-i','bar'),None),'calculix-fine':('calculix',('-i','bar'),None)},
+    'rc_charge':{'ngspice-rc':('ngspice',('-b','rc.cir'),None)},
+    'first_order_decay':{'openmodelica-decay':('openmodelica',('run.mos',),None)},
+    'volume_integral':{'paraview-integral':('paraview',('integrate.py',),None)},
+}
+
+def native_command_allowed(template,tool,args,label,stdin):
+    return (isinstance(args,(list,tuple)) and all(type(x) is str for x in args)
+            and NATIVE_COMMANDS.get(template,{}).get(label)==(tool,tuple(args),stdin))
+
 class EngineeringFailure(RuntimeError):
     """Fixed diagnostic codes safe to include in a model context."""
     MESSAGES={
@@ -152,15 +173,35 @@ def _check_scratch(root,max_bytes=None,max_files=None):
     return {'bytes':total,'files':count}
 
 class Runner:
-    def __init__(self,scratch,logs,deadline):
+    def __init__(self,scratch,logs,deadline,approved=None,template=None):
         self.scratch=Path(scratch).resolve()
         self.logs=Path(logs)
         self.deadline=deadline
         self.commands=[]
-        self.logs.mkdir(parents=True,exist_ok=True)
+        self.approved=approved
+        self.template=template
+        from safe_artifacts import ensure_directory
+        ensure_directory(self.logs)
     def remaining(self):
         return self.deadline-time.monotonic()
     def call(self,exe,args,cwd,label,stdin=None,docker=False,timeout=180,allow_failure=False):
+        exe=Path(exe).resolve();cwd=Path(cwd).resolve()
+        import execution_authority as authority
+        import native_registry
+        active=authority.recheck()
+        expected=active.arguments.get('args',active.arguments)
+        if active.action!='simulate' or not active.effect_used or expected.get('model')!=self.template:
+            raise authority.SecurityDenied('native_action_mismatch')
+        if not self.approved or exe not in self.approved or not native_registry.approved(self.approved[exe],exe,self.template):
+            raise authority.SecurityDenied('native_executable_unapproved')
+        if os.name!='nt':raise authority.SecurityDenied('native_containment_unavailable')
+        if (not native_command_allowed(self.template,self.approved[exe],args,label,stdin) or any(row['label']==label for row in self.commands)):
+            raise authority.SecurityDenied('native_command_denied')
+        # Docker daemon processes need their own verified cleanup (WP-05).
+        if docker:raise authority.SecurityDenied('docker_containment_pending')
+        return self._call_impl(exe,args,cwd,label,stdin,docker,timeout,allow_failure,checked=True)
+
+    def _call_impl(self,exe,args,cwd,label,stdin=None,docker=False,timeout=180,allow_failure=False,checked=False):
         exe=Path(exe).resolve();cwd=Path(cwd).resolve()
         if not cwd.is_relative_to(self.scratch) or not re.fullmatch(r'[a-z0-9_-]{1,60}',label):
             raise ValueError('Context execuție invalid')
@@ -171,7 +212,7 @@ class Runner:
         log=self.logs/(label+'.log')
         started=time.monotonic();rec={'label':label,'executable':str(exe),'args':list(map(str,args)),'status':'running'}
         self.commands.append(rec)
-        p=None;reader=None;overflow=threading.Event()
+        p=None;reader=None;job=None;token=None;approved_handle=None;overflow=threading.Event()
         compiler_build=label=='openmodelica-decay' and exe.name.lower() in ('omc','omc.exe')
         scratch_bytes=OM_MAX_SCRATCH if compiler_build else MAX_SCRATCH
         scratch_files=OM_MAX_FILES if compiler_build else MAX_FILES
@@ -179,21 +220,34 @@ class Runner:
         def check_scratch():
             rec['scratch_last']=_check_scratch(self.scratch,scratch_bytes,scratch_files)
         try:
-            p=subprocess.Popen(command,cwd=str(cwd),env=_environment(exe,self.scratch,docker),
-                               stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                               stdout=subprocess.PIPE,stderr=subprocess.STDOUT,shell=False,
-                               start_new_session=os.name!='nt',
-                               creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name=='nt' else 0)
+            if checked:
+                import execution_authority as authority
+                import managed_process
+                import engineering_execution
+                import native_registry
+                # Open canonical non-reparse executable with share-read only; hold
+                # the handle through process launch to deny replacement/writes.
+                approved_handle=os.fdopen(engineering_execution.open_windows_artifact(exe),'rb')
+                def launch():
+                    if not native_registry.approved(self.approved[exe],exe,self.template):raise EngineeringFailure('unavailable')
+                    return managed_process.start_windows(command,cwd=str(cwd),env=_environment(exe,self.scratch,docker),stdin=stdin,before_start=authority.recheck)
+                (p,job),token=authority.tracked_launch(launch,lambda pair:pair[1].terminate())
+            else:
+                p=subprocess.Popen(command,cwd=str(cwd),env=_environment(exe,self.scratch,docker),
+                                   stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE,stderr=subprocess.STDOUT,shell=False,
+                                   start_new_session=os.name!='nt',
+                                   creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name=='nt' else 0)
+            captured=bytearray()
             def capture():
-                size=0
+                # No partial raw stdout is ever written before the complete
+                # bounded snapshot can be scanned (including chunk boundaries).
                 try:
-                    with log.open('wb') as out:
-                        while True:
-                            chunk=p.stdout.read(8192)
-                            if not chunk:break
-                            remain=MAX_LOG-size
-                            out.write(chunk[:max(0,remain)]);size+=len(chunk)
-                            if size>MAX_LOG:overflow.set();break
+                    while True:
+                        chunk=p.stdout.read(8192)
+                        if not chunk:break
+                        if len(captured)+len(chunk)>MAX_LOG:overflow.set();break
+                        captured.extend(chunk)
                 except (OSError,ValueError):overflow.set()
             reader=threading.Thread(target=capture,daemon=True);reader.start()
             if stdin is not None:
@@ -201,6 +255,7 @@ class Runner:
                 except OSError:pass
             next_check=started
             while p.poll() is None:
+                if checked:authority.recheck()
                 now=time.monotonic()
                 if overflow.is_set():raise EngineeringFailure('resource',{'reason':'log_limit_or_io','max_log_bytes':MAX_LOG})
                 if now-started>=limit:raise EngineeringFailure('timeout')
@@ -210,9 +265,13 @@ class Runner:
             if reader.is_alive() or overflow.is_set():raise EngineeringFailure('resource',{'reason':'log_reader_not_closed' if reader.is_alive() else 'log_limit_or_io','max_log_bytes':MAX_LOG})
             check_scratch()
             rec['returncode']=p.returncode
+            raw=bytes(captured)
+            from safe_artifacts import write_snapshot
+            try:write_snapshot(self.logs,log.name,raw,exclusive=True,limit=MAX_LOG)
+            except (PermissionError,ValueError) as exc:raise EngineeringFailure('output') from None
             rec['status']='ok' if p.returncode==0 else 'failed'
             if p.returncode and not allow_failure:raise EngineeringFailure('exit')
-            return log.read_text(encoding='utf-8',errors='replace')
+            return raw.decode('utf-8',errors='replace')
         except OSError as exc:
             rec['status']='error'
             raise EngineeringFailure('unavailable') from exc
@@ -222,8 +281,17 @@ class Runner:
             raise
         finally:
             rec['seconds']=round(time.monotonic()-started,3)
+            if p is None and approved_handle is not None:approved_handle.close()
             if p is not None:
-                if p.poll() is None:_kill_tree(p)
+                if job is not None:
+                    try:job.terminate()
+                    except Exception as exc:raise EngineeringFailure('cleanup') from exc
+                    finally:
+                        try:job.close()
+                        finally:
+                            authority.untrack(token)
+                            if approved_handle is not None:approved_handle.close()
+                elif p.poll() is None:_kill_tree(p)
                 try:p.wait(timeout=5)
                 except subprocess.TimeoutExpired:pass
                 if reader:reader.join(2)

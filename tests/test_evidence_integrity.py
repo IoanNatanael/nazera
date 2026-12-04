@@ -21,7 +21,8 @@ class EvidenceIntegrityTests(unittest.TestCase):
     def execute(self, n, kind, args, dependencies=None, route=None):
         folder = self.root / ident(n)
         folder.mkdir()
-        return tools.execute(self.mission, {
+        # Unit-level provenance fixture: no host mission or real effect.
+        return tools._execute_impl(self.mission, {
             'kind':kind, 'args':args, 'route':route, 'evidence':dependencies or [],
         }, self.root, folder)
 

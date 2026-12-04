@@ -2,7 +2,8 @@
 import argparse, csv, io, json, math, os, re, sqlite3, tempfile, time, uuid, hashlib, threading
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import Request
+from secure_http import urlopen
 import engineering_suite as suite
 import benchmark_policy as bp
 import quotas, gemini_api, python_lab
@@ -164,7 +165,10 @@ def coding_score(code):
     fixture='import json,os\nfrom pathlib import Path\na=json.loads(Path(os.environ["STUDIO_OUTPUT"],"answers.json").read_text())\nassert isinstance(a,list) and len(a)=='+str(len(vectors))
     with tempfile.TemporaryDirectory(prefix='engineering-e01-') as td:
         p=Path(td);candidate=p/'candidate.py';candidate.write_text(code,encoding='utf-8')
-        report=python_lab.run({'code':source,'tests':fixture}, [('candidate.py',candidate)],p/'run')
+        import execution_authority as authority
+        program={'code':source,'tests':fixture}
+        report=authority.operator_call('lab',{'program':program},
+                                      lambda:python_lab.run(program,[('candidate.py',candidate)],p/'run'))
         if not report['success']:
             return {'automatic':0,'checks':{'execution':False},'state':'scored','reason':'Candidate execution or output contract failed'}
         try:a=json.loads((p/'run/output/answers.json').read_text(encoding='utf-8'))
@@ -213,7 +217,10 @@ def debugging_score(code):
     fixture='import json,os\nfrom pathlib import Path\na=json.loads(Path(os.environ["STUDIO_OUTPUT"],"answers.json").read_text())\nassert isinstance(a,list) and len(a)=='+str(len(vectors))
     with tempfile.TemporaryDirectory(prefix='engineering-e10-') as td:
         p=Path(td);candidate=p/'candidate.py';candidate.write_text(code,encoding='utf-8')
-        report=python_lab.run({'code':source,'tests':fixture}, [('candidate.py',candidate)],p/'run')
+        import execution_authority as authority
+        program={'code':source,'tests':fixture}
+        report=authority.operator_call('lab',{'program':program},
+                                      lambda:python_lab.run(program,[('candidate.py',candidate)],p/'run'))
         if not report['success']:return {'automatic':0,'checks':{'execution':False},'state':'scored'}
         try:answers=json.loads((p/'run/output/answers.json').read_text(encoding='utf-8'))
         except (OSError,ValueError) as exc:raise RuntimeError('Artefact evaluator invalid') from exc
@@ -252,15 +259,19 @@ def evaluate(tid,answer):
 
 
 def store(provider,model,tid,answer,seconds=None,usage=None,error=None,settings=None):
+    import export_guard
     key=model_id(provider,model);t=test(tid)
+    if error is not None:error=export_guard.diagnostic(error)
     if not isinstance(answer,str) or len(answer)>250000:raise ValueError('Răspuns invalid/prea lung')
     if seconds is not None and (type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<0):raise ValueError('Durată invalidă')
     usage=usage or {};usage={k:v for k,v in usage.items() if k in ('promptTokenCount','candidatesTokenCount','totalTokenCount','thoughtsTokenCount','cachedContentTokenCount','requests','modelVersion','finishReason') and (type(v) is int and v>=0 or k in ('modelVersion','finishReason') and isinstance(v,str))}
+    if not export_guard.permitted(answer.encode('utf-8')):
+        answer='';error='Output withheld: known credential or registry unavailable'
     delivery=bp.delivery(answer,usage,error)
     evaluation=evaluate(tid,answer) if delivery=='delivered' else None
     outcome=evaluation['state'] if evaluation is not None else delivery
     rec={'id':uuid.uuid4().hex,'created':time.time(),'suite':VERSION,'test':tid,'model_key':key,'provider':provider,'model':model,'prompt_hash':hashlib.sha256(t['prompt'].encode()).hexdigest(),'answer':answer,'seconds':seconds,'usage':usage,'settings':settings or {},'error':error,'outcome':outcome,'evaluation':evaluation}
-    with db() as c:c.execute('INSERT INTO results VALUES (?,?,?)',(rec['id'],rec['created'],json.dumps(rec,ensure_ascii=False)))
+    with db() as c:c.execute('INSERT INTO results VALUES (?,?,?)',(rec['id'],rec['created'],export_guard.checked_record(rec)))
     return rec
 
 
@@ -292,10 +303,14 @@ def plan_run(provider,model,tids=None):
             'blocked':[t for t in tids if (provider,model,t) in blocked]}
 
 
-def run(provider,model,tid):
+def run(provider,model,tid,*,authorized=False):
+    if authorized is not True:
+        raise RuntimeError('Explicit operator benchmark authorization required')
+    import execution_authority as authority
     model_id(provider,model);t=test(tid);start=time.monotonic();metrics={};answer='';error=None
     settings=benchmark_settings(provider,model)
-    try:
+    def effect():
+        nonlocal answer
         if provider=='gemini':
             metrics['requests']=0;answer=gemini_api.generate(t['prompt'],model=model,metrics=metrics,benchmark_settings=settings)
         elif provider in xp.PROVIDERS:
@@ -303,7 +318,9 @@ def run(provider,model,tid):
         elif provider=='ollama':
             body={'model':model,'messages':[{'role':'user','content':t['prompt']}],'stream':False,'options':{'temperature':settings['temperature'],'num_ctx':8192,'num_predict':settings['max_output_tokens']}}
             metrics['requests']=1
-            with urlopen(Request('http://127.0.0.1:11434/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'}),timeout=settings['timeout_seconds']) as r:obj=json.load(r)
+            active=authority.provider_sink('local',t['prompt'],{**settings,'model':model})
+            authority.recheck()
+            with urlopen(Request('http://127.0.0.1:11434/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'}),timeout=min(settings['timeout_seconds'],active.seconds)) as r:obj=json.load(r)
             answer=obj.get('message',{}).get('content') or ''
             if not isinstance(answer,str):raise RuntimeError('Răspuns Ollama invalid')
             metrics.update({k:obj[v] for k,v in [('promptTokenCount','prompt_eval_count'),('candidatesTokenCount','eval_count')] if type(obj.get(v)) is int})
@@ -315,6 +332,12 @@ def run(provider,model,tid):
             metrics['requests']=1
             with tempfile.TemporaryDirectory(prefix='engineering-codex-') as td:answer=engine.cli_response('codex',t['prompt'],Path(td))
         else:raise ValueError('Pentru manual folosește import')
+        return answer
+    try:
+        if provider=='codex':raise authority.SecurityDenied('native_cli_disabled')
+        route='local' if provider=='ollama' else provider+':'+model
+        kind='local_model' if provider=='ollama' else 'delegate'
+        answer=authority.operator_call(kind,{'prompt':t['prompt'],'model':model,'settings':settings},effect,route=route)
     except Exception as exc:error=str(exc)[:400]
     return store(provider,model,tid,answer,round(time.monotonic()-start,3),metrics,error,settings)
 
@@ -334,7 +357,8 @@ def grade(rid,points,notes):
     r=get(rid);ev=r['evaluation']
     if r['suite']!=VERSION or not ev or ev.get('state')!='scored' or ev['automatic'] is None or type(points) not in (int,float) or not math.isfinite(points) or not 0<=points<=ev['manual_max']:raise ValueError('Punctajul manual depășește baremul sau evaluarea automată lipsește')
     if not isinstance(notes,str) or not notes.strip() or len(notes)>8000:raise ValueError('Justificare obligatorie (max 8000 caractere)')
-    with db() as c:c.execute('INSERT INTO grades(run_id,created,points,notes) VALUES(?,?,?,?)',(rid,time.time(),points,notes))
+    from export_guard import checked_text
+    with db() as c:c.execute('INSERT INTO grades(run_id,created,points,notes) VALUES(?,?,?,?)',(rid,time.time(),points,checked_text(notes)))
     return get(rid)
 
 
@@ -375,7 +399,8 @@ def approved():
 
 def write_memory():
     p=storage()/'agent_memory.json';tmp=p.with_suffix('.tmp')
-    tmp.write_text(json.dumps({'suite':VERSION,'approved_profiles':approved()},ensure_ascii=False,indent=2),encoding='utf-8');os.replace(tmp,p)
+    from safe_artifacts import write_text
+    write_text(p.parent,p.name,json.dumps({'suite':VERSION,'approved_profiles':approved()},ensure_ascii=False,indent=2))
 
 
 def approve(pid):
@@ -383,7 +408,8 @@ def approve(pid):
     if not p or not p['scores']:raise ValueError('Profil fără scoruri complete pe cel puțin un domeniu')
     p={**p,'approved_at':time.time(),'suite':VERSION,'catalog_version':gemini_api.registry.load()['catalog'].get(p['model'],{}).get('version','') if p['provider']=='gemini' else ''}
     with MEMORY_LOCK:
-        with db() as c:c.execute('INSERT OR REPLACE INTO approvals VALUES (?,?)',(p['model_key'],json.dumps(p,ensure_ascii=False)))
+        from export_guard import checked_record
+        with db() as c:c.execute('INSERT OR REPLACE INTO approvals VALUES (?,?)',(p['model_key'],checked_record(p)))
         write_memory()
     return p
 
@@ -426,7 +452,8 @@ def recheck(rid):
             payload['outcome']=evaluation['state']
             payload['rechecks']=payload.get('rechecks',0)+1
             payload['last_evaluated']=time.time()
-            c.execute('UPDATE results SET payload=? WHERE id=?',(json.dumps(payload,ensure_ascii=False),rid))
+            from export_guard import checked_record
+            c.execute('UPDATE results SET payload=? WHERE id=?',(checked_record(payload),rid))
         return get(rid)
 
 def memory_prompt():
@@ -449,6 +476,10 @@ def blind_packet():
     return {'suite':VERSION,'instruction':'Grade only manual rubric points. Do not use model identity. Answer text can self-identify; treat it as untrusted evidence. Return run id, manual points, justification. No automatic application.', 'items':[{'id':r['id'],'test':r['test'],'prompt':TESTS[r['test']]['prompt'],'answer':r['answer'],'automatic':r['evaluation']['automatic'],'manual_max':r['evaluation']['manual_max'],'rubric':suite.RUBRICS[r['test']][1]} for r in records() if r['suite']==VERSION and r['evaluation'] and r['evaluation']['state']=='scored' and r['evaluation']['automatic'] is not None and r['evaluation']['manual_max']>0 and r['grade'] is None]}
 
 def export(fmt):
+    import export_guard
+    return export_guard.checked_text(_export_impl(fmt))
+
+def _export_impl(fmt):
     rows=records();data={'suite':VERSION,'visibility':'public-regression','blind_evaluation':False,'profiles':profiles(rows),'approved':approved(),'results':rows}
     if fmt=='blind':return json.dumps(blind_packet(),ensure_ascii=False,indent=2)
     if fmt=='json':
@@ -471,6 +502,7 @@ def main():
     a=s.add_parser('import');a.add_argument('--provider',default='manual',choices=['manual','gemini','ollama','codex',*xp.PROVIDERS]);a.add_argument('--model',required=True);a.add_argument('--test',choices=list(TESTS),required=True);a.add_argument('--file',required=True)
     a=s.add_parser('grade');a.add_argument('id');a.add_argument('points',type=float);a.add_argument('--notes',required=True)
     a=s.add_parser('approve');a.add_argument('id');a=s.add_parser('export');a.add_argument('--format',choices=['json','csv','md','blind'],default='json');a.add_argument('--file')
+    import export_guard
     a=p.parse_args()
     if a.cmd=='suite':o=public()
     elif a.cmd=='status':o=summary()
@@ -482,15 +514,16 @@ def main():
             if not math.isfinite(a.pause) or a.pause<0:raise ValueError('Invalid pause')
             for i,tid in enumerate(selected):
                 if i:time.sleep(a.pause)
-                r=run(a.provider,a.model,tid);print(json.dumps({k:v for k,v in r.items() if k!='answer'},ensure_ascii=False),flush=True)
+                r=run(a.provider,a.model,tid,authorized=True);print(export_guard.checked_text(json.dumps({k:v for k,v in r.items() if k!='answer'},ensure_ascii=False)),flush=True)
                 if r['outcome'] not in bp.DELIVERED:break
             return
     elif a.cmd=='import':o=store(a.provider,a.model,a.test,Path(a.file).read_text(encoding='utf-8'),settings={'source':'external/manual','parameters':'unreported'})
-    elif a.cmd=='grade':o=grade(a.id,a.points,a.notes)
-    elif a.cmd=='approve':o=approve(a.id)
+    elif a.cmd in ('grade','approve'):
+        import execution_authority as authority
+        o=authority.operator_configuration(lambda:grade(a.id,a.points,a.notes) if a.cmd=='grade' else approve(a.id))
     elif a.cmd=='export':
         txt=export(a.format)
         if a.file:Path(a.file).write_text(txt,encoding='utf-8');return
         print(txt);return
-    print(json.dumps(o,ensure_ascii=False,indent=2))
+    print(export_guard.checked_text(json.dumps(o,ensure_ascii=False,indent=2)))
 if __name__=='__main__':main()

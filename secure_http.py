@@ -1,0 +1,265 @@
+"""Application-owned transport fence; no automatic redirects or proxy inheritance.
+
+The request is checked before connecting; each actual socket write is fenced
+against grant revocation and stop. DNS/TLS setup takes place outside the fence
+and carries no application request body. Already transmitted remote work is
+not cancellable by this module and must remain uncertain on interruption.
+"""
+import hashlib
+import http.client
+import json
+import time
+from urllib.parse import urlsplit, unquote
+from urllib.request import (Request, build_opener as _build_opener, ProxyHandler,
+                            HTTPHandler, HTTPSHandler, HTTPRedirectHandler)
+from security_control import SecurityDenied, LAUNCH_GATE
+
+_MAX_REQUEST=2*1024*1024
+_MAX_RESPONSE=8*1024*1024
+
+# Fixed host and path prefixes owned by adapters, not by model output.
+_PROVIDERS={
+    'groq':('api.groq.com','/openai/v1/'),
+    'nvidia':('integrate.api.nvidia.com','/v1/'),
+    'openrouter':('openrouter.ai','/api/v1/'),
+    'cohere':('api.cohere.com','/v1/'),
+    'cloudflare':('api.cloudflare.com','/client/v4/accounts/'),
+    'gemini':('generativelanguage.googleapis.com','/v1beta/models'),
+}
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        return None
+
+def _body(raw):
+    def unique(items):
+        result={}
+        for k,v in items:
+            if k in result:raise ValueError('duplicate key')
+            result[k]=v
+        return result
+    def reject(_):raise ValueError('invalid constant')
+    try:
+        obj=json.loads(raw,object_pairs_hook=unique,parse_constant=reject)
+        if not isinstance(obj,dict):raise ValueError('body')
+        return obj
+    except (ValueError,TypeError,UnicodeError,RecursionError):
+        raise SecurityDenied('transport_body_denied') from None
+
+
+def _wire_effect(active,request,url,method,path):
+    import execution_authority as authority
+    effect=authority.effect_payload()
+    if method=='GET':
+        if active.route=='crossref':
+            from urllib.parse import urlencode
+            expected=urlencode({'query.bibliographic':effect['query'][:500],'rows':8,'select':'DOI,title,author,published,URL,type'})
+            if url.query!=expected:raise SecurityDenied('transport_effect_denied')
+        elif active.route=='nasa_power':
+            import data_engine
+            if request.full_url!=data_engine.request_url(effect)[0]:raise SecurityDenied('transport_effect_denied')
+        else:
+            # Catalog reads only. No arbitrary provider GET paths or payloads.
+            if active.action!='metadata' and active.route.split(':',1)[0]!='openrouter':raise SecurityDenied('transport_effect_denied')
+            provider=active.route.split(':',1)[1] if active.action=='metadata' else 'openrouter'
+            permitted={'gemini':'/v1beta/models','groq':'/openai/v1/models','nvidia':'/v1/models',
+                       'openrouter':'/api/v1/models','cohere':'/v1/models'}
+            import re
+            if provider=='cloudflare':
+                ok=re.fullmatch(r'/client/v4/accounts/[0-9a-fA-F]{32}/ai/models/search',path) is not None
+            else:ok=path==permitted.get(provider)
+            if not ok or request.data is not None:raise SecurityDenied('metadata_path_denied')
+        return
+    settings=effect.get('settings',{})
+    if settings.get('specialist'):
+        if (settings.get('wire_url')!=request.full_url or settings.get('wire_sha256')!=hashlib.sha256(request.data or b'').hexdigest()
+                or settings.get('wire_mime')!=request.get_header('Content-type')):
+            raise SecurityDenied('transport_effect_denied')
+        return
+    body=_body(request.data)
+    if active.action=='memory':
+        if body!={'model':'embeddinggemma','input':effect.get('texts'),'truncate':False}:
+            raise SecurityDenied('transport_effect_denied')
+        return
+    def text_digest(text):
+        return hashlib.sha256(text.encode('utf-8')).hexdigest() if isinstance(text,str) else None
+    if active.route.startswith('gemini:'):
+        contents=body.get('contents')
+        try:text=contents[0]['parts'][0]['text']
+        except (KeyError,IndexError,TypeError):raise SecurityDenied('transport_effect_denied') from None
+        cfg=body.get('generationConfig')
+        if (set(body)!={'contents','generationConfig'} or contents!=[{'parts':[{'text':text}]}]
+                or not isinstance(cfg,dict) or set(cfg)!={'maxOutputTokens','temperature'}
+                or type(cfg['maxOutputTokens']) is not int or not 1<=cfg['maxOutputTokens']<=settings.get('max_output_tokens',4096)
+                or cfg['temperature']!=settings.get('temperature',.2)):
+            raise SecurityDenied('transport_effect_denied')
+    else:
+        messages=body.get('messages')
+        try:text=messages[0]['content']
+        except (KeyError,IndexError,TypeError):raise SecurityDenied('transport_effect_denied') from None
+        if messages!=[{'role':'user','content':text}] or body.get('stream') is not False:
+            raise SecurityDenied('transport_effect_denied')
+        if active.route=='local':
+            expected={'model':settings.get('model'),'messages':messages,'stream':False,
+                      'options':{'temperature':settings.get('temperature',.2),'num_ctx':settings.get('context_window_tokens',8192),'num_predict':settings.get('max_output_tokens',3000)}}
+            if settings.get('json_mode',settings.get('structured',False)):expected['format']='json'
+        else:
+            provider,model=active.route.split(':',1)
+            token_key='max_completion_tokens' if provider=='groq' else 'max_tokens'
+            expected={'model':model,'messages':messages,'stream':False,'temperature':settings.get('temperature',.1),
+                      token_key:settings.get('max_output_tokens',4096)}
+            if provider=='openrouter':expected['provider']={'max_price':{'prompt':0,'completion':0,'request':0,'image':0},'allow_fallbacks':False}
+        if body!=expected:raise SecurityDenied('transport_effect_denied')
+    if text_digest(text)!=effect.get('prompt_sha256'):raise SecurityDenied('transport_effect_denied')
+
+
+def _admit(request):
+    import execution_authority as authority
+    import export_guard
+    active=authority.recheck()
+    if not active.effect_used:raise SecurityDenied('effect_not_bound')
+    url=urlsplit(request.full_url)
+    method=request.get_method()
+    path=unquote(url.path)
+    if (url.username or url.password or url.fragment or not url.hostname
+            or '\\' in path or '..' in path.split('/') or '%' in path):
+        raise SecurityDenied('transport_destination_denied')
+    local=active.route=='local'
+    if local:
+        expected='/api/embed' if active.action=='memory' else '/api/chat'
+        if (url.scheme,url.hostname,url.port,path,method)!=('http','127.0.0.1',11434,expected,'POST') or url.query:
+            raise SecurityDenied('transport_destination_denied')
+    elif url.scheme!='https' or url.port not in (443,None):
+        raise SecurityDenied('transport_destination_denied')
+    elif active.route=='crossref':
+        if (url.hostname,path,method)!=('api.crossref.org','/works','GET'):
+            raise SecurityDenied('transport_destination_denied')
+    elif active.route=='nasa_power':
+        if (url.hostname,path,method)!=('power.larc.nasa.gov','/api/temporal/hourly/point','GET'):
+            raise SecurityDenied('transport_destination_denied')
+    else:
+        provider=active.route.split(':',1)[1] if active.action=='metadata' else active.route.split(':',1)[0]
+        if provider not in _PROVIDERS:
+            raise SecurityDenied('transport_destination_denied')
+        host,prefix=_PROVIDERS[provider]
+        specialist=provider=='nvidia' and url.hostname=='ai.api.nvidia.com' and path.startswith('/v1/')
+        cohere=provider=='cohere' and path=='/v2/chat'
+        if not (specialist or (url.hostname==host and (path.startswith(prefix) or cohere))):
+            raise SecurityDenied('transport_destination_denied')
+        if active.action=='metadata' and method!='GET':
+            raise SecurityDenied('metadata_method_denied')
+        if active.action!='metadata' and method!='POST' and not (
+                provider=='openrouter' and method=='GET' and path=='/api/v1/models' and not active.transport_claimed):
+            raise SecurityDenied('transport_method_denied')
+        if provider=='gemini' and method=='POST':
+            if path!='/v1beta/models/'+active.route.split(':',1)[1]+':generateContent':
+                raise SecurityDenied('transport_model_denied')
+    data=request.data
+    if data is not None and (not isinstance(data,bytes) or len(data)>_MAX_REQUEST):
+        raise SecurityDenied('transport_body_denied')
+    # Only payload/query, not authorization headers containing adapter credentials.
+    if not export_guard.permitted((url.query.encode('utf-8')+b'\n'+(data or b''))):
+        raise SecurityDenied('known_secret_or_registry_unavailable')
+    _wire_effect(active,request,url,method,path)
+    return active,method
+
+class _FencedSend:
+    def send(self,data):
+        import execution_authority as authority
+        authority.recheck()
+        if self.sock is None:
+            self.connect()
+        if not isinstance(data,(bytes,bytearray,memoryview)):
+            raise SecurityDenied('transport_stream_denied')
+        with LAUNCH_GATE:
+            authority.recheck()
+            if not getattr(self,'_request_started',False):
+                if not self._metadata:
+                    authority.begin_transport()
+                self._request_started=True
+            # Bound lock hold time; send timeout is an uncertain delivery.
+            old=self.sock.gettimeout()
+            try:
+                self.sock.settimeout(min(1.0,old) if old is not None else 1.0)
+                self.sock.sendall(data)
+            finally:
+                self.sock.settimeout(old)
+
+class _HTTP(_FencedSend,http.client.HTTPConnection):
+    pass
+class _HTTPS(_FencedSend,http.client.HTTPSConnection):
+    pass
+
+class _Handler(HTTPHandler):
+    def __init__(self,metadata):
+        super().__init__();self.metadata=metadata
+    def http_open(self,request):
+        def factory(*args,**kwargs):
+            c=_HTTP(*args,**kwargs);c._metadata=self.metadata;return c
+        return self.do_open(factory,request)
+
+class _TLSHandler(HTTPSHandler):
+    def __init__(self,metadata):
+        super().__init__();self.metadata=metadata
+    def https_open(self,request):
+        def factory(*args,**kwargs):
+            c=_HTTPS(*args,**kwargs);c._metadata=self.metadata;return c
+        return self.do_open(factory,request,context=self._context)
+
+class _BoundedResponse:
+    def __init__(self,response,deadline):
+        self._response=response;self._deadline=deadline;self._remaining=_MAX_RESPONSE
+    def __getattr__(self,name):
+        return getattr(self._response,name)
+    def __enter__(self):return self
+    def __exit__(self,*args):self._response.close()
+    def read1(self,n=-1):
+        import execution_authority as authority
+        authority.recheck()
+        if time.monotonic()>=self._deadline:raise TimeoutError('response_deadline')
+        chunk=self._response.read1(min(65536,self._remaining+1,n if n>=0 else 65536))
+        self._remaining-=len(chunk)
+        if self._remaining<0:raise SecurityDenied('response_size_limit')
+        return chunk
+    def read(self,n=-1):
+        result=bytearray()
+        while n<0 or len(result)<n:
+            chunk=self.read1(65536 if n<0 else min(65536,n-len(result)))
+            if not chunk:break
+            result.extend(chunk)
+        return bytes(result)
+
+def urlopen(request,timeout=120):
+    import execution_authority as authority
+    if not isinstance(request,Request):request=Request(request)
+    # Copy the validated request into an application-owned object; never retain
+    # the caller's mutable Request through the transport boundary.
+    request=Request(request.full_url,data=request.data,headers=dict(request.header_items()),method=request.get_method())
+    active,method=_admit(request)
+    metadata=active.action=='metadata' or (active.route.startswith('openrouter:') and method=='GET')
+    if metadata:
+        count=getattr(active,'metadata_requests',0)
+        if count>=100 or (active.action!='metadata' and count>=1):
+            raise SecurityDenied('metadata_request_limit')
+        active.metadata_requests=count+1
+    timeout=min(float(timeout),float(active.seconds))
+    if timeout<=0:raise SecurityDenied('deadline')
+    opener=_build_opener(ProxyHandler({}),NoRedirect(),_Handler(metadata),_TLSHandler(metadata))
+    deadline=time.monotonic()+timeout
+    response=opener.open(request,timeout=timeout)
+    return _BoundedResponse(response,deadline)
+
+class _Opener:
+    def open(self,request,timeout=120):return urlopen(request,timeout=timeout)
+
+def build_opener(*_handlers):
+    """Adapter compatibility wrapper; caller cannot install a redirect/proxy handler."""
+    return _Opener()
+
+def local_inventory():
+    """Unauthenticated fixed GET only, no candidate data or inference."""
+    opener=_build_opener(ProxyHandler({}),NoRedirect())
+    with opener.open('http://127.0.0.1:11434/api/tags',timeout=2) as response:
+        raw=response.read(1024*1024+1)
+    if len(raw)>1024*1024:raise SecurityDenied('response_size_limit')
+    return json.loads(raw)

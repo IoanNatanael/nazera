@@ -10,6 +10,14 @@ IMAGE_ID='sha256:'+'1'*64
 HOST='unix:///var/run/docker.sock'
 
 class LabTest(unittest.TestCase):
+    def test_production_lab_cannot_be_enabled_by_image_environment(self):
+        from security_control import SecurityDenied
+        with patch.dict(os.environ,{'NAZERA_LAB_IMAGE_ID':IMAGE_ID}),patch.object(lab,'_run_impl') as effect:
+            self.assertFalse(lab.status()['ready'])
+            with self.assertRaisesRegex(SecurityDenied,'lab_runtime_not_qualified'):
+                lab.run(PROGRAM,[],Path('must-not-exist'))
+            effect.assert_not_called()
+
     def test_sandbox_flags(self):
         a=lab.command(['docker','--host',HOST],'test','test-input',IMAGE_ID)
         self.assertEqual(a[:4],['docker','--host',HOST,'run'])
@@ -38,12 +46,12 @@ class LabTest(unittest.TestCase):
         ),patch.object(lab.subprocess,'run',side_effect=[context,inspect,accepted,accepted,accepted]) as cli,patch.object(
             lab,'bounded_run',return_value=result,
         ) as run:
-            os.environ.pop('NAZERA_LAB_IMAGE_ID',None)
+            os.environ['NAZERA_LAB_IMAGE_ID']=IMAGE_ID
             attempt=Path(td)/'attempt'
-            summary=lab.run(PROGRAM,[],attempt)
+            summary=lab._run_impl(PROGRAM,[],attempt)
             self.assertEqual(json.loads((attempt/'execution.json').read_text(encoding='utf-8')),summary)
         inspection,create,copy,cleanup=(call.args[0] for call in cli.call_args_list[1:])
-        self.assertEqual(inspection[-1],lab.IMAGE)
+        self.assertEqual(inspection[-1],IMAGE_ID)
         self.assertEqual(create[-1],IMAGE_ID)
         self.assertEqual(run.call_args.args[0][-1],IMAGE_ID)
         for command in (inspection,create,copy,cleanup,run.call_args.args[0]):
@@ -71,7 +79,7 @@ class LabTest(unittest.TestCase):
             cli.assert_not_called()
     def test_no_docker_no_host_execution(self):
         with tempfile.TemporaryDirectory() as d,patch.object(lab.shutil,'which',return_value=None),patch.object(lab.subprocess,'Popen') as popen:
-            with self.assertRaisesRegex(RuntimeError,'gazdă'):lab.run(PROGRAM,[],Path(d)/'attempt')
+            with self.assertRaisesRegex(RuntimeError,'gazdă'):lab._run_impl(PROGRAM,[],Path(d)/'attempt')
             popen.assert_not_called()
     def test_runner_fixed_fixture(self):
         # Only known test fixture executed locally; production runs exclusively in Docker.
@@ -93,7 +101,7 @@ class LabTest(unittest.TestCase):
     def test_dataset_and_lab_retry_end_to_end(self):
         with tempfile.TemporaryDirectory() as d,isolated_storage(d),patch.object(lab,'status',return_value={'ready':True}),patch.object(e,'ollama',return_value=json.dumps(PROGRAM)),patch.object(lab,'run') as run:
             def fake(program,inputs,attempt):
-                attempt.mkdir(parents=True);self.assertIn('measurements.csv',[n for n,_ in inputs]);self.assertEqual(next(p for n,p in inputs if n=='measurements.csv').read_bytes(),b'x,y\n1,2\n')
+                attempt.mkdir(parents=True);self.assertIn('measurements.csv',[n for n,_ in inputs]);self.assertEqual(next(p for n,p in inputs if n=='measurements.csv'),b'x,y\n1,2\n')
                 if run.call_count==1:return {'success':False,'stages':[{'stage':'main','exit_code':1,'log':'NameError'}],'files':[]}
                 (attempt/'output').mkdir();(attempt/'output'/'results.json').write_text('{"sum":285}')
                 return {'success':True,'stages':[{'stage':'main','exit_code':0,'log':''},{'stage':'tests','exit_code':0,'log':''}],'files':['results.json']}

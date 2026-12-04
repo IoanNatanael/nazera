@@ -160,12 +160,15 @@ def execute(max_calls,headroom):
             time.sleep(61)
             r=next((x for x in inventory() if (x['provider'],x['model'])==key),None)
             if not r or r.get('cooldown') or not fits_now(r) or not fits_now(r,False):blocked.add(key);continue
-        result=il.run(p,m,t);count+=1
-        print(json.dumps({k:v for k,v in result.items() if k!='answer'},ensure_ascii=False),flush=True)
+        result=il.run(p,m,t,authorized=True);count+=1
+        import export_guard
+        print(export_guard.checked_text(json.dumps({k:v for k,v in result.items() if k!='answer'},ensure_ascii=False)),flush=True)
         if result.get('error') or result.get('outcome','scored') not in bp.DELIVERED:blocked.add(key)
     return count
 
 if __name__=='__main__':
     a=argparse.ArgumentParser();a.add_argument('command',choices=['plan','run']);a.add_argument('--headroom',type=int,default=10);a.add_argument('--max-calls',type=int,default=20);a.add_argument('--execute',action='store_true');args=a.parse_args()
     if args.command=='run' and args.execute:print('Executions:',execute(args.max_calls,args.headroom))
-    else:print(json.dumps(forecast(headroom=args.headroom),ensure_ascii=False,indent=2))
+    else:
+        import export_guard
+        print(export_guard.checked_text(json.dumps(forecast(headroom=args.headroom),ensure_ascii=False,indent=2)))

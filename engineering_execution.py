@@ -11,6 +11,7 @@ from pathlib import Path
 import engineering_runtime as runtime
 import engineering_specs as specs
 import engineering_models as models
+import native_registry
 
 MAX_ARTIFACT=8*1024*1024
 MAX_PUBLISHED=24*1024*1024
@@ -18,8 +19,8 @@ MAX_PUBLISHED_FILES=32
 
 def catalog():
     tools=runtime.catalog()
-    detected={x['id']:x['installed'] for x in tools}
-    return {'version':specs.VERSION,'tools':tools,'models':[{**m,'available':all(detected.get(t,False) for t in m['tools'])} for m in specs.catalog()]}
+    detected={x['id']:Path(x['path']) if x['path'] else None for x in tools}
+    return {'version':specs.VERSION,'tools':tools,'models':[{**m,'available':(os.name=='nt' and 'openfoam' not in m['tools'] and all(native_registry.approved(t,detected.get(t),m['id']) for t in m['tools']))} for m in specs.catalog()]}
 
 def available_models():
     return [m['id'] for m in catalog()['models'] if m['available']]
@@ -108,7 +109,9 @@ def open_artifact(scratch,relative):
 def publish(files,scratch,folder):
     published=folder/'artifacts'
     manifest=[];seen=set();total=0
+    from safe_artifacts import ensure_directory,write_snapshot
     try:
+        ensure_directory(folder)
         with tempfile.TemporaryDirectory(prefix='.artifact-stage-',dir=folder) as temp:
             stage=Path(temp)/'artifacts'
             for path in files:
@@ -131,10 +134,7 @@ def publish(files,scratch,folder):
                 if (len(raw),after.st_size,after.st_mtime_ns,after.st_nlink)!=(
                         before.st_size,before.st_size,before.st_mtime_ns,before.st_nlink):
                     raise runtime.EngineeringFailure('output')
-                dest=stage/relative
-                dest.parent.mkdir(parents=True,exist_ok=True)
-                with dest.open('xb') as target:
-                    if target.write(raw)!=len(raw):raise runtime.EngineeringFailure('output')
+                write_snapshot(stage,relative.as_posix(),raw,exclusive=True,limit=limit)
                 manifest.append({'path':(published/relative).relative_to(folder).as_posix(),
                                  'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()})
                 total+=len(raw)
@@ -153,10 +153,19 @@ def executable_identity(path):
     return {'sha256':digest.hexdigest(),'bytes':stat.st_size,'mtime_ns':stat.st_mtime_ns}
 
 def write_record(folder,record):
-    (folder/'engineering.json').write_text(json.dumps(record,ensure_ascii=False,allow_nan=False,indent=2),encoding='utf-8')
+    from safe_artifacts import write_text
+    write_text(folder,'engineering.json',json.dumps(record,ensure_ascii=False,allow_nan=False,indent=2),exclusive=True)
 
 def run(action,folder,seconds=480):
-    """Synchronous action, no model inference, no downloads/installations."""
+    """Authorized application-owned template, never candidate executable code."""
+    import execution_authority as authority
+    normalized=validate(action)
+    active=authority.tool_sink('simulate','',normalized)
+    expected=active.arguments.get('args',active.arguments)
+    if validate(expected)!=normalized:raise authority.SecurityDenied('simulation_arguments_changed')
+    return _run_impl(normalized,folder,min(seconds,active.seconds),checked=True)
+
+def _run_impl(action,folder,seconds=480,checked=False):
     a=validate(action);model=a['model'];params=a['parameters'];folder=Path(folder)
     if not folder.is_dir() or folder.is_symlink() or (folder/'engineering.json').exists() or (folder/'artifacts').exists() or (folder/'logs').exists():
         raise ValueError('Director de simulare invalid sau reutilizat')
@@ -169,11 +178,12 @@ def run(action,folder,seconds=480):
         executables={t:runtime.discover(t) for t in record['tools']}
         record['executables']={t:str(p) if p else None for t,p in executables.items()}
         if not all(executables.values()):raise runtime.EngineeringFailure('unavailable')
+        if checked and not all(native_registry.approved(t,p,model) for t,p in executables.items()):raise runtime.EngineeringFailure('unavailable')
         if seconds<=0:raise runtime.EngineeringFailure('timeout')
         record['executable_identity']={name:executable_identity(path) for name,path in executables.items()}
         with tempfile.TemporaryDirectory(prefix='nazera-engineering-') as td:
             scratch=Path(td).resolve();work=scratch/'case';work.mkdir()
-            runner=runtime.Runner(scratch,folder/'logs',started+min(480,seconds))
+            runner=runtime.Runner(scratch,folder/'logs',started+min(480,seconds),approved={p:t for t,p in executables.items()} if checked else None,template=model)
             data=models.run(model,params,runner,executables,work)
             record.update(metrics=data['metrics'],limitations=data['limitations'])
             record['artifacts']=publish(data['files'],scratch,folder)

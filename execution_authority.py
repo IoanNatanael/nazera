@@ -1,0 +1,532 @@
+"""Trusted host execution context. Never passed to model or candidate code.
+
+The durable lease is consumed in the same DB transaction as its operational
+checkpoint. A later nonblocking child launch must pass the launch fence again.
+No additional model-call reservation is made for a subsidiary provider call.
+"""
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from pathlib import Path
+import math
+import json
+import hashlib
+import uuid
+import time
+import threading
+
+from security_control import (
+    ExecutionRequest, MissionGrant, SecurityControl, SecurityDenied,
+    LAUNCH_GATE, MAX_OPERATION_TOKENS, MAX_TOKENS, MAX_SECONDS, ExecutionOutcome,
+)
+import storage_paths
+import stop_signal
+
+_ACTIVE = ContextVar("nazera_execution", default=None)
+_STOP = threading.Event()
+_LIVE = {}
+_OPERATOR_OWNERS = set()
+
+
+def is_stopped():
+    return _STOP.is_set() or stop_signal.requested(storage_paths.workspace_data())
+
+def control():
+    return SecurityControl(storage_paths.workspace_data()/"studio.sqlite",anchored=True)
+
+
+def install_for_mission(db, mission):
+    """Only trusted mission admission may install an additive security schema."""
+    tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    installed=any('security_granted' in json.loads(row[0])
+                  for table in ('missions','agent_missions') if table in tables
+                  for row in db.execute("SELECT payload FROM "+table))
+    return SecurityControl.in_transaction(db, install=not installed)
+
+
+def autonomous_grant(m):
+    limits=m["limits"]
+    caps={"calculate","isa","finish","stop"}
+    routes=set()
+    if m["mode"]=="live":
+        caps.update(("inspect","director","delegate","review"))
+        if limits["local"]:
+            routes.add("local")
+        if m["cloud_confirmed"] and limits["cloud"]:
+            routes.update(m["routes"])
+        if m["public_network"]:
+            caps.update(("research","data"))
+            routes.update(("crossref","nasa_power"))
+        if m["lab"]:
+            caps.add("lab")
+        if m.get("engineering_models"):
+            caps.add("simulate")
+    calls=limits["local"]+limits["cloud"]
+    return MissionGrant(m["id"],frozenset(caps),frozenset(routes),
+                        limits["steps"]*2,calls,min(MAX_TOKENS,calls*MAX_OPERATION_TOKENS),
+                        limits["seconds"],m["deadline"],
+                        frozenset({"PUBLIC","LOCAL"} if m["cloud_confirmed"] or m["public_network"] else {"PUBLIC"}))
+
+
+def request(m, kind, args, *, route="", refs=()):
+    # Mission and provider quotas are ceilings on the same invocation, not
+    # additive usage counters. The execution ledger stores one reservation.
+    if is_stopped():raise SecurityDenied('emergency_stop')
+    remaining=math.floor(m["deadline"]-time.time())-1
+    caps={"director":240 if route=="local" else 180,
+          "delegate":240 if route=="local" else 180,
+          "review":240 if route=="local" else 180,
+          "local_model":240,"memory":90,
+          "simulate":480,"lab":180,"research":45,"data":90,"metadata":120}
+    if remaining<1:
+        raise SecurityDenied("deadline")
+    model=kind in ("director","delegate","review","local_model","memory")
+    return ExecutionRequest.create(m["id"],kind,args,destination=route,
+          references=tuple(refs), data_class="LOCAL",
+          calls=int(model),tokens=MAX_OPERATION_TOKENS if model else 0,
+          seconds=min(remaining,caps.get(kind,5)))
+
+
+@dataclass
+class ActiveExecution:
+    mission_id: str
+    execution_id: str
+    action: str
+    route: str
+    seconds: int
+    model_used: bool = False
+    prompt_digest: str = ""
+    effect_used: bool = False
+    transport_used: bool = False
+    transport_claimed: bool = False
+    arguments: dict = None
+    local_model: str = ""
+    references: tuple = ()
+    effect_payload: dict = None
+
+
+@contextmanager
+def scope(mission_id, execution_id, action, route="", seconds=1, args=None, local_model="", refs=()):
+    if _ACTIVE.get() is not None:
+        raise SecurityDenied("nested_execution")
+    active=ActiveExecution(mission_id,execution_id,action,route,seconds,
+                           arguments=json.loads(json.dumps(args or {},allow_nan=False)),local_model=local_model,references=tuple(refs))
+    token=_ACTIVE.set(active)
+    try:
+        recheck(active)
+        yield active
+    finally:
+        _ACTIVE.reset(token)
+
+
+def current():
+    return _ACTIVE.get()
+
+
+def recheck(active=None):
+    active=active or current()
+    if is_stopped():raise SecurityDenied('emergency_stop')
+    if active is None:
+        raise SecurityDenied("lease_required")
+    ledger=control()
+    model=active.action in ('director','delegate','review','local_model','memory')
+    req=ExecutionRequest.create(active.mission_id,active.action,active.arguments,destination=active.route,
+            references=active.references,data_class='LOCAL',calls=int(model),tokens=MAX_OPERATION_TOKENS if model else 0,
+            seconds=active.seconds)
+    ledger.check_running(active.execution_id,active.mission_id,binding=req.binding)
+    if active.route=='local' and active.action in ('director','delegate','review','local_model'):
+        expected=active.arguments.get('model')
+        if expected is None and not active.mission_id.startswith('operator:') and len(active.mission_id)==32:
+            import autonomous_engine
+            expected=autonomous_engine.get(active.mission_id)['local_model']
+        if expected is not None and active.local_model!=expected:
+            raise SecurityDenied('model_binding_mismatch')
+    slot=ledger.activity()
+    if slot is None or slot[0]!=active.mission_id:
+        raise SecurityDenied("activity_owner_mismatch")
+    return active
+
+
+def use_model(m,route,prompt):
+    active=recheck()
+    if (active.mission_id!=m["id"] or active.action not in ("director","delegate","review","local_model")
+            or active.route!=route or active.model_used or not isinstance(prompt,str)
+            or ("prompt" in active.arguments and active.arguments["prompt"]!=prompt)):
+        raise SecurityDenied("model_dispatch_denied")
+    active.model_used=True
+    active.prompt_digest=hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    return active
+
+def provider_sink(route,prompt,settings=None):
+    """Last trusted adapter check before an external/local inference request."""
+    with LAUNCH_GATE:
+        active=recheck()
+        digest=hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        if (not active.model_used or active.route!=route or active.prompt_digest!=digest
+                or active.effect_used or (route=="local" and active.local_model
+                                          and (settings or {}).get("model")!=active.local_model)):
+            raise SecurityDenied("provider_effect_denied")
+        import export_guard
+        if not export_guard.permitted(prompt.encode("utf-8")):
+            raise SecurityDenied("known_secret_or_registry_unavailable")
+        payload={"prompt_sha256":digest,"settings":settings or {}}
+        control().bind_effect(active.execution_id,active.mission_id,route,payload,
+                              identity={"prompt_sha256":digest})
+        active.effect_payload=json.loads(json.dumps(payload,allow_nan=False))
+        active.effect_used=True
+        return active
+
+def tool_sink(kind,route,payload):
+    with LAUNCH_GATE:
+        active=recheck()
+        if active.action!=kind or active.route!=route or active.effect_used:
+            raise SecurityDenied("tool_effect_denied")
+        expected=active.arguments.get("args",active.arguments)
+        if kind=="research" and expected.get("query")!=payload.get("query"):
+            raise SecurityDenied("tool_arguments_changed")
+        if kind=="data" and expected!=payload:
+            raise SecurityDenied("tool_arguments_changed")
+        if kind=="memory" and payload.get("texts")!=expected.get("texts",[expected.get("query")]):
+            raise SecurityDenied("tool_arguments_changed")
+        import export_guard
+        if not export_guard.permitted(json.dumps(payload,ensure_ascii=False,allow_nan=False).encode()):
+            raise SecurityDenied('known_secret_or_registry_unavailable')
+        control().bind_effect(active.execution_id,active.mission_id,route,payload)
+        active.effect_payload=json.loads(json.dumps(payload,allow_nan=False))
+        active.effect_used=True
+        return active
+
+
+def effect_payload():
+    active=recheck()
+    if not active.effect_used or active.effect_payload is None:raise SecurityDenied('effect_not_bound')
+    control().verify_effect(active.execution_id,active.effect_payload)
+    return active.effect_payload
+
+
+def provider_reservation(route):
+    active=recheck()
+    if active.route!=route or not active.effect_used or active.transport_claimed:
+        raise SecurityDenied("quota_binding_denied")
+    return active.execution_id
+
+def validate_quota(active,receipt):
+    if not isinstance(receipt,str) or ':' not in receipt or ':' not in active.route:
+        raise SecurityDenied('quota_binding_denied')
+    provider,model=active.route.split(':',1)
+    source,_,ident=receipt.partition(':')
+    if source!=provider or not ident.isascii() or not ident.isdecimal() or len(ident)>18 or int(ident)<1:
+        raise SecurityDenied('quota_binding_denied')
+    if provider=='gemini':
+        import quotas
+        valid=quotas.reservation_matches(active.execution_id,model,int(ident))
+    else:
+        import external_providers as xp
+        valid=xp.reservation_matches(active.execution_id,provider,model,int(ident))
+    if not valid:raise SecurityDenied('quota_binding_denied')
+
+
+def record_quota(route,receipt):
+    with LAUNCH_GATE:
+        active=recheck()
+        if active.route!=route or not active.effect_used:
+            raise SecurityDenied("quota_binding_denied")
+        validate_quota(active,receipt)
+        control().record_quota(active.execution_id,active.mission_id,receipt)
+
+def begin_transport():
+    """Called under launch gate at the actual first byte of a request."""
+    active=recheck()
+    if not active.effect_used or active.transport_claimed:
+        raise SecurityDenied("transport_not_authorized")
+    quota_required=active.action in ('director','delegate','review','local_model') and active.route!='local'
+    # NVIDIA specialized operator calls also consume an external reservation.
+    quota_required=quota_required or (active.route.startswith('nvidia:') and active.action!='metadata')
+    ledger=control()
+    if quota_required:validate_quota(active,ledger.quota_receipt(active.execution_id))
+    ledger.begin_transport(active.execution_id,active.mission_id,active.route,quota_required)
+    active.transport_claimed=True
+
+def guarded_launch(launch,*args,**kwargs):
+    """Fence a nonblocking launch against trusted host revocation.
+
+    The callback must launch and return a handle immediately, not wait for
+    completion. Runtime-specific handle registration/cancellation is WP-04.
+    """
+    with LAUNCH_GATE:
+        recheck()
+        return launch(*args,**kwargs)
+
+def tracked_launch(launch,cancel):
+    """Atomically register a trusted nonblocking child launch before releasing the fence."""
+    with LAUNCH_GATE:
+        active=recheck()
+        handle=launch()
+        token=uuid.uuid4().hex
+        _LIVE[token]=(active.mission_id,active.execution_id,lambda:cancel(handle))
+        return handle,token
+
+def untrack(token):
+    with LAUNCH_GATE:
+        _LIVE.pop(token,None)
+
+def _cancel_callbacks(mid=None):
+    with LAUNCH_GATE:
+        return [fn for owner,_,fn in _LIVE.values() if mid is None or mid==owner]
+
+def _cancel_all(callbacks):
+    errors=0
+    for callback in callbacks:
+        try:callback()
+        except Exception:errors+=1
+    return errors
+
+def emergency_stop():
+    """Model-independent latched stop. On ledger error stay stopped in memory."""
+    _STOP.set()
+    pending=()
+    persisted=False
+    try:
+        stop_signal.request(storage_paths.workspace_data())
+        import engine
+        with LAUNCH_GATE,engine.conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger=install_for_mission(db,{"id":"operator:stop"})
+            pending=ledger.emergency_stop()
+        persisted=True
+    finally:
+        errors=_cancel_all(_cancel_callbacks())
+    return {"stopped":True,"persisted":persisted,"pending":len(pending),"cleanup_errors":errors,
+            "note":"Remote in-flight effects may be uncertain; no automatic replay."}
+
+def watch_stop(done,workspace):
+    """Independent of HTTP admission and model execution. Stop once, then exit."""
+    while not done.wait(.1):
+        if stop_signal.requested(workspace):
+            try:emergency_stop()
+            except Exception:_STOP.set()
+            return
+
+
+def revoke_mission(mid):
+    with LAUNCH_GATE:
+        pending=control().revoke_mission(mid)
+    errors=_cancel_all(_cancel_callbacks(mid))
+    return {"revoked":True,"pending":len(pending),"cleanup_errors":errors}
+
+def status():
+    try:
+        result=control().status()
+        return {**result,"stopped":result["stopped"] or is_stopped(),"available":True}
+    except Exception:
+        return {"stopped":True,"available":False,"pending":None}
+
+def startup_recover():
+    """Only call after acquiring the exclusive application socket."""
+    import engine
+    import autonomous_engine
+    with LAUNCH_GATE:
+        if current() is not None or engine.ACTIVE or autonomous_engine.ACTIVE or _OPERATOR_OWNERS or _LIVE:
+            raise SecurityDenied('recovery_requires_idle_owner')
+        if stop_signal.requested(storage_paths.workspace_data()):emergency_stop()
+        with engine.conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger=install_for_mission(db,{"id":"operator:startup"})
+            ledger.recover()
+
+
+
+class UncertainExecution(SecurityDenied):
+    """The effect may have started. No automatic fallback/retry is permitted."""
+
+
+def classic_grant(m):
+    caps={"calculate","isa","finish","stop"}
+    routes=set()
+    calls=0
+    if m["mode"]=="live":
+        caps.add("local_model")
+        routes.add("local")
+        calls=m.get("budget",60)
+        providers=set(m["providers"])
+        if "gemini" in providers:
+            caps.add("delegate")
+            routes.update("gemini:"+x for x in m.get("models",[]))
+        if "external_ai" in providers:
+            caps.add("delegate")
+            routes.update(m.get("external_routes",[]))
+        if "lab" in providers:
+            caps.add("lab")
+        if "research" in providers:
+            caps.add("research")
+            routes.add("crossref")
+        if "data" in providers:
+            caps.add("data")
+            routes.add("nasa_power")
+        if "memory" in providers:
+            caps.add("memory")
+    return MissionGrant(m["id"],frozenset(caps),frozenset(routes),400,calls,
+                        min(MAX_TOKENS,calls*MAX_OPERATION_TOKENS),7200,m["security_deadline"],
+                        frozenset({"PUBLIC","LOCAL"}))
+
+
+def claim_classic(db,m):
+    if is_stopped():raise SecurityDenied('emergency_stop')
+    ledger=install_for_mission(db,m)
+    if m.get("security_granted"):
+        if not ledger.grant_exists(m["id"]):
+            raise SecurityDenied("grant_unavailable")
+    else:
+        m["security_deadline"]=time.time()+7200
+        ledger.register_grant(classic_grant(m))
+        m["security_granted"]=True
+    if m["security_deadline"]<=time.time():
+        raise SecurityDenied("deadline")
+    if ledger.activity() is not None:
+        raise SecurityDenied("activity_busy")
+    tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "agent_missions" in tables and any(json.loads(r[0])["status"]=="running"
+                    for r in db.execute("SELECT payload FROM agent_missions")):
+        raise SecurityDenied("activity_busy")
+    if any(json.loads(r[0])["id"]!=m["id"] and json.loads(r[0])["status"] in ("running","planning")
+           for r in db.execute("SELECT payload FROM missions")):
+        raise SecurityDenied("activity_busy")
+    ledger.acquire_activity(m["id"],"classic")
+
+
+def classic_state(mid):
+    import engine
+    m=engine.get(mid)
+    if (m["status"] not in ("running","planning") or not m.get("security_granted")
+            or control().activity()!=(mid,"classic")):
+        raise SecurityDenied("classic_mission_not_authorized")
+    return m
+
+
+def classic_call(mid,kind,args,callback,route=""):
+    """Reserve/consume one exact leaf operation, never authorize a router loop."""
+    import engine
+    with LAUNCH_GATE,engine.conn() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row=db.execute("SELECT payload FROM missions WHERE id=?",(mid,)).fetchone()
+        if row is None:
+            raise SecurityDenied("classic_mission_not_authorized")
+        m=json.loads(row[0])
+        ledger=SecurityControl.in_transaction(db)
+        if (m["status"] not in ("running","planning") or not m.get("security_granted")
+                or ledger.activity()!=(mid,"classic")):
+            raise SecurityDenied("classic_mission_not_authorized")
+        req=request({**m,"deadline":m["security_deadline"]},kind,args,route=route)
+        lease=ledger.reserve(req)
+        ledger.dispatch(lease,req)
+    try:
+        with scope(mid,lease.execution_id,kind,route,req.seconds,args=args,local_model=args.get("model","")):
+            if kind in ("local_model","delegate","review"):
+                use_model(m,route,args["prompt"])
+            result=callback()
+    except Exception as exc:
+        uncertain=kind in ("local_model","memory","delegate","review","lab","research","data","simulate")
+        control().finalize(lease.execution_id,ExecutionOutcome("uncertain" if uncertain else "failed",
+                                                              not uncertain,uncertain))
+        if uncertain:
+            raise UncertainExecution("execution_uncertain_no_retry") from None
+        raise
+    state=control().finalize(lease.execution_id,ExecutionOutcome("succeeded",True,
+                                                               observed_calls=req.calls))
+    if state!="succeeded":
+        raise UncertainExecution("execution_uncertain_no_retry")
+    return result
+
+
+@dataclass(frozen=True)
+class OperatorSession:
+    owner: str
+    deadline: float
+
+
+@contextmanager
+def operator_session(capabilities,routes,actions,calls):
+    """Exclusive trusted operator activity; bounded, no candidate access."""
+    import engine
+    if current() is not None:
+        raise SecurityDenied("nested_execution")
+    if is_stopped():raise SecurityDenied('emergency_stop')
+    mid="operator:"+uuid.uuid4().hex
+    deadline=time.time()+7200
+    with LAUNCH_GATE:
+        with engine.conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger=install_for_mission(db,{"id":mid})
+            if ledger.activity() is not None:
+                raise SecurityDenied("activity_busy")
+            tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            for table in ("missions","agent_missions"):
+                if table in tables and any(json.loads(r[0])["status"] in ("running","planning")
+                                           for r in db.execute("SELECT payload FROM "+table)):
+                    raise SecurityDenied("activity_busy")
+            ledger.register_grant(MissionGrant(mid,frozenset(capabilities),frozenset(routes),
+                                  actions,calls,min(MAX_TOKENS,calls*MAX_OPERATION_TOKENS),7200,deadline,
+                                  frozenset({"LOCAL","PUBLIC"})))
+            ledger.acquire_activity(mid,"operator")
+        _OPERATOR_OWNERS.add(mid)
+    try:
+        yield OperatorSession(mid,deadline)
+    finally:
+        with LAUNCH_GATE:
+            try:
+                with engine.conn() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    ledger=SecurityControl.in_transaction(db)
+                    ledger.interrupt_mission(mid)
+                    ledger.release_activity(mid)
+            finally:
+                _OPERATOR_OWNERS.discard(mid)
+
+
+def operator_leaf(session,kind,args,callback,route=""):
+    import engine
+    if type(session) is not OperatorSession:
+        raise SecurityDenied("operator_session_required")
+    mid=session.owner
+    req=request({"id":mid,"deadline":session.deadline},kind,args,route=route)
+    with LAUNCH_GATE,engine.conn() as db:
+        db.execute("BEGIN IMMEDIATE")
+        ledger=SecurityControl.in_transaction(db)
+        if ledger.activity()!=(mid,"operator"):
+            raise SecurityDenied("activity_owner_mismatch")
+        lease=ledger.reserve(req)
+        ledger.dispatch(lease,req)
+    state="uncertain"
+    try:
+        with scope(mid,lease.execution_id,kind,route,req.seconds,args=args,local_model=args.get("model","")):
+            if kind in ("local_model","delegate","review","director"):
+                use_model({"id":mid},route,args["prompt"])
+            result=callback()
+        state="succeeded"
+    finally:
+        state=control().finalize(lease.execution_id,ExecutionOutcome(state,state=="succeeded",
+                                   state!="succeeded",observed_calls=req.calls if state=="succeeded" else 0))
+    if state!="succeeded":
+        raise UncertainExecution("execution_uncertain_no_retry")
+    return result
+
+
+def operator_call(kind,args,callback,route=""):
+    """One explicit operator effect, using the same single authority."""
+    calls=int(kind in ("director","delegate","review","local_model","memory"))
+    with operator_session({kind},{route} if route else (),1,calls) as session:
+        return operator_leaf(session,kind,args,callback,route)
+
+def operator_mutation(session,callback):
+    if type(session) is not OperatorSession:raise SecurityDenied('operator_session_required')
+    with LAUNCH_GATE:
+        ledger=control()
+        if (is_stopped() or ledger.status()['stopped'] or ledger.activity()!=(session.owner,'operator')
+                or not ledger.grant_exists(session.owner)):
+            raise SecurityDenied('operator_configuration_denied')
+        return callback()
+
+def operator_configuration(callback):
+    """Explicit trusted operator mutation, exclusive with execution/SHADOW."""
+    with operator_session(set(),set(),1,0) as session:
+        return operator_mutation(session,callback)

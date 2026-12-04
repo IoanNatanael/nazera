@@ -1,5 +1,6 @@
 """Illustrative ISA power sweep. No observed wind data."""
-import csv, math, sys
+import csv, math, sys,io
+import safe_artifacts as safe
 from pathlib import Path
 
 def simulate(path):
@@ -7,12 +8,12 @@ def simulate(path):
     for h,v in [(100,7),(500,8),(1500,10),(2500,12),(4500,14),(6000,16),(10000,20)]:
         T=288.15-0.0065*h; p=101325*(T/288.15)**5.25588; rho=p/(287.05*T)
         rows.append(dict(altitude_m=h,synthetic_wind_ms=v,density_kg_m3=round(rho,6),gross_power_kw=round(.5*rho*100*v**3*.4/1000,6),data_type='synthetic'))
-    with Path(path).open('w',newline='',encoding='utf-8') as f:
-        w=csv.DictWriter(f,fieldnames=rows[0]); w.writeheader(); w.writerows(rows)
+    f=io.StringIO(newline='');w=csv.DictWriter(f,fieldnames=rows[0]);w.writeheader();w.writerows(rows)
+    p=Path(path);safe.write_text(p.parent,p.name,f.getvalue())
     return rows
 
-def verify(path):
-    with Path(path).open(encoding='utf-8') as f: rows=list(csv.DictReader(f))
+def verify(path,*,digest=None):
+    p=Path(path);rows=list(csv.DictReader(io.StringIO(safe.read_snapshot(p.parent,p.name,safe.MAX_TEXT,digest=digest).decode('utf-8'))))
     if len(rows)!=7: raise ValueError('Număr de scenarii greșit')
     last=2
     for r in rows:

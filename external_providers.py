@@ -4,7 +4,8 @@ are conservative rolling windows, not provider billing/account telemetry.
 """
 import base64, json, os, re, sqlite3, time
 from contextlib import contextmanager
-from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.request import Request, HTTPRedirectHandler
+from secure_http import build_opener
 from urllib.parse import urlencode
 from urllib.error import HTTPError, URLError
 import credentials, quotas
@@ -43,11 +44,15 @@ def root():
 
 @contextmanager
 def db():
-    c=sqlite3.connect(root()/'providers.sqlite',timeout=30)
+    from security_state import connect
+    c=connect(root()/'providers.sqlite',timeout=30)
+    c.execute('BEGIN IMMEDIATE')
     c.execute('CREATE TABLE IF NOT EXISTS config (provider TEXT PRIMARY KEY, payload TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS usage (provider TEXT, model TEXT, ts REAL, tokens INTEGER, neurons INTEGER)')
+    c.execute('CREATE TABLE IF NOT EXISTS usage_execution_links (execution_id TEXT PRIMARY KEY, usage_id INTEGER NOT NULL UNIQUE)')
     c.execute('CREATE TABLE IF NOT EXISTS telemetry (provider TEXT, model TEXT, payload TEXT, PRIMARY KEY(provider,model))')
     try:
+        c.commit()
         with c:yield c
     finally:c.close()
 
@@ -203,12 +208,32 @@ def read_inference_response(response,deadline):
     raise TimeoutError()
 
 def request(p,x,path,body=None,timeout_seconds=None):
+    import execution_authority as authority
+    import hashlib
+    active=authority.recheck()
+    if body is None:
+        if active.action=='metadata' and active.route=='metadata:'+p and active.effect_used:
+            if not (path=='/models' or path.startswith('/models/search?') or path.startswith('/v1/models?')):
+                raise authority.SecurityDenied('metadata_path_denied')
+        elif not (p=='openrouter' and path=='/models' and active.route.startswith('openrouter:') and active.effect_used and not active.transport_used):
+            raise authority.SecurityDenied('metadata_effect_denied')
+    else:
+        expected_path='/v2/chat' if p=='cohere' else '/v1/chat/completions' if p=='cloudflare' else '/chat/completions'
+        prompt=body.get('messages',[{}])
+        if (path!=expected_path or not active.effect_used or active.transport_used or active.route!=p+':'+str(body.get('model')) or
+            not isinstance(prompt,list) or len(prompt)!=1 or not isinstance(prompt[0],dict) or prompt[0].get('role')!='user' or
+            not isinstance(prompt[0].get('content'),str) or hashlib.sha256(prompt[0]['content'].encode()).hexdigest()!=active.prompt_digest):
+            raise authority.SecurityDenied('transport_effect_denied')
+        active.transport_used=True
+    return _request_impl(p,x,path,body,min(timeout_seconds or 120,active.seconds))
+
+def _request_impl(p,x,path,body=None,timeout_seconds=None):
     base=PROVIDERS[p][1]
     if p=='cloudflare':base+='/'+x['account']+'/ai'
     key=secret(p,x)
     if not key or not x.get('confirmed'):raise ValueError('Configurează mai întâi furnizorul')
     req=Request(base+path,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':'Bearer '+key,'Content-Type':'application/json','Accept':'application/json','User-Agent':USER_AGENT})
-    timeout=(timeout_seconds if type(timeout_seconds) is int and 30<=timeout_seconds<=300 else 120) if body is not None else 35
+    timeout=(timeout_seconds if type(timeout_seconds) is int and 1<=timeout_seconds<=300 else 120) if body is not None else 35
     deadline=time.monotonic()+timeout
     try:
         with build_opener(NoRedirect()).open(req,timeout=timeout) as r:
@@ -258,6 +283,11 @@ def classify(p,row):
     return mid,{'candidate':bool(candidate),'zero_price':free,'present':True,'enabled':False,'limits':preset,'neuron_reserve':0,'context':row.get('context_length') or row.get('context_window'),'label':str(row.get('name') or mid)[:160]}
 
 def discover(p):
+    import execution_authority as authority
+    authority.tool_sink('metadata','metadata:'+p,{'provider':p})
+    return _discover_impl(p)
+
+def _discover_impl(p):
     check(p)
     with db() as c:x=read(c,p)
     rows=[]
@@ -388,7 +418,7 @@ def neuron_budget(model,input_tokens,output_tokens,manual):
     rate=CF_NEURONS.get(model)
     return max(manual,math.ceil(1.2*(input_tokens*rate[0]+output_tokens*rate[1])/1000000)) if rate else manual
 
-def reserve(p,model,prompt,max_output,special=False):
+def reserve(p,model,prompt,max_output,special=False,*,execution_id=None):
     with db() as c:
         c.execute('BEGIN IMMEDIATE');x=read(c,p);m=x['models'].get(model)
         if not m or not m['enabled'] or not m['present'] or not (is_text_candidate(p,model,m) or (special and p=='nvidia' and model in NVIDIA_SPECIAL)) or m['zero_price'] is False or not x['confirmed'] or not secret(p,x):raise ValueError('Model neautorizat')
@@ -407,14 +437,30 @@ def reserve(p,model,prompt,max_output,special=False):
         for k in ('rpd','tpm'):
             if k in live and inc[k]>live[k]['remaining']:raise RuntimeError('Limită raportată de API '+k+' — '+p+'/'+model)
         x['_reservation_id']=c.execute('INSERT INTO usage VALUES (?,?,?,?,?)',(p,model,now,tokens,neurons)).lastrowid
+        if execution_id is not None:
+            try:c.execute('INSERT INTO usage_execution_links VALUES (?,?)',(execution_id,x['_reservation_id']))
+            except sqlite3.IntegrityError:raise RuntimeError('Execution reservation already recorded') from None
     return x
 
 def generate(p,model,prompt,metrics,settings):
+    import execution_authority as authority
+    active=authority.recheck()
+    settings={**settings,'timeout_seconds':min(settings.get('timeout_seconds',120),active.seconds)}
+    authority.provider_sink(p+':'+model,prompt,settings)
+    return _generate_impl(p,model,prompt,metrics,settings,checked=True)
+
+def _generate_impl(p,model,prompt,metrics,settings,checked=False):
     max_output=settings.get('max_output_tokens',4096)
     # Price may have changed since discovery. Refresh exact catalog pricing before each OpenRouter inference.
     if p=='openrouter':
-        discover(p)
-    x=reserve(p,model,prompt,max_output);metrics['requests']=1
+        _discover_impl(p)
+    if checked:
+        import execution_authority as authority
+        ident=authority.provider_reservation(p+':'+model)
+        x=reserve(p,model,prompt,max_output,execution_id=ident)
+        authority.record_quota(p+':'+model,p+':'+str(x['_reservation_id']))
+    else:x=reserve(p,model,prompt,max_output)
+    metrics['requests']=1
     body={'model':model,'messages':[{'role':'user','content':prompt}],'temperature':settings.get('temperature',.1),'max_tokens':max_output,'stream':False}
     if p=='groq':body['max_completion_tokens']=body.pop('max_tokens')
     if p=='openrouter':body['provider']={'max_price':{'prompt':0,'completion':0,'request':0,'image':0},'allow_fallbacks':False}
@@ -426,6 +472,7 @@ def generate(p,model,prompt,metrics,settings):
     actual=pairs.get('totalTokenCount')
     if type(actual) is int and actual>0 and actual>=(pairs.get('promptTokenCount') or 0)+(pairs.get('candidatesTokenCount') or 0):
         with db() as c:
+            c.execute('BEGIN IMMEDIATE')
             c.execute('UPDATE usage SET tokens=? WHERE rowid=?',(actual,x['_reservation_id']))
             # Release excess reserved Neurons only for a published rate and complete usage.
             if p=='cloudflare' and model in CF_NEURONS and type(pairs.get('promptTokenCount')) is int and type(pairs.get('candidatesTokenCount')) is int:
@@ -477,5 +524,15 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description='Cataloguri și cote locale, fără afișarea cheilor')
     parser.add_argument('command',choices=['status','discover']);parser.add_argument('--provider',choices=list(PROVIDERS));args=parser.parse_args()
     if args.command=='discover' and not args.provider:parser.error('--provider este obligatoriu')
-    result=discover(args.provider) if args.command=='discover' else status(args.provider) if args.provider else all_status()
-    print(json.dumps(result,ensure_ascii=False,indent=2))
+    import export_guard
+    if args.command=='discover':
+        import execution_authority as authority
+        result=authority.operator_call('metadata',{'provider':args.provider},lambda:discover(args.provider),route='metadata:'+args.provider)
+    else:result=status(args.provider) if args.provider else all_status()
+    print(export_guard.checked_text(json.dumps(result,ensure_ascii=False,indent=2)))
+
+def reservation_matches(execution_id,provider,model,row):
+    with db() as c:
+        return c.execute("SELECT 1 FROM usage_execution_links l JOIN usage u ON u.rowid=l.usage_id "
+                         "WHERE l.execution_id=? AND l.usage_id=? AND u.provider=? AND u.model=?",
+                         (execution_id,row,provider,model)).fetchone() is not None

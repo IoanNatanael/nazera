@@ -54,13 +54,13 @@ class HTTPTest(unittest.TestCase):
         route='/api/autonomous/'+32*'1'+'/files/'+quote(name,safe='')
         with app.LocalServer(('127.0.0.1',0),app.Handler) as server:
             port=server.server_address[1]
-            with patch.object(app,'PORT',port),patch.object(app.ae,'download',return_value=body):
+            with patch.object(app,'PORT',port),patch.object(app.ae,'download',return_value=body),patch.object(app.export_guard,'known_secrets',return_value=set()):
                 thread=threading.Thread(target=server.serve_forever,daemon=True)
                 thread.start()
                 try:
                     c=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
                     self.addCleanup(c.close)
-                    c.request('GET',route)
+                    c.request('GET',route,headers={'X-Studio-Token':app.TOKEN})
                     r=c.getresponse()
                     self.assertEqual(r.status,200)
                     self.assertEqual(r.getheader('Content-Type'),'application/octet-stream')

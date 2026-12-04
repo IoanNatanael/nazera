@@ -25,6 +25,7 @@ import specialist_tools as st
 import semantic_memory as sm
 import data_engine as de
 import execution_authority as authority
+import export_guard
 from identity import (
     AGENT_NAME, BENCHMARK_EXPORT, ORIGIN_SLOGAN, PORT, PROJECT_NAME,
     RELEASE, SLOGAN, STARTUP_TITLE, USER_AGENT, VERSION,
@@ -75,6 +76,12 @@ class Handler(BaseHTTPRequestHandler):
     def respond(self,status,data,mime='application/json; charset=utf-8',extra=None,csp=PAGE_CSP):
         if isinstance(data,(dict,list)): data=json.dumps(data,ensure_ascii=False).encode()
         if isinstance(data,str): data=data.encode()
+        # The HTML bootstrap intentionally carries the session token. All API
+        # bodies and downloads must be checked without changing artifact bytes.
+        if (urlparse(self.path).path.startswith('/api/') and urlparse(self.path).path!='/api/health'
+                and status!=403 and not export_guard.permitted(data,extra=(TOKEN,))):
+            status=403;data=b'{"error":"Export blocat: credentiale cunoscute sau verificare indisponibila"}'
+            mime='application/json; charset=utf-8';extra=None;csp=PAGE_CSP
         self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer')
         self.send_header('Content-Security-Policy',csp)
         for k,v in (extra or {}).items(): self.send_header(k,v)
@@ -87,9 +94,14 @@ class Handler(BaseHTTPRequestHandler):
         return self.respond(200,data,mime,{'Content-Disposition':disposition},csp=DOWNLOAD_CSP)
     def guard(self):
         if self.headers.get('Host') not in (f'127.0.0.1:{PORT}',f'localhost:{PORT}'): raise ValueError('Host invalid')
+        origin=self.headers.get('Origin')
+        if origin is not None and origin not in (f'http://127.0.0.1:{PORT}',f'http://localhost:{PORT}'):
+            raise ValueError('Origin invalid')
+        if self.headers.get('Sec-Fetch-Site')=='cross-site':raise ValueError('Cross-site request denied')
     def do_GET(self):
         try:
             self.guard(); path=urlparse(self.path).path; parts=path.strip('/').split('/')
+            if path.startswith('/api/') and path!='/api/health' and self.headers.get('X-Studio-Token')!=TOKEN:return self.respond(403,{'error':'Token invalid'})
             if path=='/': return self.respond(200,render_index(),'text/html; charset=utf-8')
             if path in STATIC:return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),STATIC[path])
             if path=='/api/intelligence/capacity':
@@ -131,7 +143,6 @@ class Handler(BaseHTTPRequestHandler):
                     return self.download(p.read_bytes(),name)
             self.respond(404,{'error':'Rută necunoscută'})
         except Exception as x:
-            traceback.print_exc()
             self.respond(400,{'error':str(x)[:500],'version':VERSION})
     def do_POST(self):
         try:
@@ -225,7 +236,6 @@ class Handler(BaseHTTPRequestHandler):
                     check_agent_idle();return self.respond(200,e.start(parts[2],parts[3]=='retry'))
             self.respond(404,{'error':'Rută necunoscută'})
         except Exception as x:
-            traceback.print_exc()
             self.respond(400,{'error':str(x)[:500],'version':VERSION})
     def log_message(self,*args): pass
 if __name__=='__main__':

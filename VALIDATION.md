@@ -173,3 +173,15 @@ PR #4 a fost integrat la `b4744b7f0cf36711f0c6e73d91f0a5028652b05c`. PR #5 a tre
 | 6ce9db0 | [47437930194](https://github.com/IoanNatanael/nazera/actions/runs/47437930194) | 5/5, actual Gemini adapter with simulated timeout, disabled candidate lab |
 
 Windows CI Job Object fixture exercises real Windows processes, not the installed engineering solvers. Network failures are synthetic; no provider charged. Docker selftest has not been executed. No independent audit, target machine, or persistent profile checks performed.
+
+
+The corrective regressions include real cooperating-profile subprocess exclusion, actual loopback overload/stop, POSIX symlinks/Windows junctions, provider process-exit fault injection, exact snapshot receipts and synthetic native stdout/artifact positive and negative controls. These are not real solver or Docker isolation tests. No complete mutation or 100-repeat campaign was executed by Worker GPT II.
+
+
+## Corrective implementation handoff — 2026-12-05
+
+Code target `97103b5702f2203b635df2f0ce51d20e40705be1` — [CI PR 47448701713](https://github.com/IoanNatanael/nazera/actions/runs/47448701713); All five PR jobs verified PASS on this exact code SHA. The documentation-only descendant is not a new code target.
+
+The prior code checkpoint `7239aaae0ba464f5cb0f057711d33bc35e410825` passed both push/PR CI (47447894090, 47447900047); 292 tests on both Windows configurations, 287 passed + 5 skipped on Ubuntu, autonomous selftest 8/8. Corrective commits after the original audit: 69dc0c2, 945aedb, cdf9771, ee3e502, 63d7eb4, a2ef60b, 1f827da, a85b496, c34df27, 7239aaa, b7874a8 and 97103b5. Intermediate CI failures were conservatively retained, including the old lab fixture expecting paths instead of bytes and the old over-limit log fixture expecting a truncated file instead of withholding. No force push.
+
+See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated CMD runbook](docs/hardening-local-qualification.md). NO-GO for merge, release, integral runtime qualification and Learning integration. Restricted re-audit only. Python Lab production, OpenFOAM, POSIX native, Codex/Claude CLI, opaque binary exports and lesson promotion remain blocked. Core Iteration 3 remains separate. No personal profile or actual inference accessed.

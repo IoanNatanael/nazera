@@ -38,12 +38,12 @@ class LabTest(unittest.TestCase):
         ),patch.object(lab.subprocess,'run',side_effect=[context,inspect,accepted,accepted,accepted]) as cli,patch.object(
             lab,'bounded_run',return_value=result,
         ) as run:
-            os.environ.pop('NAZERA_LAB_IMAGE_ID',None)
+            os.environ['NAZERA_LAB_IMAGE_ID']=IMAGE_ID
             attempt=Path(td)/'attempt'
-            summary=lab.run(PROGRAM,[],attempt)
+            summary=lab._run_impl(PROGRAM,[],attempt)
             self.assertEqual(json.loads((attempt/'execution.json').read_text(encoding='utf-8')),summary)
         inspection,create,copy,cleanup=(call.args[0] for call in cli.call_args_list[1:])
-        self.assertEqual(inspection[-1],lab.IMAGE)
+        self.assertEqual(inspection[-1],IMAGE_ID)
         self.assertEqual(create[-1],IMAGE_ID)
         self.assertEqual(run.call_args.args[0][-1],IMAGE_ID)
         for command in (inspection,create,copy,cleanup,run.call_args.args[0]):
@@ -71,7 +71,7 @@ class LabTest(unittest.TestCase):
             cli.assert_not_called()
     def test_no_docker_no_host_execution(self):
         with tempfile.TemporaryDirectory() as d,patch.object(lab.shutil,'which',return_value=None),patch.object(lab.subprocess,'Popen') as popen:
-            with self.assertRaisesRegex(RuntimeError,'gazdă'):lab.run(PROGRAM,[],Path(d)/'attempt')
+            with self.assertRaisesRegex(RuntimeError,'gazdă'):lab._run_impl(PROGRAM,[],Path(d)/'attempt')
             popen.assert_not_called()
     def test_runner_fixed_fixture(self):
         # Only known test fixture executed locally; production runs exclusively in Docker.

@@ -164,7 +164,10 @@ def coding_score(code):
     fixture='import json,os\nfrom pathlib import Path\na=json.loads(Path(os.environ["STUDIO_OUTPUT"],"answers.json").read_text())\nassert isinstance(a,list) and len(a)=='+str(len(vectors))
     with tempfile.TemporaryDirectory(prefix='engineering-e01-') as td:
         p=Path(td);candidate=p/'candidate.py';candidate.write_text(code,encoding='utf-8')
-        report=python_lab.run({'code':source,'tests':fixture}, [('candidate.py',candidate)],p/'run')
+        import execution_authority as authority
+        program={'code':source,'tests':fixture}
+        report=authority.operator_call('lab',{'program':program},
+                                      lambda:python_lab.run(program,[('candidate.py',candidate)],p/'run'))
         if not report['success']:
             return {'automatic':0,'checks':{'execution':False},'state':'scored','reason':'Candidate execution or output contract failed'}
         try:a=json.loads((p/'run/output/answers.json').read_text(encoding='utf-8'))
@@ -213,7 +216,10 @@ def debugging_score(code):
     fixture='import json,os\nfrom pathlib import Path\na=json.loads(Path(os.environ["STUDIO_OUTPUT"],"answers.json").read_text())\nassert isinstance(a,list) and len(a)=='+str(len(vectors))
     with tempfile.TemporaryDirectory(prefix='engineering-e10-') as td:
         p=Path(td);candidate=p/'candidate.py';candidate.write_text(code,encoding='utf-8')
-        report=python_lab.run({'code':source,'tests':fixture}, [('candidate.py',candidate)],p/'run')
+        import execution_authority as authority
+        program={'code':source,'tests':fixture}
+        report=authority.operator_call('lab',{'program':program},
+                                      lambda:python_lab.run(program,[('candidate.py',candidate)],p/'run'))
         if not report['success']:return {'automatic':0,'checks':{'execution':False},'state':'scored'}
         try:answers=json.loads((p/'run/output/answers.json').read_text(encoding='utf-8'))
         except (OSError,ValueError) as exc:raise RuntimeError('Artefact evaluator invalid') from exc

@@ -7,28 +7,28 @@ EXT={'.csv','.json','.txt','.md','.png','.pdf','.xlsx','.npz','.parquet','.nc'}
 INPUT_EXT=EXT|{'.py'}
 NAME=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,100}')
 IMAGE_ID=re.compile(r'sha256:[a-f0-9]{64}')
-LOCAL_DOCKER_PREFIXES=('unix:///','npipe:////./pipe/')
+LOCAL_DOCKER_HOSTS=('unix:///var/run/docker.sock','npipe:////./pipe/docker_engine','npipe:////./pipe/dockerDesktopLinuxEngine')
 RUN_LOCK=threading.BoundedSemaphore(1)
 
 def lab_image(exe):
     """Resolve the approved reference once and bind the run to its local daemon."""
     approved=os.environ.get('NAZERA_LAB_IMAGE_ID')
-    if approved is not None and not IMAGE_ID.fullmatch(approved):
+    if not isinstance(approved,str) or not IMAGE_ID.fullmatch(approved):
         raise RuntimeError('NAZERA_LAB_IMAGE_ID trebuie să fie un ID complet sha256')
     try:
         context=subprocess.run([exe,'context','inspect','--format','{{.Endpoints.docker.Host}}'],
                                capture_output=True,text=True,timeout=8)
         host=context.stdout.strip()
-        if context.returncode or not host.startswith(LOCAL_DOCKER_PREFIXES):
+        if context.returncode or host not in LOCAL_DOCKER_HOSTS:
             raise RuntimeError('Laboratorul necesită un context Docker local')
         docker=[exe,'--host',host]
-        inspected=subprocess.run([*docker,'image','inspect','--format','{{.Id}} {{.Os}}',approved or IMAGE],
+        inspected=subprocess.run([*docker,'image','inspect','--format','{{.Id}} {{.Os}}',approved],
                                  capture_output=True,text=True,timeout=8)
     except (OSError,subprocess.TimeoutExpired) as exc:
         raise RuntimeError('Docker indisponibil') from exc
     fields=inspected.stdout.split()
     if (inspected.returncode or len(fields)!=2 or not IMAGE_ID.fullmatch(fields[0])
-            or fields[1]!='linux' or (approved is not None and fields[0]!=approved)):
+            or fields[1]!='linux' or fields[0]!=approved):
         raise RuntimeError('Imaginea locală Linux pentru laborator este indisponibilă sau diferită de ID-ul aprobat')
     return docker,fields[0]
 
@@ -131,6 +131,15 @@ def decode_result(obj,out):
     return summary
 
 def run(program,inputs,attempt):
+    import execution_authority as authority
+    normalized=spec(program)
+    active=authority.tool_sink('lab','',{'program':normalized})
+    expected=active.arguments.get('args',active.arguments)
+    if spec(expected.get('program',expected))!=normalized:
+        raise authority.SecurityDenied('lab_arguments_changed')
+    return _run_impl(normalized,inputs,attempt)
+
+def _run_impl(program,inputs,attempt):
     program=spec(program);attempt.mkdir(parents=True,exist_ok=False)
     for k,n in [('code','main.py'),('tests','tests.py')]: (attempt/n).write_text(program[k],encoding='utf-8')
     exe=shutil.which('docker')
@@ -157,6 +166,7 @@ def run(program,inputs,attempt):
             remove_container(docker,input_container,'--volumes')
         summary=decode_result(obj,attempt/'output')
         summary['image_id']=image_id
+        summary['validation_authority']='candidate_tests_only'
         (attempt/'execution.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
         return summary
 
@@ -164,4 +174,5 @@ def run(program,inputs,attempt):
 def diagnostic():
     program={'code':"import os, json, numpy as np\nfrom pathlib import Path\nfrom scipy.integrate import quad\nvalue=quad(lambda x:x*x,0,1)[0]\nPath(os.environ['STUDIO_OUTPUT'],'result.json').write_text(json.dumps({'integral':value,'sum':int(np.arange(10).sum())}))",'tests':"import os,json,math\nfrom pathlib import Path\nr=json.loads(Path(os.environ['STUDIO_OUTPUT'],'result.json').read_text())\nassert math.isclose(r['integral'],1/3,rel_tol=1e-10) and r['sum']==45"}
     with tempfile.TemporaryDirectory(prefix=f'{PROJECT_SLUG}-lab-test-') as d:
-        return run(program,[],Path(d)/'diagnostic')
+        import execution_authority as authority
+        return authority.operator_call('lab',{'program':program},lambda:run(program,[],Path(d)/'diagnostic'))

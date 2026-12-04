@@ -89,18 +89,18 @@ def benchmark(model,confirmed=False):
     kind=st.SPEC[model];start=time.monotonic();calls=0;score=None;result=None;error=None
     try:
         if kind=='embedding':
-            calls+=1;p=st.call(model,{'texts':PASSAGES,'input_type':'passage'},True)['vectors'];calls+=1;q=st.call(model,{'texts':[QUERY],'input_type':'query'},True)['vectors'][0]
+            calls+=1;p=st.call(model,{'texts':PASSAGES,'input_type':'passage'},True,authorized=True)['vectors'];calls+=1;q=st.call(model,{'texts':[QUERY],'input_type':'query'},True,authorized=True)['vectors'][0]
             if any(len(v)!=len(q) for v in p):raise ValueError('Dimensiuni diferite')
             scores=[sum(a*b for a,b in zip(q,v)) for v in p];order=sorted(range(len(scores)),key=lambda i:-scores[i]);result={'order':order,'similarities':scores};score=100*len(set(order[:2])&{0,3})/2
         elif kind=='rerank':
-            calls+=1;result=st.call(model,{'query':QUERY,'passages':PASSAGES},True);order=[x['index'] for x in result['rankings']];score=100*len(set(order[:2])&{0,3})/2
+            calls+=1;result=st.call(model,{'query':QUERY,'passages':PASSAGES},True,authorized=True);order=[x['index'] for x in result['rankings']];score=100*len(set(order[:2])&{0,3})/2
         elif kind in ('parse','vision'):
             import base64
-            image=base64.b64encode((Path(__file__).parent/'fixtures'/'engineering.png').read_bytes()).decode();calls+=1;result=st.call(model,{'image_base64':image,'prompt':'Return the equipment tag, flow in L/s, pressure in kPa, and temperature in C shown in the table.'},True)
+            image=base64.b64encode((Path(__file__).parent/'fixtures'/'engineering.png').read_bytes()).decode();calls+=1;result=st.call(model,{'image_base64':image,'prompt':'Return the equipment tag, flow in L/s, pressure in kPa, and temperature in C shown in the table.'},True,authorized=True)
             # Exact field presence is a basic check; no claim of general accuracy.
             text=result['content'].lower();score=25*sum(x in text for x in ('p-204','3.7','245','62'))
         else:
-            calls+=1;payload=kumo_fixture(model);result=st.call(model,{'payload':payload},True);pred=result['predictions'];score=100*sum(str(x.get('prediction')).lower() in ('yes','true') for x in pred)/len(pred) if len(pred)==1 else None
+            calls+=1;payload=kumo_fixture(model);result=st.call(model,{'payload':payload},True,authorized=True);pred=result['predictions'];score=100*sum(str(x.get('prediction')).lower() in ('yes','true') for x in pred)/len(pred) if len(pred)==1 else None
     except Exception as exc:error=str(exc)[:500]
     rec={'id':uuid.uuid4().hex,'version':'Specialist Smoke 1.0','model':model,'kind':kind,'score':score,'seconds':round(time.monotonic()-start,3),'calls_attempted':calls,'result':result,'error':error,'created':time.time(),'note':'Small deterministic synthetic fixture; not a full capability benchmark.'}
     (bench_root()/(rec['id']+'.json')).write_text(json.dumps(rec,ensure_ascii=False,indent=2),encoding='utf-8');return rec

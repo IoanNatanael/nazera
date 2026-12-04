@@ -16,7 +16,7 @@ class RegistryTest(unittest.TestCase):
         first={'models':[metadata('gemini-3.7-flash'),metadata('gemini-image-test')],'nextPageToken':'p2'}
         second={'models':[metadata('gemini-flash-latest'),metadata('gemini-embedding-x',('embedContent',))]}
         with patch.object(g,'KEY','fake'),patch.object(g,'urlopen',side_effect=[io.BytesIO(json.dumps(first).encode()),io.BytesIO(json.dumps(second).encode())]) as u:
-            g.discover();self.assertEqual(u.call_count,2);self.assertIn('pageToken=p2',u.call_args.args[0].full_url)
+            g._discover_impl();self.assertEqual(u.call_count,2);self.assertIn('pageToken=p2',u.call_args.args[0].full_url)
         self.assertIn('gemini-3.7-flash',q.DEFAULT_LIMITS);self.assertNotIn('gemini-image-test',q.DEFAULT_LIMITS);self.assertNotIn('gemini-flash-latest',q.DEFAULT_LIMITS)
         self.assertEqual(q.configuration()['limits']['gemini-3.7-flash'],(0,0,0))
         with self.assertRaises(q.QuotaError):q.reserve('gemini-3.7-flash',10)

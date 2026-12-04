@@ -203,6 +203,26 @@ def read_inference_response(response,deadline):
     raise TimeoutError()
 
 def request(p,x,path,body=None,timeout_seconds=None):
+    import execution_authority as authority
+    import hashlib
+    active=authority.recheck()
+    if body is None:
+        if active.action=='metadata' and active.route=='metadata:'+p and active.effect_used:
+            if not (path=='/models' or path.startswith('/models/search?') or path.startswith('/v1/models?')):
+                raise authority.SecurityDenied('metadata_path_denied')
+        elif not (p=='openrouter' and path=='/models' and active.route.startswith('openrouter:') and active.effect_used and not active.transport_used):
+            raise authority.SecurityDenied('metadata_effect_denied')
+    else:
+        expected_path='/v2/chat' if p=='cohere' else '/v1/chat/completions' if p=='cloudflare' else '/chat/completions'
+        prompt=body.get('messages',[{}])
+        if (path!=expected_path or not active.effect_used or active.transport_used or active.route!=p+':'+str(body.get('model')) or
+            not isinstance(prompt,list) or len(prompt)!=1 or not isinstance(prompt[0],dict) or prompt[0].get('role')!='user' or
+            not isinstance(prompt[0].get('content'),str) or hashlib.sha256(prompt[0]['content'].encode()).hexdigest()!=active.prompt_digest):
+            raise authority.SecurityDenied('transport_effect_denied')
+        active.transport_used=True
+    return _request_impl(p,x,path,body,min(timeout_seconds or 120,active.seconds))
+
+def _request_impl(p,x,path,body=None,timeout_seconds=None):
     base=PROVIDERS[p][1]
     if p=='cloudflare':base+='/'+x['account']+'/ai'
     key=secret(p,x)
@@ -258,6 +278,11 @@ def classify(p,row):
     return mid,{'candidate':bool(candidate),'zero_price':free,'present':True,'enabled':False,'limits':preset,'neuron_reserve':0,'context':row.get('context_length') or row.get('context_window'),'label':str(row.get('name') or mid)[:160]}
 
 def discover(p):
+    import execution_authority as authority
+    authority.tool_sink('metadata','metadata:'+p,{'provider':p})
+    return _discover_impl(p)
+
+def _discover_impl(p):
     check(p)
     with db() as c:x=read(c,p)
     rows=[]
@@ -420,7 +445,8 @@ def _generate_impl(p,model,prompt,metrics,settings,checked=False):
     max_output=settings.get('max_output_tokens',4096)
     # Price may have changed since discovery. Refresh exact catalog pricing before each OpenRouter inference.
     if p=='openrouter':
-        discover(p)
+        if checked:_discover_impl(p)
+        else:discover(p)
     x=reserve(p,model,prompt,max_output);metrics['requests']=1
     if checked:
         import execution_authority as authority

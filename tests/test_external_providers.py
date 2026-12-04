@@ -14,7 +14,7 @@ class ExternalTest(unittest.TestCase):
     def setup_model(self,p='groq',model='openai/gpt-oss-120b',shared=None):
         xp.configure(p,'test-secret',confirmed=True,shared=shared)
         row={'id':model,'architecture':{'input_modalities':['text'],'output_modalities':['text']},'pricing':{'prompt':'0','completion':'0','request':'0'}}
-        with patch.object(xp,'request',return_value={'data':[row]}):xp.discover(p)
+        with patch.object(xp,'request',return_value={'data':[row]}):xp._discover_impl(p)
     def test_secret_not_in_status_or_db(self):
         self.setup_model();self.assertNotIn('test-secret',json.dumps(xp.status('groq')));self.assertNotIn(b'test-secret',(xp.root()/'providers.sqlite').read_bytes())
     def test_no_generation_before_authorization(self):
@@ -57,13 +57,13 @@ class ExternalTest(unittest.TestCase):
         xp.authorize(p,m,True,{});self.assertEqual(xp.status(p)['safety_calls'],300)
     def test_cohere_pagination(self):
         xp.configure('cohere','test-secret',confirmed=True)
-        with patch.object(xp,'request',side_effect=[{'models':[{'name':'a','endpoints':['chat']}],'next_page_token':'next'},{'models':[{'name':'b','endpoints':['embed']}]}]):r=xp.discover('cohere')
+        with patch.object(xp,'request',side_effect=[{'models':[{'name':'a','endpoints':['chat']}],'next_page_token':'next'},{'models':[{'name':'b','endpoints':['embed']}]}]):r=xp._discover_impl('cohere')
         self.assertTrue(r['models']['a']['candidate']);self.assertFalse(r['models']['b']['candidate'])
     def test_cloudflare_requires_account_and_neurons(self):
         with self.assertRaises(ValueError):xp.configure('cloudflare','test-secret',confirmed=True)
         xp.configure('cloudflare','test-secret',account='a'*32,confirmed=True)
         m='@cf/example/model';p='cloudflare'
-        with patch.object(xp,'request',return_value={'success':True,'result':[{'name':m,'task':{'name':'Text Generation'}}]}):xp.discover(p)
+        with patch.object(xp,'request',return_value={'success':True,'result':[{'name':m,'task':{'name':'Text Generation'}}]}):xp._discover_impl(p)
         with self.assertRaises(ValueError):xp.authorize(p,m,True,{})
         xp.authorize(p,m,True,{},10000);xp.reserve(p,m,'x',10)
         with self.assertRaises(RuntimeError):xp.reserve(p,m,'x',10)
@@ -83,7 +83,7 @@ class ExternalTest(unittest.TestCase):
         opener=MagicMock()
         opener.open.return_value.__enter__.return_value.read.return_value=b'{"data":[]}'
         with patch.object(xp,'build_opener',return_value=opener):
-            self.assertEqual(xp.request('groq',x,'/models'),{'data':[]})
+            self.assertEqual(xp._request_impl('groq',x,'/models'),{'data':[]})
         req=opener.open.call_args.args[0]
         self.assertEqual(req.full_url,'https://api.groq.com/openai/v1/models')
         self.assertEqual(req.get_header('User-agent'),USER_AGENT)
@@ -98,7 +98,7 @@ class ExternalTest(unittest.TestCase):
             response=opener.return_value.open.return_value.__enter__.return_value
             response.read1.return_value=b' '
             with self.assertRaisesRegex(RuntimeError,'timp de răspuns API depășit'):
-                xp.request(provider,config,'/chat/completions',{'model':'test/model:free'})
+                xp._request_impl(provider,config,'/chat/completions',{'model':'test/model:free'})
             response.read1.assert_called_once()
 
     def test_http_error_diagnostic_redacts_credentials(self):
@@ -110,7 +110,7 @@ class ExternalTest(unittest.TestCase):
         e=HTTPError('https://api.groq.com/openai/v1/models',403,'Forbidden',{},BytesIO(body))
         with patch.object(xp,'build_opener') as opener:
             opener.return_value.open.side_effect=e
-            with self.assertRaises(RuntimeError) as err:xp.request('groq',x,'/models')
+            with self.assertRaises(RuntimeError) as err:xp._request_impl('groq',x,'/models')
         msg=str(err.exception)
         self.assertIn('model_permission_blocked_org',msg)
         self.assertNotIn('test-secret',msg);self.assertNotIn('gsk_dummy',msg)
@@ -133,7 +133,7 @@ class ExternalTest(unittest.TestCase):
         p='openrouter';xp.configure(p,'test-secret',confirmed=True)
         arch={'input_modalities':['text'],'output_modalities':['text']}
         rows=[{'id':i,'architecture':arch,'pricing':{'prompt':a,'completion':'0'}} for i,a in [('test/model:free','0'),('test/other:free','0'),('test/model','1'),('test/zero-alias','0'),('test/embed:free','0')]]
-        with patch.object(xp,'request',return_value={'data':rows}):xp.discover(p)
+        with patch.object(xp,'request',return_value={'data':rows}):xp._discover_impl(p)
         status=xp.status(p);self.assertEqual(status['models']['test/model:free']['eligibility'],'free');self.assertEqual(status['models']['test/model']['eligibility'],'paid')
         self.assertFalse(status['models']['test/embed:free']['candidate'])
         with patch.object(xp,'request') as req:
@@ -152,6 +152,6 @@ class ExternalTest(unittest.TestCase):
 
     def test_cloudflare_bulk_requires_reserve(self):
         p='cloudflare';m='@cf/example/model';xp.configure(p,'test-secret',account='a'*32,confirmed=True)
-        with patch.object(xp,'request',return_value={'success':True,'result':[{'name':m,'task':{'name':'Text Generation'}}]}):xp.discover(p)
+        with patch.object(xp,'request',return_value={'success':True,'result':[{'name':m,'task':{'name':'Text Generation'}}]}):xp._discover_impl(p)
         self.assertEqual(xp.bulk_authorize(p,[m])['skipped'],[m]);self.assertEqual(xp.bulk_authorize(p,[m],100)['authorized'],1)
         self.assertEqual(xp.status(p)['models'][m]['neuron_reserve'],100)

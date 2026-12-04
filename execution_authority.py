@@ -88,6 +88,7 @@ class ActiveExecution:
     model_used: bool = False
     prompt_digest: str = ""
     effect_used: bool = False
+    transport_used: bool = False
     arguments: dict = None
     local_model: str = ""
 

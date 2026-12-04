@@ -64,12 +64,19 @@ def status():
 
 
 def discover():
+    import execution_authority as authority
+    authority.tool_sink('metadata','metadata:gemini',{'provider':'gemini'})
+    return _discover_impl(checked=True)
+
+def _discover_impl(checked=False):
+    import execution_authority as authority
     with LOCK:key=KEY
     if not key:raise ValueError('Configurează mai întâi cheia Gemini')
     rows=[];page=None;seen=set()
     for _ in range(50):
         url='https://generativelanguage.googleapis.com/v1beta/models?'+urlencode({'pageSize':100,**({'pageToken':page} if page else {})})
         try:
+            if checked:authority.recheck()
             with urlopen(Request(url,headers={'x-goog-api-key':key}),timeout=30) as r:obj=json.load(r)
         except HTTPError as exc:raise RuntimeError(f'Catalog API: HTTP {exc.code}') from None
         rows.extend(obj.get('models',[]));page=obj.get('nextPageToken')

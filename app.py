@@ -145,7 +145,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/ecosystem/authorize':
                 if body.get('confirmed') is not True:raise ValueError('Confirmă eligibilitatea gratuită')
                 return self.respond(200,xp.authorize_special(body.get('model'),body.get('enabled')))
-            if path=='/api/ecosystem/call':return self.respond(200,st.call(body.get('model'),body.get('args'),body.get('confirmed')))
+            if path=='/api/ecosystem/call':return self.respond(200,st.call(body.get('model'),body.get('args'),body.get('confirmed'),authorized=True))
             if path=='/api/ecosystem/benchmark':return self.respond(200,te.benchmark(body.get('model'),body.get('confirmed')))
             if path=='/api/ecosystem/memory/add':return self.respond(200,sm.add(body.get('source'),body.get('text'),authorized=True))
             if path=='/api/ecosystem/memory/search':return self.respond(200,authority.operator_call('memory',{'query':body.get('query')},lambda:sm.search(body.get('query')),route='local'))
@@ -168,7 +168,7 @@ class Handler(BaseHTTPRequestHandler):
                     if body.get('confirmed') is not True:raise ValueError('Confirmă eligibilitatea gratuită a grupului')
                     return self.respond(200,xp.bulk_authorize(p,body.get('models'),body.get('neuron_reserve',0)))
                 if action=='forget':return self.respond(200,xp.forget(p))
-                if action=='discover':return self.respond(200,xp.discover(p))
+                if action=='discover':return self.respond(200,authority.operator_call('metadata',{'provider':p},lambda:xp.discover(p),route='metadata:'+p))
                 if action=='authorize':return self.respond(200,xp.authorize(p,body.get('model'),body.get('enabled'),body.get('limits'),body.get('neuron_reserve',0)))
                 if action=='probe':
                     import time
@@ -188,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts)==5 and parts[:2]==['api','missions'] and parts[3]=='params': return self.respond(200,e.edit_task(parts[2],parts[4],body.get('params')))
             if path=='/api/gemini/config': return self.respond(200,e.gemini_api.configure(body.get('key',''),body.get('model',''),body.get('enabled'),body.get('free')))
             if path=='/api/gemini/forget': return self.respond(200,e.gemini_api.forget())
-            if path=='/api/gemini/discover': return self.respond(200,e.gemini_api.discover())
+            if path=='/api/gemini/discover': return self.respond(200,authority.operator_call('metadata',{'provider':'gemini'},e.gemini_api.discover,route='metadata:gemini'))
             if path=='/api/gemini/benchmark':
                 model=body.get('model');prompt=body.get('prompt')
                 return self.respond(200,authority.operator_call('delegate',{'prompt':prompt,'model':model},

@@ -55,14 +55,24 @@ def build(model,args):
     if len(data)>1600000:raise ValueError('Cerere prea mare')
     return base+path,data,mime
 
-def call(model,args,confirmed=False):
+def call(model,args,confirmed=False,*,authorized=False):
     if confirmed is not True:raise ValueError('Confirmă trimiterea datelor și consumul NVIDIA')
+    if authorized is not True:raise PermissionError('Explicit operator authorization required')
+    import hashlib
+    import execution_authority as authority
+    digest=hashlib.sha256(json.dumps(args,sort_keys=True,allow_nan=False).encode()).hexdigest()
+    def effect():
+        active=authority.provider_sink('nvidia:'+model,digest,{'specialist':model})
+        return _call_impl(model,args,active.seconds)
+    return authority.operator_call('delegate',{'prompt':digest,'model':model},effect,route='nvidia:'+model)
+
+def _call_impl(model,args,seconds=120):
     url,data,mime=build(model,args)
     # Count the actual request once; reserve text conservatively, image tokens unknown.
     x=xp.reserve('nvidia',model,json.dumps({k:v for k,v in args.items() if k!='image_base64'}),2048,special=True)
     key=xp.secret('nvidia',x);req=Request(url,data=data,headers={'Authorization':'Bearer '+key,'Content-Type':mime,'Accept':'application/json','User-Agent':xp.USER_AGENT})
     try:
-        with build_opener(xp.NoRedirect()).open(req,timeout=120) as r:
+        with build_opener(xp.NoRedirect()).open(req,timeout=min(120,seconds)) as r:
             raw=r.read(8*1024*1024+1)
             if len(raw)>8*1024*1024:raise RuntimeError('Răspuns prea mare')
             if getattr(r,'status',200)!=200:raise RuntimeError('Răspuns asincron/nefinalizat; fără retry automat')

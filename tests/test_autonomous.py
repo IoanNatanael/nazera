@@ -73,9 +73,10 @@ class AutonomousTests(unittest.TestCase):
     def test_local_identity_and_response_truncation(self):
         with patch.object(engine,'MODEL','qwen3:4b'):
             m=ae.create('goal')
+        ae.claim(m['id']);m=ae.begin_decision(m['id'])
         obj={'model':'qwen3:4b','message':{'content':'{"kind":"stop"}'},'done_reason':'length'}
         with patch.object(engine,'MODEL','other:latest'),patch.object(at,'urlopen',return_value=io.BytesIO(json.dumps(obj).encode())) as u:
-            with self.assertRaises(RuntimeError):at.invoke(m,'local','short',True)
+            with self.assertRaises(RuntimeError):at.invoke(m,'local',ae.decision_prompt(m),True)
         body=json.loads(u.call_args.args[0].data)
         self.assertEqual(body['model'],'qwen3:4b')
         self.assertEqual(body['format'],'json')

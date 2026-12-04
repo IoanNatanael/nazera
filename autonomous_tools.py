@@ -21,6 +21,8 @@ import quotas
 import research_tools
 import tool_ecosystem as ecosystem
 import engine
+import execution_authority as authority
+from security_control import SecurityDenied
 from capacity import group
 
 LOCAL='local'
@@ -83,10 +85,23 @@ def invocation_settings(route,structured=False):
     return {'temperature':.2,'max_output_tokens':4096,'timeout_seconds':180}
 
 def invoke(m,route,prompt,structured=False):
-    """No hidden fallback/retry. Each invocation has a pre-reserved mission slot."""
+    """Model sink: requires a live, single-use director or action checkpoint."""
+    import autonomous_engine as ae
+    if authority.current() is not None:
+        active=authority.use_model(m,route)
+        return _invoke_impl(m,route,prompt,structured,timeout=active.seconds)
+    fresh=ae.admit_decision(m['id'],route,prompt,structured)
+    f=fresh['inflight']
+    with authority.scope(fresh['id'],f['security_execution'],'director',route,f['security_seconds']):
+        active=authority.use_model(fresh,route)
+        return _invoke_impl(fresh,route,prompt,structured,timeout=active.seconds)
+
+def _invoke_impl(m,route,prompt,structured=False,timeout=None):
+    """Trusted implementation; no hidden fallback/retry."""
     if len(prompt)>16000:
         raise errors.ExecutionError(errors.Cause('quota','local_context_limit'))
     settings=invocation_settings(route,structured)
+    if timeout is not None:settings['timeout_seconds']=min(settings['timeout_seconds'],timeout)
     if route==LOCAL:
         if quotas.estimate_input(prompt)>settings['input_limit_tokens']:
             raise errors.ExecutionError(errors.Cause('quota','local_context_limit'))
@@ -218,7 +233,23 @@ def evidence_context(m,ids,root,limit=2500):
     return evidence_bundle(m,ids,root,limit)[0]
 
 def execute(m,action,root,folder):
-    """Returns bounded observation, provenance and optional structured review."""
+    """Action sink. Bind the real arguments and workspace to the durable lease."""
+    import autonomous_engine as ae
+    fresh=ae.get(m['id'])
+    pending=fresh.get('inflight') or {}
+    expected=ae.workspace(fresh['id'])
+    if (pending.get('phase')!='action' or Path(root)!=expected
+            or Path(folder)!=expected/'steps'/pending.get('id','')
+            or Path(folder).is_symlink() or not Path(folder).is_dir()):
+        raise SecurityDenied('workspace_mismatch')
+    fresh=ae.admit_action(fresh['id'],action)
+    f=fresh['inflight']
+    route=action.get('route') or {'research':'crossref','data':'nasa_power'}.get(action['kind'],'')
+    with authority.scope(fresh['id'],f['security_execution'],action['kind'],route,f['security_seconds']):
+        return _execute_impl(fresh,action,root,folder)
+
+def _execute_impl(m,action,root,folder):
+    """Trusted implementation. Returns bounded observation and provenance."""
     kind=action['kind'];route=action.get('route');metrics={};review=None;simulation=None
     args=action['args'];ids=action['evidence']
     context,views=evidence_bundle(m,ids,root,2500)

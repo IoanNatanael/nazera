@@ -37,7 +37,8 @@ class ExperienceJournalTests(unittest.TestCase):
     def begin_calculation(self, mid):
         state = ae.begin_decision(mid)
         validated = ae.validate(state, action('calculate', {'expression':'2+2', 'unit':'1'}))
-        inflight = ae.begin_action(mid, validated, {})['inflight']
+        ae.begin_action(mid, validated, {})
+        inflight = ae.admit_action(mid,validated)['inflight']
         return validated, inflight
 
     def test_delivery_failures_do_not_spend_invalid_decision_budget(self):
@@ -260,11 +261,13 @@ class ExperienceJournalTests(unittest.TestCase):
             self.assertNotIn(sentinel, file.read_text(encoding='utf-8'))
 
     def test_simulation_snapshot_preserves_tool_identity_and_reference_check(self):
-        mid = self.mission()
-        ae.change(mid, lambda c, state: state.update(engineering_models=['rc_charge']))
+        with patch.object(tools.engineering,'available_models',return_value=['rc_charge']):
+            mid=ae.create('Synthetic journal mission',engineering=True)['id']
+        ae.claim(mid)
         state = ae.begin_decision(mid)
         validated = ae.validate(state, action('simulate', {'model':'rc_charge', 'parameters':{}}))
-        inflight = ae.begin_action(mid, validated, {})['inflight']
+        ae.begin_action(mid, validated, {})
+        inflight=ae.admit_action(mid,validated)['inflight']
         simulated = {'model':'rc_charge', 'template_version':'synthetic-v1',
                      'executable_digests':{'ngspice':'a'*64, 'invalid':'private/path'},
                      'metrics':[{'name':'voltage', 'value':1, 'reference':1, 'passed':True}]}

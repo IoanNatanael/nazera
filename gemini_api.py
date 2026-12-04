@@ -147,6 +147,17 @@ def routed(prompt,role,profile,mission=None,cap=60,allowed=None):
     if allowed is not None: enabled &= set(allowed)
     errors=[]; waits=[]
     order=quotas.route(role,profile,enabled)
+    if mission is not None:
+        # Exact route chosen before admission. No hidden retry or fallback after
+        # a possibly delivered external request.
+        import execution_authority as authority
+        if not order:raise authority.SecurityDenied('route_denied')
+        model=order[0]
+        settings={'max_output_tokens':4096,'temperature':.2,'timeout_seconds':120}
+        answer=authority.classic_call(mission,'delegate',{'prompt':prompt,'settings':settings},
+            lambda:generate(prompt,model=model,mission=mission,cap=cap,benchmark_settings=settings),
+            route='gemini:'+model)
+        return answer,model,[]
     for model in order:
         try: return generate(prompt,model=model,mission=mission,cap=cap),model,errors
         except quotas.QuotaError as exc:

@@ -27,9 +27,9 @@ POLICY_VERSION = "execution/1.0"
 CAPABILITIES = frozenset({
     "calculate", "isa", "inspect", "finish", "stop",
     "research", "data", "lab", "simulate", "director", "delegate", "review",
-    "local_model",
+    "local_model", "memory",
 })
-MODEL_CALLS = frozenset({"director", "delegate", "review", "local_model"})
+MODEL_CALLS = frozenset({"director", "delegate", "review", "local_model", "memory"})
 EXTERNAL = frozenset({"research", "data"})
 CLASSES = frozenset({"PUBLIC", "LOCAL", "SENSITIVE", "SECRET"})
 MAX_ACTIONS = 1000
@@ -430,8 +430,12 @@ class SecurityControl:
         if check_budget:
             # Expired reservations never reached dispatch; safe to revoke.
             db.execute("UPDATE executions SET state='revoked' WHERE state='reserved' AND expiry<=?", (now,))
-            if db.execute("SELECT 1 FROM executions WHERE mission=? AND fingerprint=? AND state IN ('reserved','started','cancel_requested','uncertain')",
-                          (request.mission_id, request.fingerprint)).fetchone():
+            replay_states=("reserved","started","cancel_requested","uncertain")
+            if request.action in MODEL_CALLS | EXTERNAL:
+                replay_states+=("succeeded",)
+            placeholders=",".join("?" for _ in replay_states)
+            if db.execute("SELECT 1 FROM executions WHERE mission=? AND fingerprint=? AND state IN ("+placeholders+")",
+                          (request.mission_id,request.fingerprint,*replay_states)).fetchone():
                 raise SecurityDenied("replay_or_inflight")
             used = db.execute(
                 "SELECT COUNT(*),COALESCE(SUM(calls),0),COALESCE(SUM(tokens),0) "

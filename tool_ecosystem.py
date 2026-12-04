@@ -55,20 +55,21 @@ def route_preview(role='general',providers=None,exclude=None):
 
 def routed(prompt,role,providers,mission_id,budget,exclude=None,allowed=None):
     import quotas, gemini_api
-    errors=[]
+    import execution_authority as authority
     for r in route_preview(role,providers,exclude):
         p,m=r['provider'],r['model']
         if allowed is not None and p+':'+m not in allowed:continue
-        try:
-            metrics={};settings={'max_output_tokens':4096,'temperature':.2}
-            if p=='gemini':answer=gemini_api.generate(prompt,model=m,mission=mission_id,cap=budget,metrics=metrics,benchmark_settings=settings)
-            else:
-                quotas.reserve_external_mission(mission_id,budget)
-                answer=xp.generate(p,m,prompt,metrics,settings)
-            return answer,p+':'+m,errors
-        except (ValueError,RuntimeError,KeyError,IndexError) as exc:errors.append(p+'/'+m+': '+str(exc)[:180])
-        if len(errors)>=3:break
-    raise RuntimeError('Nicio rută disponibilă: '+'; '.join(errors))
+        metrics={};settings={'max_output_tokens':4096,'temperature':.2,'timeout_seconds':120}
+        def effect():
+            if p=='gemini':
+                return gemini_api.generate(prompt,model=m,mission=mission_id,cap=budget,metrics=metrics,benchmark_settings=settings)
+            quotas.reserve_external_mission(mission_id,budget)
+            return xp.generate(p,m,prompt,metrics,settings)
+        answer=authority.classic_call(mission_id,'delegate',{'prompt':prompt,'settings':settings},
+                                      effect,route=p+':'+m)
+        return answer,p+':'+m,[]
+    raise authority.SecurityDenied('route_denied')
+
 
 PASSAGES=['A pump converts mechanical energy into hydraulic energy. Cavitation occurs when local pressure falls below vapour pressure.','The price of a train ticket depends on the route and fare class.','A photovoltaic panel converts sunlight into electricity.','In a pump, increasing the available net positive suction head reduces cavitation risk.']
 QUERY='How can low pressure in a pump cause cavitation?'

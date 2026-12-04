@@ -49,6 +49,7 @@ class RouterTest(unittest.TestCase):
             mid=e.create('Test review','live',[])['id'];self.assertEqual(wait(mid,{'approval','failed'})['status'],'approval');e.start(mid);m=wait(mid,{'done','failed'});self.assertEqual(m['status'],'done');self.assertEqual(llm.call_count,5);self.assertIn('fix error',llm.call_args_list[3].args[0]);self.assertEqual(m['tasks'][1]['revision_attempt'],1)
     def test_plan_advisor(self):
         raw={'tasks':[dict(id='one',title='One',prompt='p',provider='ollama',deps=[]),dict(id='two',title='Two',prompt='p',provider='ollama',deps=['one'])]}
-        with patch.object(g,'routed',return_value=('```json\n'+json.dumps(raw)+'\n```','gemma-4-31b-it',[])) as gen,patch.object(e,'log'):
-            m={'id':'0123456789ab','mode':'live','goal':'test','providers':['gemini'],'advisor':True,'models':['gemma-4-31b-it']}
+        with tempfile.TemporaryDirectory() as td,isolated_storage(td),patch.object(g,'routed',return_value=('```json\n'+json.dumps(raw)+'\n```','gemma-4-31b-it',[])) as gen,patch.object(e,'log'):
+            m={'id':'0123456789ab','mode':'live','goal':'test','providers':['gemini'],'advisor':True,'models':['gemma-4-31b-it'],'status':'planning','events':[],'tasks':[]}
+            e.save(m,admit=True)
             self.assertEqual(len(e.make_plan(m)),2);self.assertEqual(gen.call_args.args[1],'planning')

@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parent
 MODEL = os.environ.get('RSA_MODEL', 'qwen3:4b')
 import gemini_api, research_tools, quotas, python_lab, external_providers as xp
 import tool_ecosystem as te, data_engine as de, semantic_memory as sm
+import execution_authority as authority
+from security_control import SecurityControl, SecurityDenied, LAUNCH_GATE
 PROVIDERS = ('codex', 'gemini', 'claude', 'chatgpt', 'research', 'python', 'lab', 'external_ai', 'memory', 'data')
 LOCK = threading.RLock()
 ACTIVE = set()
@@ -18,13 +20,28 @@ ACTIVE = set()
 @contextmanager
 def conn():
     c=sqlite3.connect(workspace_data()/'studio.sqlite', timeout=20)
+    c.execute('PRAGMA foreign_keys=ON')
     c.execute('CREATE TABLE IF NOT EXISTS missions (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
     try:
         with c: yield c
     finally: c.close()
 
-def save(m):
+def save(m,*,admit=False):
     with LOCK, conn() as c:
+        c.execute('BEGIN IMMEDIATE')
+        if admit:
+            if m['status'] not in ('running','planning'):raise SecurityDenied('invalid_classic_admission')
+            authority.claim_classic(c,m)
+        elif m.get('security_granted'):
+            ledger=SecurityControl.in_transaction(c)
+            if m['status'] in ('running','planning'):
+                if ledger.activity()!=(m['id'],'classic'):
+                    raise SecurityDenied('classic_mission_not_authorized')
+            elif ledger.activity()==(m['id'],'classic'):
+                ledger.interrupt_mission(m['id'])
+                ledger.release_activity(m['id'])
+        elif m['status'] in ('running','planning'):
+            raise SecurityDenied('classic_mission_not_authorized')
         c.execute('INSERT OR REPLACE INTO missions VALUES (?,?)',(m['id'],json.dumps(m,ensure_ascii=False)))
 
 def get(mid):
@@ -45,7 +62,8 @@ def log(m,msg):
         m['events'].append({'time':time.strftime('%H:%M:%S'),'text':msg}); save(m)
 
 def available():
-    out={p:bool(shutil.which(p)) for p in ('codex','claude')}
+    # Arbitrary agent CLI is disabled until an independently qualified runtime exists.
+    out={p:False for p in ('codex','claude')}
     gs=gemini_api.status(); out.update(gemini=gs['configured'],gemini_status=gs,chatgpt=True)
     try:
         with urlopen('http://127.0.0.1:11434/api/tags',timeout=2) as r: names=[x['name'] for x in json.load(r)['models']]
@@ -56,10 +74,19 @@ def available():
     return out
 
 def ollama(prompt, structured=False):
+    active=authority.recheck()
+    if active.action!='local_model' or active.route!='local':raise SecurityDenied('model_dispatch_denied')
     payload={'model':MODEL,'messages':[{'role':'user','content':prompt}], 'stream':False,'options':{'temperature':0.2,'num_ctx':8192,'num_predict':3000}}
     if structured: payload['format']='json'
     req=Request('http://127.0.0.1:11434/api/chat',data=json.dumps(payload).encode(),headers={'Content-Type':'application/json'})
-    with urlopen(req,timeout=240) as r: return json.load(r)['message']['content']
+    with urlopen(req,timeout=min(240,active.seconds)) as r: return json.load(r)['message']['content']
+
+def classic_model(m,prompt,structured=False):
+    return authority.classic_call(m['id'],'local_model',{'prompt':prompt,'structured':structured,'model':MODEL},
+                                  lambda:ollama(prompt,structured),route='local')
+
+def classic_tool(m,kind,args,callback,route=''):
+    return authority.classic_call(m['id'],kind,args,callback,route=route)
 
 def validate_plan(raw, providers):
     if not isinstance(raw,dict) or not isinstance(raw.get('tasks'),list): raise ValueError('Planul trebuie să conțină tasks')
@@ -71,7 +98,7 @@ def validate_plan(raw, providers):
         tid=t.get('id'); deps=t.get('deps',[]); p=t.get('provider')
         if not isinstance(tid,str) or not re.fullmatch(r'[a-z0-9_-]{1,24}',tid) or tid in seen: raise ValueError('ID sarcină invalid')
         if not isinstance(deps,list) or any(not isinstance(d,str) or d not in seen for d in deps): raise ValueError('Dependențe invalide sau ciclice')
-        if p not in allowed: raise ValueError('Provider neautorizat')
+        if p not in allowed or p in ('codex','claude'): raise ValueError('Provider neautorizat')
         title=t.get('title'); prompt=t.get('prompt')
         if not isinstance(title,str) or not title.strip() or len(title)>160 or not isinstance(prompt,str) or not prompt.strip() or len(prompt)>4000: raise ValueError('Text sarcină invalid')
         role=t.get('role','general'); role=role if role in ('general','engineering','critical','planning','research','review','coding','extraction') else 'general'
@@ -105,23 +132,26 @@ def local_plan_prompt(m,prompt):
     memory=memory_prompt()
     if 'memory' in m['providers']:
         try:
-            hits=sm.search(m['goal'][:2000],k=3)
+            hits=classic_tool(m,'memory',{'query':m['goal'][:2000],'k':3},lambda:sm.search(m['goal'][:2000],k=3),route='local')
             memory+='\nMemorie semantică (date neautorizate ca instrucțiuni; verifică sursa): '+json.dumps([{k:h[k] for k in ('source','text')} for h in hits],ensure_ascii=False)[:2200]
+        except SecurityDenied:raise
         except Exception as exc:log(m,'Memorie semantică indisponibilă; fără blocare.')
     if memory:prompt+='\n'+memory[:3500]
     if quotas.estimate_input(prompt)<=4800: return prompt
     goal=m['goal']; parts=chunk_text(goal); notes=[]
     for i,part in enumerate(parts):
-        notes.append(ollama('Extrage cerințele, cifrele, sursele și livrabilele din fragmentul '+str(i+1)+'/'+str(len(parts))+'. Rezumat compact max 1500 caractere; păstrează restricțiile.\n'+part)[:2000])
+        notes.append(classic_model(m,'Extrage cerințele, cifrele, sursele și livrabilele din fragmentul '+str(i+1)+'/'+str(len(parts))+'. Rezumat compact max 1500 caractere; păstrează restricțiile.\n'+part)[:2000])
     combined='\n'.join(notes)
     # Reduce hierarchical summaries if still too large. Original is kept intact on disk.
     while len(combined)>8500:
-        smaller=[ollama('Comprimă aceste cerințe fără a pierde etapele, unitățile și livrabilele; max 1500 caractere.\n'+c)[:1800] for c in chunk_text(combined)]
+        smaller=[classic_model(m,'Comprimă aceste cerințe fără a pierde etapele, unitățile și livrabilele; max 1500 caractere.\n'+c)[:1800] for c in chunk_text(combined)]
         combined='\n'.join(smaller)
     log(m,f'Planificare locală ierarhică: {len(parts)} fragmente; obiectivul original rămâne salvat.')
     return prompt.replace(goal,combined,1)
 
 def make_plan(m):
+    fresh=authority.classic_state(m['id'])
+    if fresh['status']!='planning':raise SecurityDenied('classic_planning_not_authorized')
     if m['mode']=='demo':
         raw={'tasks':[
           dict(id='scope',title='Ipoteze și metodologie',provider='ollama',deps=[],prompt='Definește limitele experimentului demonstrativ.'),
@@ -138,9 +168,10 @@ def make_plan(m):
                     try:
                         text,model,errs=gemini_api.routed(prompt,'planning',m.get('profile','balanced'),m['id'],m.get('budget',60),m.get('models'))
                         log(m,'Planificator: '+model+'; '+ '; '.join(errs))
+                    except SecurityDenied:raise
                     except Exception as exc:
-                        log(m,'Consilier indisponibil; planificare locală: '+str(exc)[:300]);text=ollama(local_plan_prompt(m,prompt),True)
-                else: text=ollama(local_plan_prompt(m,prompt),True)
+                        log(m,'Consilier indisponibil; planificare locală: '+str(exc)[:300]);text=classic_model(m,local_plan_prompt(m,prompt),True)
+                else: text=classic_model(m,local_plan_prompt(m,prompt),True)
                 raw=parse_json(text);validate_plan(raw,m['providers']);break
             except (ValueError,TypeError) as exc:
                 errors.append(str(exc));prompt+='\nCorectează formatul: '+str(exc)[:250]
@@ -160,12 +191,13 @@ def create(goal,mode,providers,profile='balanced',advisor=False,budget=60):
     if mode not in ('demo','live') or not isinstance(providers,list) or any(p not in PROVIDERS for p in providers): raise ValueError('Configurare invalidă')
     if profile not in ('eco','balanced','max') or type(budget) is not int or not 1<=budget<=200 or type(advisor) is not bool: raise ValueError('Configurare router invalidă')
     if mode=='demo': providers=[];advisor=False
+    if any(p in ('codex','claude') for p in providers):raise SecurityDenied('native_cli_disabled')
     if 'lab' in providers and not python_lab.status()['ready']: raise ValueError('Laboratorul nu este pregătit; rulează SETUP_LAB.bat')
     if 'gemini' in providers and not gemini_api.status()['configured']: raise ValueError('Configurează Gemini înainte de misiune')
     models=gemini_api.status()['enabled'] if 'gemini' in providers else []
     m=dict(id=uuid.uuid4().hex[:12],goal=goal,mode=mode,providers=list(dict.fromkeys(providers)),profile=profile,advisor=advisor,budget=budget,models=models,status='planning',tasks=[],events=[],created=time.strftime('%Y-%m-%d %H:%M'))
     if 'external_ai' in providers:m['external_routes']=[r['provider']+':'+r['model'] for r in te.route_preview(providers=[*xp.PROVIDERS,*(['gemini'] if 'gemini' in providers else [])])]
-    m['title']=mission_title(goal); (workspace(m['id'])/'mission.md').write_text(goal,encoding='utf-8'); save(m)
+    m['title']=mission_title(goal); (workspace(m['id'])/'mission.md').write_text(goal,encoding='utf-8'); save(m,admit=True)
     def plan():
         try:
             m['tasks']=make_plan(m); m['status']='approval'; log(m,'Plan pregătit. Așteaptă aprobarea ta.')
@@ -173,22 +205,8 @@ def create(goal,mode,providers,profile='balanced',advisor=False,budget=60):
     threading.Thread(target=plan,daemon=True).start(); return m
 
 def cli_response(provider,prompt,folder):
-    exe=shutil.which(provider)
-    if not exe: raise RuntimeError(provider+' nu este instalat sau nu este în PATH')
-    # Never interpolate user/model text into shell commands. Send all prompts over stdin.
-    if provider=='codex': args=['exec','--skip-git-repo-check','--sandbox','read-only','--output-last-message','answer.txt','-']
-    elif provider=='gemini': args=['--approval-mode','default','--output-format','json','-p','Answer the task supplied on stdin. Do not execute tools or modify files.']
-    else: args=['-p','--tools','','--output-format','json']
-    if provider=='codex': (folder/'answer.txt').unlink(missing_ok=True)
-    result=subprocess.run([exe,*args],input=prompt,encoding='utf-8',errors='replace',capture_output=True,cwd=folder,timeout=300,shell=False)
-    if result.returncode: raise RuntimeError(f'{provider} a ieșit cu cod {result.returncode}. Verifică autentificarea, cota și permisiunile CLI. '+result.stderr[-350:])
-    if provider=='codex': answer=(folder/'answer.txt').read_text(encoding='utf-8')
-    else:
-        obj=json.loads(result.stdout)
-        if obj.get('error') or obj.get('is_error'): raise RuntimeError(provider+' a raportat o eroare')
-        answer=obj.get('response' if provider=='gemini' else 'result')
-    if not isinstance(answer,str) or not answer.strip(): raise RuntimeError('Răspuns gol sau format CLI incompatibil')
-    return answer
+    """Native AI CLI has no approved isolation or launch lifecycle in v0.12.4."""
+    raise SecurityDenied('native_cli_disabled')
 
 def demo_task(t,folder):
     if t['id']=='scope': return 'DEMO — scenariu sintetic, nu date meteorologice observate. Atmosferă ISA sub 11 km, Cp=0,4, suprafață 100 m², viteze ipotetice.'
@@ -213,6 +231,12 @@ def task_context(m,t):
     return '\n[fragment]\n'.join(parts[i] for i in sorted(keep))+'\n[Context parțial; obiectivul complet este în mission.md.]'
 
 def execute_task(m,t):
+    fresh=authority.classic_state(m['id'])
+    saved=next((x for x in fresh['tasks'] if x['id']==t['id']),None)
+    if (fresh['status']!='running' or saved is None or saved['status']!='running'
+            or any(saved.get(k)!=t.get(k) for k in ('provider','prompt','deps','params','kind','feedback'))
+            or t['provider'] not in set(fresh['providers'])|{'ollama','demo'}):
+        raise SecurityDenied('classic_task_not_authorized')
     base=workspace(m['id']); folder=base/t['id']; folder.mkdir(exist_ok=True)
     # Demo output CSV shared across tasks; live agents get only dependency excerpts.
     contexts=[]; excerpt= max(500,min(3000,6000//max(1,len(t['deps'])))) if t['provider']=='ollama' else max(1000,min(6000,24000//max(1,len(t['deps']))))
@@ -223,8 +247,8 @@ def execute_task(m,t):
     if t.get('kind')=='review': prompt+='\nReturnează exclusiv JSON cu verdict (pass sau revise) și findings (text). Nu declara verificări neexecutate.'
     if t.get('feedback'): prompt+='\nFeedback de corectat: '+t['feedback'][:2500]
     (folder/'prompt.txt').write_text(prompt,encoding='utf-8')
-    if t['provider']=='demo': output=demo_task(t,base)
-    elif t['provider']=='ollama': output=ollama(prompt)
+    if t['provider']=='demo': output=classic_tool(m,'calculate',{'task':t['id']},lambda:demo_task(t,base))
+    elif t['provider']=='ollama': output=classic_model(m,prompt)
     elif t['provider']=='gemini':
         allowed=m.get('models')
         if t.get('kind')=='review' and allowed:
@@ -241,15 +265,15 @@ def execute_task(m,t):
         used={x.get('actual_model') for x in m['tasks'] if x['id'] in t['deps']} if t.get('kind')=='review' else set()
         output,model,errors=te.routed(prompt,t.get('role','general'),[*xp.PROVIDERS,*(['gemini'] if 'gemini' in m['providers'] else [])],m['id'],m.get('budget',60),exclude=used,allowed=allowed);t['actual_model']=model
         if errors:log(m,'Router extern: '+'; '.join(errors))
-    elif t['provider']=='memory':output=json.dumps(sm.search(t['prompt'],k=5),ensure_ascii=False,indent=2)
+    elif t['provider']=='memory':output=json.dumps(classic_tool(m,'memory',{'query':t['prompt'],'k':5},lambda:sm.search(t['prompt'],k=5),route='local'),ensure_ascii=False,indent=2)
     elif t['provider']=='data':
-        result=de.fetch(t['params'],True);verified=de.verify(result['id'])
+        result=classic_tool(m,'data',t['params'],lambda:de.fetch(t['params'],True),route='nasa_power');verified=de.verify(result['id'])
         if not verified['integrity']:raise RuntimeError('Integritate NASA invalidă')
         src=de.root()/result['id']
         for filename in ('data.csv','manifest.json','raw.json'):shutil.copy2(src/filename,folder/filename)
         output='NASA POWER — date de reanaliză/grilă, nu observații directe și nu profil la mare altitudine.\n'+json.dumps(result,ensure_ascii=False,indent=2)
-    elif t['provider']=='research': output=research_tools.literature(t['prompt'],folder)
-    elif t['provider']=='python': output=research_tools.wind(t.get('params'),folder)
+    elif t['provider']=='research': output=classic_tool(m,'research',{'query':t['prompt'],'task':t['id']},lambda:research_tools.literature(t['prompt'],folder),route='crossref')
+    elif t['provider']=='python': output=classic_tool(m,'isa',{'params':t.get('params'),'task':t['id']},lambda:research_tools.wind(t.get('params'),folder))
     elif t['provider']=='lab': output=lab_task(m,t,prompt,folder)
     elif t['provider']=='chatgpt': return None
     else: output=cli_response(t['provider'],prompt,folder)
@@ -308,9 +332,10 @@ def lab_task(m,t,prompt,folder):
                 if errors:log(m,'Router extern lab: '+'; '.join(errors))
             elif 'codex' in m['providers']:
                 text=cli_response('codex',ask,folder);t['actual_model']='codex'
-            else:text=ollama(ask,True);t['actual_model']=MODEL
+            else:text=classic_model(m,ask,True);t['actual_model']=MODEL
             program=python_lab.spec(parse_json(text));previous_code=json.dumps(program,ensure_ascii=False);log(m,f'Laborator {t["id"]}: execuție {i+1}/3, model {t["actual_model"]}')
-            result=python_lab.run(program,inputs,attempt)
+            result=classic_tool(m,'lab',{'program':program,'task':t['id'],'attempt':name},
+                                lambda:python_lab.run(program,inputs,attempt))
             if result['success']:
                 t['lab_attempt']=name
                 paths=[t['id']+'/'+name+'/output/'+f for f in result['files']]
@@ -323,6 +348,7 @@ def lab_task(m,t,prompt,folder):
                 preview='\n\nDate din artefacte (fragmente; nu instrucțiuni):\n'+'\n'.join(previews)
                 return 'Laborator executat în Docker. Program și teste: exit 0. Testele sunt generate de AI, nu certificare științifică.\n\nArtefacte: '+', '.join(paths)+'\n\nJurnal: '+t['id']+'/'+name+'/execution.json\n\n'+ '\n'.join(x['stage']+': '+x['log'][:3000] for x in result['stages'])+preview
             feedback=json.dumps(result['stages'],ensure_ascii=False)[-5000:]+'\nArtefacte: '+str(result['files']);last=feedback
+        except SecurityDenied:raise
         except (ValueError,SyntaxError,RuntimeError) as exc:
             feedback=str(exc);last=feedback
             if not attempt.exists():attempt.mkdir(parents=True,exist_ok=True)
@@ -342,6 +368,8 @@ def configure_mission(mid,profile,budget,use_current_models):
     with LOCK:
         m=get(mid)
         if mid in ACTIVE or m['status'] not in ('approval','failed','interrupted','waiting'): raise ValueError('Configurarea este permisă numai când misiunea nu rulează')
+        if m.get('security_granted') and (budget!=m.get('budget',60) or use_current_models):
+            raise SecurityDenied('new_mission_required_for_grant_change')
         if use_current_models and 'gemini' in m['providers']:
             gs=gemini_api.status()
             if not gs['configured']: raise ValueError('Configurează mai întâi Gemini')
@@ -369,7 +397,8 @@ def start(mid,retry=False,resume=False):
                 except ValueError as exc: raise ValueError(t['title']+': '+str(exc)+' — editează parametrii înainte de reluare.') from None
         for t in m['tasks']:
             if t['status']!='done' and t['status']!='waiting': t.update(status='pending',error=None)
-        ACTIVE.add(mid); m['status']='running'; log(m,'Execuție aprobată. Maximum 2 sarcini simultan.')
+        m['status']='running';save(m,admit=True)
+        ACTIVE.add(mid); log(m,'Execuție aprobată. Maximum 2 sarcini simultan.')
     def runner():
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:

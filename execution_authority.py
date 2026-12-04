@@ -9,11 +9,12 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 import math
+import json
 import time
 
 from security_control import (
     ExecutionRequest, MissionGrant, SecurityControl, SecurityDenied,
-    LAUNCH_GATE, MAX_OPERATION_TOKENS, MAX_TOKENS, MAX_SECONDS,
+    LAUNCH_GATE, MAX_OPERATION_TOKENS, MAX_TOKENS, MAX_SECONDS, ExecutionOutcome,
 )
 import storage_paths
 
@@ -26,8 +27,10 @@ def control():
 
 def install_for_mission(db, mission):
     """Only trusted mission admission may install an additive security schema."""
-    installed = any('security_granted' in __import__('json').loads(row[0])
-                    for row in db.execute("SELECT payload FROM agent_missions"))
+    tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    installed=any('security_granted' in json.loads(row[0])
+                  for table in ('missions','agent_missions') if table in tables
+                  for row in db.execute("SELECT payload FROM "+table))
     return SecurityControl.in_transaction(db, install=not installed)
 
 
@@ -62,10 +65,11 @@ def request(m, kind, args, *, route="", refs=()):
     caps={"director":240 if route=="local" else 180,
           "delegate":240 if route=="local" else 180,
           "review":240 if route=="local" else 180,
+          "local_model":240,"memory":90,
           "simulate":480,"lab":180,"research":45,"data":90}
     if remaining<1:
         raise SecurityDenied("deadline")
-    model=kind in ("director","delegate","review","local_model")
+    model=kind in ("director","delegate","review","local_model","memory")
     return ExecutionRequest.create(m["id"],kind,args,destination=route,
           references=tuple(refs), data_class="LOCAL",
           calls=int(model),tokens=MAX_OPERATION_TOKENS if model else 0,
@@ -129,3 +133,102 @@ def guarded_launch(launch,*args,**kwargs):
     with LAUNCH_GATE:
         recheck()
         return launch(*args,**kwargs)
+
+
+class UncertainExecution(SecurityDenied):
+    """The effect may have started. No automatic fallback/retry is permitted."""
+
+
+def classic_grant(m):
+    caps={"calculate","isa","finish","stop"}
+    routes=set()
+    calls=0
+    if m["mode"]=="live":
+        caps.add("local_model")
+        routes.add("local")
+        calls=m.get("budget",60)
+        providers=set(m["providers"])
+        if "gemini" in providers:
+            caps.add("delegate")
+            routes.update("gemini:"+x for x in m.get("models",[]))
+        if "external_ai" in providers:
+            caps.add("delegate")
+            routes.update(m.get("external_routes",[]))
+        if "lab" in providers:
+            caps.add("lab")
+        if "research" in providers:
+            caps.add("research")
+            routes.add("crossref")
+        if "data" in providers:
+            caps.add("data")
+            routes.add("nasa_power")
+        if "memory" in providers:
+            caps.add("memory")
+    return MissionGrant(m["id"],frozenset(caps),frozenset(routes),400,calls,
+                        min(MAX_TOKENS,calls*MAX_OPERATION_TOKENS),7200,m["security_deadline"],
+                        frozenset({"PUBLIC","LOCAL"}))
+
+
+def claim_classic(db,m):
+    ledger=install_for_mission(db,m)
+    if m.get("security_granted"):
+        if not ledger.grant_exists(m["id"]):
+            raise SecurityDenied("grant_unavailable")
+    else:
+        m["security_deadline"]=time.time()+7200
+        ledger.register_grant(classic_grant(m))
+        m["security_granted"]=True
+    if m["security_deadline"]<=time.time():
+        raise SecurityDenied("deadline")
+    if ledger.activity() is not None:
+        raise SecurityDenied("activity_busy")
+    tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "agent_missions" in tables and any(json.loads(r[0])["status"]=="running"
+                    for r in db.execute("SELECT payload FROM agent_missions")):
+        raise SecurityDenied("activity_busy")
+    if any(json.loads(r[0])["id"]!=m["id"] and json.loads(r[0])["status"] in ("running","planning")
+           for r in db.execute("SELECT payload FROM missions")):
+        raise SecurityDenied("activity_busy")
+    ledger.acquire_activity(m["id"],"classic")
+
+
+def classic_state(mid):
+    import engine
+    m=engine.get(mid)
+    if (m["status"] not in ("running","planning") or not m.get("security_granted")
+            or control().activity()!=(mid,"classic")):
+        raise SecurityDenied("classic_mission_not_authorized")
+    return m
+
+
+def classic_call(mid,kind,args,callback,route=""):
+    """Reserve/consume one exact leaf operation, never authorize a router loop."""
+    import engine
+    with LAUNCH_GATE,engine.conn() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row=db.execute("SELECT payload FROM missions WHERE id=?",(mid,)).fetchone()
+        if row is None:
+            raise SecurityDenied("classic_mission_not_authorized")
+        m=json.loads(row[0])
+        ledger=SecurityControl.in_transaction(db)
+        if (m["status"] not in ("running","planning") or not m.get("security_granted")
+                or ledger.activity()!=(mid,"classic")):
+            raise SecurityDenied("classic_mission_not_authorized")
+        req=request({**m,"deadline":m["security_deadline"]},kind,args,route=route)
+        lease=ledger.reserve(req)
+        ledger.dispatch(lease,req)
+    try:
+        with scope(mid,lease.execution_id,kind,route,req.seconds):
+            result=callback()
+    except Exception as exc:
+        uncertain=kind in ("local_model","memory","delegate","review","lab","research","data","simulate")
+        control().finalize(lease.execution_id,ExecutionOutcome("uncertain" if uncertain else "failed",
+                                                              not uncertain,uncertain))
+        if uncertain:
+            raise UncertainExecution("execution_uncertain_no_retry") from None
+        raise
+    state=control().finalize(lease.execution_id,ExecutionOutcome("succeeded",True,
+                                                               observed_calls=req.calls))
+    if state!="succeeded":
+        raise UncertainExecution("execution_uncertain_no_retry")
+    return result

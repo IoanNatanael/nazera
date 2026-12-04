@@ -180,7 +180,8 @@ class Runner:
         self.commands=[]
         self.approved=approved
         self.template=template
-        self.logs.mkdir(parents=True,exist_ok=True)
+        from safe_artifacts import ensure_directory
+        ensure_directory(self.logs)
     def remaining(self):
         return self.deadline-time.monotonic()
     def call(self,exe,args,cwd,label,stdin=None,docker=False,timeout=180,allow_failure=False):
@@ -237,16 +238,16 @@ class Runner:
                                    stdout=subprocess.PIPE,stderr=subprocess.STDOUT,shell=False,
                                    start_new_session=os.name!='nt',
                                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name=='nt' else 0)
+            captured=bytearray()
             def capture():
-                size=0
+                # No partial raw stdout is ever written before the complete
+                # bounded snapshot can be scanned (including chunk boundaries).
                 try:
-                    with log.open('wb') as out:
-                        while True:
-                            chunk=p.stdout.read(8192)
-                            if not chunk:break
-                            remain=MAX_LOG-size
-                            out.write(chunk[:max(0,remain)]);size+=len(chunk)
-                            if size>MAX_LOG:overflow.set();break
+                    while True:
+                        chunk=p.stdout.read(8192)
+                        if not chunk:break
+                        if len(captured)+len(chunk)>MAX_LOG:overflow.set();break
+                        captured.extend(chunk)
                 except (OSError,ValueError):overflow.set()
             reader=threading.Thread(target=capture,daemon=True);reader.start()
             if stdin is not None:
@@ -264,9 +265,13 @@ class Runner:
             if reader.is_alive() or overflow.is_set():raise EngineeringFailure('resource',{'reason':'log_reader_not_closed' if reader.is_alive() else 'log_limit_or_io','max_log_bytes':MAX_LOG})
             check_scratch()
             rec['returncode']=p.returncode
+            raw=bytes(captured)
+            from safe_artifacts import write_snapshot
+            try:write_snapshot(self.logs,log.name,raw,exclusive=True,limit=MAX_LOG)
+            except (PermissionError,ValueError) as exc:raise EngineeringFailure('output') from None
             rec['status']='ok' if p.returncode==0 else 'failed'
             if p.returncode and not allow_failure:raise EngineeringFailure('exit')
-            return log.read_text(encoding='utf-8',errors='replace')
+            return raw.decode('utf-8',errors='replace')
         except OSError as exc:
             rec['status']='error'
             raise EngineeringFailure('unavailable') from exc

@@ -236,3 +236,12 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual(auth.operator_leaf(session,'calculate',{'fixture':1},lambda:7),7)
         auth.startup_recover()
         self.assertIsNone(auth.control().activity())
+
+    def test_memory_delete_excluded_while_mission_active(self):
+        import semantic_memory as memory
+        memory.add('fixture','ordinary synthetic text',embed=lambda batch:[[1.,0.] for _ in batch])
+        m,a,root,folder=self.pending()
+        with self.assertRaises(SecurityDenied):memory.delete('fixture')
+        self.assertEqual(memory.status()['indexes'][0]['chunks'],1)
+        ae.interrupt(m['id'])
+        self.assertEqual(memory.delete('fixture'),1)

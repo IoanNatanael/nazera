@@ -198,6 +198,8 @@ def manifest(root,folder):
         safe_path(root,name)
         from safe_artifacts import read_snapshot
         raw=read_snapshot(root,name,min(MAX_FILE,MAX_TOTAL-total))
+        from export_guard import checked_bytes
+        checked_bytes(raw);checked_bytes(name.encode('utf-8'))
         size=len(raw);total+=size
         if len(rows)>=40:raise ValueError('Limita de artefacte a acțiunii a fost depășită')
         rows.append({'path':name,'bytes':size,'sha256':hashlib.sha256(raw).hexdigest()})
@@ -267,7 +269,9 @@ def _execute_impl(m,action,root,folder):
         text=research_tools.literature(args['query'],folder)
         sources=folder/'sources.json'
         if sources.is_file():
-            records=json.loads(sources.read_text(encoding='utf-8'))['records']
+            from safe_artifacts import read_snapshot
+            from export_guard import checked_bytes
+            records=json.loads(checked_bytes(read_snapshot(folder,'sources.json',MAX_FILE)))['records']
             origins=integrity.document_origins(records)
     elif kind=='data':
         meta=data_engine.fetch(args,True)

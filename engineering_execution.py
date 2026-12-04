@@ -109,7 +109,9 @@ def open_artifact(scratch,relative):
 def publish(files,scratch,folder):
     published=folder/'artifacts'
     manifest=[];seen=set();total=0
+    from safe_artifacts import ensure_directory,write_snapshot
     try:
+        ensure_directory(folder)
         with tempfile.TemporaryDirectory(prefix='.artifact-stage-',dir=folder) as temp:
             stage=Path(temp)/'artifacts'
             for path in files:
@@ -132,10 +134,7 @@ def publish(files,scratch,folder):
                 if (len(raw),after.st_size,after.st_mtime_ns,after.st_nlink)!=(
                         before.st_size,before.st_size,before.st_mtime_ns,before.st_nlink):
                     raise runtime.EngineeringFailure('output')
-                dest=stage/relative
-                dest.parent.mkdir(parents=True,exist_ok=True)
-                with dest.open('xb') as target:
-                    if target.write(raw)!=len(raw):raise runtime.EngineeringFailure('output')
+                write_snapshot(stage,relative.as_posix(),raw,exclusive=True,limit=limit)
                 manifest.append({'path':(published/relative).relative_to(folder).as_posix(),
                                  'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()})
                 total+=len(raw)
@@ -154,7 +153,8 @@ def executable_identity(path):
     return {'sha256':digest.hexdigest(),'bytes':stat.st_size,'mtime_ns':stat.st_mtime_ns}
 
 def write_record(folder,record):
-    (folder/'engineering.json').write_text(json.dumps(record,ensure_ascii=False,allow_nan=False,indent=2),encoding='utf-8')
+    from safe_artifacts import write_text
+    write_text(folder,'engineering.json',json.dumps(record,ensure_ascii=False,allow_nan=False,indent=2),exclusive=True)
 
 def run(action,folder,seconds=480):
     """Authorized application-owned template, never candidate executable code."""

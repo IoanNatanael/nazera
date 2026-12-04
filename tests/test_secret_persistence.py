@@ -47,3 +47,21 @@ class PersistenceSecretTests(unittest.TestCase):
             with self.assertRaises(PermissionError):registry.set_profile('fixture',{'math':3},'safe note')
             self.assertEqual(g.diagnostic(self.marker),'[diagnostic withheld]')
         self.assertFalse(registry.path().exists())
+
+    def test_native_log_and_artifact_known_secret_withheld(self):
+        import engineering_execution as ex
+        import engineering_runtime as rt
+        import sys,time
+        scratch=self.root/'scratch';scratch.mkdir()
+        output=self.root/'output';output.mkdir()
+        runner=rt.Runner(scratch,output/'logs',time.monotonic()+30)
+        with self.assertRaises(rt.EngineeringFailure):
+            runner._call_impl(Path(sys.executable),['-c','print('+repr(self.marker)+')'],scratch,'rejected')
+        self.assertFalse((output/'logs'/'rejected.log').exists())
+        self.assertIn('synthetic ordinary',runner._call_impl(Path(sys.executable),['-c',"print('synthetic ordinary')"],scratch,'accepted'))
+        self.assertIn(b'synthetic ordinary',(output/'logs'/'accepted.log').read_bytes())
+        artifact=scratch/'result.txt';artifact.write_text(self.marker,encoding='utf-8')
+        with self.assertRaises(rt.EngineeringFailure):ex.publish([artifact],scratch,output)
+        self.assertFalse((output/'artifacts').exists())
+        artifact.write_text('ordinary synthetic artifact',encoding='utf-8')
+        self.assertEqual(len(ex.publish([artifact],scratch,output)),1)

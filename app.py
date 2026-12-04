@@ -61,9 +61,34 @@ def render_index():
     return page
 
 
+MAX_HTTP_WORKERS=12
+
 class LocalServer(ThreadingHTTPServer):
+    request_queue_size=16
+    daemon_threads=True
     allow_reuse_address = os.name != 'nt'
     allow_reuse_port = False
+
+    def __init__(self,*args,**kwargs):
+        self._request_slots=threading.BoundedSemaphore(MAX_HTTP_WORKERS)
+        super().__init__(*args,**kwargs)
+
+    def process_request(self,request,client_address):
+        if not self._request_slots.acquire(blocking=False):
+            try:
+                request.settimeout(.5)
+                request.sendall(b'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+            except OSError:pass
+            finally:self.shutdown_request(request)
+            return
+        try:super().process_request(request,client_address)
+        except BaseException:
+            self._request_slots.release()
+            raise
+
+    def process_request_thread(self,request,client_address):
+        try:super().process_request_thread(request,client_address)
+        finally:self._request_slots.release()
 
     def server_bind(self):
         if os.name == 'nt':
@@ -73,6 +98,9 @@ class LocalServer(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = USER_AGENT
+    def setup(self):
+        self.request.settimeout(5)
+        super().setup()
     def respond(self,status,data,mime='application/json; charset=utf-8',extra=None,csp=PAGE_CSP):
         if isinstance(data,(dict,list)): data=json.dumps(data,ensure_ascii=False).encode()
         if isinstance(data,str): data=data.encode()
@@ -103,7 +131,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             self.guard(); path=urlparse(self.path).path; parts=path.strip('/').split('/')
-            if path.startswith('/api/') and path!='/api/health' and self.headers.get('X-Studio-Token')!=TOKEN:return self.respond(403,{'error':'Token invalid'})
+            if path.startswith('/api/') and path!='/api/health' and not secrets.compare_digest(self.headers.get('X-Studio-Token',''),TOKEN):return self.respond(403,{'error':'Token invalid'})
             if path=='/': return self.respond(200,render_index(),'text/html; charset=utf-8')
             if path in STATIC:return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),STATIC[path])
             if path=='/api/security/status':return self.respond(200,authority.status())
@@ -150,10 +178,25 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             self.guard()
-            if self.headers.get('X-Studio-Token')!=TOKEN: return self.respond(403,{'error':'Token invalid'})
-            n=int(self.headers.get('Content-Length','0'))
+            if not secrets.compare_digest(self.headers.get('X-Studio-Token',''),TOKEN): return self.respond(403,{'error':'Token invalid'})
+            lengths=self.headers.get_all('Content-Length',[])
+            if len(lengths)!=1 or not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0])>9 or self.headers.get('Transfer-Encoding'):
+                raise ValueError('Invalid request framing')
+            if self.headers.get_content_type()!='application/json':raise ValueError('JSON required')
+            n=int(lengths[0])
             if not 0<=n<=(12*1024*1024 if urlparse(self.path).path.endswith('/dataset') else 1600000): raise ValueError('Cerere prea mare')
-            body=json.loads(self.rfile.read(n) or b'{}'); path=urlparse(self.path).path; parts=path.strip('/').split('/')
+            raw=self.rfile.read(n)
+            if len(raw)!=n:raise ValueError('Incomplete body')
+            def unique(pairs):
+                obj={}
+                for k,v in pairs:
+                    if k in obj:raise ValueError('Duplicate JSON key')
+                    obj[k]=v
+                return obj
+            def reject_constant(value):raise ValueError('Invalid JSON constant')
+            body=json.loads(raw or b'{}',object_pairs_hook=unique,parse_constant=reject_constant)
+            if not isinstance(body,dict):raise ValueError('JSON object required')
+            path=urlparse(self.path).path; parts=path.strip('/').split('/')
             if path=='/api/security/emergency-stop':return self.respond(200,authority.emergency_stop())
             if path=='/api/security/revoke':
                 mid=body.get('mission')

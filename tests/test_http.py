@@ -88,6 +88,28 @@ class HTTPTest(unittest.TestCase):
                     r=c.getresponse();self.assertEqual(r.status,403);self.assertNotIn(marker.encode(),r.read());c.close()
                 finally:server.shutdown();thread.join()
 
+    def test_overload_is_bounded_and_recovers(self):
+        import socket
+        import time
+        with patch.object(app,'MAX_HTTP_WORKERS',1),app.LocalServer(('127.0.0.1',0),app.Handler) as server:
+            port=server.server_address[1]
+            with patch.object(app,'PORT',port):
+                thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+                slow=socket.create_connection(('127.0.0.1',port),timeout=2)
+                try:
+                    slow.sendall(b'GET / HTTP/1.1\r\n')
+                    until=time.monotonic()+2
+                    while server._request_slots._value and time.monotonic()<until:time.sleep(.01)
+                    self.assertEqual(server._request_slots._value,0)
+                    c=http.client.HTTPConnection('127.0.0.1',port,timeout=2)
+                    c.request('GET','/api/health');r=c.getresponse();self.assertEqual(r.status,503);r.read();c.close()
+                    slow.close()
+                    until=time.monotonic()+2
+                    while not server._request_slots._value and time.monotonic()<until:time.sleep(.01)
+                    c=http.client.HTTPConnection('127.0.0.1',port,timeout=2)
+                    c.request('GET','/api/health');r=c.getresponse();self.assertEqual(r.status,200);r.read();c.close()
+                finally:slow.close();server.shutdown();thread.join()
+
     @unittest.skipUnless(os.name == 'nt', 'Windows exclusive bind')
     def test_only_one_windows_server_can_bind(self):
         with app.LocalServer(('127.0.0.1', 0), app.Handler) as server:

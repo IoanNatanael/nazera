@@ -1,3 +1,17 @@
+## v0.12.4 Restricted - integrated; tag and release pending (7 December 2026)
+
+The Restricted infrastructure candidate `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb` was integrated into `main` by merge commit `e4e553d39c0799aa33bfd3ad9df7c45e9abc6f7f`. CI passed 5/5 on the retargeted PR run [47923994644](https://github.com/IoanNatanael/nazera/actions/runs/47923994644) and on `main` after integration [47926846280](https://github.com/IoanNatanael/nazera/actions/runs/47926846280). Project Control accepted Infrastructure Safety Gate - Restricted for the qualified scope.
+
+This entry records integration, not a published release. Q2/Q3, Python Lab, unqualified native/CLI capabilities and Learning Engine remain disabled. No tag or release is published because the existing version identity in `identity.py` remains `0.12.3`; changing it is an executable change outside this documentation-only reconciliation.
+
+---
+
+## Q4 evidence reconciliation — document-only checkpoint (2026-12-07)
+
+- Added a candidate-bound Q0–Q4 Restricted evidence matrix for `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb`, reconciling accepted RES reports, synthetic Q1-18/TLS evidence and the remaining Q2/Q3 restrictions.
+- Verified Shared Experience Contract 1.0 producer/document blobs match the v0.12.3 tag. No product files, security boundaries, main branch or release tag changed.
+- Recommended staged integration of PR #20 then PR #22; Q2/Q3 and Learning remain disabled until separate gates.
+
 # Changelog NAZERA
 
 ## Corrective candidate — RES-04.1 (not released)

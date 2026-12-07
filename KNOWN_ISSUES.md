@@ -1,3 +1,23 @@
+## Current main status - Restricted integration (7 December 2026)
+
+`main` contains the accepted Restricted candidate at merge commit `e4e553d39c0799aa33bfd3ad9df7c45e9abc6f7f` (candidate parent `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb`). Project Control accepted the gate within its documented scope. Q2 native tools and Q3 Docker/network operation remain **not qualified and disabled**; Python Lab, native POSIX, Codex/Claude CLI, unqualified evaluators and epistemic promotion remain disabled. Synthetic checks do not establish native solver or live daemon behavior.
+
+The earlier candidate-only caveats below are retained as evidence history. The integration does not erase their scope limits: same-user OS containment is not provided; synthetic Q1-18 is not a commercial-provider test; failed-handshake peer identity was not independently captured; and Q2/Q3 remain untested. The initial framing harness reason-code mismatch was a denial, not evidence that excessive framing was accepted.
+
+No `v0.12.4` tag/release has been issued. `identity.py` on `main` still declares `0.12.3`, and repository release procedure requires matching the tag to that identity. Updating the executable identity is outside this documentation-only change.
+
+---
+
+## Candidate-only Restricted gate limitations (2026-12-07)
+
+These items apply to candidate `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb`; they do not mean the candidate is merged into stable `main`.
+
+- Q2 native solver execution and Q3 live Docker/network isolation remain **not qualified** and must remain disabled. Provenance/inventory and offline evaluator fixtures do not establish native or daemon behavior.
+- Synthetic Q1-18 used a controlled HTTPS observer, not a commercial provider. The corrected negative TLS control was accepted, but the failed-handshake peer identity was not independently captured and the trust chain behind the earlier invalid negative remains unknown.
+- The initial independent framing harness recorded a refusal with `response_framing_denied` where it expected `response_framing_limit`. This was a rejection, not acceptance of excessive framing; the final suite tests fail-closed rejection and Project Control accepted RES-04.1.
+- The process policy is not OS containment against hostile code running as the same user. Historical grants/approval records are preserved; the current Restricted policy must continue to be captured at process startup and checked at final boundaries.
+- The effective protection configuration for `main` could not be queried (GitHub API 403); verify it through an authorized maintainer before merge.
+
 # Limitări și probleme cunoscute
 
 ## Corrective candidate RES-04.1

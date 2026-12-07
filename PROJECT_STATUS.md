@@ -1,3 +1,27 @@
+## Final Restricted integration checkpoint (7 December 2026)
+
+**Verified in GitHub:** PR #22 candidate `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb` is integrated into `main` by merge commit `e4e553d39c0799aa33bfd3ad9df7c45e9abc6f7f`. Its tree is `9831fb2975f0dc0d3877f5e2e59277094e6b74f6`, identical to the authorized candidate tree. PR CI run [47923994644](https://github.com/IoanNatanael/nazera/actions/runs/47923994644) and post-merge main CI run [47926846280](https://github.com/IoanNatanael/nazera/actions/runs/47926846280) each passed all 5 jobs. The four Shared Experience Contract 1.0 producer/document blobs remain unchanged from v0.12.3.
+
+**Accepted/reported by Project Control:** Infrastructure Safety Gate - Restricted is accepted for the qualified scope, including RES-01 through RES-04.1 and the accepted synthetic Q1 evidence. Project Control also reports that main protection was independently checked and active; this session could not read the protection endpoint (HTTP 403). This acceptance does not qualify Q2 or Q3.
+
+**Restricted scope:** Q2 native simulators, OpenFOAM, Docker/Q3 runtime, Python Lab, native POSIX execution, Codex/Claude CLI adapters, unqualified evaluators, epistemic promotion and Learning Engine remain disabled or unqualified. Historical grant and approval records remain preserved. No Q2/Q3 tests or tools were run for this reconciliation.
+
+**Release status:** No `v0.12.4` tag or release has been published. Repository release rules require the tag to match `identity.py`; `main` still declares `VERSION = 0.12.3`. Updating that executable file is outside this documentation-only authorization, so release is blocked until a separately authorized version-identity change and its required checks are completed. Do not start v0.13.0.
+
+---
+
+## Q4 — Infrastructure Safety Gate Restricted (candidate-only checkpoint, 7 December 2026)
+
+Candidate `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb`, Draft PR #22; exact CI run [47908549684](https://github.com/IoanNatanael/nazera/actions/runs/47908549684) passed 5/5, including Gitleaks history. Project Control accepted RES-01–04.1, the synthetic external Q1-18 path and corrected negative TLS control for Restricted. This is not a merge or release; stable `main` remains v0.12.3 at its verified current SHA until PR integration.
+
+See [Q4 final evidence reconciliation](docs/qualification-q4-final.md) for the Q0–Q4 matrix, architect/audit record limitations, Q1/R1/R2 and RES history, contract preservation, and integration route.
+
+Integration dependency: PR #20 is a Draft to `main` at `5579b84eee04edb3e154505eb7e7255cd7772f45`; PR #22 is based on that branch. Integrate #20 first, then retarget #22 to `main` and rerun required checks on the updated base. PR #19 remains an earlier overlapping Draft; retain pending Project Control disposition. Branch-protection state was not readable in this checkpoint and must be verified before merge.
+
+Restricted status: Python Lab, native simulator templates, OpenFOAM, native POSIX, Codex/Claude CLI, Docker/Q3 runtime and epistemic promotion remain disabled or unqualified. Shared Experience Contract 1.0 files are unchanged from v0.12.3. No Learning Engine integration is authorized by this checkpoint.
+
+**Recommendation:** GO conditionally for Restricted integration on the pinned candidate after dependency/base/CI checks; NO-GO for release or activation of Q2/Q3/learning capabilities. This checkpoint is documentation-only.
+
 # Starea proiectului — predare între agenți
 
 ## Corrective candidate — RES-04.1 (2026-12-07)

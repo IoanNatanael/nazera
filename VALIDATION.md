@@ -1,3 +1,25 @@
+## Final Restricted integration and validation reconciliation (7 December 2026)
+
+- Candidate `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb` is the second parent of merge commit `e4e553d39c0799aa33bfd3ad9df7c45e9abc6f7f`; resulting tree `9831fb2975f0dc0d3877f5e2e59277094e6b74f6` matches the candidate tree.
+- Fresh PR CI [47923994644](https://github.com/IoanNatanael/nazera/actions/runs/47923994644): 5/5 PASS. Post-merge `main` CI [47926846280](https://github.com/IoanNatanael/nazera/actions/runs/47926846280): 5/5 PASS, including Gitleaks history, offline Ubuntu 24.04/Python 3.12, Windows 2025/Python 3.12 and 3.14, and Quality gate.
+- Project Control formally accepted Infrastructure Safety Gate - Restricted for the qualified scope. This is an administrative acceptance, not a new practical test campaign. Q0/Q1 evidence and Q4 limitations remain as recorded below and in [the Q4 dossier](docs/qualification-q4-final.md).
+- Shared Experience Contract 1.0 is preserved; no Learning Engine was integrated. Q2/Q3 remain NOT TESTED/BLOCKED and disabled. No simulators, Docker, inference or personal profile were used in this reconciliation.
+- The documentation-only PR must pass its own local Gitleaks staged/index and intended-history scans plus GitHub CI before merge. No practical tests are repeated here.
+- No v0.12.4 tag/release has been published: `identity.py` still declares `0.12.3`, while repository release rules require tag/version identity agreement. Updating that executable file is outside this documentation-only authorization.
+
+---
+
+## Q4 final evidence reconciliation — candidate 8ed42fc (2026-12-07)
+
+Classification: GitHub identity, PR dependency and CI run were verified read-only; the current Project Control acceptance of RES-01–04.1, external synthetic Q1-18 and corrected TLS negative is reported from the active mandate. No practical campaigns were rerun.
+
+- Exact candidate: `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb`, Draft PR #22. Exact workflow run [47908549684](https://github.com/IoanNatanael/nazera/actions/runs/47908549684) succeeded 5/5 (Windows Python 3.12/3.14, Ubuntu Python 3.12, Gitleaks history, Quality gate).
+- PR #15 evidence reconciled: comments [7492849670](https://github.com/IoanNatanael/nazera/pull/15#issuecomment-7492849670), [7494901373](https://github.com/IoanNatanael/nazera/pull/15#issuecomment-7494901373), [7495668155](https://github.com/IoanNatanael/nazera/pull/15#issuecomment-7495668155), [7496254926](https://github.com/IoanNatanael/nazera/pull/15#issuecomment-7496254926); earlier SHA-bound R2 and RES reports are retained in the Q4 dossier.
+- Four Shared Experience Contract 1.0 producer/document blobs (`experience_journal.py`, `experience_errors.py`, `evidence_integrity.py`, `docs/experience-evidence.md`) have the same Git blob SHA at v0.12.3 and the final candidate.
+- Q0 synthetic Windows Sandbox: PASS within the recorded scope. Q1 process/receipt controls: accepted scoped synthetic evidence, including Q1-18 external synthetic and corrected TLS negative per Project Control. Q2 native binaries: not executed. Q3 operational Docker/network isolation: blocked/not tested; historic offline evaluator results do not qualify a live daemon.
+- Final Restricted disposition is conditional GO for integration with unqualified capabilities disabled; NO-GO for release/activation. See [Q4 matrix](docs/qualification-q4-final.md).
+- No local index/history scan was possible in the remote-only checkpoint. Candidate PR CI's Gitleaks history job passed; the new docs-only branch requires its own CI/Gitleaks run before merge.
+
 # Registru de validare
 
 ## RES-04.1 accounting correction (2026-12-07)

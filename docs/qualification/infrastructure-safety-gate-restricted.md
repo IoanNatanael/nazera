@@ -5,11 +5,11 @@
 
 ## Verdict
 
-**BLOCKED for an unconditional host-level Restricted acceptance; code-side enforcement is fail-closed for the named hard-disabled capabilities.**
+**BLOCKED for continuous Restricted enforcement; synthetic startup and adapter-denial checks passed.**
 
-Python Lab, OpenFOAM, native POSIX execution, Codex/Claude CLI execution, and epistemic promotion have explicit denial boundaries in the candidate. The individually approved Windows solver templates have a final adapter check, and the published Q2 approval requests remain pending. However, the application reads a persistent `approved-executables.json` registry, and a matching, unexpired-looking entry can enable an exact native template. That registry was not inspected because the personal profile is out of scope. The code has no approval expiry or qualification-revision field. Therefore this review cannot prove that no old valid native approval remains on the host.
+A dedicated synthetic profile was prepared outside the personal profile. Its isolated approval registry was absent at initialization, and a synthetic historical-profile fixture was not imported. With no approvals present, all seven fixed native templates were refused by the checked dispatcher, and all ten native command variants were refused at the final process runner; no executable was launched. A positive control then added a matching synthetic approval during the same process, and the final runner reached its mocked launch callback. This confirms that profile separation and startup checks alone cannot preserve the restriction for the entire session: same-identity writes can change the registry after startup. No personal profile or persistent user data was accessed.
 
-To close Restricted acceptance without changing the product or personal profile, Project Control needs a separate, privacy-preserving proof that the qualification profile used for Restricted has no approved entries for the tools below. If that cannot be established, keep native simulation disabled and treat Restricted acceptance as blocked.
+The product has no immutable Restricted mode or approval-expiry/qualification-revision control. Keep the Restricted profile blocked for the full-use requirement until a separate enforced identity/ACL boundary or product-level immutable mode is authorized and qualified. The synthetic checks establish the tested profile behavior only; they do not prove host-wide state.
 
 ## Capability matrix
 
@@ -56,3 +56,20 @@ Relevant existing tests in the candidate include:
 The previously recorded R2 candidate run passed `ci_check.py` (355 unit tests, 1 skipped) and 8/8 offline autonomous acceptance checks; focused R2 Q1, R2 product and residual-safety tests passed 36/36. These results are reused from the R2 handoff, not rerun in this read-only review. They do not prove the live profile's native allowlist is empty or qualify actual solver execution, Docker, the evaluator runtime, or a general epistemic promotion path.
 
 **No product, profile, main branch, candidate branch, or PR #18 changes are included.** This document is the only requested publication to PR #16.
+
+
+## Dedicated Restricted profile verification
+
+A separate synthetic data root was used with the exact candidate above. The profile identifier and candidate binding matched the manifest; the approval registry did not exist at startup and remained empty after the denial checks. A synthetic legacy profile containing a valid-looking approval record was used as a fixture. Redirecting the process environment to that fixture did not change the already-bound Restricted profile, did not import the record, and did not make the fake executable approved.
+
+| Synthetic check | Result |
+|---|---|
+| Profile identity and separation | **PASS** — profile identity and candidate SHA matched; data and local-app-data roots were distinct synthetic directories; profile ownership guard was held. |
+| Startup approval state | **PASS** — no active native approvals in the dedicated synthetic registry. |
+| Historical approval import | **PASS** — a valid-looking record in the separate legacy fixture remained outside the Restricted registry and did not authorize a fake executable. |
+| Seven template dispatcher boundary | **PASS** — all seven templates were refused by the checked dispatcher; the downstream model runner was not called. |
+| Final process boundary | **PASS** — all ten fixed native command variants across the seven templates were denied as unapproved; the process callback was not called. |
+| Same-session mutation control | **FAIL for continuous restriction** — after a matching synthetic record was written to the Restricted registry during the same process, the final runner accepted the authorization predicate and reached a mocked callback. No process was started. |
+| Executables, simulators, Docker | **NOT RUN** — only synthetic fixtures and mocked callbacks were used. |
+
+The initial empty state and historical-import behavior passed for this isolated profile. Continuous enforcement over the profile's full lifetime **did not pass**: the mutable registry is re-read by the authorization boundary, so code running with the same filesystem identity can add an approval mid-session. The test wrapper validates startup state but is not an OS security boundary and does not prevent same-identity modification or bypass. The result is **BLOCKED** for the requested whole-duration guarantee.

@@ -28,6 +28,12 @@
       "source_class": "retained unsuccessful attempts and accepted probe results",
       "id": "Q1-W1",
       "assessment": "PASS for the accepted synthetic scope"
+    },
+    {
+      "id": "Q2-READINESS-Q1-RAM",
+      "summary": "environment/q2-readiness.md",
+      "assessment": "Q2 pending individual approvals. Q1 reduced-limit observations confirmed with accounting uncertainty retained",
+      "source_class": "sanitized metadata and bounded synthetic memory observations"
     }
   ],
   "verification": [
@@ -43,7 +49,7 @@
   ],
   "public_files": [
     {
-      "sha256": "147c91f647fc5663d0173d71ddde0e48cc9ba52ef0ee16150a5eb5e499599242",
+      "sha256": "7269e3e9900314f0f1e0c5aa90c953e29cb021f4a5b29d69eded8f2e2b7bd443",
       "path": "README.md"
     },
     {
@@ -61,6 +67,10 @@
     {
       "sha256": "3d8db8d562e8e3f2b3fedaec948095f9429f32d933ab1ec03ec3d96e2ce321b7",
       "path": "worker-1/README.md"
+    },
+    {
+      "path": "environment/q2-readiness.md",
+      "sha256": "372de427821bc33f7cf0f9264caf335945cb9267982a551900dff520e6f92c1e"
     }
   ]
 }

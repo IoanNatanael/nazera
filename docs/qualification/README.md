@@ -8,6 +8,7 @@ This packet records the accepted scope of the Worker 1 synthetic qualification.
 - [Q0 environment preparation](environment/README.md)
 - [Windows Sandbox qualification](environment/windows-sandbox.md)
 - [Q1 Windows synthetic runtime](worker-1/README.md)
+- [Q2 readiness and targeted Q1 follow-up](environment/q2-readiness.md)
 - [Public evidence manifest](evidence-manifest.json)
 
 Results apply to the pinned candidate and the described synthetic Windows environment. Q2 and Q3 are outside this packet. Project Control retains release and acceptance decisions.

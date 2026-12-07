@@ -1,5 +1,11 @@
 # Changelog NAZERA
 
+## Corrective candidate — RES-04.1 (not released)
+
+- Strictly validate Ollama inventory chunked framing before JSON parsing, including chunk separators, zero terminator and complete trailers.
+- Preserve chunked compatibility because Ollama does not contractually require Content-Length; impose a 64 KiB framing-overhead bound and retain the 1 MiB body bound.
+- Add real loopback regressions for malformed and complete chunked framing.
+
 Rezumat al etapelor documentate în README și istoricul Git. Nu este o listă exhaustivă a fiecărui commit. Versiunile candidate sunt separate de cele integrate.
 
 ## Corrective candidate — RES-03 / RES-04 (not released)

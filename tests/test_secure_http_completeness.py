@@ -107,6 +107,23 @@ class LocalInventoryCompletenessTests(unittest.TestCase):
         chunked=f'{len(BODY):X}\r\n'.encode()+BODY+b'\r\n'  # no terminating zero chunk
         self.rejected(_response(b'Transfer-Encoding: chunked\r\n',chunked))
 
+    def test_strict_chunk_delimiters_and_trailer_completion(self):
+        prefix=f'{len(BODY):X}\r\n'.encode()+BODY
+        cases={
+            'missing-final-empty-line':prefix+b'\r\n0\r\n',
+            'interrupted-trailer':prefix+b'\r\n0\r\nX-Trace: partial',
+            'invalid-chunk-separator':f'{len(BODY):X}\r\n'.encode()+BODY+b'XY0\r\n\r\n',
+            'absent-zero-terminator':prefix+b'\r\n',
+        }
+        for name,body in cases.items():
+            with self.subTest(case=name):
+                self.rejected(_response(b'Transfer-Encoding: chunked\r\n',body))
+
+    def test_complete_chunked_trailer_is_accepted(self):
+        chunked=f'{len(BODY):X}\r\n'.encode()+BODY+b'\r\n0\r\nX-Trace: complete\r\n\r\n'
+        self.assertEqual(self.fetch(_response(b'Transfer-Encoding: chunked\r\n',chunked)),
+                         {'models':[{'name':'synthetic:1'}]})
+
     def test_conflicting_invalid_and_unverifiable_framing_fail_closed(self):
         size=str(len(BODY)).encode()
         cases=(

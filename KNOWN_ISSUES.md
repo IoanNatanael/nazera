@@ -1,5 +1,9 @@
 # Limitări și probleme cunoscute
 
+## Corrective candidate RES-04.1
+
+The local Ollama inventory reader rejects chunk extensions and responses with more than 64 KiB of chunk framing overhead, even when otherwise valid. These are deliberate fail-closed compatibility limits; body size remains capped at 1 MiB. Ollama documents `/api/tags` JSON contents, not a required transfer framing, so chunked support remains necessary for servers that choose it.
+
 ## Corrective candidate RES-03 / RES-04
 
 - The common authority blocks Restricted simulation leases before reservation and preserves prior grant/approval records. This remains an application-level control, not OS isolation against malicious same-user code. Native runtime qualification remains out of scope.

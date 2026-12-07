@@ -7,7 +7,7 @@
 - I1 re-execution on this v0.12.4 branch: archived Core plus OFF boundary regressions, 86 passed, 0 skipped, 0 failed. Release-reader test pins were mechanically advanced to exact v0.12.4 source, including the Restricted autonomous engine and storage fixture; Core implementation remained unchanged.
 - Full v0.12.4 offline CI: 458 tests run (457 passed, 1 skipped), autonomous acceptance 8/8. No provider, external inference, simulator, Docker, Python Lab or persistent user profile was used. Synthetic Core unit tests exercise the Core's explicit gated mode logic; no product ACTIVE capability is wired or enabled.
 - Product runtime entrypoints have no Learning Core imports. `LearningEngine` defaults to OFF. The operational ExperienceReader, journal and Shared Experience Contract are not modified or connected to active processing.
-- Gitleaks on the staged index: no findings. Gitleaks history scan: 106 commits, no findings. Final docs-only validation: passed. No merge or release.
+- Gitleaks on the staged index: no findings. Gitleaks history scan: 107 commits, no findings. Final docs-only validation: passed. GitHub PR #25 Quality gate run [47941043767](https://github.com/IoanNatanael/nazera/actions/runs/47941043767): 5/5 PASS across Ubuntu 24.04/Python 3.12, Windows 2025/Python 3.12 and 3.14, Gitleaks history and Quality gate. No merge or release.
 
 ## Final Restricted integration and validation reconciliation (7 December 2026)
 

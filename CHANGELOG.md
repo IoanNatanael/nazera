@@ -18,6 +18,7 @@ This entry records integration, not a published release. Q2/Q3, Python Lab, unqu
 
 - Recover and verify the original Learning Core Iteration 3 archive and include its Core package, original tests and historical documentation without semantic edits to Core source.
 - Keep product runtime disconnected from Learning Core. No import, reader, Learning database, extraction, validation, promotion or retrieval is wired into the agent; Core itself defaults to OFF.
+- Draft PR #25 is based on `c62dafaa14fb514b3ef43d9aad397da3e9321bc6`; CI Quality gate run `47941043767` passed 5/5, and Gitleaks found no issues in the index or 107-commit history. No merge or release.
 - Mechanically update release-reader test source pins to exact v0.12.4 Restricted baseline. Preserve Shared Experience Contract 1.0 files and operational journal behavior.
 - Add baseline manifest, continuity record and OFF/contract boundary regressions. No version identity change, profile migration, merge or release.
 

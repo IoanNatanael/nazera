@@ -18,3 +18,5 @@ Authorize one invocation of the pinned `hardening_docker_selftest.py` by Worker 
 | `--image-id` | Full local immutable Linux image ID with approved provenance, configuration and platform |
 
 The image field is unresolved. Before approval, match the ID and any available repository digest against the trusted build or distribution receipt. Inspect selected image configuration without exporting environment values. Require an isolated execution profile with synthetic inputs, no personal bind mounts or socket exposure, and the expected network, privilege and resource controls. Verify only the probe's identified resources during cleanup. Record the probe and teardown receipts separately. Stop on any mismatch or uncertain cleanup. Pull, build, retag, global cleanup, other images, Q2, production activation and any NVIDIA operation are outside the proposed authorization.
+
+The post-Q1 readiness check found Docker Desktop inactive. The existing Q3 inventory blocker remains open. No container or fixed probe was started.

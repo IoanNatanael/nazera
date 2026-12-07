@@ -1,4 +1,6 @@
-# Q3 readiness — authorization pending
+# Q3 readiness — historical preflight
+
+The later authorized invocation is recorded in [Q3-RESULT.md](Q3-RESULT.md). The readiness checks below describe the earlier stage.
 
 Candidate `97103b5702f2203b635df2f0ce51d20e40705be1`. **Q3 BLOCKED.** The Docker client returned version 29.10.1. Its binary was signed by Docker Inc with valid Authenticode and the resolved path contained no reparse points. Binary SHA-256 `41fe25a6707bb5e1c0ce19315cd7c9ada6e3cafd8db135f9d283d4888dcb58d5`.
 

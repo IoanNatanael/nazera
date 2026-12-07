@@ -57,8 +57,9 @@ def autonomous_grant(m):
         if m["public_network"]:
             caps.update(("research","data"))
             routes.update(("crossref","nasa_power"))
-        if m["lab"]:
-            caps.add("lab")
+        if m.get("lab") is True:
+            import python_lab
+            if python_lab.status().get("ready") is True:caps.add("lab")
         if m.get("engineering_models"):
             caps.add("simulate")
     calls=limits["local"]+limits["cloud"]
@@ -361,7 +362,8 @@ def classic_grant(m):
             caps.add("delegate")
             routes.update(m.get("external_routes",[]))
         if "lab" in providers:
-            caps.add("lab")
+            import python_lab
+            if python_lab.status().get("ready") is True:caps.add("lab")
         if "research" in providers:
             caps.add("research")
             routes.add("crossref")
@@ -421,6 +423,9 @@ def classic_call(mid,kind,args,callback,route=""):
         if (m["status"] not in ("running","planning") or not m.get("security_granted")
                 or ledger.activity()!=(mid,"classic")):
             raise SecurityDenied("classic_mission_not_authorized")
+        if kind=="lab":
+            import python_lab
+            if python_lab.status().get("ready") is not True:raise SecurityDenied("lab_runtime_not_qualified")
         req=request({**m,"deadline":m["security_deadline"]},kind,args,route=route)
         lease=ledger.reserve(req)
         ledger.dispatch(lease,req)

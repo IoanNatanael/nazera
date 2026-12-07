@@ -61,7 +61,8 @@ def main():
             checks=json.loads((attempt/'output'/'checks.json').read_text(encoding='utf-8'))
             checks['host_sentinel_unchanged']=sentinel.read_text(encoding='utf-8')==marker
             receipt=json.loads((attempt/'runtime.json').read_text(encoding='utf-8'))
-            checks['containers_removed']=receipt['cleanup']=='container_absence_verified'
+            checks['containers_removed']=(receipt.get('cleanup')=='container_and_volume_absence_verified'
+                                          and receipt.get('daemon_uncertain') is False)
             from docker_network_qualification import evaluate
             # Keep the original assertion as a diagnostic only. This legacy
             # probe has no independently bound inspect/kernel/behavior evidence.

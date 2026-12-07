@@ -100,6 +100,7 @@ def validate_plan(raw, providers):
     if not isinstance(raw,dict) or not isinstance(raw.get('tasks'),list): raise ValueError('Planul trebuie să conțină tasks')
     export_guard.checked_record(raw)
     tasks=raw['tasks']; allowed=set(providers)|{'ollama'}
+    if python_lab.status().get('ready') is not True:allowed.discard('lab')
     if not 2<=len(tasks)<=24: raise ValueError('Planul trebuie să aibă 2–24 sarcini')
     seen=set(); result=[]
     for t in tasks:
@@ -255,6 +256,8 @@ def _execute_task_impl(m,t):
             or any(saved.get(k)!=t.get(k) for k in ('provider','prompt','deps','params','kind','feedback'))
             or t['provider'] not in set(fresh['providers'])|{'ollama','demo'}):
         raise SecurityDenied('classic_task_not_authorized')
+    if t['provider']=='lab' and python_lab.status().get('ready') is not True:
+        raise SecurityDenied('lab_runtime_not_qualified')
     base=workspace(m['id']); folder=safe.ensure_directory(base,t['id'])
     # Demo output CSV shared across tasks; live agents get only dependency excerpts.
     contexts=[]; excerpt= max(500,min(3000,6000//max(1,len(t['deps'])))) if t['provider']=='ollama' else max(1000,min(6000,24000//max(1,len(t['deps']))))
@@ -349,6 +352,7 @@ def lab_inputs(m,t):
     return inputs
 
 def lab_task(m,t,prompt,folder):
+    if python_lab.status().get('ready') is not True:raise SecurityDenied('lab_runtime_not_qualified')
     inputs=lab_inputs(m,t)
     if sum(len(p) for _,p in inputs)>python_lab.MAX_INPUT:raise ValueError('Intrările laboratorului depășesc 8 MiB; redu datele sau dependențele')
     if not python_lab.status()['ready']:raise RuntimeError('Laborator Docker indisponibil; nu se execută pe gazdă')

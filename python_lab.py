@@ -50,7 +50,7 @@ def security_profile():
     return ['--pull','never','--network','none','--read-only',
         '--cap-drop','ALL','--security-opt','no-new-privileges','--user','65534:65534',
         '--memory','1g','--memory-swap','1g','--cpus','1','--pids-limit','64',
-        '--ipc','none','--log-driver','none']
+        '--ipc','none','--log-driver','none','--restart','no','--no-healthcheck','--cgroupns','private']
 
 def command(docker,name,input_container,image_id):
     return [
@@ -60,18 +60,26 @@ def command(docker,name,input_container,image_id):
         '--volumes-from',f'{input_container}:ro',image_id,
     ]
 
-def stage_inputs(docker,input_container,stage,image_id,checked=False):
+def stage_inputs(docker,input_container,stage,image_id,checked=False,*,lifecycle=None):
     # Copy via the Docker API so Desktop never shares an ephemeral Windows path.
     create=[
         *docker,'create','--name',input_container,*security_profile(),
         '--mount','type=volume,target=/input,volume-nocopy',image_id,
     ]
     copy=[*docker,'cp',os.path.join(stage,'.'),f'{input_container}:/input']
+    if checked:
+        from docker_stage_lifecycle import tracked_cli,staging_volume,exact_absent
+        if lifecycle is None:raise RuntimeError('checked staging requires durable lifecycle receipt')
+        if not exact_absent(docker,'name',input_container):raise RuntimeError('staging name already occupied or unverifiable')
+        tracked_cli(create,lifecycle,'create')
+        raw=tracked_cli([*docker,'inspect','--type','container',lifecycle.state['stage_id']],lifecycle,'inspect')
+        lifecycle.update(input_volume=staging_volume(raw,lifecycle))
+        # Bind copy to full acknowledged container ID, not a mutable name.
+        copy[-1]=lifecycle.state['stage_id']+':/input'
+        tracked_cli(copy,lifecycle,'copy')
+        return
     for args in (create,copy):
         try:
-            if checked:
-                import execution_authority as authority
-                authority.recheck()
             result=subprocess.run(args,capture_output=True,timeout=30)
         except subprocess.TimeoutExpired:
             raise RuntimeError('Timeout la transferul intrărilor către Docker') from None
@@ -85,7 +93,7 @@ def remove_container(docker,name,*options,verify=False):
         if verify:
             result=subprocess.run([*docker,'container','ls','-a','--filter','name=^/'+name+'$','--format','{{.Names}}'],
                                   capture_output=True,text=True,timeout=10)
-            if result.returncode or name in result.stdout.splitlines():raise RuntimeError('Docker cleanup unverified')
+            if result.returncode or result.stdout.strip():raise RuntimeError('Docker cleanup unverified')
     except (OSError,subprocess.TimeoutExpired) as exc:
         if verify:raise RuntimeError('Docker cleanup unverified') from exc
 
@@ -127,8 +135,10 @@ def bounded_run(args,docker,name,checked=False):
         return json.loads(raw)
     except subprocess.TimeoutExpired:raise RuntimeError('Timeout laborator (115 secunde)') from None
     finally:
-        if p.poll() is None:p.kill();p.wait()
-        try:remove_container(docker,name,verify=checked)
+        try:
+            try:
+                if p.poll() is None:p.kill();p.wait(timeout=5)
+            finally:remove_container(docker,name,verify=checked)
         finally:
             if token is not None:authority.untrack(token)
             th.join(timeout=2)
@@ -187,13 +197,30 @@ def _run_impl(program,inputs,attempt,checked=False,*,docker_executable=None,expe
         name=f'{PROJECT_SLUG}-lab-'+uuid.uuid4().hex
         input_container=name+'-input'
         receipt=attempt/'runtime.json'
-        receipt.write_text(json.dumps({'containers':[name,input_container],'image_id':image_id,'cleanup':'pending'}),encoding='utf-8')
-        try:
-            stage_inputs(docker,input_container,stage,image_id,checked=checked)
-            obj=bounded_run(command(docker,name,input_container,image_id),docker,name,checked=checked)
-        finally:
-            remove_container(docker,input_container,'--volumes',verify=checked)
-        receipt.write_text(json.dumps({'containers':[name,input_container],'image_id':image_id,'cleanup':'container_absence_verified' if checked else 'fixture'}),encoding='utf-8')
+        if checked:
+            import execution_authority as authority
+            from docker_stage_lifecycle import Lifecycle,cleanup,exact_absent
+            life=Lifecycle(receipt,name,input_container,image_id)
+            try:
+                stage_inputs(docker,input_container,stage,image_id,checked=True,lifecycle=life)
+                if not exact_absent(docker,'name',name):raise RuntimeError('runtime name already occupied or unverifiable')
+                authority.recheck()
+                life.begin('runtime_pending',runtime_attempted=True)
+                obj=bounded_run(command(docker,name,input_container,image_id),docker,name,checked=True)
+                with authority.LAUNCH_GATE:
+                    authority.recheck()
+                    life.acknowledged('runtime_acknowledged')
+            finally:
+                cleanup(docker,life,remove_container)
+        else:
+            # Trusted mock-only fixture path; never reached by production run().
+            receipt.write_text(json.dumps({'containers':[name,input_container],'image_id':image_id,'cleanup':'pending'}),encoding='utf-8')
+            try:
+                stage_inputs(docker,input_container,stage,image_id,checked=False)
+                obj=bounded_run(command(docker,name,input_container,image_id),docker,name,checked=False)
+            finally:
+                remove_container(docker,input_container,'--volumes',verify=False)
+            receipt.write_text(json.dumps({'containers':[name,input_container],'image_id':image_id,'cleanup':'fixture'}),encoding='utf-8')
         summary=decode_result(obj,attempt/'output')
         summary['image_id']=image_id
         summary['validation_authority']='candidate_tests_only'

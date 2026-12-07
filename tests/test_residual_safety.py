@@ -33,7 +33,7 @@ RAW=b'\x89PNG\r\n\x1a\nXX'+MARKER.encode()+b'\x00tail'
 PROFILE={'--pull':'never','--network':'none','--cap-drop':'ALL',
          '--security-opt':'no-new-privileges','--user':'65534:65534',
          '--memory':'1g','--memory-swap':'1g','--cpus':'1','--pids-limit':'64',
-         '--ipc':'none','--log-driver':'none'}
+         '--ipc':'none','--log-driver':'none','--restart':'no','--cgroupns':'private'}
 
 
 def assert_profile(test,args):
@@ -41,6 +41,7 @@ def assert_profile(test,args):
         test.assertEqual(args.count(key),1,key)
         test.assertEqual(args[args.index(key)+1],value,key)
     test.assertEqual(args.count('--read-only'),1)
+    test.assertEqual(args.count('--no-healthcheck'),1)
     for key in ('--privileged','--pid','--device','--bind','-v','--volume','-e','--env'):
         test.assertNotIn(key,args)
     test.assertEqual(args[-1],IMAGE)
@@ -141,19 +142,8 @@ class ResidualSafetyTests(unittest.TestCase):
             self.assertNotIn('--mount',command)
 
     def test_q3_stg_04_revocation_blocks_copy_and_cleanup_attempted(self):
-        with tempfile.TemporaryDirectory() as td,patch.object(auth,'recheck',side_effect=[None,SecurityDenied('revoked')]),patch.object(lab.subprocess,'run',return_value=Mock(returncode=0)) as run:
-            with self.assertRaisesRegex(SecurityDenied,'revoked'):
-                lab.stage_inputs(['docker'],'stage',Path(td),IMAGE,checked=True)
-            self.assertEqual(run.call_count,1)
-            self.assertEqual(run.call_args.args[0][1],'create')
-        with tempfile.TemporaryDirectory() as td,patch.object(lab,'lab_image',return_value=(['docker','--host',HOST],IMAGE)),patch.object(lab,'stage_inputs',side_effect=SecurityDenied('revoked')),patch.object(lab,'remove_container') as cleanup,patch.object(lab,'bounded_run') as run:
-            attempt=Path(td)/'attempt'
-            with self.assertRaisesRegex(SecurityDenied,'revoked'):
-                lab._run_impl(PROGRAM,[],attempt,checked=True,docker_executable='docker',expected_host=HOST)
-            run.assert_not_called();cleanup.assert_called_once()
-            self.assertEqual(cleanup.call_args.args[2:],('--volumes',))
-            self.assertEqual(cleanup.call_args.kwargs,{'verify':True})
-            self.assertEqual(json.loads((attempt/'runtime.json').read_text())['cleanup'],'pending')
+        from test_residual_r2_product import StagingTests
+        StagingTests('test_rstg_02_revoked_copy_and_uncertain_cleanup').test_rstg_02_revoked_copy_and_uncertain_cleanup()
 
     def test_q3_reg_01_production_lab_stays_blocked(self):
         with patch.dict(os.environ,{'NAZERA_LAB_IMAGE_ID':IMAGE}),patch.object(lab,'_run_impl') as effect:
@@ -185,7 +175,7 @@ class ResidualSafetyTests(unittest.TestCase):
                     checks={k:True for k in ('nonroot','socket_absent','host_sentinel_absent','input_correct','root_readonly','input_readonly','runner_readonly')}
                     checks['no_nonloopback_interface']=iface_ok
                     (attempt/'output'/'checks.json').write_text(json.dumps(checks))
-                    (attempt/'runtime.json').write_text(json.dumps({'cleanup':'container_absence_verified'}))
+                    (attempt/'runtime.json').write_text(json.dumps({'cleanup':'container_and_volume_absence_verified','daemon_uncertain':False}))
                     return {'success':True}
                 with patch.dict(os.environ,{},clear=True),patch('sys.argv',args),patch.object(auth,'operator_call',side_effect=lambda k,a,e:e()),patch.object(auth,'tool_sink'),patch.object(lab,'_run_impl',side_effect=run_mock),patch('sys.stdout',new_callable=io.StringIO) as out:
                     self.assertEqual(fixed.main(),1)

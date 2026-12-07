@@ -55,7 +55,7 @@ $('benchmark-copy').onclick=()=>navigator.clipboard.writeText($('benchmark-resul
 
 // Engineering Advanced: separate frozen suite, local records and explicit approvals.
 let ilSuite=null,ilCurrent=null,ilBusy=false,ilStop=false,ilSort='overall';
-const ilStates={scored:'Evaluat',needs_lab:'Necesită Docker',invalid_format:'Format invalid',truncated:'Răspuns trunchiat',no_final_text:'Fără răspuns final',timeout:'Timeout',connection:'Conexiune indisponibilă',server_error:'Eroare server',rate_limited:'Limită API (429)',local_quota:'Cotă locală',access_denied:'Acces refuzat',model_unavailable:'Model indisponibil',policy_blocked:'Blocat de politică',provider_error:'Eroare furnizor'};
+const ilStates={scored:'Evaluat',needs_lab:'Evaluare Lab blocată · calificare necesară',invalid_format:'Format invalid',truncated:'Răspuns trunchiat',no_final_text:'Fără răspuns final',timeout:'Timeout',connection:'Conexiune indisponibilă',server_error:'Eroare server',rate_limited:'Limită API (429)',local_quota:'Cotă locală',access_denied:'Acces refuzat',model_unavailable:'Model indisponibil',policy_blocked:'Blocat de politică',provider_error:'Eroare furnizor'};
 const ilState=r=>ilStates[r.outcome]||r.outcome||'Necunoscut';
 const ilSkills=['coding','math','data','research','control','innovation','critical','planning','advanced_physics','debugging','mission_planning','uncertainty'];
 const ilLabels=['COD','MAT','DATE','RES','CTRL','R&D','CRIT','AGENT','FIZ+','DEBUG','PLAN+','INCERT'];
@@ -106,7 +106,7 @@ async function ilDetail(id){
   $('il-result-title').textContent=r.model_key+' · '+r.test+(historical?' · Istoric':'');
   $('il-response').textContent=r.answer;
   $('il-evaluation').textContent=ilState(r)+' · '+r.suite+' · '+(r.error||JSON.stringify(r.evaluation))+' · Scor final: '+(r.score??'necompletat');
-  $('il-recheck').hidden=historical||r.evaluation?.state!=='needs_lab';
+  $('il-recheck').hidden=true; // production Python Lab remains unqualified
   $('il-grade').hidden=historical||r.evaluation?.state!=='scored'||r.evaluation.automatic==null||r.evaluation.manual_max===0;
   $('il-rubric').textContent=r.rubric||'';$('il-points').max=r.evaluation?.manual_max??0;
   $('il-points').value=r.grade?.points??'';$('il-notes').value=r.grade?.notes||'';

@@ -341,8 +341,8 @@ class AutonomousTests(unittest.TestCase):
 
     def test_lab_only_receives_verified_evidence_files(self):
         # This is a mock-only lab adapter test, not activation of production Lab.
-        with patch.object(at.python_lab,'status',return_value={'ready':True}):
-            m=ae.create('Run a synthetic isolated calculation.',lab=True)
+        self.enterContext(patch.object(at.python_lab,'status',return_value={'ready':True}))
+        m=ae.create('Run a synthetic isolated calculation.',lab=True)
         mid=m['id'];ae.claim(mid)
         state=ae.begin_decision(mid)
         a=ae.validate(state,action('isa',{'altitudes_m':[0,1000],'wind_ms':None}))

@@ -241,6 +241,8 @@ def _action_binding(action):
 
 def _admit(mid,phase,actual,route='',refs=(),kind=None):
     def op(c,m):
+        if kind=='lab' and not (m.get('lab') is True and tools.python_lab.status().get('ready') is True):
+            raise SecurityDenied('lab_runtime_not_qualified')
         f=m['inflight']
         if (m['status']!='running' or m['pause_requested'] or not m.get('security_granted')
                 or not f or f['phase']!=phase or f.get('security_execution')):
@@ -285,7 +287,7 @@ def begin_decision(mid):
     return change(mid,op)
 
 def decision_state(m):
-    permissions=[k for k in ACTIONS if k not in ('research','data','lab','simulate') or (bool(m.get('engineering_models')) if k=='simulate' else m['lab'] if k=='lab' else m['public_network'])]
+    permissions=[k for k in ACTIONS if k not in ('research','data','lab','simulate') or (bool(m.get('engineering_models')) if k=='simulate' else (m.get('lab') is True and tools.python_lab.status().get('ready') is True) if k=='lab' else m['public_network'])]
     state={'remaining':{k:m['limits'][k]-v for k,v in m['used'].items()},'require_review':m['require_review'],
            'allowed_actions':sorted(permissions),'cloud_routes_sample':m['routes'][:8],'cloud_route_count':len(m['routes']),
            'evidence':[{'id':x['id'],'kind':x['kind'],'route':x.get('route'),'summary':x['summary'][:500],'paths':[f['path'] for f in x['files'][:5]]} for x in m['evidence'][-4:]],
@@ -312,7 +314,6 @@ def decision_prompt(m):
         'calculate args expression,unit; isa args altitudes_m,wind_ms (null dacă lipsesc datele),area_m2,cp; '
         'research args query; data args latitude,longitude,start,end,parameters; '
         'inspect args path,offset,count (max 1200 caractere; exact o dovadă); '
-        'lab args code,tests (Python izolat; fișiere intrare cu prefix ID); '
         'simulate args model,parameters (numere conform șablonului; unități în chei, lipsă=default; nu execută cod arbitrar). '
         'delegate args task,role,route ("auto","local" sau ID autorizat; auto caută toate rutele aprobate de utilizator); '
         'review args claim,route; finish args claim; stop args message. '
@@ -320,6 +321,9 @@ def decision_prompt(m):
         'review trebuie să aprobe exact afirmația și setul de dovezi, printr-o rută distinctă. '
         'Dacă nu poți verifica sau nu ai resurse, alege stop. Nu declara validare științifică.'
     )
+    if m.get('lab') is True and tools.python_lab.status().get('ready') is True:
+        contract+=' Lab args code,tests (Python izolat; fișiere intrare cu prefix ID). '
+    else:contract+=' Python Lab este blocat; nu solicita acțiunea lab. '
     from engineering_specs import prompt_catalog
     allowed=m.get('engineering_models',[])
     if allowed:contract+='\nȘabloane simulate autorizate: '+prompt_catalog(allowed)+'. Verificările analitice sunt limitate la șablon.'
@@ -353,7 +357,7 @@ def validate(m,raw):
     known={x['id']:x for x in m['evidence']}
     if not isinstance(ids,list) or len(ids)>6 or any(not isinstance(i,str) or i not in known for i in ids) or len(set(ids))!=len(ids):
         raise ValueError('Dovezi inexistente sau duplicate')
-    if (kind in ('research','data') and not m['public_network'] or kind=='lab' and not m['lab']
+    if (kind in ('research','data') and not m['public_network'] or kind=='lab' and not (m.get('lab') is True and tools.python_lab.status().get('ready') is True)
             or kind=='simulate' and not m.get('engineering_models')
             or m['mode']=='demo' and kind not in ('calculate','isa','finish','stop')):
         raise errors.ExecutionError(errors.Cause('permission','policy_restriction'))
@@ -462,6 +466,8 @@ def begin_action(mid,action,usage):
             event(c,m,status,{'reason':m['reason']});return
         # A decision is charged before its request, an action separately before dispatch.
         kind=action['kind']
+        if kind=='lab' and not (m.get('lab') is True and tools.python_lab.status().get('ready') is True):
+            raise SecurityDenied('lab_runtime_not_qualified')
         bucket=('local' if action['route']=='local' else 'cloud') if kind in ('delegate','review') else 'tool' if kind not in ('finish','stop') else None
         if bucket and m['used'][bucket]>=m['limits'][bucket]:
             m['inflight']=None;m['invalid']+=1

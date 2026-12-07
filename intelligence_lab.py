@@ -435,6 +435,8 @@ def priority(model,role,rows):
 
 
 def recheck(rid):
+    if python_lab.status().get('ready') is not True:
+        raise ValueError('Python Lab blocat până la calificarea independentă Docker / evaluator')
     # Re-evaluation consumes zero inference calls and retains the original ID,
     # creation timestamp, answer and usage. Never create a duplicate run.
     with RECHECK_LOCK:

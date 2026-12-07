@@ -138,15 +138,30 @@ class LocalInventoryCompletenessTests(unittest.TestCase):
 
     def test_one_mib_limit_for_content_length_and_chunked(self):
         prefix=b'{"pad":"';suffix=b'"}'
+        def chunked(payload):
+            return (f'{len(payload):X}\r\n'.encode()+payload+b'\r\n0\r\n\r\n')
+
+        one_twenty_eight_kib=prefix+b'a'*(128*1024-len(prefix)-len(suffix))+suffix
+        self.assertEqual(len(one_twenty_eight_kib),128*1024)
+        self.assertEqual(self.fetch(_response(b'Transfer-Encoding: chunked\r\n',chunked(one_twenty_eight_kib))),
+                         {'pad':'a'*(128*1024-len(prefix)-len(suffix))})
+
         exactly_one_mib=prefix+b'a'*(LIMIT-len(prefix)-len(suffix))+suffix
         self.assertEqual(len(exactly_one_mib),LIMIT)
         self.assertEqual(self.fetch(_response(b'Content-Length: '+str(LIMIT).encode()+b'\r\n',exactly_one_mib)),
                          {'pad':'a'*(LIMIT-len(prefix)-len(suffix))})
+        self.assertEqual(self.fetch(_response(b'Transfer-Encoding: chunked\r\n',chunked(exactly_one_mib))),
+                         {'pad':'a'*(LIMIT-len(prefix)-len(suffix))})
         too_large=LIMIT+1
         self.rejected(_response(b'Content-Length: '+str(too_large).encode()+b'\r\n'))
         chunk=b'x'*too_large
-        chunked=f'{len(chunk):X}\r\n'.encode()+chunk+b'\r\n0\r\n\r\n'
-        self.rejected(_response(b'Transfer-Encoding: chunked\r\n',chunked))
+        self.rejected(_response(b'Transfer-Encoding: chunked\r\n',chunked(chunk)))
+
+    def test_chunk_framing_limit_is_independent_of_body_limit(self):
+        # 14 KiB of body, but >64 KiB of chunk-size/separator overhead.
+        body=b'a'*14_000
+        wire=b''.join(b'1\r\na\r\n' for _ in body)+b'0\r\n\r\n'
+        self.rejected(_response(b'Transfer-Encoding: chunked\r\n',wire))
 
 
 if __name__=='__main__':

@@ -1,5 +1,9 @@
 # Registru de validare
 
+## RES-04.1 accounting correction (2026-12-07)
+
+Separated chunk payload accounting from the 64 KiB framing-overhead counter. Real loopback controls accept valid chunked JSON bodies of 128 KiB and exactly 1 MiB, reject a 1 MiB + 1 byte body while framing stays small, and independently reject a 14 KiB body whose chunk delimiters exceed 64 KiB. Existing strict-CRLF, zero-terminator and trailer regressions remain passing. Full offline CI: 372 tests (371 passed, 1 skipped), autonomous acceptance 8/8. Local Gitleaks history scan passed with no leaks.
+
 ## Corrective candidate — RES-04.1 (2026-12-07)
 
 Based exactly on PR #20 candidate `5579b84eee04edb3e154505eb7e7255cd7772f45`; RES-03 is unchanged. The Ollama `/api/tags` documentation promises a single JSON object but does not specify `Content-Length`; its official Go client reads a response body as a stream. Content-Length-only handling would impose an undocumented compatibility restriction. Chunked support is retained with a narrowly scoped raw framing reader that verifies each hexadecimal size line, exact CRLF chunk separator, zero terminator, syntactically valid complete trailer lines and mandatory final empty line before passing decoded bytes to JSON. Chunk extensions are rejected (fail-closed); valid trailers are accepted. Body limit remains 1 MiB; framing overhead is capped at 64 KiB. These limits can reject unusually fragmented but otherwise valid responses.

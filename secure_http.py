@@ -334,14 +334,15 @@ def _read_chunked_inventory(response):
             raise SecurityDenied('response_framing_limit')
         return value[:-2]
 
-    def exact(size):
+    def exact(size, *, is_framing=True):
         nonlocal framing
         value=stream.read(size)
         if not isinstance(value,bytes) or len(value)!=size:
             raise SecurityDenied('response_framing_denied')
-        framing+=size
-        if framing>_MAX_CHUNK_FRAMING:
-            raise SecurityDenied('response_framing_limit')
+        if is_framing:
+            framing+=size
+            if framing>_MAX_CHUNK_FRAMING:
+                raise SecurityDenied('response_framing_limit')
         return value
 
     while True:
@@ -364,7 +365,7 @@ def _read_chunked_inventory(response):
                     raise SecurityDenied('response_framing_denied')
         if len(raw)+size>_MAX_LOCAL_INVENTORY:
             raise SecurityDenied('response_size_limit')
-        raw.extend(exact(size))
+        raw.extend(exact(size,is_framing=False))
         if exact(2)!=b'\r\n':
             raise SecurityDenied('response_framing_denied')
 

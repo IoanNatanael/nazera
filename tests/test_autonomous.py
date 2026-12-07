@@ -73,9 +73,10 @@ class AutonomousTests(unittest.TestCase):
     def test_local_identity_and_response_truncation(self):
         with patch.object(engine,'MODEL','qwen3:4b'):
             m=ae.create('goal')
+        ae.claim(m['id']);m=ae.begin_decision(m['id'])
         obj={'model':'qwen3:4b','message':{'content':'{"kind":"stop"}'},'done_reason':'length'}
         with patch.object(engine,'MODEL','other:latest'),patch.object(at,'urlopen',return_value=io.BytesIO(json.dumps(obj).encode())) as u:
-            with self.assertRaises(RuntimeError):at.invoke(m,'local','short',True)
+            with self.assertRaises(RuntimeError):at.invoke(m,'local',ae.decision_prompt(m),True)
         body=json.loads(u.call_args.args[0].data)
         self.assertEqual(body['model'],'qwen3:4b')
         self.assertEqual(body['format'],'json')
@@ -323,22 +324,24 @@ class AutonomousTests(unittest.TestCase):
                     self.assertEqual(code,200)
                     deadline=time.monotonic()+10
                     while time.monotonic()<deadline:
-                        code,raw=call('GET','/api/autonomous/'+mid)
+                        code,raw=call('GET','/api/autonomous/'+mid,authorized=True)
                         self.assertEqual(code,200)
                         m=json.loads(raw)
                         if m['status']!='running' and mid not in ae.ACTIVE:break
                         time.sleep(.025)
                     self.assertEqual(m['status'],'completed_unreviewed')
-                    code,report=call('GET','/api/autonomous/'+mid+'/files/'+quote(m['report']['path'],safe=''))
+                    code,report=call('GET','/api/autonomous/'+mid+'/files/'+quote(m['report']['path'],safe=''),authorized=True)
                     self.assertEqual(code,200)
                     self.assertIn(b'SHA-256',report)
-                    code,_=call('GET','/api/autonomous/'+mid+'/files/'+quote('../secret.txt',safe=''))
+                    code,_=call('GET','/api/autonomous/'+mid+'/files/'+quote('../secret.txt',safe=''),authorized=True)
                     self.assertEqual(code,400)
                     model.assert_not_called()
                 finally:
                     server.shutdown();worker.join()
 
     def test_lab_only_receives_verified_evidence_files(self):
+        # This is a mock-only lab adapter test, not activation of production Lab.
+        self.enterContext(patch.object(at.python_lab,'status',return_value={'ready':True}))
         m=ae.create('Run a synthetic isolated calculation.',lab=True)
         mid=m['id'];ae.claim(mid)
         state=ae.begin_decision(mid)
@@ -354,7 +357,7 @@ class AutonomousTests(unittest.TestCase):
         def fake(program,inputs,target):
             self.assertEqual(program['code'],'print(123)')
             self.assertEqual({name.split('-',1)[1] for name,_ in inputs},{'wind.csv','parameters.json'})
-            self.assertTrue(all(path.resolve().is_relative_to(root.resolve()) for _,path in inputs))
+            self.assertTrue(all(isinstance(raw,bytes) and raw for _,raw in inputs))
             out=target/'output';out.mkdir(parents=True)
             (out/'result.json').write_text('{"value":123}',encoding='utf-8')
             return {'success':True,'files':['result.json']}

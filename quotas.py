@@ -72,11 +72,15 @@ def configure_limits(rows):
 
 @contextmanager
 def connection():
-    c=sqlite3.connect(data_path()/'quota.sqlite',timeout=15)
+    from security_state import connect
+    c=connect(data_path()/'quota.sqlite',timeout=15)
+    c.execute('BEGIN IMMEDIATE')
     c.execute('CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY, model TEXT, ts REAL, tokens INTEGER, mission TEXT)')
     c.execute('CREATE TABLE IF NOT EXISTS external_calls (mission TEXT, ts REAL)')
+    c.execute('CREATE TABLE IF NOT EXISTS quota_execution_links (execution_id TEXT PRIMARY KEY, ledger TEXT NOT NULL, row_id INTEGER NOT NULL, UNIQUE(ledger,row_id))')
     c.execute('CREATE TABLE IF NOT EXISTS cooldown (model TEXT PRIMARY KEY, until REAL, reason TEXT)')
     try:
+        c.commit()
         with c: yield c
     finally: c.close()
 
@@ -87,18 +91,25 @@ def stats(c,model,now):
 
 def cooldown(model,seconds,reason):
     with LOCK,connection() as c:
-        c.execute('INSERT OR REPLACE INTO cooldown VALUES (?,?,?)',(model,time.time()+seconds,reason))
+        from export_guard import diagnostic
+        c.execute('BEGIN IMMEDIATE')
+        c.execute('INSERT OR REPLACE INTO cooldown VALUES (?,?,?)',(model,time.time()+seconds,diagnostic(reason)))
 
 def mission_count(c,mission):
     return sum(c.execute('SELECT COUNT(*) FROM '+table+' WHERE mission=?',(mission,)).fetchone()[0] for table in ('calls','external_calls'))
 
-def reserve_external_mission(mission,cap):
+def reserve_external_mission(mission,cap,*,execution_id=None):
     with LOCK,connection() as c:
         c.execute('BEGIN IMMEDIATE')
         if mission_count(c,mission)>=cap:raise QuotaError('Bugetul comun al misiunii a fost consumat')
-        c.execute('INSERT INTO external_calls VALUES (?,?)',(mission,time.time()))
+        row=c.execute('INSERT INTO external_calls VALUES (?,?)',(mission,time.time())).lastrowid
+        if execution_id is not None:_link(c,execution_id,'external_calls',row)
 
-def reserve(model,tokens,mission=None,cap=60):
+def _link(c,execution_id,ledger,row):
+    try:c.execute('INSERT INTO quota_execution_links VALUES (?,?,?)',(execution_id,ledger,row))
+    except sqlite3.IntegrityError:raise QuotaError('Execution reservation already recorded') from None
+
+def reserve(model,tokens,mission=None,cap=60,*,execution_id=None):
     if model not in DEFAULT_LIMITS: raise QuotaError('Model nepermis')
     with LOCK,connection() as c:
         c.execute('BEGIN IMMEDIATE');now=time.time();cfg=configuration();rpm,tpm,rpd=cfg['limits'][model];a,b,d=stats(c,model,now)
@@ -117,11 +128,15 @@ def reserve(model,tokens,mission=None,cap=60):
                 a-=1;b-=n
                 if a<rpm and b+tokens<=tpm: wait=max(.1,ts+60-now+.2);break
             raise QuotaError(f'{model}: limită temporară RPM/TPM; reîncearcă în {math.ceil(wait)}s',wait)
-        return c.execute('INSERT INTO calls(model,ts,tokens,mission) VALUES(?,?,?,?)',(model,now,tokens,mission)).lastrowid
+        row=c.execute('INSERT INTO calls(model,ts,tokens,mission) VALUES(?,?,?,?)',(model,now,tokens,mission)).lastrowid
+        if execution_id is not None:_link(c,execution_id,'calls',row)
+        return row
 
 def settle(call,actual):
     if actual>0:
-        with LOCK,connection() as c: c.execute('UPDATE calls SET tokens=? WHERE id=?',(actual,call))
+        with LOCK,connection() as c:
+            c.execute('BEGIN IMMEDIATE')
+            c.execute('UPDATE calls SET tokens=? WHERE id=?',(actual,call))
 
 def snapshot():
     with LOCK,connection() as c:
@@ -142,3 +157,10 @@ def route(role,profile,enabled):
     return registry.reorder([m for m in dict.fromkeys(order+sorted(enabled)) if m in enabled and m in LIMITS],role)
 
 refresh_catalog()
+
+def reservation_matches(execution_id,model,row):
+    """Validate the actual durable quota row, not just a receipt string."""
+    with LOCK,connection() as c:
+        return c.execute("SELECT 1 FROM quota_execution_links l JOIN calls c ON c.id=l.row_id "
+                         "WHERE l.execution_id=? AND l.ledger='calls' AND l.row_id=? AND c.model=?",
+                         (execution_id,row,model)).fetchone() is not None

@@ -6,7 +6,8 @@ import math
 import operator
 import shutil
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import Request
+from secure_http import urlopen
 
 import benchmark_policy as bp
 import engineering_execution as engineering
@@ -20,7 +21,10 @@ import python_lab
 import quotas
 import research_tools
 import tool_ecosystem as ecosystem
+import restricted_policy
 import engine
+import execution_authority as authority
+from security_control import SecurityDenied
 from capacity import group
 
 LOCAL='local'
@@ -83,10 +87,24 @@ def invocation_settings(route,structured=False):
     return {'temperature':.2,'max_output_tokens':4096,'timeout_seconds':180}
 
 def invoke(m,route,prompt,structured=False):
-    """No hidden fallback/retry. Each invocation has a pre-reserved mission slot."""
+    """Model sink: requires a live, single-use director or action checkpoint."""
+    import autonomous_engine as ae
+    if authority.current() is not None:
+        active=authority.use_model(m,route,prompt)
+        return _invoke_impl(m,route,prompt,structured,timeout=active.seconds)
+    fresh=ae.admit_decision(m['id'],route,prompt,structured)
+    f=fresh['inflight']
+    with authority.scope(fresh['id'],f['security_execution'],'director',route,f['security_seconds'],
+                         args={'prompt':prompt,'structured':structured},local_model=fresh['local_model'] if route=='local' else ''):
+        active=authority.use_model(fresh,route,prompt)
+        return _invoke_impl(fresh,route,prompt,structured,timeout=active.seconds)
+
+def _invoke_impl(m,route,prompt,structured=False,timeout=None):
+    """Trusted implementation; no hidden fallback/retry."""
     if len(prompt)>16000:
         raise errors.ExecutionError(errors.Cause('quota','local_context_limit'))
     settings=invocation_settings(route,structured)
+    if timeout is not None:settings['timeout_seconds']=min(settings['timeout_seconds'],timeout)
     if route==LOCAL:
         if quotas.estimate_input(prompt)>settings['input_limit_tokens']:
             raise errors.ExecutionError(errors.Cause('quota','local_context_limit'))
@@ -96,6 +114,8 @@ def invoke(m,route,prompt,structured=False):
                          'num_predict':settings['max_output_tokens']}}
         if settings['json_mode']:body['format']='json'
         req=Request('http://127.0.0.1:11434/api/chat',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
+        authority.provider_sink('local',prompt,{**settings,'model':model})
+        authority.recheck()
         with urlopen(req,timeout=settings['timeout_seconds']) as response:
             raw=response.read(4*1024*1024+1)
         if len(raw)>4*1024*1024:raise errors.ExecutionError(errors.Cause('quota','response_size_limit'))
@@ -120,7 +140,7 @@ def invoke(m,route,prompt,structured=False):
         if provider=='gemini':
             answer=gemini_api.generate(prompt,model=model,mission=m['id'],cap=m['limits']['cloud'],metrics=metrics,benchmark_settings=settings)
         elif provider in xp.PROVIDERS:
-            quotas.reserve_external_mission(m['id'],m['limits']['cloud'])
+            quotas.reserve_external_mission(m['id'],m['limits']['cloud'],execution_id=authority.recheck().execution_id)
             answer=xp.generate(provider,model,prompt,metrics,settings)
         else:raise errors.ExecutionError(errors.Cause('permission','policy_restriction'))
     outcome=bp.delivery(answer,metrics,None)
@@ -177,22 +197,23 @@ def manifest(root,folder):
         if not p.is_file():continue
         name=p.relative_to(root).as_posix()
         safe_path(root,name)
-        size=p.stat().st_size;total+=size
-        if size>MAX_FILE or total>MAX_TOTAL or len(rows)>=40:
-            raise ValueError('Limita de artefacte a acțiunii a fost depășită')
-        rows.append({'path':name,'bytes':size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()})
+        from safe_artifacts import read_snapshot
+        raw=read_snapshot(root,name,min(MAX_FILE,MAX_TOTAL-total))
+        from export_guard import checked_bytes
+        checked_bytes(raw);checked_bytes(name.encode('utf-8'))
+        size=len(raw);total+=size
+        if len(rows)>=40:raise ValueError('Limita de artefacte a acțiunii a fost depășită')
+        rows.append({'path':name,'bytes':size,'sha256':hashlib.sha256(raw).hexdigest()})
     return rows
 
 def verify_file(root,row):
-    p=safe_path(root,row['path'])
+    from safe_artifacts import read_snapshot
     size=row['bytes']
-    if type(size) is not int or not 0<=size<=MAX_FILE or not p.is_file():
+    if type(size) is not int or not 0<=size<=MAX_FILE:
         raise ValueError('Artefact lipsă sau modificat')
-    with p.open('rb') as f:
-        raw=f.read(size+1)
-    if len(raw)!=size or hashlib.sha256(raw).hexdigest()!=row['sha256']:
-        raise ValueError('Hash artefact diferit; oprește utilizarea dovezii')
-    return raw
+    try:return read_snapshot(root,row['path'],MAX_FILE,size=size,digest=row['sha256'])
+    except ValueError as exc:raise ValueError('Hash artefact diferit sau cale nesigură; oprește utilizarea dovezii') from exc
+
 
 def evidence_bundle(m,ids,root,limit):
     """Keep the rendered excerpts and their delivery metadata aligned."""
@@ -218,9 +239,30 @@ def evidence_context(m,ids,root,limit=2500):
     return evidence_bundle(m,ids,root,limit)[0]
 
 def execute(m,action,root,folder):
-    """Returns bounded observation, provenance and optional structured review."""
+    """Action sink. Bind the real arguments and workspace to the durable lease."""
+    if action.get('kind')=='simulate' and restricted_policy.native_simulation_denied():
+        raise SecurityDenied('restricted_native_simulation')
+    import autonomous_engine as ae
+    fresh=ae.get(m['id'])
+    pending=fresh.get('inflight') or {}
+    expected=ae.workspace(fresh['id'])
+    if (pending.get('phase')!='action' or Path(root)!=expected
+            or Path(folder)!=expected/'steps'/pending.get('id','')
+            or Path(folder).is_symlink() or not Path(folder).is_dir()):
+        raise SecurityDenied('workspace_mismatch')
+    fresh=ae.admit_action(fresh['id'],action)
+    f=fresh['inflight']
+    route=action.get('route') or {'research':'crossref','data':'nasa_power'}.get(action['kind'],'')
+    with authority.scope(fresh['id'],f['security_execution'],action['kind'],route,f['security_seconds'],
+                         args=action,local_model=fresh['local_model'] if route=='local' else '',refs=action['evidence']):
+        return _execute_impl(fresh,action,root,folder)
+
+def _execute_impl(m,action,root,folder):
+    """Trusted implementation. Returns bounded observation and provenance."""
     kind=action['kind'];route=action.get('route');metrics={};review=None;simulation=None
     args=action['args'];ids=action['evidence']
+    if kind=='simulate' and restricted_policy.native_simulation_denied():
+        raise SecurityDenied('restricted_native_simulation')
     context,views=evidence_bundle(m,ids,root,2500)
     origins=[];period=None;tool_version=None;runtime_id=None;copied=[];review_audit=None;dataset_hashes=None
     if kind=='calculate':
@@ -232,12 +274,16 @@ def execute(m,action,root,folder):
         text=research_tools.literature(args['query'],folder)
         sources=folder/'sources.json'
         if sources.is_file():
-            records=json.loads(sources.read_text(encoding='utf-8'))['records']
+            from safe_artifacts import read_snapshot
+            from export_guard import checked_bytes
+            records=json.loads(checked_bytes(read_snapshot(folder,'sources.json',MAX_FILE)))['records']
             origins=integrity.document_origins(records)
     elif kind=='data':
         meta=data_engine.fetch(args,True)
-        if not data_engine.verify(meta['id'])['integrity']:raise RuntimeError('Integritate NASA invalidă')
-        for n in ('raw.json','data.csv','manifest.json'):shutil.copy2(data_engine.root()/meta['id']/n,folder/n)
+        try:_,snapshots=data_engine.verified_snapshot(meta['id'],expected_hashes=meta['sha256'])
+        except ValueError as exc:raise RuntimeError('Integritate invalidă după copiere; datele nu au fost publicate') from exc
+        from safe_artifacts import write_snapshot
+        for n,raw in snapshots.items():write_snapshot(folder,n,raw)
         dataset_hashes={name:meta['sha256'][name] for name in ('raw.json','data.csv')}
         origins=[integrity.NASA_ORIGIN]
         period={key:args[key] for key in ('start','end')}
@@ -263,10 +309,10 @@ def execute(m,action,root,folder):
             for row in item['files']:
                 p=safe_path(root,row['path'])
                 if p.suffix.lower() not in python_lab.INPUT_EXT- {'.py'} or p.name in ('result.txt','action.json'):continue
-                verify_file(root,row)
+                raw=verify_file(root,row)
                 name=item['id'][:8]+'-'+p.name
                 if not python_lab.NAME.fullmatch(name):raise ValueError('Nume intrare laborator invalid')
-                inputs.append((name,p))
+                inputs.append((name,raw))
         report=python_lab.run({'code':args['code'],'tests':args['tests']},inputs,folder/'lab')
         if not report['success']:raise RuntimeError('Codul sau testele proprii din Docker au eșuat')
         runtime_id=report.get('image_id')
@@ -286,7 +332,9 @@ def execute(m,action,root,folder):
     else:raise ValueError('Instrument neacceptat')
     if not text.strip():raise ValueError('Rezultat gol')
     output=folder/'result.txt'
-    output.write_text(text,encoding='utf-8')
+    import export_guard
+    from safe_artifacts import write_text
+    write_text(output.parent,output.name,text)
     files=manifest(root,folder)
     if dataset_hashes:
         file_hashes={row['path']:row['sha256'] for row in files}

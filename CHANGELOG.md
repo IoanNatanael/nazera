@@ -1,6 +1,25 @@
 # Changelog NAZERA
 
+## Corrective candidate — RES-04.1 (not released)
+
+- Strictly validate Ollama inventory chunked framing before JSON parsing, including chunk separators, zero terminator and complete trailers.
+- Preserve chunked compatibility because Ollama does not contractually require Content-Length; impose a 64 KiB framing-overhead bound and retain the 1 MiB body bound.
+- Add real loopback regressions for malformed and complete chunked framing.
+
 Rezumat al etapelor documentate în README și istoricul Git. Nu este o listă exhaustivă a fiecărui commit. Versiunile candidate sunt separate de cele integrate.
+
+## Corrective candidate — RES-03 / RES-04 (not released)
+
+- Pin the Restricted policy in the common execution authority and reject `simulate` before lease reservation, including operator/CLI sessions.
+- Remove `simulate` from reconstructed effective grants during Restricted sessions while preserving persisted historical grant and native approval records.
+- Validate local inventory response framing and received length before parsing JSON; refuse incomplete, contradictory, unframed or oversized bodies.
+- Offline CI: 369 tests (368 passed, 1 skipped); autonomous acceptance 8/8. Synthetic process-level and real loopback tests confirm no simulation reservations or native launches, preserve positive controls, and reject truncated/invalid inventory responses.
+
+## Corrective candidate — RES-01 / RES-02 (not released)
+
+- Captured Restricted-session policy at process startup, fail-closed by default. Simulator requests are denied at decision/admission and execution adapters; mission flags and executable-registry edits cannot re-enable them in-session. This does not replace operating-system isolation.
+- `capacity.inventory()` now treats `http.client.IncompleteRead` as an invalid whole response and discards its partial bytes.
+- Offline validation on the separate candidate: 363 tests run (362 passed, 1 skipped); autonomous acceptance 8/8. No native solver, Docker, provider, merge or release run.
 
 ## v0.12.3 — Experience Integrity & Observability
 
@@ -80,3 +99,22 @@ Integrată prin [PR #4](https://github.com/IoanNatanael/nazera/pull/4) și publi
 - Extindere Groq, NVIDIA, OpenRouter, Cohere și Cloudflare; rezultate de benchmark persistente și aprobări.
 
 Pentru detaliile istorice consultă README, tagurile și PR-urile. Starea curentă nu se deduce din exemplele istorice.
+
+## v0.12.4 — restricted audit candidate, not qualified for release
+
+[Draft PR #14](https://github.com/IoanNatanael/nazera/pull/14). Code checkpoint `6ce9db00b39593196a54a5dc92abb036aa6e1569` passed [CI run 47437930194](https://github.com/IoanNatanael/nazera/actions/runs/47437930194) on all five jobs. Subsequent code checkpoint `49725ce3631786c5079c3ee395758d7e0c72a260` is the proposed audit target; its CI must be checked separately. No merge, tag, release, rebrand, persistent profile access or Learning integration. See the [implementation checkpoints](docs/infrastructure-hardening-v0.12.4.md), [compliance matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated local qualification runbook](docs/hardening-local-qualification.md). Independent audit and target-runtime verification are required. The Python Lab production path, OpenFOAM, POSIX native solver launches, Codex/Claude CLI and opaque binary downloads remain blocked. 
+
+- Transport HTTP cu reverificare la scriere, fără redirect/proxy implicit, limite de răspuns și cote corelate cu execuția.
+- Identitate de efect incertă persistentă; rezervare unică și refuzul replay-ului identic inclusiv într-o misiune nouă.
+- Comenzi native fixe, aprobări explicite și Windows Job Objects. Proba nativă efectivă rămâne locală.
+- Export textual filtrat, citire prin descriptor, snapshot de intrări și API autentificat cu limite de admitere.
+- Oprire de urgență independentă de model, mutații operator serializate, regresii și probe locale explicite. Ctrl+C în server activează oprirea persistentă.
+
+
+## Corrective implementation handoff — 2026-12-05
+
+Code target `97103b5702f2203b635df2f0ce51d20e40705be1` — [CI PR 47448701713](https://github.com/IoanNatanael/nazera/actions/runs/47448701713); All five PR jobs verified PASS on this exact code SHA. The documentation-only descendant is not a new code target.
+
+The prior code checkpoint `7239aaae0ba464f5cb0f057711d33bc35e410825` passed both push/PR CI (47447894090, 47447900047); 292 tests on both Windows configurations, 287 passed + 5 skipped on Ubuntu, autonomous selftest 8/8. Corrective commits after the original audit: 69dc0c2, 945aedb, cdf9771, ee3e502, 63d7eb4, a2ef60b, 1f827da, a85b496, c34df27, 7239aaa, b7874a8 and 97103b5. Intermediate CI failures were conservatively retained, including the old lab fixture expecting paths instead of bytes and the old over-limit log fixture expecting a truncated file instead of withholding. No force push.
+
+See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated CMD runbook](docs/hardening-local-qualification.md). NO-GO for merge, release, integral runtime qualification and Learning integration. Restricted re-audit only. Python Lab production, OpenFOAM, POSIX native, Codex/Claude CLI, opaque binary exports and lesson promotion remain blocked. Core Iteration 3 remains separate. No personal profile or actual inference accessed.

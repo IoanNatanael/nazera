@@ -161,7 +161,7 @@ class ReliabilityTests(unittest.TestCase):
     def test_ollama_reasoning_only_does_not_score(self):
         obj={'model':'synthetic','message':{'thinking':'not final'},'done_reason':'length','prompt_eval_count':10,'eval_count':4096}
         with patch.object(il,'urlopen',return_value=io.BytesIO(json.dumps(obj).encode())):
-            r=il.run('ollama','synthetic','E02')
+            r=il.run('ollama','synthetic','E02',authorized=True)
         self.assertEqual(r['outcome'],'truncated')
         self.assertEqual(r['usage']['totalTokenCount'],4106)
         self.assertIsNone(r['evaluation'])

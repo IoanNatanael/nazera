@@ -1,5 +1,19 @@
 # Limitări și probleme cunoscute
 
+## Corrective candidate RES-04.1
+
+The local Ollama inventory reader rejects chunk extensions and responses with more than 64 KiB of chunk framing overhead, even when otherwise valid. These are deliberate fail-closed compatibility limits; body size remains capped at 1 MiB. Ollama documents `/api/tags` JSON contents, not a required transfer framing, so chunked support remains enabled for servers that choose it.
+
+## Corrective candidate RES-03 / RES-04
+
+- The common authority blocks Restricted simulation leases before reservation and preserves prior grant/approval records. This remains an application-level control, not OS isolation against malicious same-user code. Native runtime qualification remains out of scope.
+- Local inventory now rejects responses whose completeness cannot be proven from Content-Length or complete chunked framing. Such a failure omits the local inventory entry rather than using partial data; other transports are unchanged.
+
+## Corrective candidate RES-01 / RES-02
+
+- Restricted simulator policy is now enforced for the process lifetime, but it does not replace OS isolation or defend against malicious same-user code. Solver and Docker runtime qualification remain separate blockers.
+- Incomplete local inventory responses are discarded. The local provider may therefore be absent from a capacity view after a transport interruption; no partial model list is accepted.
+
 Stare la 3 decembrie 2026, versiunea stabilă v0.12.3. Vezi [VALIDATION.md](VALIDATION.md) pentru dovezi și [ROADMAP.md](ROADMAP.md) pentru direcții.
 
 | ID | Stare | Problemă / acțiune |
@@ -38,3 +52,25 @@ Nu trata aceste limitări ca erori demonstrate în toate situațiile; unele sunt
 ## Limite la v0.12.3
 
 - Cititorul publică revizii pentru corecții de telemetrie pe același ID. Adaptarea formatului v0.12.3 la obiectul `Page` și schema strictă din Core Iteration 2 face parte din integrarea v0.13.0.
+
+## v0.12.4 — restricted audit candidate, not qualified for release
+
+[Draft PR #14](https://github.com/IoanNatanael/nazera/pull/14). Code checkpoint `6ce9db00b39593196a54a5dc92abb036aa6e1569` passed [CI run 47437930194](https://github.com/IoanNatanael/nazera/actions/runs/47437930194) on all five jobs. Subsequent code checkpoint `49725ce3631786c5079c3ee395758d7e0c72a260` is the proposed audit target; its CI must be checked separately. No merge, tag, release, rebrand, persistent profile access or Learning integration. See the [implementation checkpoints](docs/infrastructure-hardening-v0.12.4.md), [compliance matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated local qualification runbook](docs/hardening-local-qualification.md). Independent audit and target-runtime verification are required. The Python Lab production path, OpenFOAM, POSIX native solver launches, Codex/Claude CLI and opaque binary downloads remain blocked. 
+
+- **Release blockers:** independent audit (including positive controls and mutations), local solver/Job Object acceptance, Docker daemon/volume cleanup and protected evaluator isolation, complete routing-write and credential-flow review, and full backup/restore rehearsal across the related databases. ST-33 is reserved for v0.13.0.
+- External effects after first send cannot be recalled. Reservations remain charged in uncertainty; no automatic reconciliation or semantic deduplication. Separate provider DB and common ledger are linked conservatively, not an atomic distributed transaction.
+- Native trusted executables are not a sandbox against malicious binaries, DLLs or other processes of the same OS user. Windows only with explicit identity approval. Unsupported paths are denied. Docker image identity alone is not qualification; fixed diagnostic probe is not permission to run arbitrary candidates.
+- Text exports reject exact known values and supported representations; unknown credentials, arbitrary encodings, compound formats and semantic sensitive-data detection are not certified. Opaque downloads disabled. HTTP concurrency bounded; local untrusted clients can still cause denial of service; Ctrl+C latches emergency stop. Cross-process host/CLI fencing and independent cancellation coverage need audit.
+- Additive schema changes in this draft are not an upgrade path for intermediate development DBs. Use fresh synthetic profiles. Do not repair, reset stop, migrate or overwrite production data without separate approval.
+
+
+Corrective restrictions: anchors are local integrity expectations, not externally authenticated rollback protection. A crash between anchor and DB commit intentionally locks out authority pending explicit reconciliation. Coordinated rollback/loss of all state and anchors is not detected by local digest alone. Full backup/restore and migration of production or intermediate draft profiles are unqualified. Exact known-secret scan cannot certify arbitrary encodings or opaque compound data; solver scratch may contain raw tool output before publication. Native stdout is bounded in RAM and incomplete/unsafe logs withheld. Historical data is not retroactively cleaned. No claim of remote effect cancellation or exact cross-DB reconciliation. Stop marker and watchdog work outside HTTP, but launch/stop timing, target process cleanup and Docker staging/volume lifecycle require independent qualification. Same-user native code and noncooperating processes are not sandboxed. Classic legacy outputs without receipts are unavailable as trusted context/downloads. AUD-I-09/10 and ST-40 remain blocked before activation.
+
+
+## Corrective implementation handoff — 2026-12-05
+
+Code target `97103b5702f2203b635df2f0ce51d20e40705be1` — [CI PR 47448701713](https://github.com/IoanNatanael/nazera/actions/runs/47448701713); All five PR jobs verified PASS on this exact code SHA. The documentation-only descendant is not a new code target.
+
+The prior code checkpoint `7239aaae0ba464f5cb0f057711d33bc35e410825` passed both push/PR CI (47447894090, 47447900047); 292 tests on both Windows configurations, 287 passed + 5 skipped on Ubuntu, autonomous selftest 8/8. Corrective commits after the original audit: 69dc0c2, 945aedb, cdf9771, ee3e502, 63d7eb4, a2ef60b, 1f827da, a85b496, c34df27, 7239aaa, b7874a8 and 97103b5. Intermediate CI failures were conservatively retained, including the old lab fixture expecting paths instead of bytes and the old over-limit log fixture expecting a truncated file instead of withholding. No force push.
+
+See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated CMD runbook](docs/hardening-local-qualification.md). NO-GO for merge, release, integral runtime qualification and Learning integration. Restricted re-audit only. Python Lab production, OpenFOAM, POSIX native, Codex/Claude CLI, opaque binary exports and lesson promotion remain blocked. Core Iteration 3 remains separate. No personal profile or actual inference accessed.

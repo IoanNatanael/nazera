@@ -71,6 +71,10 @@
     {
       "path": "environment/q2-readiness.md",
       "sha256": "372de427821bc33f7cf0f9264caf335945cb9267982a551900dff520e6f92c1e"
+    },
+    {
+      "path": "environment/q2-provenance.md",
+      "sha256": "e00ef2ed343752d9cd209f951c0cd11762a6fbe854560cc8ab141b86efcd54bd"
     }
   ]
 }

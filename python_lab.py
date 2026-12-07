@@ -45,12 +45,16 @@ def spec(obj):
         compile(v,k+'.py','exec') # syntax only, never executes on host
     return {k:obj[k] for k in ('code','tests')}
 
-def command(docker,name,input_container,image_id):
-    return [
-        *docker,'run','--name',name,'--pull','never','--network','none','--read-only',
+def security_profile():
+    # Shared constraints for both the execution and never-started staging container.
+    return ['--pull','never','--network','none','--read-only',
         '--cap-drop','ALL','--security-opt','no-new-privileges','--user','65534:65534',
         '--memory','1g','--memory-swap','1g','--cpus','1','--pids-limit','64',
-        '--ipc','none','--log-driver','none',
+        '--ipc','none','--log-driver','none']
+
+def command(docker,name,input_container,image_id):
+    return [
+        *docker,'run','--name',name,*security_profile(),
         '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777',
         '--tmpfs','/work:rw,noexec,nosuid,nodev,size=64m,mode=1777',
         '--volumes-from',f'{input_container}:ro',image_id,
@@ -59,8 +63,7 @@ def command(docker,name,input_container,image_id):
 def stage_inputs(docker,input_container,stage,image_id,checked=False):
     # Copy via the Docker API so Desktop never shares an ephemeral Windows path.
     create=[
-        *docker,'create','--name',input_container,'--pull','never','--network','none',
-        '--read-only','--cap-drop','ALL','--user','65534:65534',
+        *docker,'create','--name',input_container,*security_profile(),
         '--mount','type=volume,target=/input,volume-nocopy',image_id,
     ]
     copy=[*docker,'cp',os.path.join(stage,'.'),f'{input_container}:/input']

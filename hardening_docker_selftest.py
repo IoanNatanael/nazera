@@ -62,11 +62,18 @@ def main():
             checks['host_sentinel_unchanged']=sentinel.read_text(encoding='utf-8')==marker
             receipt=json.loads((attempt/'runtime.json').read_text(encoding='utf-8'))
             checks['containers_removed']=receipt['cleanup']=='container_absence_verified'
-            passed=summary['success'] and all(v is True for v in checks.values()) and len(checks)==10
-            print(json.dumps({'status':'PASS' if passed else 'FAIL','checks':checks,'image_id':args.image_id,
+            from docker_network_qualification import evaluate
+            # Keep the original assertion as a diagnostic only. This legacy
+            # probe has no independently bound inspect/kernel/behavior evidence.
+            # It must never qualify network isolation on its own.
+            network=evaluate()
+            other={k:v for k,v in checks.items() if k!='no_nonloopback_interface'}
+            fixed_ok=summary['success'] and len(checks)==10 and len(other)==9 and all(v is True for v in other.values())
+            status='FAIL' if not fixed_ok else network['status']
+            print(json.dumps({'status':status,'checks':checks,'network_qualification':network,'image_id':args.image_id,
                               'docker_sha256':digest,'production_lab_ready':lab.status()['ready'],
                               'qualification':'fixed probe only; volume and evaluator audit still required'}))
-            return 0 if passed else 1
+            return 0 if status=='PASS' else 1
         except Exception as exc:
             print(json.dumps({'status':'FAIL','error':type(exc).__name__,'production_lab_ready':False,
                               'cleanup_receipt':json.loads((attempt/'runtime.json').read_text(encoding='utf-8')) if (attempt/'runtime.json').exists() else None}))

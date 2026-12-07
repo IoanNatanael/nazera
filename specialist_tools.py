@@ -17,6 +17,11 @@ def image_bytes(value):
     if b.startswith(b'\x89PNG\r\n\x1a\n'):mime='image/png'
     elif b.startswith(b'\xff\xd8\xff'):mime='image/jpeg'
     else:raise ValueError('Imagine invalidă')
+    # Scan the decoded attachment, not only its compound base64 representation.
+    import export_guard
+    from security_control import SecurityDenied
+    if not export_guard.permitted(b):
+        raise SecurityDenied('known_secret_or_registry_unavailable')
     return b,mime
 
 def text_list(xs):

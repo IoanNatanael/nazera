@@ -75,6 +75,32 @@ def _wire_effect(active,request,url,method,path):
         if (settings.get('wire_url')!=request.full_url or settings.get('wire_sha256')!=hashlib.sha256(request.data or b'').hexdigest()
                 or settings.get('wire_mime')!=request.get_header('Content-type')):
             raise SecurityDenied('transport_effect_denied')
+        # Recheck the exact bound visual attachment against the current registry
+        # at the transport admission point. Multipart raw bytes are also scanned
+        # by _admit; vision embeds a compound base64 object inside JSON.
+        import specialist_tools as st
+        if not isinstance(settings['specialist'],str):
+            raise SecurityDenied('transport_body_denied')
+        if st.SPEC.get(settings['specialist'])=='vision':
+            try:
+                obj=_body(request.data)
+                messages=obj['messages']
+                content=messages[0]['content']
+                if (not isinstance(messages,list) or len(messages)!=1
+                        or not isinstance(content,list) or len(content)!=2
+                        or content[0].get('type')!='text'
+                        or not isinstance(content[0].get('text'),str)
+                        or content[1].get('type')!='image_url'):
+                    raise ValueError
+                value=content[1]['image_url']['url']
+                if not isinstance(value,str):raise ValueError
+                prefix,sep,encoded=value.partition(';base64,')
+                if not sep or prefix not in ('data:image/png','data:image/jpeg'):
+                    raise ValueError
+                _,mime=st.image_bytes(encoded)
+                if prefix!='data:'+mime:raise ValueError
+            except (KeyError,IndexError,TypeError,ValueError,AttributeError):
+                raise SecurityDenied('transport_body_denied') from None
         return
     body=_body(request.data)
     if active.action=='memory':
@@ -82,7 +108,8 @@ def _wire_effect(active,request,url,method,path):
             raise SecurityDenied('transport_effect_denied')
         return
     def text_digest(text):
-        return hashlib.sha256(text.encode('utf-8')).hexdigest() if isinstance(text,str) else None
+        if not isinstance(text,str):raise SecurityDenied('transport_effect_denied')
+        return hashlib.sha256(text.encode('utf-8')).hexdigest()
     if active.route.startswith('gemini:'):
         contents=body.get('contents')
         try:text=contents[0]['parts'][0]['text']

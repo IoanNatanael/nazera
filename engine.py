@@ -202,7 +202,7 @@ def create(goal,mode,providers,profile='balanced',advisor=False,budget=60):
     if profile not in ('eco','balanced','max') or type(budget) is not int or not 1<=budget<=200 or type(advisor) is not bool: raise ValueError('Configurare router invalidă')
     if mode=='demo': providers=[];advisor=False
     if any(p in ('codex','claude') for p in providers):raise SecurityDenied('native_cli_disabled')
-    if 'lab' in providers and not python_lab.status()['ready']: raise ValueError('Laboratorul nu este pregătit; rulează SETUP_LAB.bat')
+    if 'lab' in providers and not python_lab.status()['ready']: raise ValueError('Python Lab blocat până la calificarea independentă Docker / evaluator')
     if 'gemini' in providers and not gemini_api.status()['configured']: raise ValueError('Configurează Gemini înainte de misiune')
     models=gemini_api.status()['enabled'] if 'gemini' in providers else []
     m=dict(id=uuid.uuid4().hex[:12],goal=goal,mode=mode,providers=list(dict.fromkeys(providers)),profile=profile,advisor=advisor,budget=budget,models=models,status='planning',tasks=[],events=[],created=time.strftime('%Y-%m-%d %H:%M'))
@@ -425,7 +425,7 @@ def start(mid,retry=False,resume=False):
         if mid in ACTIVE or m['status'] not in (('waiting',) if resume else ('failed','interrupted') if retry else ('approval',)): raise ValueError('Misiunea nu poate porni în starea curentă')
         if not m['tasks']: raise ValueError('Planul lipsește; creează o misiune nouă')
         for t in m['tasks']:
-            if t['provider']=='lab' and t['status']!='done' and not python_lab.status()['ready']: raise ValueError('Laborator Docker indisponibil; rulează SETUP_LAB.bat')
+            if t['provider']=='lab' and t['status']!='done' and not python_lab.status()['ready']: raise ValueError('Python Lab blocat până la calificarea independentă Docker / evaluator')
             if t['provider']=='python' and t['status']!='done':
                 try: t['params']=research_tools.validate_wind(t.get('params'))
                 except ValueError as exc: raise ValueError(t['title']+': '+str(exc)+' — editează parametrii înainte de reluare.') from None

@@ -131,6 +131,10 @@ def create(goal,mode='live',limits=None,routes=None,director='local',cloud_confi
         cfg.update(cloud=0,local=0)
         routes=[];director='local';cloud_confirmed=public_network=lab=require_review=engineering=False
     else:
+        if lab:
+            lab_status=tools.python_lab.status()
+            if not lab_status.get('ready'):
+                raise ValueError(lab_status.get('reason') or 'Python Lab blocat până la calificarea independentă Docker / evaluator')
         if cfg['cloud'] and (not routes or not cloud_confirmed):
             raise ValueError('Confirmă trimiterea obiectivului și dovezilor către rutele cloud selectate')
         if routes and (not cfg['cloud'] or not cloud_confirmed):raise ValueError('Buget cloud și confirmare obligatorii')

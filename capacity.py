@@ -7,7 +7,8 @@ import intelligence_lab as il
 import benchmark_policy as bp
 import gemini_api as g
 import quotas
-from urllib.request import urlopen
+from secure_http import local_inventory
+from security_control import SecurityDenied
 
 MAX_OUT=bp.EXTENDED_OUTPUT
 # Explicit equivalences, not fuzzy names or claims of identical inference.
@@ -41,11 +42,14 @@ def inventory():
             if s['registry'].get('updated') and not meta:reason='model absent din catalog'
             out.append(dict(provider='gemini',model=m,limits=dict(zip(('rpm','tpm','rpd'),q['limits'])),usage={'rpm':q['rpm'],'tpm':q['tpm'],'rpd':q['rpd']+q['external']},shared={},shared_usage={},neurons=0,reason=reason,context=meta.get('input'),output=meta.get('output'),cooldown=q['cooldown_seconds']))
     try:
-        with urlopen('http://127.0.0.1:11434/api/tags',timeout=2) as r:models=json.load(r)['models']
+        models=local_inventory()['models']
+        if not isinstance(models,list):raise ValueError('Invalid local inventory')
         for m in models:
+            if not isinstance(m,dict) or not isinstance(m.get('name'),str) or not m['name']:
+                continue
             if 'embed' in m['name'].lower():continue
             out.append(dict(provider='ollama',model=m['name'],limits={},usage={},shared={},shared_usage={},neurons=0,reason='',context=8192))
-    except (OSError,ValueError,KeyError):pass
+    except (OSError,ValueError,KeyError,TypeError,SecurityDenied):pass
     if shutil.which('codex'):out.append(dict(provider='codex',model='default',limits={},usage={},shared={},shared_usage={},neurons=0,reason='cotă abonament necuantificată; separat',scope='separate',context=None))
     return out
 

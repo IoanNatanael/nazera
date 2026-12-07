@@ -161,6 +161,8 @@ def provider_sink(route,prompt,settings=None):
     """Last trusted adapter check before an external/local inference request."""
     with LAUNCH_GATE:
         active=recheck()
+        if not isinstance(prompt,str) or (settings is not None and not isinstance(settings,dict)):
+            raise SecurityDenied("provider_effect_denied")
         digest=hashlib.sha256(prompt.encode("utf-8")).hexdigest()
         if (not active.model_used or active.route!=route or active.prompt_digest!=digest
                 or active.effect_used or (route=="local" and active.local_model
@@ -179,9 +181,12 @@ def provider_sink(route,prompt,settings=None):
 def tool_sink(kind,route,payload):
     with LAUNCH_GATE:
         active=recheck()
-        if active.action!=kind or active.route!=route or active.effect_used:
+        if (not isinstance(kind,str) or not isinstance(route,str) or not isinstance(payload,dict)
+                or active.action!=kind or active.route!=route or active.effect_used):
             raise SecurityDenied("tool_effect_denied")
+        if not isinstance(active.arguments,dict):raise SecurityDenied("tool_arguments_changed")
         expected=active.arguments.get("args",active.arguments)
+        if not isinstance(expected,dict):raise SecurityDenied("tool_arguments_changed")
         if kind=="research" and expected.get("query")!=payload.get("query"):
             raise SecurityDenied("tool_arguments_changed")
         if kind=="data" and expected!=payload:

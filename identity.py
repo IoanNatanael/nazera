@@ -2,8 +2,8 @@
 
 PROJECT_NAME = "NAZERA"
 AGENT_NAME = "NAZENT"
-VERSION = "0.12.3"
-RELEASE = "Experience Integrity & Observability"
+VERSION = "0.12.4"
+RELEASE = "Infrastructure Safety Gate — Restricted"
 SLOGAN = "Think. Build. Validate. Evolve."
 ORIGIN_SLOGAN = "Born in Nazna. Built for discovery."
 PORT = 8773

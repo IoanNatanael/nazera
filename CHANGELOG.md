@@ -1,3 +1,9 @@
+## Q4 evidence reconciliation — document-only checkpoint (2026-12-07)
+
+- Added a candidate-bound Q0–Q4 Restricted evidence matrix for `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb`, reconciling accepted RES reports, synthetic Q1-18/TLS evidence and the remaining Q2/Q3 restrictions.
+- Verified Shared Experience Contract 1.0 producer/document blobs match the v0.12.3 tag. No product files, security boundaries, main branch or release tag changed.
+- Recommended staged integration of PR #20 then PR #22; Q2/Q3 and Learning remain disabled until separate gates.
+
 # Changelog NAZERA
 
 Rezumat al etapelor documentate în README și istoricul Git. Nu este o listă exhaustivă a fiecărui commit. Versiunile candidate sunt separate de cele integrate.

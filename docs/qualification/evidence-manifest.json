@@ -2,7 +2,7 @@
   "schema_version": 1,
   "candidate_sha": "97103b5702f2203b635df2f0ce51d20e40705be1",
   "documentation_baseline_sha": "24d4b5c2021d1e95871a13106d154d3f0e81d089",
-  "evidence_scope": "Worker 1 synthetic Windows qualification and common Q0 environment",
+  "evidence_scope": "Worker 1 synthetic Windows qualification, Q0, and a read-only Restricted capability review of the R2 candidate.",
   "records": [
     {
       "summary": "resource-inventory/README.md",
@@ -34,22 +34,31 @@
       "summary": "environment/q2-readiness.md",
       "assessment": "Q2 pending individual approvals. Q1 reduced-limit observations confirmed with accounting uncertainty retained",
       "source_class": "sanitized metadata and bounded synthetic memory observations"
+    },
+    {
+      "id": "RSG-R2",
+      "candidate_sha": "fad1e3b2921a3862a772b0aff32eadf2731fac6a",
+      "summary": "infrastructure-safety-gate-restricted.md",
+      "source_class": "sanitized source review and reused synthetic tests",
+      "assessment": "BLOCKED for unconditional host-level acceptance until persistent native approval state is proven empty"
     }
   ],
   "verification": [
     "Aggregate measurements transcribed from local evidence",
-    "Q0 and Q1 receipt hashes reconciled locally before publication"
+    "Q0 and Q1 receipt hashes reconciled locally before publication",
+    "R2 source paths reviewed at the exact candidate SHA; prior synthetic test results reused; personal profile not accessed."
   ],
   "withheld": [
     "Raw receipts and logs",
     "Detailed system inventory",
     "Executable and runtime material",
     "Archives and databases",
-    "Local paths and host or session identifiers"
+    "Local paths and host or session identifiers",
+    "Persistent executable approval registry contents"
   ],
   "public_files": [
     {
-      "sha256": "7269e3e9900314f0f1e0c5aa90c953e29cb021f4a5b29d69eded8f2e2b7bd443",
+      "sha256": "03a5c6ea5206490df3dba8ab9aaf72ac7d52ed6b038af7006b103685ec7de7e3",
       "path": "README.md"
     },
     {
@@ -75,6 +84,10 @@
     {
       "path": "environment/q2-provenance.md",
       "sha256": "e00ef2ed343752d9cd209f951c0cd11762a6fbe854560cc8ab141b86efcd54bd"
+    },
+    {
+      "sha256": "8100c49246b0cbe3cdfff5dc26cfd77d25b3a8a19095ff69d5a0ce571dfcf9d0",
+      "path": "infrastructure-safety-gate-restricted.md"
     }
   ]
 }

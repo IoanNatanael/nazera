@@ -1,3 +1,14 @@
+## Q4 final evidence reconciliation — candidate 8ed42fc (2026-12-07)
+
+Classification: GitHub identity, PR dependency and CI run were verified read-only; the current Project Control acceptance of RES-01–04.1, external synthetic Q1-18 and corrected TLS negative is reported from the active mandate. No practical campaigns were rerun.
+
+- Exact candidate: `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb`, Draft PR #22. Exact workflow run [47908549684](https://github.com/IoanNatanael/nazera/actions/runs/47908549684) succeeded 5/5 (Windows Python 3.12/3.14, Ubuntu Python 3.12, Gitleaks history, Quality gate).
+- PR #15 evidence reconciled: comments [7492849670](https://github.com/IoanNatanael/nazera/pull/15#issuecomment-7492849670), [7494901373](https://github.com/IoanNatanael/nazera/pull/15#issuecomment-7494901373), [7495668155](https://github.com/IoanNatanael/nazera/pull/15#issuecomment-7495668155), [7496254926](https://github.com/IoanNatanael/nazera/pull/15#issuecomment-7496254926); earlier SHA-bound R2 and RES reports are retained in the Q4 dossier.
+- Four Shared Experience Contract 1.0 producer/document blobs (`experience_journal.py`, `experience_errors.py`, `evidence_integrity.py`, `docs/experience-evidence.md`) have the same Git blob SHA at v0.12.3 and the final candidate.
+- Q0 synthetic Windows Sandbox: PASS within the recorded scope. Q1 process/receipt controls: accepted scoped synthetic evidence, including Q1-18 external synthetic and corrected TLS negative per Project Control. Q2 native binaries: not executed. Q3 operational Docker/network isolation: blocked/not tested; historic offline evaluator results do not qualify a live daemon.
+- Final Restricted disposition is conditional GO for integration with unqualified capabilities disabled; NO-GO for release/activation. See [Q4 matrix](docs/qualification-q4-final.md).
+- No local index/history scan was possible in the remote-only checkpoint. Candidate PR CI's Gitleaks history job passed; the new docs-only branch requires its own CI/Gitleaks run before merge.
+
 # Registru de validare
 
 Registrul precizează sursa fiecărei dovezi, fie verificare locală directă, rezultat raportat de maintainer sau rulare GitHub Actions verificată.

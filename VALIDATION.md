@@ -8,7 +8,7 @@ The new process-level probe uses the real policy in separate Restricted-default,
 
 RES-04 adds five TCP loopback tests that send raw HTTP response framing to the real `local_inventory()` HTTP client while asserting it still requests the fixed endpoint and uses an empty proxy configuration. Complete Content-Length and chunked responses pass, including the exact 1 MiB boundary. A valid JSON body with a larger declared Content-Length is rejected and `capacity.inventory()` drops it. Premature close, missing or malformed framing, duplicate/contradictory headers, incomplete chunks, and both Content-Length and chunked bodies above 1 MiB fail closed. Existing redirect, proxy-exclusion and `IncompleteRead` handling tests remain passing. No simulator, Docker, provider, inference or personal profile was used.
 
-`git diff --check` and documentation links passed after the documentation update. Gitleaks and remote GitHub CI remain pending publication. Application policy is not OS isolation.
+`git diff --check` and documentation links passed after the documentation update. GitHub Actions PR run `47893526531` passed all five jobs: Windows Python 3.12, Windows Python 3.14, Ubuntu Python 3.12, Gitleaks history, and Quality gate. Local Gitleaks 8.30.1 passed on the staged index and candidate commit range. Application policy is not OS isolation.
 
 ## Corrective candidate — RES-01 / RES-02 (2026-12-07)
 

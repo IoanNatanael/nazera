@@ -2,7 +2,7 @@
 
 Acesta este planul de dezvoltare, nu o promisiune de funcționalități deja existente. Starea curentă și dovezile se află în [PROJECT_STATUS.md](PROJECT_STATUS.md) și [VALIDATION.md](VALIDATION.md).
 
-| Versiune | Etapă | Stare la 3 decembrie 2026 |
+| Versiune | Etapă | Stare la 8 decembrie 2026 |
 |---|---|---|
 | v0.10.0 | Engineering Tool Ecosystem | Integrată; catalog, Python Lab, memorie semantică, date și specialiști |
 | v0.10.1 | Identity & Foundation | Integrată; NAZERA/NAZENT și profil persistent |
@@ -54,3 +54,5 @@ CI a trecut pe Windows și Linux, inclusiv scanarea istoricului. GitHub impune P
 ## Prima iterație recomandată pentru v0.13.0
 
 Conectează extractorul la `ExperienceReader` printr-un adaptor pentru Core Iteration 2. Acceptarea primei iterații cere pagini validate de consumator, salvarea atomică a cursorului și a rezultatelor, reluare fără duplicate pe perechea ID–revizie, referințe verificabile la dovezi și excluderea rezultatelor incerte sau istorice incomplete din promovare. CI trebuie să treacă offline. Promovarea lecțiilor și comparația controlată memorie pornită/oprită urmează în iterații ulterioare.
+
+CLE-I1 packages the recovered Core with the product still OFF; it does not satisfy or authorize this host-adapter milestone. Keep the reader disconnected until Project Control separately authorizes that integration.

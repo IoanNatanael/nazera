@@ -14,6 +14,13 @@ This entry records integration, not a published release. Q2/Q3, Python Lab, unqu
 
 # Changelog NAZERA
 
+## v0.13.0 CLE-I1 — Core packaged OFF (Draft; not released)
+
+- Recover and verify the original Learning Core Iteration 3 archive and include its Core package, original tests and historical documentation without semantic edits to Core source.
+- Keep product runtime disconnected from Learning Core. No import, reader, Learning database, extraction, validation, promotion or retrieval is wired into the agent; Core itself defaults to OFF.
+- Mechanically update release-reader test source pins to exact v0.12.4 Restricted baseline. Preserve Shared Experience Contract 1.0 files and operational journal behavior.
+- Add baseline manifest, continuity record and OFF/contract boundary regressions. No version identity change, profile migration, merge or release.
+
 ## Corrective candidate — RES-04.1 (not released)
 
 - Strictly validate Ollama inventory chunked framing before JSON parsing, including chunk separators, zero terminator and complete trailers.

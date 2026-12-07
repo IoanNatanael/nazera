@@ -20,6 +20,10 @@ These items apply to candidate `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb`; they 
 
 # Limitări și probleme cunoscute
 
+## CLE-I1 scope limits
+
+Learning Core is included and testable, but product runtime integration remains OFF by non-activation. Synthetic tests do not establish host scheduling, persistent profile migration/backup, real evidence access, promotion safety or useful learning outcomes. The bounded reference validators cover only exact arithmetic and an ideal steady-state DC resistor; they do not establish general scientific validity. Do not enable a product reader, ACTIVE experiment, promotion or retrieval without a separately authorized host adapter and its qualification.
+
 ## Corrective candidate RES-04.1
 
 The local Ollama inventory reader rejects chunk extensions and responses with more than 64 KiB of chunk framing overhead, even when otherwise valid. These are deliberate fail-closed compatibility limits; body size remains capped at 1 MiB. Ollama documents `/api/tags` JSON contents, not a required transfer framing, so chunked support remains enabled for servers that choose it.

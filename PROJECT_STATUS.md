@@ -24,6 +24,14 @@ Restricted status: Python Lab, native simulator templates, OpenFOAM, native POSI
 
 # Starea proiectului — predare între agenți
 
+## CLE-I0 / CLE-I1 — Continuous Learning Engine, OFF (8 December 2026)
+
+Branch `feature/continuous-learning-engine` is based exactly on authorized `main` baseline `c62dafaa14fb514b3ef43d9aad397da3e9321bc6`; annotated stable tag `v0.12.4` resolves to the same commit. The original Core Iteration 3 archive is verified at 65,072 bytes / SHA-256 `d9487a27ed989e401c6bad6fdb39c05f2577efd1f37308616000ff86a9f4faa3`, with 19 inventory entries and SQLite schema 3. See [baseline manifest](docs/learning-core-baseline-manifest.json) and [continuity checkpoint](docs/learning-core-continuity.md).
+
+The archive's historic result (82 passed + 1 skip) and the later independent report (83/83 on Windows and Linux) are recorded separately. This session re-executed the archived Core suite: 83/83 on a temporary profile with the pinned v0.12.3 producer, then 86/86 on the v0.12.4 branch including three OFF/contract boundary checks. Full product offline CI passed 458 tests (457 passed, 1 skipped) plus autonomous acceptance 8/8. Shared Experience Contract 1.0 file blobs match the v0.12.3 tag.
+
+Core is packaged but not imported by any product runtime entrypoint; no host constructs the reader or Learning Engine. Product behavior remains OFF. No operational journal, profile, identity/version, security boundary or Learning Core implementation was modified. Draft PR only; no merge or release. GO for review of this OFF-only packaging candidate after Gitleaks/CI confirmation; NO-GO for host activation, ACTIVE product mode, learning retrieval, promotion, Learning Host Adapter, merge or release in this mandate.
+
 ## Corrective candidate — RES-04.1 (2026-12-07)
 
 Separate corrective candidate based exactly on PR #20 head `5579b84eee04edb3e154505eb7e7255cd7772f45`; PR #20 and accepted RES-03 are unchanged. `secure_http.local_inventory()` validates raw chunk sizes, mandatory CRLF after each chunk, the zero chunk, complete trailer lines and final empty trailer line before JSON parsing. Chunked support remains for Ollama compatibility because `/api/tags` does not contractually require `Content-Length`. Inventory data is capped at 1 MiB and framing overhead at 64 KiB. Full offline CI: 371 tests (370 passed, 1 skipped), autonomous acceptance 8/8. See [VALIDATION.md](VALIDATION.md).

@@ -91,7 +91,11 @@ La prima deschidere prin motor, tabela aditivă `agent_journal_meta` primește i
 
 ## Extindere viitoare
 
-Motorul de învățare va utiliza jurnalul și dovezile existente, fără a înlocui profilul sau a acorda permisiuni noi. Experiențele, lecțiile și statisticile propuse vor fi proiectate și validate separat în v0.13.0.
+### CLE-I1 — packaged Core, product OFF
+
+The original Learning Core Iteration 3 package is present under `learning_core/`, with its SQLite schema 3 and tests. No production module imports or constructs it, and no ExperienceReader is connected to active processing. The engine's default mode is `OFF`; OFF performs no journal read or Learning budget consumption. The product agent cannot extract, validate, promote or retrieve lessons. The original operational journal and its Shared Experience Contract 1.0 projection remain unchanged. See [continuity checkpoint](docs/learning-core-continuity.md) and [baseline manifest](docs/learning-core-baseline-manifest.json).
+
+Host scheduling, budgets, evidence eligibility, promotion, agent retrieval, migration/backup and any ACTIVE product operation remain separate authorization and qualification work.
 
 ## Infrastructură v0.12.1
 

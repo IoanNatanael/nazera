@@ -1,0 +1,192 @@
+{
+  "zip_sha256": "d9487a27ed989e401c6bad6fdb39c05f2577efd1f37308616000ff86a9f4faa3",
+  "zip_bytes": 65072,
+  "matches_supplied_sha256": true,
+  "files": [
+    {
+      "path": "audit/release-reader-capture.json",
+      "bytes": 16134,
+      "sha256": "c8f4a0460145cd04aab82623acecd433f9d685453f34197ec9a2a3067329dfe3"
+    },
+    {
+      "path": "demo-results.json",
+      "bytes": 1305,
+      "sha256": "50d530dc44cf4d9288ce325f9774785319a4b83e4e8b03983bcdaab4f483e8af"
+    },
+    {
+      "path": "docs/ITERATION_3_REAUDIT.md",
+      "bytes": 8117,
+      "sha256": "d3439d3f4be80e8d28295be484a71c86518c44faef8c6cc61692d3cf34488dbc"
+    },
+    {
+      "path": "docs/LEARNING_CORE_INTEGRATION.md",
+      "bytes": 14679,
+      "sha256": "bd88ce9d74b1c3c0835f9428b14f3d1295224b4ba5d4fdee7a9cb89a4e288a5e"
+    },
+    {
+      "path": "docs/LEARNING_CORE_TEST_MATRIX.md",
+      "bytes": 8824,
+      "sha256": "d72125d37728d9ba9b6b17a519572a63920919b87d77c8c8d48ca67aeb288d5f"
+    },
+    {
+      "path": "iteration2-reproduction.json",
+      "bytes": 481,
+      "sha256": "e0597c6122efb09cfb1a082000e1bea10883ae02133af97c11a2d733a0a617ff"
+    },
+    {
+      "path": "learning_core/__init__.py",
+      "bytes": 541,
+      "sha256": "dfe679ef5df241bf3e70ef0b060ebc02fbc832f4b87569aa19c3e15aa2276421"
+    },
+    {
+      "path": "learning_core/budget.py",
+      "bytes": 2525,
+      "sha256": "cedef4bd0fd2b399e7b4651d5348a5c2d2eb6f6589235856f76287530f6811d6"
+    },
+    {
+      "path": "learning_core/contract.py",
+      "bytes": 10338,
+      "sha256": "b1d138dd0b4f7708c41f58530161827452f89643fbc21f5b36fa7625750417bc"
+    },
+    {
+      "path": "learning_core/demo.py",
+      "bytes": 7042,
+      "sha256": "f10ae2fb169b5b05e4e747468750e2cc0586806685e42bbf98c87db8d89ad997"
+    },
+    {
+      "path": "learning_core/engine.py",
+      "bytes": 38150,
+      "sha256": "fb84a0e21b30c2804341bcc9a522ac7ba77ae3cb98203b60574db259749dc383"
+    },
+    {
+      "path": "learning_core/offline.py",
+      "bytes": 5848,
+      "sha256": "9b5a022860ec084e9ba177ea9abd5ff72d6193f2f8e03d494c70da4c74a0bde4"
+    },
+    {
+      "path": "learning_core/policy.py",
+      "bytes": 8036,
+      "sha256": "18f7d9c70ff3fdf22f4f380f838f3e148669dcd22baaaf4ce9801e0793995697"
+    },
+    {
+      "path": "learning_core/release_reader.py",
+      "bytes": 8795,
+      "sha256": "e07caca6f61423aade35982bddf5b1b1e408b3270b4cc8f541d742de8f7a58da"
+    },
+    {
+      "path": "learning_core/store.py",
+      "bytes": 18692,
+      "sha256": "f3a54bd7770b3db6057bc0846a9b349156afc590be6c86f333324ea7e8dd3c98"
+    },
+    {
+      "path": "test-results.txt",
+      "bytes": 10644,
+      "sha256": "7a3ab70536ab0862b188770fd9c8e1219150b41de759ac0858ac16e2e9b343a4"
+    },
+    {
+      "path": "tests/test_learning_batch.py",
+      "bytes": 13075,
+      "sha256": "22b7799c46ba8a91cd027568c0b717a2df77fea698bfdc7c965bba3c49e6e75d"
+    },
+    {
+      "path": "tests/test_learning_core.py",
+      "bytes": 27823,
+      "sha256": "16ff1024321a8ad5c85c1de15749a05b4bef40516ec254435ea4aeaa5d5060d3"
+    },
+    {
+      "path": "tests/test_learning_release_reader.py",
+      "bytes": 19671,
+      "sha256": "b3374bd30c2e47fef2d49bac881b6f73da29d4f1c25a571cbbe4138ac7df88f8"
+    }
+  ],
+  "verified_on": "2026-12-08",
+  "core_schema_version": 3,
+  "baseline": {
+    "commit": "c62dafaa14fb514b3ef43d9aad397da3e9321bc6",
+    "branch": "main",
+    "tag": "v0.12.4",
+    "annotated_tag_object": "f4309a3749e7ce8548bd6d8928a0e4d3f0eaa258",
+    "version": "0.12.4",
+    "release": "Infrastructure Safety Gate - Restricted"
+  },
+  "shared_experience_contract_1_0": [
+    {
+      "path": "experience_journal.py",
+      "v0_12_3_blob": "43cc47b7922d65d7b5b3582b5ed3440cce0f7055",
+      "baseline_blob": "43cc47b7922d65d7b5b3582b5ed3440cce0f7055"
+    },
+    {
+      "path": "experience_errors.py",
+      "v0_12_3_blob": "eabdba12f90d5823392188de59e35f8ae6a48da5",
+      "baseline_blob": "eabdba12f90d5823392188de59e35f8ae6a48da5"
+    },
+    {
+      "path": "evidence_integrity.py",
+      "v0_12_3_blob": "961c675c3d18b029feb94ac84179d6f6a8b6caf0",
+      "baseline_blob": "961c675c3d18b029feb94ac84179d6f6a8b6caf0"
+    },
+    {
+      "path": "docs/experience-evidence.md",
+      "v0_12_3_blob": "4804b8dffa92f6092f9c20b64cac563b09ee0885",
+      "baseline_blob": "4804b8dffa92f6092f9c20b64cac563b09ee0885"
+    }
+  ],
+  "core_test_evidence": {
+    "archive_original_result": {
+      "run": 83,
+      "passed": 82,
+      "skipped": 1,
+      "failed": 0,
+      "source": "test-results.txt in the verified archive"
+    },
+    "independent_reaudit_report": {
+      "windows": "83 passed, 0 skipped, 0 failed",
+      "linux": "83 passed, 0 skipped, 0 failed",
+      "source": "iteration-3-independent/audit-report.txt; reported historical evidence, not rerun here"
+    },
+    "this_session_archive_reexecution": {
+      "run": 83,
+      "passed": 83,
+      "skipped": 0,
+      "failed": 0,
+      "source_archive_sha256": "d9487a27ed989e401c6bad6fdb39c05f2577efd1f37308616000ff86a9f4faa3",
+      "producer_commit": "2defa6805b9d2243957f5792107cf2bccf383d24",
+      "synthetic_profile": true,
+      "network_and_external_processes_denied": true
+    }
+  },
+  "integration_verification": {
+    "original_core_rerun": {
+      "run": 86,
+      "passed": 86,
+      "skipped": 0,
+      "failed": 0,
+      "note": "83 original Core tests plus 3 OFF/contract boundary regressions on the v0.12.4 branch"
+    },
+    "full_product_ci": {
+      "run": 458,
+      "passed": 457,
+      "skipped": 1,
+      "failed": 0,
+      "autonomous_acceptance": "8/8",
+      "command": "python -B -X utf8 ci_check.py"
+    },
+    "sqlite_schema_runtime_check": {
+      "declared": 3,
+      "pragma_user_version": 3,
+      "database": "temporary synthetic SQLite file"
+    },
+    "preserved_archive_files_compared": 14,
+    "preserved_archive_files_exact_match": true
+  },
+  "v0_12_4_test_source_pins": {
+    "commit": "c62dafaa14fb514b3ef43d9aad397da3e9321bc6",
+    "experience_journal": "43cc47b7922d65d7b5b3582b5ed3440cce0f7055",
+    "experience_errors": "eabdba12f90d5823392188de59e35f8ae6a48da5",
+    "evidence_integrity": "961c675c3d18b029feb94ac84179d6f6a8b6caf0",
+    "identity": "6eb5fefb24130243f93d1a164efe37088e374a52",
+    "autonomous_engine": "83c0065bda1925d4e4535489936349770fa440f0",
+    "storage_fixtures": "b5cadf6bd41b24ca1414f48c2d5872bb728eaf77",
+    "note": "Test pin adaptation only; Core source unchanged"
+  }
+}

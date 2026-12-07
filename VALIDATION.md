@@ -1,3 +1,14 @@
+## CLE-I0 / CLE-I1 — Core Iteration 3 packaged OFF (8 December 2026)
+
+- Authorized base verified: `main` and annotated `v0.12.4` both resolve to `c62dafaa14fb514b3ef43d9aad397da3e9321bc6`; `identity.py` declares 0.12.4 Restricted. The four Shared Experience Contract 1.0 files have unchanged Git blob IDs relative to tag v0.12.3.
+- Original Core archive verified: 65,072 bytes, SHA-256 `d9487a27ed989e401c6bad6fdb39c05f2577efd1f37308616000ff86a9f4faa3`, 19 files, declared SQLite schema 3. Complete per-file identities are in [the baseline manifest](docs/learning-core-baseline-manifest.json).
+- Historical archive `test-results.txt`: 82 passed + 1 skipped. Later independent `audit-report.txt`: 83/83 on Windows and Linux. These are separate recorded results.
+- Current-session I0 re-execution of the original archive tests with the pinned full v0.12.3 producer and temporary synthetic storage: 83 passed, 0 skipped, 0 failed. Network and external process creation were denied by the runner.
+- I1 re-execution on this v0.12.4 branch: archived Core plus OFF boundary regressions, 86 passed, 0 skipped, 0 failed. Release-reader test pins were mechanically advanced to exact v0.12.4 source, including the Restricted autonomous engine and storage fixture; Core implementation remained unchanged.
+- Full v0.12.4 offline CI: 458 tests run (457 passed, 1 skipped), autonomous acceptance 8/8. No provider, external inference, simulator, Docker, Python Lab or persistent user profile was used. Synthetic Core unit tests exercise the Core's explicit gated mode logic; no product ACTIVE capability is wired or enabled.
+- Product runtime entrypoints have no Learning Core imports. `LearningEngine` defaults to OFF. The operational ExperienceReader, journal and Shared Experience Contract are not modified or connected to active processing.
+- Gitleaks on the staged index: no findings. Gitleaks history scan: 106 commits, no findings. Final docs-only validation: passed. No merge or release.
+
 ## Final Restricted integration and validation reconciliation (7 December 2026)
 
 - Candidate `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb` is the second parent of merge commit `e4e553d39c0799aa33bfd3ad9df7c45e9abc6f7f`; resulting tree `9831fb2975f0dc0d3877f5e2e59277094e6b74f6` matches the candidate tree.

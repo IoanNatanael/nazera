@@ -1,5 +1,11 @@
 # Registru de validare
 
+## Corrective candidate — RES-04.1 (2026-12-07)
+
+Based exactly on PR #20 candidate `5579b84eee04edb3e154505eb7e7255cd7772f45`; RES-03 is unchanged. The Ollama `/api/tags` documentation promises a single JSON object but does not specify `Content-Length`; its official Go client reads a response body as a stream. Content-Length-only handling would impose an undocumented compatibility restriction. Chunked support is retained with a narrowly scoped raw framing reader that verifies each hexadecimal size line, exact CRLF chunk separator, zero terminator, syntactically valid complete trailer lines and mandatory final empty line before passing decoded bytes to JSON. Chunk extensions are rejected (fail-closed); valid trailers are accepted. Body limit remains 1 MiB; framing overhead is capped at 64 KiB. These limits can reject unusually fragmented but otherwise valid responses.
+
+Real loopback regressions cover missing final trailer CRLF, interrupted trailer, bad chunk separator, absent zero terminator, valid complete chunked response and the 1 MiB boundary. Full offline CI passed: 371 tests (370 passed, 1 skipped), autonomous acceptance 8/8.
+
 ## Corrective candidate — RES-03 / RES-04 (2026-12-07)
 
 Base: `a61a53fc490cdb5548c59e3c5f2d2e09106166f4`; separate branch `corrective/restricted-policy-res-03`; PR #19 preserved. `py -3 -B -X utf8 ci_check.py` passed offline with temporary storage and `NAZERA_SESSION_POLICY=standard`: **369 tests run (368 passed, 1 skipped)**; autonomous acceptance **8/8**. The unittest suite took **77.165 seconds**. Targeted process policy tests: **7/7**; loopback HTTP completeness: **5/5**; previous Q1 transport and regression tests: **10/10** and residual safety: **15/15**.
@@ -203,8 +209,3 @@ Code target `97103b5702f2203b635df2f0ce51d20e40705be1` — [CI PR 47448701713](h
 The prior code checkpoint `7239aaae0ba464f5cb0f057711d33bc35e410825` passed both push/PR CI (47447894090, 47447900047); 292 tests on both Windows configurations, 287 passed + 5 skipped on Ubuntu, autonomous selftest 8/8. Corrective commits after the original audit: 69dc0c2, 945aedb, cdf9771, ee3e502, 63d7eb4, a2ef60b, 1f827da, a85b496, c34df27, 7239aaa, b7874a8 and 97103b5. Intermediate CI failures were conservatively retained, including the old lab fixture expecting paths instead of bytes and the old over-limit log fixture expecting a truncated file instead of withholding. No force push.
 
 See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated CMD runbook](docs/hardening-local-qualification.md). NO-GO for merge, release, integral runtime qualification and Learning integration. Restricted re-audit only. Python Lab production, OpenFOAM, POSIX native, Codex/Claude CLI, opaque binary exports and lesson promotion remain blocked. Core Iteration 3 remains separate. No personal profile or actual inference accessed.
-## Corrective candidate — RES-04.1 (2026-12-07)
-
-Based on PR #20 candidate `5579b84eee04edb3e154505eb7e7255cd7772f45`; RES-03 is unchanged. The Ollama `/api/tags` documentation promises a single JSON object but does not specify `Content-Length`; its official Go client reads a response body as a stream. Therefore Content-Length-only handling would impose an undocumented compatibility restriction. Chunked support is retained with a narrowly scoped raw framing reader that verifies each hexadecimal size line, exact CRLF chunk separator, zero terminator, syntactically valid complete trailer lines and mandatory final empty line before passing decoded bytes to JSON. Chunk extensions are rejected (fail-closed); valid trailers are accepted. Body limit remains 1 MiB; framing overhead is capped at 64 KiB. These limits can reject unusually fragmented but otherwise valid responses, which is an intentional bounded fail-closed restriction.
-
-Real loopback regressions cover missing final trailer CRLF, interrupted trailer, bad chunk separator, absent zero terminator, valid complete chunked response and the 1 MiB boundary. Full offline CI passed: 371 tests (370 passed, 1 skipped), autonomous acceptance 8/8.

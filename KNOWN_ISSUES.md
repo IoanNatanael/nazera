@@ -2,7 +2,7 @@
 
 ## Corrective candidate RES-04.1
 
-The local Ollama inventory reader rejects chunk extensions and responses with more than 64 KiB of chunk framing overhead, even when otherwise valid. These are deliberate fail-closed compatibility limits; body size remains capped at 1 MiB. Ollama documents `/api/tags` JSON contents, not a required transfer framing, so chunked support remains necessary for servers that choose it.
+The local Ollama inventory reader rejects chunk extensions and responses with more than 64 KiB of chunk framing overhead, even when otherwise valid. These are deliberate fail-closed compatibility limits; body size remains capped at 1 MiB. Ollama documents `/api/tags` JSON contents, not a required transfer framing, so chunked support remains enabled for servers that choose it.
 
 ## Corrective candidate RES-03 / RES-04
 

@@ -2,7 +2,7 @@
 
 ## Corrective candidate — RES-04.1 (2026-12-07)
 
-Separate corrective candidate based on PR #20 head `5579b84eee04edb3e154505eb7e7255cd7772f45`; PR #20 and accepted RES-03 are unchanged. `secure_http.local_inventory()` validates raw chunk sizes, mandatory CRLF after each chunk, the zero chunk, complete trailer lines and the final empty trailer line before JSON parsing. Chunked support remains for Ollama compatibility because its `/api/tags` contract guarantees a JSON object but does not guarantee `Content-Length`. Inventory data is capped at 1 MiB and framing overhead at 64 KiB. Full offline CI: 371 tests (370 passed, 1 skipped), autonomous acceptance 8/8. See [VALIDATION.md](VALIDATION.md).
+Separate corrective candidate based exactly on PR #20 head `5579b84eee04edb3e154505eb7e7255cd7772f45`; PR #20 and accepted RES-03 are unchanged. `secure_http.local_inventory()` validates raw chunk sizes, mandatory CRLF after each chunk, the zero chunk, complete trailer lines and final empty trailer line before JSON parsing. Chunked support remains for Ollama compatibility because `/api/tags` does not contractually require `Content-Length`. Inventory data is capped at 1 MiB and framing overhead at 64 KiB. Full offline CI: 371 tests (370 passed, 1 skipped), autonomous acceptance 8/8. See [VALIDATION.md](VALIDATION.md).
 
 ## Corrective candidate — RES-03 / RES-04 (2026-12-07)
 

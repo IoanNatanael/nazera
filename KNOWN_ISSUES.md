@@ -1,3 +1,13 @@
+## Candidate-only Restricted gate limitations (2026-12-07)
+
+These items apply to candidate `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb`; they do not mean the candidate is merged into stable `main`.
+
+- Q2 native solver execution and Q3 live Docker/network isolation remain **not qualified** and must remain disabled. Provenance/inventory and offline evaluator fixtures do not establish native or daemon behavior.
+- Synthetic Q1-18 used a controlled HTTPS observer, not a commercial provider. The corrected negative TLS control was accepted, but the failed-handshake peer identity was not independently captured and the trust chain behind the earlier invalid negative remains unknown.
+- The initial independent framing harness recorded a refusal with `response_framing_denied` where it expected `response_framing_limit`. This was a rejection, not acceptance of excessive framing; the final suite tests fail-closed rejection and Project Control accepted RES-04.1.
+- The process policy is not OS containment against hostile code running as the same user. Historical grants/approval records are preserved; the current Restricted policy must continue to be captured at process startup and checked at final boundaries.
+- The effective protection configuration for `main` could not be queried (GitHub API 403); verify it through an authorized maintainer before merge.
+
 # Limitări și probleme cunoscute
 
 Stare la 3 decembrie 2026, versiunea stabilă v0.12.3. Vezi [VALIDATION.md](VALIDATION.md) pentru dovezi și [ROADMAP.md](ROADMAP.md) pentru direcții.

@@ -39,14 +39,15 @@
       "id": "RSG-R2",
       "candidate_sha": "fad1e3b2921a3862a772b0aff32eadf2731fac6a",
       "summary": "infrastructure-safety-gate-restricted.md",
-      "source_class": "sanitized source review and reused synthetic tests",
-      "assessment": "BLOCKED for unconditional host-level acceptance until persistent native approval state is proven empty"
+      "source_class": "sanitized candidate source review and synthetic isolated-profile boundary tests",
+      "assessment": "Synthetic Restricted profile startup and seven-template denial checks passed; same-session approval mutation defeats continuous restriction (BLOCKED)"
     }
   ],
   "verification": [
     "Aggregate measurements transcribed from local evidence",
     "Q0 and Q1 receipt hashes reconciled locally before publication",
-    "R2 source paths reviewed at the exact candidate SHA; prior synthetic test results reused; personal profile not accessed."
+    "R2 source paths reviewed at the exact candidate SHA; prior synthetic test results reused; personal profile not accessed.",
+    "Dedicated synthetic profile: historical approval not imported; all seven dispatcher templates and ten final command variants denied with empty registry; same-session synthetic mutation reached mocked launch callback; no executable started."
   ],
   "withheld": [
     "Raw receipts and logs",
@@ -86,7 +87,7 @@
       "sha256": "e00ef2ed343752d9cd209f951c0cd11762a6fbe854560cc8ab141b86efcd54bd"
     },
     {
-      "sha256": "8100c49246b0cbe3cdfff5dc26cfd77d25b3a8a19095ff69d5a0ce571dfcf9d0",
+      "sha256": "944b787f3da45595014fbdba72e953768447f3ff59f437bb5075f4daf8eb7870",
       "path": "infrastructure-safety-gate-restricted.md"
     }
   ]

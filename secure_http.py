@@ -17,6 +17,7 @@ from security_control import SecurityDenied, LAUNCH_GATE
 _MAX_REQUEST=2*1024*1024
 _MAX_RESPONSE=8*1024*1024
 _MAX_LOCAL_INVENTORY=1024*1024
+_MAX_CHUNK_FRAMING=64*1024
 
 # Fixed host and path prefixes owned by adapters, not by model output.
 _PROVIDERS={
@@ -310,12 +311,62 @@ def _read_local_inventory(response):
         tokens=[token.strip().lower() for value in encodings for token in value.split(',')]
         if tokens!=['chunked']:
             raise SecurityDenied('response_framing_denied')
-        raw=response.read(_MAX_LOCAL_INVENTORY+1)
-        if not isinstance(raw,bytes):raise SecurityDenied('response_framing_denied')
-        if len(raw)>_MAX_LOCAL_INVENTORY:raise SecurityDenied('response_size_limit')
-        return raw
+        return _read_chunked_inventory(response)
     # Close-delimited bodies cannot distinguish a valid end from truncation.
     raise SecurityDenied('response_framing_denied')
+
+
+def _read_chunked_inventory(response):
+    """Validate raw HTTP chunk delimiters before exposing JSON bytes."""
+    stream=getattr(response,'fp',None)
+    if stream is None or not callable(getattr(stream,'readline',None)):
+        raise SecurityDenied('response_framing_denied')
+    raw=bytearray()
+    framing=0
+
+    def line():
+        nonlocal framing
+        value=stream.readline(_MAX_CHUNK_FRAMING-framing+1)
+        if not isinstance(value,bytes) or not value.endswith(b'\r\n'):
+            raise SecurityDenied('response_framing_denied')
+        framing+=len(value)
+        if framing>_MAX_CHUNK_FRAMING:
+            raise SecurityDenied('response_framing_limit')
+        return value[:-2]
+
+    def exact(size):
+        nonlocal framing
+        value=stream.read(size)
+        if not isinstance(value,bytes) or len(value)!=size:
+            raise SecurityDenied('response_framing_denied')
+        framing+=size
+        if framing>_MAX_CHUNK_FRAMING:
+            raise SecurityDenied('response_framing_limit')
+        return value
+
+    while True:
+        size_line=line()
+        # Ollama's Go HTTP server emits plain hexadecimal chunk sizes; reject
+        # extensions and whitespace rather than accepting ambiguous syntax.
+        if not size_line or any(c not in b'0123456789abcdefABCDEF' for c in size_line):
+            raise SecurityDenied('response_framing_denied')
+        size=int(size_line,16)
+        if size==0:
+            # Validate complete trailer fields and the mandatory empty line.
+            while True:
+                trailer=line()
+                if not trailer:
+                    return bytes(raw)
+                name,sep,value=trailer.partition(b':')
+                if (not sep or not name or name[:1] in b' \t'
+                        or any(c not in b"!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in name)
+                        or any(c<32 and c!=9 or c==127 for c in value)):
+                    raise SecurityDenied('response_framing_denied')
+        if len(raw)+size>_MAX_LOCAL_INVENTORY:
+            raise SecurityDenied('response_size_limit')
+        raw.extend(exact(size))
+        if exact(2)!=b'\r\n':
+            raise SecurityDenied('response_framing_denied')
 
 
 def local_inventory():

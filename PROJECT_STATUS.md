@@ -1,5 +1,9 @@
 # Starea proiectului — predare între agenți
 
+## Corrective candidate — RES-04.1 (2026-12-07)
+
+Separate corrective candidate based exactly on PR #20 head `5579b84eee04edb3e154505eb7e7255cd7772f45`; PR #20 and accepted RES-03 are unchanged. `secure_http.local_inventory()` validates raw chunk sizes, mandatory CRLF after each chunk, the zero chunk, complete trailer lines and final empty trailer line before JSON parsing. Chunked support remains for Ollama compatibility because `/api/tags` does not contractually require `Content-Length`. Inventory data is capped at 1 MiB and framing overhead at 64 KiB. Full offline CI: 371 tests (370 passed, 1 skipped), autonomous acceptance 8/8. See [VALIDATION.md](VALIDATION.md).
+
 ## Corrective candidate — RES-03 / RES-04 (2026-12-07)
 
 Separate candidate based on `a61a53fc490cdb5548c59e3c5f2d2e09106166f4`; PR #19 is preserved. RES-03 pins Restricted policy in the common authority and refuses simulation before lease reservation, including operator/CLI paths, without rewriting historical records. RES-04 validates local inventory HTTP framing and received length before JSON parsing; incomplete, contradictory, unframed and oversized responses fail closed. Independent-process policy tests and real loopback HTTP tests are included. Full offline CI: 369 tests (368 passed, 1 skipped), autonomous checks 8/8. See [VALIDATION.md](VALIDATION.md). No simulator, Docker, provider, merge or release executed.

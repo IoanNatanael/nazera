@@ -158,6 +158,10 @@ def write_record(folder,record):
 
 def run(action,folder,seconds=480):
     """Authorized application-owned template, never candidate executable code."""
+    import restricted_policy
+    if restricted_policy.native_simulation_denied():
+        import execution_authority as authority
+        raise authority.SecurityDenied('restricted_native_simulation')
     import execution_authority as authority
     normalized=validate(action)
     active=authority.tool_sink('simulate','',normalized)
@@ -166,6 +170,10 @@ def run(action,folder,seconds=480):
     return _run_impl(normalized,folder,min(seconds,active.seconds),checked=True)
 
 def _run_impl(action,folder,seconds=480,checked=False):
+    import restricted_policy
+    if restricted_policy.native_simulation_denied():
+        import execution_authority as authority
+        raise authority.SecurityDenied('restricted_native_simulation')
     a=validate(action);model=a['model'];params=a['parameters'];folder=Path(folder)
     if not folder.is_dir() or folder.is_symlink() or (folder/'engineering.json').exists() or (folder/'artifacts').exists() or (folder/'logs').exists():
         raise ValueError('Director de simulare invalid sau reutilizat')

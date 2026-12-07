@@ -1,7 +1,7 @@
 """Read-only benchmark capacity forecast and exact-endpoint campaign runner.
 All budgets are local estimates, never a promise of account entitlements.
 """
-import argparse, json, math, time, shutil
+import argparse, json, math, time, shutil, http.client
 import external_providers as xp
 import intelligence_lab as il
 import benchmark_policy as bp
@@ -49,7 +49,9 @@ def inventory():
                 continue
             if 'embed' in m['name'].lower():continue
             out.append(dict(provider='ollama',model=m['name'],limits={},usage={},shared={},shared_usage={},neurons=0,reason='',context=8192))
-    except (OSError,ValueError,KeyError,TypeError,SecurityDenied):pass
+    except (http.client.IncompleteRead,OSError,ValueError,KeyError,TypeError,SecurityDenied):
+        # Do not parse IncompleteRead.partial; inventory is all-or-nothing.
+        pass
     if shutil.which('codex'):out.append(dict(provider='codex',model='default',limits={},usage={},shared={},shared_usage={},neurons=0,reason='cotă abonament necuantificată; separat',scope='separate',context=None))
     return out
 

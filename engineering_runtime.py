@@ -185,6 +185,10 @@ class Runner:
     def remaining(self):
         return self.deadline-time.monotonic()
     def call(self,exe,args,cwd,label,stdin=None,docker=False,timeout=180,allow_failure=False):
+        import restricted_policy
+        if restricted_policy.native_simulation_denied():
+            import execution_authority as authority
+            raise authority.SecurityDenied('restricted_native_simulation')
         exe=Path(exe).resolve();cwd=Path(cwd).resolve()
         import execution_authority as authority
         import native_registry
@@ -202,6 +206,10 @@ class Runner:
         return self._call_impl(exe,args,cwd,label,stdin,docker,timeout,allow_failure,checked=True)
 
     def _call_impl(self,exe,args,cwd,label,stdin=None,docker=False,timeout=180,allow_failure=False,checked=False):
+        import restricted_policy
+        if restricted_policy.native_simulation_denied():
+            import execution_authority as authority
+            raise authority.SecurityDenied('restricted_native_simulation')
         exe=Path(exe).resolve();cwd=Path(cwd).resolve()
         if not cwd.is_relative_to(self.scratch) or not re.fullmatch(r'[a-z0-9_-]{1,60}',label):
             raise ValueError('Context execuție invalid')

@@ -58,6 +58,12 @@ Directorul propune o acțiune JSON. Motorul verifică schema, permisiunile, dove
 
 ## Frontiera de execuție inginerească
 
+### Restricted session policy
+
+`restricted_policy.py` captures `NAZERA_SESSION_POLICY` once at process startup. Missing or unknown values select Restricted; only the explicit startup value `standard` selects the existing non-Restricted behavior. No UI, HTTP API, mission field, or approval-registry edit can change the captured policy during that process lifetime. In Restricted, simulate is hidden from the director context and refused at decision validation, durable admission, action dispatch, engineering execution and the native runner boundary. Existing grants and executable approvals remain stored but do not override the policy. This application-level deny rule is not an operating-system sandbox and does not contain malicious same-user processes.
+
+`capacity.inventory()` discards an interrupted local HTTP inventory response, including `IncompleteRead.partial`, and continues without the local inventory. `secure_http` response and transport limits remain unchanged.
+
 simulate acceptă model și parameters. Parametrii sunt numere cu unități în cheie, intervale și valori implicite. Nicio cale, macro, comandă ori sursă arbitrară de model în simulatoarele native. engineering_runtime lansează executabile fixe cu shell=False, mediu filtrat, director temporar, timeout și limite monitorizate. Nativele nu sunt un sandbox. OpenFOAM folosește imaginea locală identificată prin digest, Docker local fără rețea, fără pull și fără montare host.
 
 Rezultatul trece verificările analitice înainte de a deveni dovadă. La eșec, logurile și engineering.json rămân diagnostice. Hashurile verifică integritatea, nu validitatea științifică. Vezi README pentru cele opt șabloane.

@@ -1,5 +1,10 @@
 # Limitări și probleme cunoscute
 
+## Corrective candidate RES-01 / RES-02
+
+- Restricted simulator policy is now enforced for the process lifetime, but it does not replace OS isolation or defend against malicious same-user code. Solver and Docker runtime qualification remain separate blockers.
+- Incomplete local inventory responses are discarded. The local provider may therefore be absent from a capacity view after a transport interruption; no partial model list is accepted.
+
 Stare la 3 decembrie 2026, versiunea stabilă v0.12.3. Vezi [VALIDATION.md](VALIDATION.md) pentru dovezi și [ROADMAP.md](ROADMAP.md) pentru direcții.
 
 | ID | Stare | Problemă / acțiune |

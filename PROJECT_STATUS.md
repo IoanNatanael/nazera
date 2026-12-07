@@ -1,5 +1,9 @@
 # Starea proiectului — predare între agenți
 
+## Corrective candidate — RES-01 / RES-02 (2026-12-07)
+
+Separate draft candidate based on `fad1e3b2921a3862a772b0aff32eadf2731fac6a`; PR #18 is preserved and unchanged. Restricted simulator policy is captured once at process startup and fails closed by default. `NAZERA_SESSION_POLICY=standard` selects a non-Restricted session only when present before process start; changing the environment or approval registry after startup cannot relax an active Restricted session. This is an application policy, not OS isolation. `capacity.inventory()` discards incomplete local inventory responses. Local offline validation: 363 tests run (362 passed, 1 skipped); autonomous checks 8/8. No Docker, simulator, provider, merge or release executed. See [VALIDATION.md](VALIDATION.md) for run details.
+
 **Ultima actualizare: 5 decembrie 2026 — ramura de hardening; versiunea stabilă neschimbată.**
 
 | Element | Stare |

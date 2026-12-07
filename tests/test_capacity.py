@@ -1,4 +1,5 @@
 import json, tempfile, time, unittest
+import http.client
 from unittest.mock import patch
 import capacity as c, external_providers as xp, engineering_suite as s, intelligence_lab as il
 from storage_fixtures import isolated_storage
@@ -7,6 +8,19 @@ def row(provider,model,limits=None,shared=None,usage=None,shared_usage=None,neur
     return dict(provider=provider,model=model,limits=limits or {},shared=shared or {},usage=usage or {},shared_usage=shared_usage or {},neurons=neurons,reason=reason,context=None,telemetry=telemetry or {})
 
 class CapacityTests(unittest.TestCase):
+    def test_inventory_incomplete_http_body_is_discarded(self):
+        interrupted=http.client.IncompleteRead(b'{"models":[{"name":"partial"}',20)
+        with patch.object(c.xp,'all_status',return_value={}),patch.object(c.g,'status',return_value={'configured':False}),\
+             patch.object(c,'local_inventory',side_effect=interrupted),patch.object(c.shutil,'which',return_value=None):
+            self.assertEqual(c.inventory(),[])
+
+    def test_inventory_complete_local_response_is_preserved(self):
+        payload={'models':[{'name':'synthetic-model'}]}
+        with patch.object(c.xp,'all_status',return_value={}),patch.object(c.g,'status',return_value={'configured':False}),\
+             patch.object(c,'local_inventory',return_value=payload),patch.object(c.shutil,'which',return_value=None):
+            rows=c.inventory()
+        self.assertEqual([row['model'] for row in rows],['synthetic-model'])
+
     def test_suite_and_boolean(self):
         self.assertEqual(len(s.public()),12);self.assertEqual(sum(x['weight'] for x in s.public()),100)
         self.assertEqual(il.evaluate('E12',json.dumps(s.REFS['E12']))['automatic'],40)

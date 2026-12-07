@@ -1,5 +1,13 @@
 # Registru de validare
 
+## Corrective candidate — RES-01 / RES-02 (2026-12-07)
+
+Base: `fad1e3b2921a3862a772b0aff32eadf2731fac6a`; separate branch `corrective/restricted-policy-res-01-res-02`; no changes to PR #18. Offline `python -B -X utf8 ci_check.py` used the runner's temporary RSA_DATA profile, blank Gemini credential, and explicit `NAZERA_SESSION_POLICY=standard` for existing positive compatibility tests. Result: **363 tests run (362 passed, 1 skipped)**; autonomous offline acceptance **8/8**. The unittest runner reported 80.817 seconds; the complete command including autonomous checks took **84.113 seconds**.
+
+Targeted tests: `test_restricted_policy.py` **6/6** (1.575 seconds) and `test_capacity.py` **13/13** (0.937 seconds). RES-01 checks all seven native templates plus the separate OpenFOAM template without launching them, ten canonical native command variants denied before process launch, startup policy snapshot and fail-closed unknown values, approval-registry mutation during Restricted, API/missions/existing-grant bypass attempts, and a positive non-simulator calculation. RES-02 checks `IncompleteRead` partial-body discard and a complete local inventory positive control. No Docker, simulator, provider, or inference was run.
+
+Shared Experience Contract 1.0 files (`experience_journal.py`, `evidence_integrity.py`, `docs/experience-evidence.md`) are unchanged from the base. This is local validation only; GitHub CI and Gitleaks history scan are pending until publication. Application policy does not prove OS isolation.
+
 Registrul precizează sursa fiecărei dovezi, fie verificare locală directă, rezultat raportat de maintainer sau rulare GitHub Actions verificată.
 
 ## v0.12.3 — Experience Integrity & Observability

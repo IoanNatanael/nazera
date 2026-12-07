@@ -2,6 +2,12 @@
 
 Rezumat al etapelor documentate în README și istoricul Git. Nu este o listă exhaustivă a fiecărui commit. Versiunile candidate sunt separate de cele integrate.
 
+## Corrective candidate — RES-01 / RES-02 (not released)
+
+- Captured Restricted-session policy at process startup, fail-closed by default. Simulator requests are denied at decision/admission and execution adapters; mission flags and executable-registry edits cannot re-enable them in-session. This does not replace operating-system isolation.
+- `capacity.inventory()` now treats `http.client.IncompleteRead` as an invalid whole response and discards its partial bytes.
+- Offline validation on the separate candidate: 363 tests run (362 passed, 1 skipped); autonomous acceptance 8/8. No native solver, Docker, provider, merge or release run.
+
 ## v0.12.3 — Experience Integrity & Observability
 
 Integrată prin [PR #12](https://github.com/IoanNatanael/nazera/pull/12) și publicată ca [tag adnotat v0.12.3](https://github.com/IoanNatanael/nazera/tree/v0.12.3) la `2defa68`. Toate cele cinci joburi [CI pe main](https://github.com/IoanNatanael/nazera/actions/runs/47077690675) au trecut după integrare.

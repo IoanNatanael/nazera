@@ -21,6 +21,7 @@ import python_lab
 import quotas
 import research_tools
 import tool_ecosystem as ecosystem
+import restricted_policy
 import engine
 import execution_authority as authority
 from security_control import SecurityDenied
@@ -239,6 +240,8 @@ def evidence_context(m,ids,root,limit=2500):
 
 def execute(m,action,root,folder):
     """Action sink. Bind the real arguments and workspace to the durable lease."""
+    if action.get('kind')=='simulate' and restricted_policy.native_simulation_denied():
+        raise SecurityDenied('restricted_native_simulation')
     import autonomous_engine as ae
     fresh=ae.get(m['id'])
     pending=fresh.get('inflight') or {}
@@ -258,6 +261,8 @@ def _execute_impl(m,action,root,folder):
     """Trusted implementation. Returns bounded observation and provenance."""
     kind=action['kind'];route=action.get('route');metrics={};review=None;simulation=None
     args=action['args'];ids=action['evidence']
+    if kind=='simulate' and restricted_policy.native_simulation_denied():
+        raise SecurityDenied('restricted_native_simulation')
     context,views=evidence_bundle(m,ids,root,2500)
     origins=[];period=None;tool_version=None;runtime_id=None;copied=[];review_audit=None;dataset_hashes=None
     if kind=='calculate':

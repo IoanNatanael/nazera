@@ -86,9 +86,9 @@ class EngineeringSpecsTests(unittest.TestCase):
                 self.assertEqual(es.normalize(model,params),{**es.defaults(model),**params})
 
     def test_catalog_distinguishes_detection(self):
-        with patch.object(rt,'discover',side_effect=lambda name:Path(sys.executable) if name=='gmsh' else None):
+        with patch.object(rt,'discover',side_effect=lambda name:Path(sys.executable) if name=='gmsh' else None),patch.object(ex.native_registry,'approved',return_value=False):
             c=ex.catalog()
-        self.assertEqual([x['id'] for x in c['models'] if x['available']],['mesh_rectangle'])
+        self.assertEqual([x['id'] for x in c['models'] if x['available']],[])
         self.assertEqual(next(x for x in c['tools'] if x['id']=='gmsh')['state'],'detected-not-probed')
         self.assertFalse(next(x for x in c['models'] if x['id']=='bar_mesh_fem')['available'])
 
@@ -254,26 +254,27 @@ class RuntimeTests(unittest.TestCase):
 
     def test_process_logs_and_secret_environment_filter(self):
         with patch.dict(os.environ,{'GEMINI_API_KEY':'synthetic-secret'}):
-            log=self.runner.call(Path(sys.executable),['-c','import os; print(os.environ.get("GEMINI_API_KEY","absent"))'],self.scratch,'synthetic')
+            log=self.runner._call_impl(Path(sys.executable),['-c','import os; print(os.environ.get("GEMINI_API_KEY","absent"))'],self.scratch,'synthetic')
         self.assertEqual(log.strip(),'absent')
         self.assertEqual(self.runner.commands[0]['status'],'ok')
         self.assertEqual(self.runner.commands[0]['returncode'],0)
 
     def test_exit_code_rejected(self):
         with self.assertRaises(rt.EngineeringFailure) as ctx:
-            self.runner.call(Path(sys.executable),['-c','raise SystemExit(7)'],self.scratch,'failed')
+            self.runner._call_impl(Path(sys.executable),['-c','raise SystemExit(7)'],self.scratch,'failed')
         self.assertEqual(ctx.exception.code,'exit')
         self.assertEqual(self.runner.commands[0]['returncode'],7)
 
     def test_timeout_and_log_cap(self):
         with self.assertRaises(rt.EngineeringFailure) as ctx:
-            self.runner.call(Path(sys.executable),['-c','import time; time.sleep(3)'],self.scratch,'timeout',timeout=.3)
+            self.runner._call_impl(Path(sys.executable),['-c','import time; time.sleep(3)'],self.scratch,'timeout',timeout=.3)
         self.assertEqual(ctx.exception.code,'timeout')
         with patch.object(rt,'MAX_LOG',1024):
             with self.assertRaises(rt.EngineeringFailure) as ctx:
-                self.runner.call(Path(sys.executable),['-c','print("x"*50000)'],self.scratch,'overflow')
+                self.runner._call_impl(Path(sys.executable),['-c','print("x"*50000)'],self.scratch,'overflow')
         self.assertEqual(ctx.exception.code,'resource')
-        self.assertLessEqual((self.root/'logs'/'overflow.log').stat().st_size,1024)
+        # An incomplete byte stream cannot be scanned reliably; no raw prefix is published.
+        self.assertFalse((self.root/'logs'/'overflow.log').exists())
 
     def test_scratch_diagnostics_and_compiler_specific_limits(self):
         (self.scratch/'large').write_bytes(b'x'*100)
@@ -291,7 +292,7 @@ class RuntimeTests(unittest.TestCase):
         with patch.object(rt,'MAX_SCRATCH',50):
             with self.assertRaises(rt.EngineeringFailure):rt._check_scratch(self.scratch)
         with self.assertRaises(ValueError):
-            self.runner.call(Path(sys.executable),['-c','print(1)'],self.root,'outside')
+            self.runner._call_impl(Path(sys.executable),['-c','print(1)'],self.root,'outside')
 
 
 class EngineeringExecutionTests(unittest.TestCase):
@@ -308,7 +309,7 @@ class EngineeringExecutionTests(unittest.TestCase):
 
     def test_publish_hash_and_provenance(self):
         with patch.object(rt,'discover',return_value=Path(sys.executable)),patch.object(em,'run',side_effect=self.fixture()):
-            record=ex.run({'model':'rc_charge','parameters':{}},self.folder)
+            record=ex._run_impl({'model':'rc_charge','parameters':{}},self.folder)
         self.assertEqual(record['status'],'verified_template')
         self.assertTrue(record['metrics'][0]['passed'])
         row=record['artifacts'][0]
@@ -316,11 +317,11 @@ class EngineeringExecutionTests(unittest.TestCase):
         self.assertEqual(json.loads((self.folder/'engineering.json').read_text(encoding='utf-8'))['status'],'verified_template')
         self.assertIn('seconds',record)
         self.assertRegex(record['executable_identity']['ngspice']['sha256'],r'^[a-f0-9]{64}$')
-        with self.assertRaises(ValueError):ex.run({'model':'rc_charge','parameters':{}},self.folder)
+        with self.assertRaises(ValueError):ex._run_impl({'model':'rc_charge','parameters':{}},self.folder)
 
     def test_reference_failure_keeps_diagnostics(self):
         with patch.object(rt,'discover',return_value=Path(sys.executable)),patch.object(em,'run',side_effect=self.fixture(False)):
-            with self.assertRaises(rt.EngineeringFailure) as ctx:ex.run({'model':'rc_charge','parameters':{}},self.folder)
+            with self.assertRaises(rt.EngineeringFailure) as ctx:ex._run_impl({'model':'rc_charge','parameters':{}},self.folder)
         self.assertEqual(ctx.exception.code,'reference')
         record=json.loads((self.folder/'engineering.json').read_text(encoding='utf-8'))
         self.assertEqual(record['status'],'failed')
@@ -330,7 +331,7 @@ class EngineeringExecutionTests(unittest.TestCase):
 
     def test_unavailable_never_calls_handler(self):
         with patch.object(rt,'discover',return_value=None),patch.object(em,'run') as handler:
-            with self.assertRaises(rt.EngineeringFailure) as ctx:ex.run({'model':'rc_charge','parameters':{}},self.folder)
+            with self.assertRaises(rt.EngineeringFailure) as ctx:ex._run_impl({'model':'rc_charge','parameters':{}},self.folder)
         self.assertEqual(ctx.exception.code,'unavailable')
         handler.assert_not_called()
 

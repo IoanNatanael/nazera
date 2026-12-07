@@ -43,8 +43,8 @@ class Intelligence(unittest.TestCase):
         from urllib.error import HTTPError
         m='gemini-4-hydrogen'
         with patch.object(g,'KEY','fake'),patch.object(g,'FREE',True),patch.object(g,'ENABLED',{m}),patch.object(g,'urlopen',side_effect=HTTPError('https://example.com',503,'',{},None)) as mock:
-            r=il.run('gemini',m,'E02');self.assertEqual(mock.call_count,1);self.assertIsNotNone(r['error']);self.assertEqual(r['usage']['requests'],1);self.assertIsNone(r['evaluation']);sent=json.loads(mock.call_args.args[0].data);self.assertEqual(sent['contents'][0]['parts'][0]['text'],il.TESTS['E02']['prompt']);self.assertNotIn('588.6',str(sent))
+            r=il.run('gemini',m,'E02',authorized=True);self.assertEqual(mock.call_count,1);self.assertIsNotNone(r['error']);self.assertEqual(r['usage']['requests'],1);self.assertIsNone(r['evaluation']);sent=json.loads(mock.call_args.args[0].data);self.assertEqual(sent['contents'][0]['parts'][0]['text'],il.TESTS['E02']['prompt']);self.assertNotIn('588.6',str(sent))
     def test_api_ollama_mock(self):
         obj={'model':'qwen3:4b','message':{'content':json.dumps(s.REFS['E02'])},'prompt_eval_count':120,'eval_count':200,'done_reason':'stop'}
         with patch.object(il,'urlopen',return_value=io.BytesIO(json.dumps(obj).encode())) as u:
-            r=il.run('ollama','qwen3:4b','E02');self.assertEqual(r['evaluation']['automatic'],85);self.assertEqual(r['usage']['promptTokenCount'],120);self.assertEqual(len(json.loads(u.call_args.args[0].data)['messages']),1)
+            r=il.run('ollama','qwen3:4b','E02',authorized=True);self.assertEqual(r['evaluation']['automatic'],85);self.assertEqual(r['usage']['promptTokenCount'],120);self.assertEqual(len(json.loads(u.call_args.args[0].data)['messages']),1)

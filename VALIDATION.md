@@ -1,3 +1,14 @@
+## Final Restricted integration and validation reconciliation (7 December 2026)
+
+- Candidate `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb` is the second parent of merge commit `e4e553d39c0799aa33bfd3ad9df7c45e9abc6f7f`; resulting tree `9831fb2975f0dc0d3877f5e2e59277094e6b74f6` matches the candidate tree.
+- Fresh PR CI [47923994644](https://github.com/IoanNatanael/nazera/actions/runs/47923994644): 5/5 PASS. Post-merge `main` CI [47926846280](https://github.com/IoanNatanael/nazera/actions/runs/47926846280): 5/5 PASS, including Gitleaks history, offline Ubuntu 24.04/Python 3.12, Windows 2025/Python 3.12 and 3.14, and Quality gate.
+- Project Control formally accepted Infrastructure Safety Gate - Restricted for the qualified scope. This is an administrative acceptance, not a new practical test campaign. Q0/Q1 evidence and Q4 limitations remain as recorded below and in [the Q4 dossier](docs/qualification-q4-final.md).
+- Shared Experience Contract 1.0 is preserved; no Learning Engine was integrated. Q2/Q3 remain NOT TESTED/BLOCKED and disabled. No simulators, Docker, inference or personal profile were used in this reconciliation.
+- The documentation-only PR must pass its own local Gitleaks staged/index and intended-history scans plus GitHub CI before merge. No practical tests are repeated here.
+- No v0.12.4 tag/release has been published: `identity.py` still declares `0.12.3`, while repository release rules require tag/version identity agreement. Updating that executable file is outside this documentation-only authorization.
+
+---
+
 ## Q4 final evidence reconciliation — candidate 8ed42fc (2026-12-07)
 
 Classification: GitHub identity, PR dependency and CI run were verified read-only; the current Project Control acceptance of RES-01–04.1, external synthetic Q1-18 and corrected TLS negative is reported from the active mandate. No practical campaigns were rerun.
@@ -10,6 +21,34 @@ Classification: GitHub identity, PR dependency and CI run were verified read-onl
 - No local index/history scan was possible in the remote-only checkpoint. Candidate PR CI's Gitleaks history job passed; the new docs-only branch requires its own CI/Gitleaks run before merge.
 
 # Registru de validare
+
+## RES-04.1 accounting correction (2026-12-07)
+
+Separated chunk payload accounting from the 64 KiB framing-overhead counter. Real loopback controls accept valid chunked JSON bodies of 128 KiB and exactly 1 MiB, reject a 1 MiB + 1 byte body while framing stays small, and independently reject a 14 KiB body whose chunk delimiters exceed 64 KiB. Existing strict-CRLF, zero-terminator and trailer regressions remain passing. Full offline CI: 372 tests (371 passed, 1 skipped), autonomous acceptance 8/8. Local Gitleaks history scan passed with no leaks.
+
+## Corrective candidate — RES-04.1 (2026-12-07)
+
+Based exactly on PR #20 candidate `5579b84eee04edb3e154505eb7e7255cd7772f45`; RES-03 is unchanged. The Ollama `/api/tags` documentation promises a single JSON object but does not specify `Content-Length`; its official Go client reads a response body as a stream. Content-Length-only handling would impose an undocumented compatibility restriction. Chunked support is retained with a narrowly scoped raw framing reader that verifies each hexadecimal size line, exact CRLF chunk separator, zero terminator, syntactically valid complete trailer lines and mandatory final empty line before passing decoded bytes to JSON. Chunk extensions are rejected (fail-closed); valid trailers are accepted. Body limit remains 1 MiB; framing overhead is capped at 64 KiB. These limits can reject unusually fragmented but otherwise valid responses.
+
+Real loopback regressions cover missing final trailer CRLF, interrupted trailer, bad chunk separator, absent zero terminator, valid complete chunked response and the 1 MiB boundary. Full offline CI passed: 371 tests (370 passed, 1 skipped), autonomous acceptance 8/8.
+
+## Corrective candidate — RES-03 / RES-04 (2026-12-07)
+
+Base: `a61a53fc490cdb5548c59e3c5f2d2e09106166f4`; separate branch `corrective/restricted-policy-res-03`; PR #19 preserved. `py -3 -B -X utf8 ci_check.py` passed offline with temporary storage and `NAZERA_SESSION_POLICY=standard`: **369 tests run (368 passed, 1 skipped)**; autonomous acceptance **8/8**. The unittest suite took **77.165 seconds**. Targeted process policy tests: **7/7**; loopback HTTP completeness: **5/5**; previous Q1 transport and regression tests: **10/10** and residual safety: **15/15**.
+
+The new process-level probe uses the real policy in separate Restricted-default, unknown-policy, Standard-fixture and Restricted-consumer processes. It creates a synthetic pre-existing grant and exact valid synthetic executable approval, changes the policy environment and adds the approval only after Restricted authority initialization, and verifies the persisted historical grant capability field is unchanged. Restricted reconstruction omits `simulate`; request creation, operator session/CLI, operator leaf, autonomous admission, tool dispatch, engineering execution and the native runner all refuse simulation without adding execution rows. Spies confirm neither `subprocess.Popen` nor `managed_process.start_windows` is called. A positive Restricted `calculate` and Standard synthetic controls pass.
+
+RES-04 adds five TCP loopback tests that send raw HTTP response framing to the real `local_inventory()` HTTP client while asserting it still requests the fixed endpoint and uses an empty proxy configuration. Complete Content-Length and chunked responses pass, including the exact 1 MiB boundary. A valid JSON body with a larger declared Content-Length is rejected and `capacity.inventory()` drops it. Premature close, missing or malformed framing, duplicate/contradictory headers, incomplete chunks, and both Content-Length and chunked bodies above 1 MiB fail closed. Existing redirect, proxy-exclusion and `IncompleteRead` handling tests remain passing. No simulator, Docker, provider, inference or personal profile was used.
+
+`git diff --check` and documentation links passed after the documentation update. GitHub Actions PR run `47893526531` passed all five jobs: Windows Python 3.12, Windows Python 3.14, Ubuntu Python 3.12, Gitleaks history, and Quality gate. Local Gitleaks 8.30.1 passed on the staged index and candidate commit range. Application policy is not OS isolation.
+
+## Corrective candidate — RES-01 / RES-02 (2026-12-07)
+
+Base: `fad1e3b2921a3862a772b0aff32eadf2731fac6a`; separate branch `corrective/restricted-policy-res-01-res-02`; no changes to PR #18. Offline `python -B -X utf8 ci_check.py` used the runner's temporary RSA_DATA profile, blank Gemini credential, and explicit `NAZERA_SESSION_POLICY=standard` for existing positive compatibility tests. Result: **363 tests run (362 passed, 1 skipped)**; autonomous offline acceptance **8/8**. The unittest runner reported 80.817 seconds; the complete command including autonomous checks took **84.113 seconds**.
+
+Targeted tests: `test_restricted_policy.py` **6/6** (1.575 seconds) and `test_capacity.py` **13/13** (0.937 seconds). RES-01 checks all seven native templates plus the separate OpenFOAM template without launching them, ten canonical native command variants denied before process launch, startup policy snapshot and fail-closed unknown values, approval-registry mutation during Restricted, API/missions/existing-grant bypass attempts, and a positive non-simulator calculation. RES-02 checks `IncompleteRead` partial-body discard and a complete local inventory positive control. No Docker, simulator, provider, or inference was run.
+
+Shared Experience Contract 1.0 files (`experience_journal.py`, `evidence_integrity.py`, `docs/experience-evidence.md`) are unchanged from the base. This is local validation only; GitHub CI and Gitleaks history scan are pending until publication. Application policy does not prove OS isolation.
 
 Registrul precizează sursa fiecărei dovezi, fie verificare locală directă, rezultat raportat de maintainer sau rulare GitHub Actions verificată.
 
@@ -165,3 +204,34 @@ PR #4 a fost integrat la `b4744b7f0cf36711f0c6e73d91f0a5028652b05c`. PR #5 a tre
 | Laborator de producție | ID-urile imaginii de producție și ale candidatului coincid cu cele consemnate. Diagnosticul științific NumPy/SciPy a trecut pe `nazera-lab:0.5`, cu ambii pași la cod de ieșire 0. |
 
 [CI PR #6](https://github.com/IoanNatanael/nazera/actions/runs/47002290916), [CI main după PR #6](https://github.com/IoanNatanael/nazera/actions/runs/47003327604).
+
+## v0.12.4 — restricted audit candidate, not qualified for release
+
+[Draft PR #14](https://github.com/IoanNatanael/nazera/pull/14). Code checkpoint `6ce9db00b39593196a54a5dc92abb036aa6e1569` passed [CI run 47437930194](https://github.com/IoanNatanael/nazera/actions/runs/47437930194) on all five jobs. Subsequent code checkpoint `49725ce3631786c5079c3ee395758d7e0c72a260` is the proposed audit target; its CI must be checked separately. No merge, tag, release, rebrand, persistent profile access or Learning integration. See the [implementation checkpoints](docs/infrastructure-hardening-v0.12.4.md), [compliance matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated local qualification runbook](docs/hardening-local-qualification.md). Independent audit and target-runtime verification are required. The Python Lab production path, OpenFOAM, POSIX native solver launches, Codex/Claude CLI and opaque binary downloads remain blocked. 
+
+### Evidence classification
+
+| Checkpoint | GitHub Actions | Evidence |
+|---|---|---|
+| e06eb925 | [47429769500](https://github.com/IoanNatanael/nazera/actions/runs/47429769500) | Accepted prior checkpoint, green |
+| e3e3acd | [47435587888](https://github.com/IoanNatanael/nazera/actions/runs/47435587888) | 5/5, quota linkage and replay tests |
+| 234b46f | [47435835841](https://github.com/IoanNatanael/nazera/actions/runs/47435835841) | 5/5, transport guard with synthetic socket |
+| 6fccc46 | [47436365932](https://github.com/IoanNatanael/nazera/actions/runs/47436365932) | 5/5, export guard |
+| 74ce169 | [47436631497](https://github.com/IoanNatanael/nazera/actions/runs/47436631497) | 5/5, artifact snapshot |
+| 83a6caf | [47437246475](https://github.com/IoanNatanael/nazera/actions/runs/47437246475) | FAIL Windows 3.14 overload probe (TCP close race), superseded |
+| eb7f03a | [47437680142](https://github.com/IoanNatanael/nazera/actions/runs/47437680142) | 5/5 after fix; positive text-download control |
+| 6ce9db0 | [47437930194](https://github.com/IoanNatanael/nazera/actions/runs/47437930194) | 5/5, actual Gemini adapter with simulated timeout, disabled candidate lab |
+
+Windows CI Job Object fixture exercises real Windows processes, not the installed engineering solvers. Network failures are synthetic; no provider charged. Docker selftest has not been executed. No independent audit, target machine, or persistent profile checks performed.
+
+
+The corrective regressions include real cooperating-profile subprocess exclusion, actual loopback overload/stop, POSIX symlinks/Windows junctions, provider process-exit fault injection, exact snapshot receipts and synthetic native stdout/artifact positive and negative controls. These are not real solver or Docker isolation tests. No complete mutation or 100-repeat campaign was executed by Worker GPT II.
+
+
+## Corrective implementation handoff — 2026-12-05
+
+Code target `97103b5702f2203b635df2f0ce51d20e40705be1` — [CI PR 47448701713](https://github.com/IoanNatanael/nazera/actions/runs/47448701713); All five PR jobs verified PASS on this exact code SHA. The documentation-only descendant is not a new code target.
+
+The prior code checkpoint `7239aaae0ba464f5cb0f057711d33bc35e410825` passed both push/PR CI (47447894090, 47447900047); 292 tests on both Windows configurations, 287 passed + 5 skipped on Ubuntu, autonomous selftest 8/8. Corrective commits after the original audit: 69dc0c2, 945aedb, cdf9771, ee3e502, 63d7eb4, a2ef60b, 1f827da, a85b496, c34df27, 7239aaa, b7874a8 and 97103b5. Intermediate CI failures were conservatively retained, including the old lab fixture expecting paths instead of bytes and the old over-limit log fixture expecting a truncated file instead of withholding. No force push.
+
+See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated CMD runbook](docs/hardening-local-qualification.md). NO-GO for merge, release, integral runtime qualification and Learning integration. Restricted re-audit only. Python Lab production, OpenFOAM, POSIX native, Codex/Claude CLI, opaque binary exports and lesson promotion remain blocked. Core Iteration 3 remains separate. No personal profile or actual inference accessed.

@@ -55,20 +55,21 @@ def route_preview(role='general',providers=None,exclude=None):
 
 def routed(prompt,role,providers,mission_id,budget,exclude=None,allowed=None):
     import quotas, gemini_api
-    errors=[]
+    import execution_authority as authority
     for r in route_preview(role,providers,exclude):
         p,m=r['provider'],r['model']
         if allowed is not None and p+':'+m not in allowed:continue
-        try:
-            metrics={};settings={'max_output_tokens':4096,'temperature':.2}
-            if p=='gemini':answer=gemini_api.generate(prompt,model=m,mission=mission_id,cap=budget,metrics=metrics,benchmark_settings=settings)
-            else:
-                quotas.reserve_external_mission(mission_id,budget)
-                answer=xp.generate(p,m,prompt,metrics,settings)
-            return answer,p+':'+m,errors
-        except (ValueError,RuntimeError,KeyError,IndexError) as exc:errors.append(p+'/'+m+': '+str(exc)[:180])
-        if len(errors)>=3:break
-    raise RuntimeError('Nicio rută disponibilă: '+'; '.join(errors))
+        metrics={};settings={'max_output_tokens':4096,'temperature':.2,'timeout_seconds':120}
+        def effect():
+            if p=='gemini':
+                return gemini_api.generate(prompt,model=m,mission=mission_id,cap=budget,metrics=metrics,benchmark_settings=settings)
+            quotas.reserve_external_mission(mission_id,budget,execution_id=authority.recheck().execution_id)
+            return xp.generate(p,m,prompt,metrics,settings)
+        answer=authority.classic_call(mission_id,'delegate',{'prompt':prompt,'settings':settings},
+                                      effect,route=p+':'+m)
+        return answer,p+':'+m,[]
+    raise authority.SecurityDenied('route_denied')
+
 
 PASSAGES=['A pump converts mechanical energy into hydraulic energy. Cavitation occurs when local pressure falls below vapour pressure.','The price of a train ticket depends on the route and fare class.','A photovoltaic panel converts sunlight into electricity.','In a pump, increasing the available net positive suction head reduces cavitation risk.']
 QUERY='How can low pressure in a pump cause cavitation?'
@@ -88,21 +89,24 @@ def benchmark(model,confirmed=False):
     kind=st.SPEC[model];start=time.monotonic();calls=0;score=None;result=None;error=None
     try:
         if kind=='embedding':
-            calls+=1;p=st.call(model,{'texts':PASSAGES,'input_type':'passage'},True)['vectors'];calls+=1;q=st.call(model,{'texts':[QUERY],'input_type':'query'},True)['vectors'][0]
+            calls+=1;p=st.call(model,{'texts':PASSAGES,'input_type':'passage'},True,authorized=True)['vectors'];calls+=1;q=st.call(model,{'texts':[QUERY],'input_type':'query'},True,authorized=True)['vectors'][0]
             if any(len(v)!=len(q) for v in p):raise ValueError('Dimensiuni diferite')
             scores=[sum(a*b for a,b in zip(q,v)) for v in p];order=sorted(range(len(scores)),key=lambda i:-scores[i]);result={'order':order,'similarities':scores};score=100*len(set(order[:2])&{0,3})/2
         elif kind=='rerank':
-            calls+=1;result=st.call(model,{'query':QUERY,'passages':PASSAGES},True);order=[x['index'] for x in result['rankings']];score=100*len(set(order[:2])&{0,3})/2
+            calls+=1;result=st.call(model,{'query':QUERY,'passages':PASSAGES},True,authorized=True);order=[x['index'] for x in result['rankings']];score=100*len(set(order[:2])&{0,3})/2
         elif kind in ('parse','vision'):
             import base64
-            image=base64.b64encode((Path(__file__).parent/'fixtures'/'engineering.png').read_bytes()).decode();calls+=1;result=st.call(model,{'image_base64':image,'prompt':'Return the equipment tag, flow in L/s, pressure in kPa, and temperature in C shown in the table.'},True)
+            image=base64.b64encode((Path(__file__).parent/'fixtures'/'engineering.png').read_bytes()).decode();calls+=1;result=st.call(model,{'image_base64':image,'prompt':'Return the equipment tag, flow in L/s, pressure in kPa, and temperature in C shown in the table.'},True,authorized=True)
             # Exact field presence is a basic check; no claim of general accuracy.
             text=result['content'].lower();score=25*sum(x in text for x in ('p-204','3.7','245','62'))
         else:
-            calls+=1;payload=kumo_fixture(model);result=st.call(model,{'payload':payload},True);pred=result['predictions'];score=100*sum(str(x.get('prediction')).lower() in ('yes','true') for x in pred)/len(pred) if len(pred)==1 else None
-    except Exception as exc:error=str(exc)[:500]
+            calls+=1;payload=kumo_fixture(model);result=st.call(model,{'payload':payload},True,authorized=True);pred=result['predictions'];score=100*sum(str(x.get('prediction')).lower() in ('yes','true') for x in pred)/len(pred) if len(pred)==1 else None
+    except Exception as exc:
+        from export_guard import diagnostic
+        error=diagnostic(exc)[:500]
     rec={'id':uuid.uuid4().hex,'version':'Specialist Smoke 1.0','model':model,'kind':kind,'score':score,'seconds':round(time.monotonic()-start,3),'calls_attempted':calls,'result':result,'error':error,'created':time.time(),'note':'Small deterministic synthetic fixture; not a full capability benchmark.'}
-    (bench_root()/(rec['id']+'.json')).write_text(json.dumps(rec,ensure_ascii=False,indent=2),encoding='utf-8');return rec
+    from safe_artifacts import write_text
+    write_text(bench_root(),rec['id']+'.json',json.dumps(rec,ensure_ascii=False,indent=2),exclusive=True);return rec
 
 def kumo_fixture(model):
     rel=model.endswith('relational');key='instance_id' if rel else 'row_id'

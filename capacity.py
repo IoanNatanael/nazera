@@ -1,13 +1,14 @@
 """Read-only benchmark capacity forecast and exact-endpoint campaign runner.
 All budgets are local estimates, never a promise of account entitlements.
 """
-import argparse, json, math, time, shutil
+import argparse, json, math, time, shutil, http.client
 import external_providers as xp
 import intelligence_lab as il
 import benchmark_policy as bp
 import gemini_api as g
 import quotas
-from urllib.request import urlopen
+from secure_http import local_inventory
+from security_control import SecurityDenied
 
 MAX_OUT=bp.EXTENDED_OUTPUT
 # Explicit equivalences, not fuzzy names or claims of identical inference.
@@ -41,11 +42,16 @@ def inventory():
             if s['registry'].get('updated') and not meta:reason='model absent din catalog'
             out.append(dict(provider='gemini',model=m,limits=dict(zip(('rpm','tpm','rpd'),q['limits'])),usage={'rpm':q['rpm'],'tpm':q['tpm'],'rpd':q['rpd']+q['external']},shared={},shared_usage={},neurons=0,reason=reason,context=meta.get('input'),output=meta.get('output'),cooldown=q['cooldown_seconds']))
     try:
-        with urlopen('http://127.0.0.1:11434/api/tags',timeout=2) as r:models=json.load(r)['models']
+        models=local_inventory()['models']
+        if not isinstance(models,list):raise ValueError('Invalid local inventory')
         for m in models:
+            if not isinstance(m,dict) or not isinstance(m.get('name'),str) or not m['name']:
+                continue
             if 'embed' in m['name'].lower():continue
             out.append(dict(provider='ollama',model=m['name'],limits={},usage={},shared={},shared_usage={},neurons=0,reason='',context=8192))
-    except (OSError,ValueError,KeyError):pass
+    except (http.client.IncompleteRead,OSError,ValueError,KeyError,TypeError,SecurityDenied):
+        # Do not parse IncompleteRead.partial; inventory is all-or-nothing.
+        pass
     if shutil.which('codex'):out.append(dict(provider='codex',model='default',limits={},usage={},shared={},shared_usage={},neurons=0,reason='cotă abonament necuantificată; separat',scope='separate',context=None))
     return out
 
@@ -160,12 +166,15 @@ def execute(max_calls,headroom):
             time.sleep(61)
             r=next((x for x in inventory() if (x['provider'],x['model'])==key),None)
             if not r or r.get('cooldown') or not fits_now(r) or not fits_now(r,False):blocked.add(key);continue
-        result=il.run(p,m,t);count+=1
-        print(json.dumps({k:v for k,v in result.items() if k!='answer'},ensure_ascii=False),flush=True)
+        result=il.run(p,m,t,authorized=True);count+=1
+        import export_guard
+        print(export_guard.checked_text(json.dumps({k:v for k,v in result.items() if k!='answer'},ensure_ascii=False)),flush=True)
         if result.get('error') or result.get('outcome','scored') not in bp.DELIVERED:blocked.add(key)
     return count
 
 if __name__=='__main__':
     a=argparse.ArgumentParser();a.add_argument('command',choices=['plan','run']);a.add_argument('--headroom',type=int,default=10);a.add_argument('--max-calls',type=int,default=20);a.add_argument('--execute',action='store_true');args=a.parse_args()
     if args.command=='run' and args.execute:print('Executions:',execute(args.max_calls,args.headroom))
-    else:print(json.dumps(forecast(headroom=args.headroom),ensure_ascii=False,indent=2))
+    else:
+        import export_guard
+        print(export_guard.checked_text(json.dumps(forecast(headroom=args.headroom),ensure_ascii=False,indent=2)))

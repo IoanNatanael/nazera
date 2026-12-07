@@ -31,7 +31,7 @@ def docs_check():
 
 def test_env(root):
     env={k:v for k,v in os.environ.items() if k.upper() not in KEY_NAMES}
-    env.update(RSA_DATA=str(root/'data'),LOCALAPPDATA=str(root),GEMINI_API_KEY='',PYTHONUTF8='1',PYTHONIOENCODING='utf-8')
+    env.update(RSA_DATA=str(root/'data'),LOCALAPPDATA=str(root),GEMINI_API_KEY='',PYTHONUTF8='1',PYTHONIOENCODING='utf-8',NAZERA_SESSION_POLICY='standard')
     return env
 
 def run_offline():

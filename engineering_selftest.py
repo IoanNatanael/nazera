@@ -16,8 +16,11 @@ def agent_probe(root):
     import os
     from unittest.mock import patch
     import storage_paths
+    from native_registry import registry_path
+    registry=registry_path().read_bytes()
     with tempfile.TemporaryDirectory(prefix='nazera-agent-engineering-') as td:
         with patch.dict(os.environ,{'RSA_DATA':str(Path(td)/'data'),'LOCALAPPDATA':td,'GEMINI_API_KEY':''}),patch.object(storage_paths,'_session_paths',None):
+            registry_path().write_bytes(registry)
             import autonomous_engine as ae
             import autonomous_tools as at
             m=ae.create('Synthetic RC verification through the autonomous executor.',engineering=True,limits={'steps':4,'local':4})
@@ -52,6 +55,9 @@ def main():
         print(json.dumps(ex.catalog(),ensure_ascii=False,indent=2))
         print('Detection only. Use --execute for real solver probes.',flush=True)
         return 0
+    import os
+    if not os.environ.get('RSA_DATA'):
+        parser.error('--execute requires explicit isolated RSA_DATA; never use the live profile')
     selected=list(dict.fromkeys(args.models))
     with contextlib.ExitStack() as stack:
         if args.keep:
@@ -66,7 +72,9 @@ def main():
             folder=root/model;folder.mkdir()
             print('RUN '+model,flush=True)
             try:
-                record=ex.run({'model':model,'parameters':{}},folder)
+                import execution_authority as authority
+                action=ex.validate({'model':model,'parameters':{}})
+                record=authority.operator_call('simulate',action,lambda:ex.run(action,folder))
             except rt.EngineeringFailure as exc:
                 path=folder/'engineering.json'
                 record=json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {'status':'failed','error':exc.code,'metrics':[]}
@@ -84,7 +92,8 @@ def main():
                         print('PROCESS '+json.dumps({k:command[k] for k in ('label','status','returncode','limits','scratch_last','diagnostic') if k in command},ensure_ascii=False),flush=True)
                         path=folder/'logs'/(command['label']+'.log')
                         if path.is_file():
-                            print(command['label']+' log tail:\n'+path.read_bytes()[-1400:].decode('utf-8','replace'),flush=True)
+                            import export_guard
+                            print(command['label']+' log tail:\n'+export_guard.diagnostic(path.read_bytes()[-1400:].decode('utf-8','replace')),flush=True)
         passed=sum(r['status']=='verified_template' for r in records)
         report={'version':es.VERSION,'passed':passed,'total':len(records),'seconds':round(time.monotonic()-start,2),'results':records}
         (root/'acceptance.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')

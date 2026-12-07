@@ -58,6 +58,12 @@ Directorul propune o acțiune JSON. Motorul verifică schema, permisiunile, dove
 
 ## Frontiera de execuție inginerească
 
+### Restricted session policy
+
+`restricted_policy.py` captures `NAZERA_SESSION_POLICY` once at process startup; `execution_authority.py` pins that value when the common authority initializes, before grants or leases can be created. Missing or unknown values select Restricted; only the explicit startup value `standard` selects the existing non-Restricted behavior. No UI, HTTP API, mission field, environment edit or approval-registry edit can change the captured policy during that process lifetime. In Restricted, simulate is hidden from the director context, excluded from reconstructed effective grants and denied by the common request factory before any lease reservation, including the operator/CLI path. Decision validation, durable admission, action dispatch, engineering execution and the native runner remain independent final checks. Existing historical grant and executable-approval records remain unchanged and do not override the policy. This application-level deny rule is not an operating-system sandbox and does not contain malicious same-user processes.
+
+`capacity.inventory()` discards an interrupted local HTTP inventory response, including `IncompleteRead.partial`, and continues without the local inventory. `secure_http.local_inventory()` requires a single valid `Content-Length` or strictly complete `Transfer-Encoding: chunked` framing before JSON parsing; chunk sizes, data separators, zero terminator and trailers are checked from raw response bytes. Ambiguous, incomplete, unframed or over-1-MiB bodies fail closed; chunk framing overhead is capped at 64 KiB. Chunk extensions are rejected. Other transport paths are unchanged.
+
 simulate acceptă model și parameters. Parametrii sunt numere cu unități în cheie, intervale și valori implicite. Nicio cale, macro, comandă ori sursă arbitrară de model în simulatoarele native. engineering_runtime lansează executabile fixe cu shell=False, mediu filtrat, director temporar, timeout și limite monitorizate. Nativele nu sunt un sandbox. OpenFOAM folosește imaginea locală identificată prin digest, Docker local fără rețea, fără pull și fără montare host.
 
 Rezultatul trece verificările analitice înainte de a deveni dovadă. La eșec, logurile și engineering.json rămân diagnostice. Hashurile verifică integritatea, nu validitatea științifică. Vezi README pentru cele opt șabloane.
@@ -90,3 +96,20 @@ Motorul de învățare va utiliza jurnalul și dovezile existente, fără a înl
 ## Infrastructură v0.12.1
 
 ci_check.py rulează testele în profil temporar și selftest autonom separat; .github/workflows/quality.yml orchestrează verificările fără chei, cu Quality gate. lab_reproducibility.py capturează distribuțiile din imaginea locală și construiește doar o imagine candidat; Dockerfile-ul și imaginea implicită nu se schimbă. API-ul de benchmark etichetează suita publică; nu există încă evaluator privat integrat. Vezi SECURITY.md, BENCHMARKS.md și LAB_REPRODUCIBILITY.md.
+
+
+## v0.12.4 restricted audit candidate
+
+The common execution ledger joins the operational transaction before dispatch. Provider-specific quota rows carry a unique execution link; transport requires the persisted receipt. First-byte and subsequent socket writes recheck the grant under a host launch fence. An uncertain effect identity blocks exact replay across sessions without claiming semantic deduplication. Trusted configuration and activity (including a future SHADOW slot) are mutually exclusive. No Learning code, promotion authority or ExperienceReader changes. Candidate Python Lab is denied pending independent Docker/evaluator qualification. Trusted native Windows execution uses a fixed command contract, explicit executable identity and Job Object containment, not OS-level isolation from a malicious same-user executable. See [hardening implementation](docs/infrastructure-hardening-v0.12.4.md).
+
+
+Corrective boundary: cooperating hosts own one canonical profile/workspace for process lifetime. Local SQLite security and quota anchors are written before authority commits; mismatches deny rather than reset. Provider receipt checks refer to actual linked quota rows. Recheck reconstructs consumed request binding; HTTP transport checks actual wire effect. Independent stop marker is observed at dispatch and by a host watchdog; already delivered effects remain uncertain. Classic task artifacts are published from bounded checked bytes and carry digest receipts; native logs are checked before publication. Separate operational and epistemic authority, Core Iteration 3 not integrated.
+
+
+## Corrective implementation handoff — 2026-12-05
+
+Code target `97103b5702f2203b635df2f0ce51d20e40705be1` — [CI PR 47448701713](https://github.com/IoanNatanael/nazera/actions/runs/47448701713); All five PR jobs verified PASS on this exact code SHA. The documentation-only descendant is not a new code target.
+
+The prior code checkpoint `7239aaae0ba464f5cb0f057711d33bc35e410825` passed both push/PR CI (47447894090, 47447900047); 292 tests on both Windows configurations, 287 passed + 5 skipped on Ubuntu, autonomous selftest 8/8. Corrective commits after the original audit: 69dc0c2, 945aedb, cdf9771, ee3e502, 63d7eb4, a2ef60b, 1f827da, a85b496, c34df27, 7239aaa, b7874a8 and 97103b5. Intermediate CI failures were conservatively retained, including the old lab fixture expecting paths instead of bytes and the old over-limit log fixture expecting a truncated file instead of withholding. No force push.
+
+See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated CMD runbook](docs/hardening-local-qualification.md). NO-GO for merge, release, integral runtime qualification and Learning integration. Restricted re-audit only. Python Lab production, OpenFOAM, POSIX native, Codex/Claude CLI, opaque binary exports and lesson promotion remain blocked. Core Iteration 3 remains separate. No personal profile or actual inference accessed.

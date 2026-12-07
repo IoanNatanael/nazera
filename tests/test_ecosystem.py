@@ -61,7 +61,7 @@ class EcosystemTest(unittest.TestCase):
         self.assertEqual(sm.search('q',embed=lambda xs:[[1,0]])[0]['text'],'original')
     def test_nasa_manifest_and_tamper(self):
         args={'latitude':45,'longitude':25,'start':'2024-01-01','end':'2024-01-01','parameters':['WS10M']};r=MagicMock();r.open.return_value.__enter__.return_value.read.return_value=json.dumps({'properties':{'parameter':{'WS10M':{'2024010100':4.2}}},'header':{'fill_value':-999}}).encode()
-        with patch.object(de,'build_opener',return_value=r):m=de.fetch(args,True)
+        with patch.object(de,'build_opener',return_value=r):m=de._fetch_impl(args)
         self.assertEqual(m['rows'],24);self.assertEqual(m['missing']['WS10M'],23);self.assertTrue(de.verify(m['id'])['integrity']);(de.root()/m['id']/'data.csv').write_text('tamper');self.assertFalse(de.verify(m['id'])['integrity'])
     def test_no_fetch_without_consent(self):
         with patch.object(de,'build_opener') as req:
@@ -70,8 +70,17 @@ class EcosystemTest(unittest.TestCase):
     def test_specialist_benchmark_persists(self):
         with patch.object(st,'call',return_value={'rankings':[{'index':0},{'index':3},{'index':1},{'index':2}]}):r=te.benchmark('nvidia/nemotron-3.5-rerank-1b',True)
         self.assertEqual(r['score'],100);self.assertEqual(te.benchmarks()[0]['id'],r['id'])
-    def test_route_uses_allowed_and_fallback(self):
+    def test_route_uses_allowed_and_never_falls_back_after_uncertain_call(self):
+        import engine
+        from execution_authority import UncertainExecution
         rows=[{'provider':'groq','model':'a'},{'provider':'nvidia','model':'b'},{'provider':'cohere','model':'c'}]
+        m={'id':'0123456789ab','mode':'live','goal':'synthetic','providers':['external_ai'],
+           'external_routes':['groq:a','nvidia:b'],'status':'planning','events':[],'tasks':[],'budget':3}
+        engine.save(m,admit=True)
         with patch.object(te,'route_preview',return_value=rows),patch.object(xp,'generate',side_effect=[RuntimeError('test error'),'done']) as req:
-            answer,model,errors=te.routed('q','general',['groq','nvidia'],'m',3,allowed=['groq:a','nvidia:b'])
-        self.assertEqual((answer,model),('done','nvidia:b'));self.assertEqual(req.call_count,2);self.assertEqual(len(errors),1)
+            with self.assertRaises(UncertainExecution):
+                te.routed('q','general',['groq','nvidia'],m['id'],3,allowed=m['external_routes'])
+            self.assertEqual(req.call_count,1)
+        with patch.object(te,'route_preview',return_value=rows),patch.object(xp,'generate',return_value='done') as req:
+            answer,model,errors=te.routed('new question','general',['groq','nvidia'],m['id'],3,allowed=['nvidia:b'])
+        self.assertEqual((answer,model,errors),('done','nvidia:b',[]));self.assertEqual(req.call_count,1)

@@ -45,7 +45,7 @@ class Regression04(unittest.TestCase):
     def test_legacy_repair_and_retry_preserves_completed(self):
         with tempfile.TemporaryDirectory() as d,isolated_storage(d):
             m={'id':'0123456789ab','mode':'live','goal':'Mission','status':'failed','events':[],'providers':['python'],'tasks':[dict(id='one',title='Bibliography',prompt='p',provider='research',deps=[],status='done',artifact='one.md'),dict(id='two',title='ISA',prompt='compute',provider='python',deps=['one'],status='failed',params={'altitudes_m':[30000]})]}
-            (e.workspace(m['id'])/'one.md').write_text('existing evidence',encoding='utf-8');e.save(m)
+            m['tasks'][0]['artifact_digest']=e.safe.write_text(e.workspace(m['id']),'one.md','existing evidence');e.save(m)
             with self.assertRaisesRegex(ValueError,'editează'):e.start(m['id'],retry=True)
             e.edit_task(m['id'],'two',{'altitudes_m':[100,20000],'wind_ms':None})
             e.start(m['id'],retry=True)

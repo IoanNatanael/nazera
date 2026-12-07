@@ -2,7 +2,8 @@
 No inference on import or registry inspection. All input is untrusted data.
 """
 import base64, json, time, uuid, math
-from urllib.request import Request, build_opener
+from urllib.request import Request
+from secure_http import build_opener
 from urllib.error import HTTPError, URLError
 import external_providers as xp
 import semantic_memory as sm
@@ -16,6 +17,11 @@ def image_bytes(value):
     if b.startswith(b'\x89PNG\r\n\x1a\n'):mime='image/png'
     elif b.startswith(b'\xff\xd8\xff'):mime='image/jpeg'
     else:raise ValueError('Imagine invalidă')
+    # Scan the decoded attachment, not only its compound base64 representation.
+    import export_guard
+    from security_control import SecurityDenied
+    if not export_guard.permitted(b):
+        raise SecurityDenied('known_secret_or_registry_unavailable')
     return b,mime
 
 def text_list(xs):
@@ -55,14 +61,33 @@ def build(model,args):
     if len(data)>1600000:raise ValueError('Cerere prea mare')
     return base+path,data,mime
 
-def call(model,args,confirmed=False):
+def call(model,args,confirmed=False,*,authorized=False):
     if confirmed is not True:raise ValueError('Confirmă trimiterea datelor și consumul NVIDIA')
-    url,data,mime=build(model,args)
+    if authorized is not True:raise PermissionError('Explicit operator authorization required')
+    import hashlib
+    import execution_authority as authority
+    digest=hashlib.sha256(json.dumps(args,sort_keys=True,allow_nan=False).encode()).hexdigest()
+    wire=build(model,args)
+    def effect():
+        active=authority.provider_sink('nvidia:'+model,digest,{'specialist':model,'wire_url':wire[0],
+                        'wire_sha256':hashlib.sha256(wire[1]).hexdigest(),'wire_mime':wire[2]})
+        return _call_impl(model,args,active.seconds,wire=wire)
+    import export_guard
+    if not export_guard.permitted(json.dumps(args,ensure_ascii=False,allow_nan=False).encode()):
+        raise authority.SecurityDenied('known_secret_or_registry_unavailable')
+    return authority.operator_call('delegate',{'prompt':digest,'model':model},effect,route='nvidia:'+model)
+
+def _call_impl(model,args,seconds=120,*,wire=None):
+    if wire is None:raise PermissionError('Wire binding required')
+    url,data,mime=wire
     # Count the actual request once; reserve text conservatively, image tokens unknown.
-    x=xp.reserve('nvidia',model,json.dumps({k:v for k,v in args.items() if k!='image_base64'}),2048,special=True)
+    import execution_authority as authority
+    ident=authority.provider_reservation('nvidia:'+model)
+    x=xp.reserve('nvidia',model,json.dumps({k:v for k,v in args.items() if k!='image_base64'}),2048,special=True,execution_id=ident)
+    authority.record_quota('nvidia:'+model,'nvidia:'+str(x['_reservation_id']))
     key=xp.secret('nvidia',x);req=Request(url,data=data,headers={'Authorization':'Bearer '+key,'Content-Type':mime,'Accept':'application/json','User-Agent':xp.USER_AGENT})
     try:
-        with build_opener(xp.NoRedirect()).open(req,timeout=120) as r:
+        with build_opener(xp.NoRedirect()).open(req,timeout=min(120,seconds)) as r:
             raw=r.read(8*1024*1024+1)
             if len(raw)>8*1024*1024:raise RuntimeError('Răspuns prea mare')
             if getattr(r,'status',200)!=200:raise RuntimeError('Răspuns asincron/nefinalizat; fără retry automat')

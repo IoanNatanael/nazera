@@ -1,8 +1,19 @@
+## Final main reconciliation - Infrastructure Safety Gate Restricted (7 December 2026)
+
+This update supersedes the integration route and candidate-only status recorded in the historical checkpoint below; it preserves that original record and all earlier findings.
+
+- **Verified:** candidate `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb` is the second parent of merge commit `e4e553d39c0799aa33bfd3ad9df7c45e9abc6f7f`. `main` points to that merge commit. The resulting tree `9831fb2975f0dc0d3877f5e2e59277094e6b74f6` is identical to the candidate tree.
+- **CI:** retargeted PR run [47923994644](https://github.com/IoanNatanael/nazera/actions/runs/47923994644) passed 5/5; post-merge `main` run [47926846280](https://github.com/IoanNatanael/nazera/actions/runs/47926846280) passed 5/5, including Gitleaks history and the Ubuntu/Windows offline jobs.
+- **Contract:** Shared Experience Contract 1.0 remains byte-for-byte unchanged from v0.12.3 in its four producer/document files. The documentation reconciliation changes no executable files.
+- **Project Control decision (reported from the approved mandate):** Infrastructure Safety Gate - Restricted is formally accepted for the qualified scope. Project Control reports that main protection was independently checked and active; this session could not read the protection endpoint (HTTP 403). The accepted Q0/Q1 and RES evidence remains bounded by the synthetic environments and limitations recorded below; no practical campaigns were repeated.
+- **Still blocked:** Q2 native simulators and Q3 live Docker/network operation are not tested and remain disabled. Python Lab, OpenFOAM, native POSIX, Codex/Claude CLI, unqualified evaluators, epistemic promotion and Learning Engine remain disabled or unqualified. No inference or personal profile access occurred.
+- **Release hold:** no `v0.12.4` tag or release has been published. `identity.py` on `main` declares `VERSION = 0.12.3`, and the repository requires a release tag to match `identity.py`. Changing that executable file is outside this documentation-only authorization; a separately authorized version-identity update and its checks are required first. v0.13.0 is not started.
+
 # Q4 — Reconciliere finală a dovezilor (checkpoint documentar)
 
-**Candidat evaluat:** `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb`  
-**PR de cod:** [#22](https://github.com/IoanNatanael/nazera/pull/22), Draft, nemerged.  
-**CI exact candidat:** [47908549684](https://github.com/IoanNatanael/nazera/actions/runs/47908549684), 5/5 joburi reușite, inclusiv Gitleaks history scan.  
+**Candidat evaluat:** `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb`
+**PR de cod:** [#22](https://github.com/IoanNatanael/nazera/pull/22), Draft, nemerged.
+**CI exact candidat:** [47908549684](https://github.com/IoanNatanael/nazera/actions/runs/47908549684), 5/5 joburi reușite, inclusiv Gitleaks history scan.
 **Punct de plecare al acestui checkpoint:** `main` la `93c0a1650f9490ac53f8aee7c09654010dacc39c`. Acest checkpoint adaugă doar documentație; nu schimbă produsul.
 
 ## Verdict și reguli de evidență

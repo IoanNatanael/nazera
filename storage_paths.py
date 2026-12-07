@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from identity import DATA_DIRECTORY, LEGACY_DATA_DIRECTORY
+import profile_guard
 
 LOCK=threading.RLock()
 ROOT=Path(__file__).resolve().parent
@@ -52,7 +53,7 @@ def _has_profile_data(root):
     return any(
         _contains_file(entry)
         for entry in entries
-        if entry.name not in ('backups', MIGRATION_MARKER)
+        if entry.name not in ('backups', MIGRATION_MARKER,'.nazera-process.lock')
     )
 
 
@@ -129,7 +130,15 @@ def session_paths():
                 if not local_app_data:
                     raise OSError('LOCALAPPDATA indisponibil')
                 profile = _select_windows_profile(Path(local_app_data).resolve()).resolve()
-                workspace = migrate_workspace(profile / 'workspace', ROOT / 'data')
+                workspace = profile / 'workspace'
+            try:
+                # Lock both profile and actual workspace before any migration.
+                profile_guard.acquire(profile)
+                profile_guard.acquire(workspace)
+            except (profile_guard.ProfileBusy,OSError) as exc:
+                raise ProfileError('Profilul este ocupat sau autoritatea exclusivă nu este disponibilă.') from exc
+            if workspace!=profile:
+                workspace = migrate_workspace(workspace, ROOT / 'data')
             _session_paths = StoragePaths(profile, workspace)
         return _session_paths
 

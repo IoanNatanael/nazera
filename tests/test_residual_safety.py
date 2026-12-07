@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from email.message import Message
 from unittest.mock import MagicMock, Mock, patch
 from urllib.request import Request
 
@@ -99,6 +100,7 @@ class ResidualSafetyTests(unittest.TestCase):
 
     def test_conf_ii_01_secure_inventory_no_redirect_proxy_or_unbounded_read(self):
         opener=MagicMock();response=Mock();response.read.return_value=b'{"models":[]}'
+        response.headers=Message();response.headers['Content-Length']=str(len(response.read.return_value));response.length=0
         opener.open.return_value.__enter__.return_value=response
         with patch.object(net,'_build_opener',return_value=opener) as factory:
             self.assertEqual(net.local_inventory(),{'models':[]})
@@ -107,8 +109,9 @@ class ResidualSafetyTests(unittest.TestCase):
             self.assertIsInstance(handlers[1],net.NoRedirect)
             self.assertIsNone(handlers[1].redirect_request())
             opener.open.assert_called_once_with('http://127.0.0.1:11434/api/tags',timeout=2)
-            response.read.assert_called_once_with(1024*1024+1)
+            response.read.assert_called_once_with(len(b'{"models":[]}')+1)
             response.read.return_value=b'x'*(1024*1024+1)
+            response.headers.replace_header('Content-Length',str(len(response.read.return_value)))
             with self.assertRaisesRegex(SecurityDenied,'response_size_limit'):net.local_inventory()
 
     def test_conf_ii_02_autonomous_rejects_unqualified_lab_before_workspace(self):

@@ -2,6 +2,13 @@
 
 Rezumat al etapelor documentate în README și istoricul Git. Nu este o listă exhaustivă a fiecărui commit. Versiunile candidate sunt separate de cele integrate.
 
+## Corrective candidate — RES-03 / RES-04 (not released)
+
+- Pin the Restricted policy in the common execution authority and reject `simulate` before lease reservation, including operator/CLI sessions.
+- Remove `simulate` from reconstructed effective grants during Restricted sessions while preserving persisted historical grant and native approval records.
+- Validate local inventory response framing and received length before parsing JSON; refuse incomplete, contradictory, unframed or oversized bodies.
+- Offline CI: 369 tests (368 passed, 1 skipped); autonomous acceptance 8/8. Synthetic process-level and real loopback tests confirm no simulation reservations or native launches, preserve positive controls, and reject truncated/invalid inventory responses.
+
 ## Corrective candidate — RES-01 / RES-02 (not released)
 
 - Captured Restricted-session policy at process startup, fail-closed by default. Simulator requests are denied at decision/admission and execution adapters; mission flags and executable-registry edits cannot re-enable them in-session. This does not replace operating-system isolation.

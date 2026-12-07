@@ -15,6 +15,8 @@ import uuid
 import time
 import threading
 
+import restricted_policy
+
 from security_control import (
     ExecutionRequest, MissionGrant, SecurityControl, SecurityDenied,
     LAUNCH_GATE, MAX_OPERATION_TOKENS, MAX_TOKENS, MAX_SECONDS, ExecutionOutcome,
@@ -26,6 +28,13 @@ _ACTIVE = ContextVar("nazera_execution", default=None)
 _STOP = threading.Event()
 _LIVE = {}
 _OPERATOR_OWNERS = set()
+# Pin the process policy at common-authority initialization, before any caller
+# can create a grant, reserve a lease, or enter an operator session.
+RESTRICTED_SESSION = restricted_policy.RESTRICTED_SESSION
+
+
+def native_simulation_denied():
+    return RESTRICTED_SESSION
 
 
 def is_stopped():
@@ -60,7 +69,7 @@ def autonomous_grant(m):
         if m.get("lab") is True:
             import python_lab
             if python_lab.status().get("ready") is True:caps.add("lab")
-        if m.get("engineering_models"):
+        if m.get("engineering_models") and not native_simulation_denied():
             caps.add("simulate")
     calls=limits["local"]+limits["cloud"]
     return MissionGrant(m["id"],frozenset(caps),frozenset(routes),
@@ -73,6 +82,8 @@ def request(m, kind, args, *, route="", refs=()):
     # Mission and provider quotas are ceilings on the same invocation, not
     # additive usage counters. The execution ledger stores one reservation.
     if is_stopped():raise SecurityDenied('emergency_stop')
+    if kind == "simulate" and native_simulation_denied():
+        raise SecurityDenied("restricted_native_simulation")
     remaining=math.floor(m["deadline"]-time.time())-1
     caps={"director":240 if route=="local" else 180,
           "delegate":240 if route=="local" else 180,
@@ -457,6 +468,9 @@ class OperatorSession:
 @contextmanager
 def operator_session(capabilities,routes,actions,calls):
     """Exclusive trusted operator activity; bounded, no candidate access."""
+    capabilities=frozenset(capabilities)
+    if "simulate" in capabilities and native_simulation_denied():
+        raise SecurityDenied("restricted_native_simulation")
     import engine
     if current() is not None:
         raise SecurityDenied("nested_execution")
@@ -474,7 +488,7 @@ def operator_session(capabilities,routes,actions,calls):
                 if table in tables and any(json.loads(r[0])["status"] in ("running","planning")
                                            for r in db.execute("SELECT payload FROM "+table)):
                     raise SecurityDenied("activity_busy")
-            ledger.register_grant(MissionGrant(mid,frozenset(capabilities),frozenset(routes),
+            ledger.register_grant(MissionGrant(mid,capabilities,frozenset(routes),
                                   actions,calls,min(MAX_TOKENS,calls*MAX_OPERATION_TOKENS),7200,deadline,
                                   frozenset({"LOCAL","PUBLIC"})))
             ledger.acquire_activity(mid,"operator")

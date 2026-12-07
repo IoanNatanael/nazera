@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 from unittest.mock import patch
@@ -22,6 +23,137 @@ from storage_fixtures import isolated_storage
 
 
 class RestrictedPolicyTests(unittest.TestCase):
+    def _process_env(self, root, policy):
+        env={k:v for k,v in os.environ.items() if k.upper() not in {
+            'GEMINI_API_KEY','GOOGLE_API_KEY','GROQ_API_KEY','NVIDIA_API_KEY',
+            'NVIDIA_NIM_API_KEY','OPENROUTER_API_KEY','COHERE_API_KEY',
+            'CLOUDFLARE_API_TOKEN','OPENAI_API_KEY','ANTHROPIC_API_KEY'}}
+        env.update(RSA_DATA=str(root/'data'),LOCALAPPDATA=str(root/'localappdata'),
+                   GEMINI_API_KEY='',PYTHONUTF8='1',PYTHONIOENCODING='utf-8',
+                   PYTHONNOUSERSITE='1',PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+        env.pop('NAZERA_SESSION_POLICY',None)
+        if policy is not None:env['NAZERA_SESSION_POLICY']=policy
+        return env
+
+    def _run_process(self, code, env):
+        result=subprocess.run([sys.executable,'-B','-X','utf8','-c',textwrap.dedent(code)],
+                              cwd=Path(__file__).resolve().parents[1],env=env,
+                              capture_output=True,text=True,timeout=45)
+        self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr)
+        return result.stdout.strip()
+
+    def test_real_policy_and_authority_guards_in_independent_processes(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve()
+            self._run_process("""
+                import execution_authority as authority
+                assert authority.RESTRICTED_SESSION is True
+            """,self._process_env(root,None))
+            self._run_process("""
+                import execution_authority as authority
+                assert authority.RESTRICTED_SESSION is True
+            """,self._process_env(root,'future-policy'))
+
+            mission_id=self._run_process("""
+                import json, sqlite3
+                from unittest.mock import patch
+                import autonomous_engine as ae
+                import autonomous_tools as at
+                import execution_authority as authority
+                assert authority.RESTRICTED_SESSION is False
+                with patch.object(ae.tools.engineering,'available_models',
+                                  return_value=['mesh_rectangle']):
+                    mission=ae.create('synthetic historical grant',limits={'local':1},
+                                      engineering=True)
+                    mission=ae.claim(mission['id'])
+                assert 'simulate' in authority.autonomous_grant(mission).capabilities
+                ae.terminate(mission['id'],'interrupted','synthetic fixture complete')
+                assert authority.operator_call('calculate',{'expression':'2+2'},
+                                                lambda:at.arithmetic('2+2')) == 4
+                with authority.operator_session({'simulate'},set(),1,0) as session:
+                    assert authority.operator_leaf(session,'simulate',
+                        {'model':'mesh_rectangle'},lambda:'synthetic standard control') == 'synthetic standard control'
+                print(mission['id'])
+            """,self._process_env(root,'standard'))
+
+            restricted=self._process_env(root,'restricted')
+            restricted['NAZERA_TEST_MISSION_ID']=mission_id
+            self._run_process("""
+                import json, os, sqlite3, sys, tempfile, time
+                from datetime import datetime, timezone
+                from pathlib import Path
+                from unittest.mock import patch
+                import autonomous_engine as ae
+                import autonomous_tools as at
+                import engineering_execution as ex
+                import engineering_runtime as rt
+                import managed_process
+                import native_registry as nr
+                import execution_authority as authority
+                from security_control import SecurityDenied
+                assert authority.RESTRICTED_SESSION is True
+                mission_id=os.environ['NAZERA_TEST_MISSION_ID']
+                mission=ae.get(mission_id)
+                os.environ['NAZERA_SESSION_POLICY']='standard'
+                assert authority.RESTRICTED_SESSION is True
+                registry=nr.registry_path()
+                assert not registry.exists()
+                exe=Path(sys.executable).resolve()
+                record={'path':str(exe),'sha256':nr.digest_file(exe),'version':'synthetic-fixture',
+                        'templates':['mesh_rectangle'],'profile':'trusted-native','status':'approved',
+                        'approved_at':datetime.now(timezone.utc).isoformat()}
+                registry.parent.mkdir(parents=True,exist_ok=True)
+                registry.write_text(json.dumps({'schema':1,'executables':{'gmsh':record}}),encoding='utf-8')
+                assert nr.approved('gmsh',exe,'mesh_rectangle') is True
+                effective=authority.autonomous_grant(mission)
+                assert 'simulate' not in effective.capabilities
+                db_path=authority.control().path
+                def rows():
+                    with sqlite3.connect(db_path) as db:
+                        return (db.execute('SELECT COUNT(*) FROM executions').fetchone()[0],
+                                db.execute("SELECT COUNT(*) FROM executions WHERE action='simulate'").fetchone()[0])
+                before_caps=sqlite3.connect(db_path).execute(
+                    'SELECT capabilities FROM grants WHERE mission=?',(mission_id,)).fetchone()[0]
+                assert 'simulate' in json.loads(before_caps)  # legacy record is preserved
+                before=rows()
+                action={'kind':'simulate','reason':'synthetic denial',
+                        'args':{'model':'mesh_rectangle','parameters':{}},'evidence':[]}
+                def denied(callback):
+                    try:callback()
+                    except SecurityDenied:return
+                    raise AssertionError('Restricted simulation request was not denied')
+                with tempfile.TemporaryDirectory() as scratch_name:
+                    scratch=Path(scratch_name).resolve()
+                    runner=rt.Runner(scratch,scratch/'logs',time.monotonic()+10,
+                                     approved={exe:'gmsh'},template='mesh_rectangle')
+                    with patch('subprocess.Popen') as popen, \\
+                         patch.object(managed_process,'start_windows') as windows_start:
+                        denied(lambda:authority.request({'id':mission_id,'deadline':time.time()+300},
+                                                        'simulate',action))
+                        denied(lambda:authority.operator_call('simulate',action,
+                                                              lambda:(_ for _ in ()).throw(AssertionError())))
+                        def operator_session():
+                            with authority.operator_session({'simulate'},set(),1,0):pass
+                        denied(operator_session)
+                        denied(lambda:authority.operator_leaf(
+                            authority.OperatorSession('operator:synthetic',time.time()+300),
+                            'simulate',action,lambda:None))
+                        denied(lambda:ae._admit(mission_id,'action',action,kind='simulate'))
+                        denied(lambda:at.execute(mission,action,scratch,scratch))
+                        denied(lambda:ex.run(action,scratch))
+                        denied(lambda:runner.call(exe,['-c','pass'],scratch,'synthetic-denial'))
+                        popen.assert_not_called()
+                        windows_start.assert_not_called()
+                assert rows()==before, (before,rows())
+                after_caps=sqlite3.connect(db_path).execute(
+                    'SELECT capabilities FROM grants WHERE mission=?',(mission_id,)).fetchone()[0]
+                assert after_caps==before_caps
+                assert authority.operator_call('calculate',{'expression':'2+2'},
+                                                lambda:at.arithmetic('2+2')) == 4
+                assert rows()[0]==before[0]+1
+                assert rows()[1]==before[1]
+            """,restricted)
+
     def test_startup_policy_is_captured_and_unknown_values_fail_closed(self):
         code=("import os,restricted_policy as p; os.environ['NAZERA_SESSION_POLICY']='standard'; "
               "assert p.native_simulation_denied()")

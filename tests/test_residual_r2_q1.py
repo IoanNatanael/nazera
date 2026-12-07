@@ -96,11 +96,15 @@ class Q1InventoryTests(unittest.TestCase):
         self.assertEqual(calls,['http://127.0.0.1:11434/api/tags'])
     def test_q1_10_malformed_interrupted_and_oversized_inventory(self):
         opener=Mock();response=Mock();opener.open.return_value.__enter__=Mock(return_value=response);opener.open.return_value.__exit__=Mock(return_value=False)
+        response.headers=Message();response.length=0
         with patch.object(net,'_build_opener',return_value=opener):
             for raw in (b'not-json',b'x'*(1024*1024+1)):
                 response.read.return_value=raw
+                response.headers=Message()
+                response.headers['Content-Length']=str(len(raw))
                 with self.assertRaises((ValueError,SecurityDenied)):net.local_inventory()
             response.read.side_effect=TimeoutError('synthetic interrupted')
+            response.headers=Message();response.headers['Content-Length']='1'
             with self.assertRaises(TimeoutError):net.local_inventory()
 
 class Q1BindingTests(unittest.TestCase):

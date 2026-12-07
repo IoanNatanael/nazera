@@ -1,5 +1,15 @@
 # Registru de validare
 
+## Corrective candidate — RES-03 / RES-04 (2026-12-07)
+
+Base: `a61a53fc490cdb5548c59e3c5f2d2e09106166f4`; separate branch `corrective/restricted-policy-res-03`; PR #19 preserved. `py -3 -B -X utf8 ci_check.py` passed offline with temporary storage and `NAZERA_SESSION_POLICY=standard`: **369 tests run (368 passed, 1 skipped)**; autonomous acceptance **8/8**. The unittest suite took **77.165 seconds**. Targeted process policy tests: **7/7**; loopback HTTP completeness: **5/5**; previous Q1 transport and regression tests: **10/10** and residual safety: **15/15**.
+
+The new process-level probe uses the real policy in separate Restricted-default, unknown-policy, Standard-fixture and Restricted-consumer processes. It creates a synthetic pre-existing grant and exact valid synthetic executable approval, changes the policy environment and adds the approval only after Restricted authority initialization, and verifies the persisted historical grant capability field is unchanged. Restricted reconstruction omits `simulate`; request creation, operator session/CLI, operator leaf, autonomous admission, tool dispatch, engineering execution and the native runner all refuse simulation without adding execution rows. Spies confirm neither `subprocess.Popen` nor `managed_process.start_windows` is called. A positive Restricted `calculate` and Standard synthetic controls pass.
+
+RES-04 adds five TCP loopback tests that send raw HTTP response framing to the real `local_inventory()` HTTP client while asserting it still requests the fixed endpoint and uses an empty proxy configuration. Complete Content-Length and chunked responses pass, including the exact 1 MiB boundary. A valid JSON body with a larger declared Content-Length is rejected and `capacity.inventory()` drops it. Premature close, missing or malformed framing, duplicate/contradictory headers, incomplete chunks, and both Content-Length and chunked bodies above 1 MiB fail closed. Existing redirect, proxy-exclusion and `IncompleteRead` handling tests remain passing. No simulator, Docker, provider, inference or personal profile was used.
+
+`git diff --check` and documentation links passed after the documentation update. Gitleaks and remote GitHub CI remain pending publication. Application policy is not OS isolation.
+
 ## Corrective candidate — RES-01 / RES-02 (2026-12-07)
 
 Base: `fad1e3b2921a3862a772b0aff32eadf2731fac6a`; separate branch `corrective/restricted-policy-res-01-res-02`; no changes to PR #18. Offline `python -B -X utf8 ci_check.py` used the runner's temporary RSA_DATA profile, blank Gemini credential, and explicit `NAZERA_SESSION_POLICY=standard` for existing positive compatibility tests. Result: **363 tests run (362 passed, 1 skipped)**; autonomous offline acceptance **8/8**. The unittest runner reported 80.817 seconds; the complete command including autonomous checks took **84.113 seconds**.

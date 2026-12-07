@@ -1,5 +1,9 @@
 # Starea proiectului — predare între agenți
 
+## Corrective candidate — RES-03 / RES-04 (2026-12-07)
+
+Separate candidate based on `a61a53fc490cdb5548c59e3c5f2d2e09106166f4`; PR #19 is preserved. RES-03 pins Restricted policy in the common authority and refuses simulation before lease reservation, including operator/CLI paths, without rewriting historical records. RES-04 validates local inventory HTTP framing and received length before JSON parsing; incomplete, contradictory, unframed and oversized responses fail closed. Independent-process policy tests and real loopback HTTP tests are included. Full offline CI: 369 tests (368 passed, 1 skipped), autonomous checks 8/8. See [VALIDATION.md](VALIDATION.md). No simulator, Docker, provider, merge or release executed.
+
 ## Corrective candidate — RES-01 / RES-02 (2026-12-07)
 
 Separate draft candidate based on `fad1e3b2921a3862a772b0aff32eadf2731fac6a`; PR #18 is preserved and unchanged. Restricted simulator policy is captured once at process startup and fails closed by default. `NAZERA_SESSION_POLICY=standard` selects a non-Restricted session only when present before process start; changing the environment or approval registry after startup cannot relax an active Restricted session. This is an application policy, not OS isolation. `capacity.inventory()` discards incomplete local inventory responses. Local offline validation: 363 tests run (362 passed, 1 skipped); autonomous checks 8/8. No Docker, simulator, provider, merge or release executed. See [VALIDATION.md](VALIDATION.md) for run details.

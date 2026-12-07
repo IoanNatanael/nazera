@@ -1,5 +1,10 @@
 # Limitări și probleme cunoscute
 
+## Corrective candidate RES-03 / RES-04
+
+- The common authority blocks Restricted simulation leases before reservation and preserves prior grant/approval records. This remains an application-level control, not OS isolation against malicious same-user code. Native runtime qualification remains out of scope.
+- Local inventory now rejects responses whose completeness cannot be proven from Content-Length or complete chunked framing. Such a failure omits the local inventory entry rather than using partial data; other transports are unchanged.
+
 ## Corrective candidate RES-01 / RES-02
 
 - Restricted simulator policy is now enforced for the process lifetime, but it does not replace OS isolation or defend against malicious same-user code. Solver and Docker runtime qualification remain separate blockers.

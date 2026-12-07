@@ -16,6 +16,7 @@ from security_control import SecurityDenied, LAUNCH_GATE
 
 _MAX_REQUEST=2*1024*1024
 _MAX_RESPONSE=8*1024*1024
+_MAX_LOCAL_INVENTORY=1024*1024
 
 # Fixed host and path prefixes owned by adapters, not by model output.
 _PROVIDERS={
@@ -283,10 +284,43 @@ def build_opener(*_handlers):
     """Adapter compatibility wrapper; caller cannot install a redirect/proxy handler."""
     return _Opener()
 
+
+def _read_local_inventory(response):
+    """Read one fully framed local inventory response, bounded to 1 MiB."""
+    headers=getattr(response,'headers',None)
+    get_all=getattr(headers,'get_all',None)
+    if not callable(get_all):raise SecurityDenied('response_framing_denied')
+    lengths=get_all('Content-Length',[])
+    encodings=get_all('Transfer-Encoding',[])
+    if len(lengths)>1 or len(encodings)>1 or (lengths and encodings):
+        raise SecurityDenied('response_framing_denied')
+    if lengths:
+        value=lengths[0]
+        if not isinstance(value,str) or not value.isascii() or not value.isdecimal():
+            raise SecurityDenied('response_framing_denied')
+        expected=int(value)
+        if expected>_MAX_LOCAL_INVENTORY:raise SecurityDenied('response_size_limit')
+        raw=response.read(expected+1)
+        if not isinstance(raw,bytes):raise SecurityDenied('response_framing_denied')
+        remaining=getattr(response,'length',None)
+        if len(raw)!=expected or (remaining is not None and remaining!=0):
+            raise http.client.IncompleteRead(raw,max(0,expected-len(raw)))
+        return raw
+    if encodings:
+        tokens=[token.strip().lower() for value in encodings for token in value.split(',')]
+        if tokens!=['chunked']:
+            raise SecurityDenied('response_framing_denied')
+        raw=response.read(_MAX_LOCAL_INVENTORY+1)
+        if not isinstance(raw,bytes):raise SecurityDenied('response_framing_denied')
+        if len(raw)>_MAX_LOCAL_INVENTORY:raise SecurityDenied('response_size_limit')
+        return raw
+    # Close-delimited bodies cannot distinguish a valid end from truncation.
+    raise SecurityDenied('response_framing_denied')
+
+
 def local_inventory():
     """Unauthenticated fixed GET only, no candidate data or inference."""
     opener=_build_opener(ProxyHandler({}),NoRedirect())
     with opener.open('http://127.0.0.1:11434/api/tags',timeout=2) as response:
-        raw=response.read(1024*1024+1)
-    if len(raw)>1024*1024:raise SecurityDenied('response_size_limit')
+        raw=_read_local_inventory(response)
     return json.loads(raw)

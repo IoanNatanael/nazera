@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "candidate_sha": "97103b5702f2203b635df2f0ce51d20e40705be1",
+  "documentation_baseline_sha": "24d4b5c2021d1e95871a13106d154d3f0e81d089",
+  "evidence_scope": "Worker 1 synthetic Windows qualification, Q0, and a read-only Restricted capability review of the R2 candidate.",
+  "records": [
+    {
+      "summary": "resource-inventory/README.md",
+      "source_class": "rounded hardware and resource observations",
+      "id": "RI",
+      "assessment": "planning baseline"
+    },
+    {
+      "summary": "environment/README.md",
+      "source_class": "sanitized setup record",
+      "id": "Q0-PREP",
+      "assessment": "historically blocked before sandbox qualification"
+    },
+    {
+      "summary": "environment/windows-sandbox.md",
+      "source_class": "positive and negative controls and sampled resource observations",
+      "id": "Q0-WSB",
+      "assessment": "PASS for the synthetic environment"
+    },
+    {
+      "summary": "worker-1/README.md",
+      "ram_limit_uncertainty": "continuous RAM-limit enforcement and physical peak unconfirmed",
+      "source_class": "retained unsuccessful attempts and accepted probe results",
+      "id": "Q1-W1",
+      "assessment": "PASS for the accepted synthetic scope"
+    },
+    {
+      "id": "Q2-READINESS-Q1-RAM",
+      "summary": "environment/q2-readiness.md",
+      "assessment": "Q2 pending individual approvals. Q1 reduced-limit observations confirmed with accounting uncertainty retained",
+      "source_class": "sanitized metadata and bounded synthetic memory observations"
+    },
+    {
+      "id": "RSG-R2",
+      "candidate_sha": "fad1e3b2921a3862a772b0aff32eadf2731fac6a",
+      "summary": "infrastructure-safety-gate-restricted.md",
+      "source_class": "sanitized candidate source review and synthetic isolated-profile boundary tests",
+      "assessment": "Synthetic Restricted profile startup and seven-template denial checks passed; same-session approval mutation defeats continuous restriction (BLOCKED)"
+    }
+  ],
+  "verification": [
+    "Aggregate measurements transcribed from local evidence",
+    "Q0 and Q1 receipt hashes reconciled locally before publication",
+    "R2 source paths reviewed at the exact candidate SHA; prior synthetic test results reused; personal profile not accessed.",
+    "Dedicated synthetic profile: historical approval not imported; all seven dispatcher templates and ten final command variants denied with empty registry; same-session synthetic mutation reached mocked launch callback; no executable started."
+  ],
+  "withheld": [
+    "Raw receipts and logs",
+    "Detailed system inventory",
+    "Executable and runtime material",
+    "Archives and databases",
+    "Local paths and host or session identifiers",
+    "Persistent executable approval registry contents"
+  ],
+  "public_files": [
+    {
+      "sha256": "03a5c6ea5206490df3dba8ab9aaf72ac7d52ed6b038af7006b103685ec7de7e3",
+      "path": "README.md"
+    },
+    {
+      "sha256": "160d6aec3fece8ae9f35ecf7b223403145d6e25c1f12a8f6ee7ffd530bd219c7",
+      "path": "resource-inventory/README.md"
+    },
+    {
+      "sha256": "710cbaaa78cd59ecff0e497f403c9341c0efb8bd46a145b59d1cdebe33350908",
+      "path": "environment/README.md"
+    },
+    {
+      "sha256": "f646057cacd6fc59265fb0d725351749a2219a791472edf99b00f784dfce5a37",
+      "path": "environment/windows-sandbox.md"
+    },
+    {
+      "sha256": "3d8db8d562e8e3f2b3fedaec948095f9429f32d933ab1ec03ec3d96e2ce321b7",
+      "path": "worker-1/README.md"
+    },
+    {
+      "path": "environment/q2-readiness.md",
+      "sha256": "372de427821bc33f7cf0f9264caf335945cb9267982a551900dff520e6f92c1e"
+    },
+    {
+      "path": "environment/q2-provenance.md",
+      "sha256": "e00ef2ed343752d9cd209f951c0cd11762a6fbe854560cc8ab141b86efcd54bd"
+    },
+    {
+      "sha256": "7517bd92c39a8e552708c37302ffdb63da7c689743f64489d78da0020da6cdc0",
+      "path": "infrastructure-safety-gate-restricted.md"
+    }
+  ]
+}

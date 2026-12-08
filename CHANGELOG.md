@@ -1,3 +1,11 @@
+## v0.13.0 — Continuous Learning Engine, inactive integration (release preparation; not published)
+
+- Preserve Core Iteration 3 / SQLite 3 and Shared Experience Contract 1.0; CP01–05 host/evidence/admission and bounded exact-use experimental integration with common authority, guarded profiles, revocation and conservative accounting/recovery. Product remains OFF and Restricted.
+- Functional T20/ST-33, ET01–15 and HT01–18 scoped evidence; B01 18/18, B02 3/3 and EXT-03 accepted as reported; EXT-06 reconciled. No integral epistemic or performance claim.
+- B03-F1/F2/F3 and F2-R1/R2 preserved. Initial CI 48144431848 failed; R2 isolated OFF-R01 volatile state, final candidate `bf76812181b5f6520b9c048dba3d76a63da2926e` passed CI 48146310528 5/5. AST negative control count corrected from 19 to 20 without altering tests.
+- Project Control accepts B03 OFF and B04 inactive distribution only. EIG integral NOT ACCEPTED; OBSERVE/SHADOW/ACTIVE NO-GO. [Release notes](docs/v0.13.0-release-notes.md), [manifest](docs/v0.13.0-evidence-manifest.md), [residuals](docs/v0.13.0-residual-register.md).
+- Publication remains pending: candidate executable identity is 0.13.0 / Continuous Learning Engine — OFF Integration after the separately authorized identity change; Gitleaks and final reviewed CI are required. No merge/tag/release here. Historical entries below retain original checkpoint status.
+
 ## v0.12.4 Restricted - integrated; tag and release pending (7 December 2026)
 
 The Restricted infrastructure candidate `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb` was integrated into `main` by merge commit `e4e553d39c0799aa33bfd3ad9df7c45e9abc6f7f`. CI passed 5/5 on the retargeted PR run [47923994644](https://github.com/IoanNatanael/nazera/actions/runs/47923994644) and on `main` after integration [47926846280](https://github.com/IoanNatanael/nazera/actions/runs/47926846280). Project Control accepted Infrastructure Safety Gate - Restricted for the qualified scope.

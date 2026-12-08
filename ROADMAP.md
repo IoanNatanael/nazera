@@ -2,6 +2,12 @@
 
 Acesta este planul de dezvoltare, nu o promisiune de funcționalități deja existente. Starea curentă și dovezile se află în [PROJECT_STATUS.md](PROJECT_STATUS.md) și [VALIDATION.md](VALIDATION.md).
 
+## Current v0.13.0 disposition — 8 December 2026
+
+Project Control accepts B03 OFF and B04 only for distribution of inactive CLE integration at `bf76812181b5f6520b9c048dba3d76a63da2926e` (Draft PR #26, CI 48146310528 5/5). This does not accept the integral EIG or authorize OBSERVE/SHADOW/ACTIVE. Publication still needs separately authorized identity change from 0.12.4 and the [publication gates](docs/v0.13.0-publication-proposal.md). Preserve [residuals F3-01–12](docs/v0.13.0-residual-register.md) and [normative evidence](docs/v0.13.0-evidence-manifest.md); no duplicate qualifications, CP06 or Iteration 4 justified by this decision. B0/B1 reference tags verified; B2 candidate pinned, final baseline release reference/environment pending. No new roadmap implementation authorized.
+
+Next conditional stages: v0.13.1 resource management/procedural or metacognitive adaptation only under new mandate and applicable safety gates; v0.13.2 Learning Performance/NEBS evaluation (not executed; control B2 and experimental modes on same qualified runtime); v0.13.3 bounded autonomous study only after its own prerequisites. Earlier v0.13.0 design proposals below are historical plans, not proof of implementation or permission to activate. In particular, the qualified synthetic exact-use path is one exact candidate/one lesson, not general 3–5 lesson retrieval or adaptive routing.
+
 | Versiune | Etapă | Stare la 8 decembrie 2026 |
 |---|---|---|
 | v0.10.0 | Engineering Tool Ecosystem | Integrată; catalog, Python Lab, memorie semantică, date și specialiști |
@@ -12,12 +18,16 @@ Acesta este planul de dezvoltare, nu o promisiune de funcționalități deja exi
 | v0.12.1 | Public Repository & Quality Infrastructure | Integrată prin PR #5 la `dd4fafe`, tag verificat, CI verde pe release, protecția main și setările de securitate active |
 | v0.12.2 | Learning Readiness | Acceptată, integrată prin [PR #8](https://github.com/IoanNatanael/nazera/pull/8) și publicată ca tag adnotat la `0124eb7`. CI după integrare a trecut pe toate cele trei configurații, cu Gitleaks și `Quality gate`. |
 | v0.12.3 | Experience Integrity & Observability | Acceptată prin [PR #12](https://github.com/IoanNatanael/nazera/pull/12) și publicată la `2defa68`. CI pe main a trecut. |
-| v0.13.0 | Continuous Learning Engine | Integrarea fundației de învățare după acceptarea v0.12.3 |
+| v0.12.4 | Infrastructure Safety Gate — Restricted | Integrată; tag verificat la `c62dafaa` (B1). |
+| v0.13.0 | Continuous Learning Engine | Candidat OFF calificat, B04 limitat, EIG integral neacceptat; publicare în așteptare. |
+| v0.13.1 | Resource management / procedural adaptation | Planificată, condiționată. |
+| v0.13.2 | Learning Performance / NEBS | Planificată, nicio campanie integrală executată. |
+| v0.13.3 | Bounded autonomous study | Planificată, condiționată. |
 | v0.14.0 | Advanced Research Engine | Planificată |
 | v0.15.0 | Independent Scientific Validation | Planificată |
 | v1.0.0 | NAZENT | Țintă; agent inginer autonom validat în misiuni delimitate |
 
-## v0.13.0 — Continuous Learning Engine (propunere de implementare)
+## v0.13.0 — Continuous Learning Engine (propunere istorică de implementare)
 
 Fundație existentă: jurnal tranzacțional, rezultate de acțiuni, artefacte cu SHA-256, memorie semantică locală și profile de competență. Nu există încă învățare automată din misiuni.
 

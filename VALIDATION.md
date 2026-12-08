@@ -1,3 +1,24 @@
+## v0.13.0 — final OFF qualification reconciliation (8 December 2026)
+
+Exact qualified head `bf76812181b5f6520b9c048dba3d76a63da2926e`, Draft PR #26. Read-only GitHub source/diff/job inspection and report reconciliation only; no suite rerun. [Normative manifest](docs/v0.13.0-evidence-manifest.md) preserves CP01–05, B01/B02, EXT-03/06, B03-F1/F2/F3 and F2-R1/R2 and the individual N01–N27 negative cases; [F3 residual register](docs/v0.13.0-residual-register.md) records all remaining obligations.
+
+| Evidence | Disposition |
+|---|---|
+| CP05 local pin-qualified suite | 683 PASS + 4 SKIP / 687; HT01–18 included; standard CI omits 18 HT without explicit pins (historical report) |
+| B01 / B02 | 18/18 + 3/3 independent accepted, not re-executed; post-finalize exact equivalence unconfirmed |
+| EXT-03 / EXT-06 | DC end-to-end accepted in reported domain; seven checks are not seven independent confirmations |
+| EIG-06 | 0 unjustified promotions / minimum 27 documented cases, no extrapolation; PARTIAL |
+| EIG-09 / SEC2-T05 / LC-MUT-01–03 | PARTIAL / PARTIAL / NQ respectively; no new execution evidence |
+| R1 CI [48144431848](https://github.com/IoanNatanael/nazera/actions/runs/48144431848) | Gitleaks PASS; all three offline jobs and Quality gate FAIL at `10401ddff16801944f49f816dc05cd1c06cfbf0b` |
+| R2 local reported | OFF 9/9; 668 PASS + 22 SKIP / 690; autonomous 8/8; docs and diff check PASS |
+| R2 CI [48146310528](https://github.com/IoanNatanael/nazera/actions/runs/48146310528) | 5/5 PASS verified via GitHub jobs at final candidate |
+
+R2 isolates/restores prior `_STATUS` under lock and tests legitimate historical metadata using the real HTTP status path. OFF-R02 lists **20** negative synthetic AST cases in one test method; 19 in the initial R1 prose was a document-count error, not another qualification or additional negative candidate. OFF-R03 verifies real classic/autonomous demos with Restricted, no Learning store/envelope and preserved common authority. See [R1/R2 source report](docs/b03-f2-r1-off-qualification.md).
+
+B03 Security Release Gate OFF PASS; B04 limited to inactive distribution by Project Control. EIG integral NOT ACCEPTED; OBSERVE/SHADOW/ACTIVE NO-GO. OFF/Restricted safety must remain unchanged. The four Contract 1.0 blobs match the continuity manifest; store source declares SQLite schema 3. B0/B1 Git identities verified, B2 candidate preserved; no raw private baseline/benchmark result or full environment verified. Final publication requires current identity, reviewed exact descendant, local Gitleaks pre-publication and required CI as detailed in [publication proposal](docs/v0.13.0-publication-proposal.md). The older checkpoints below are historical, not current gate dispositions.
+
+---
+
 ## CLE-I0 / CLE-I1 — Core Iteration 3 packaged OFF (8 December 2026)
 
 - Authorized base verified: `main` and annotated `v0.12.4` both resolve to `c62dafaa14fb514b3ef43d9aad397da3e9321bc6`; `identity.py` declares 0.12.4 Restricted. The four Shared Experience Contract 1.0 files have unchanged Git blob IDs relative to tag v0.12.3.

@@ -1,3 +1,13 @@
+## Current v0.13.0 residual disposition — OFF only (8 December 2026)
+
+Project Control: B03 Security Release Gate OFF PASS, B04 limited acceptance for distributing inactive integration, EIG integral NOT ACCEPTED; OBSERVE/SHADOW/ACTIVE NO-GO. Candidate `bf76812181b5f6520b9c048dba3d76a63da2926e` is not merged/released. See the [complete F3-01–12 register](docs/v0.13.0-residual-register.md) and [normative evidence manifest](docs/v0.13.0-evidence-manifest.md). F3-12 is satisfied within OFF scope after R1/R2; F3-01–11 retain their documented PARTIAL, NQ, equivalence-unconfirmed or bounded-limitation dispositions. These are not 11 newly demonstrated defects. No complete EIG, SEC-002 or generalized activation claim.
+
+Publication-specific blocker: executable identity remains v0.12.4; change requires separate authorization and fresh required checks. Gitleaks staged/history and branch-protection verification remain mandatory before public operations. B0/B1 tags preserved, B2 code candidate pinned but final release identity and complete benchmark/environment record not yet established. No automatic migration/adoption/replay of inconsistent Learning stores. Restricted, disabled Q2/Q3/Python Lab and other unqualified paths remain unchanged. No general distributed atomicity, hard latency bound, in-memory attestation or same-user OS sandbox.
+
+The historical issues below are retained at their original checkpoint. Earlier statements that the v0.12.4 tag was pending are superseded by the verified v0.12.4 ref at `c62dafaa`; do not reinterpret old qualification limitations as closed by this documentary preparation.
+
+---
+
 ## Current main status - Restricted integration (7 December 2026)
 
 `main` contains the accepted Restricted candidate at merge commit `e4e553d39c0799aa33bfd3ad9df7c45e9abc6f7f` (candidate parent `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb`). Project Control accepted the gate within its documented scope. Q2 native tools and Q3 Docker/network operation remain **not qualified and disabled**; Python Lab, native POSIX, Codex/Claude CLI, unqualified evaluators and epistemic promotion remain disabled. Synthetic checks do not establish native solver or live daemon behavior.

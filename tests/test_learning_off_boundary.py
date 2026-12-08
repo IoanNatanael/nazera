@@ -262,6 +262,17 @@ class LearningOffBoundaryTests(unittest.TestCase):
     def test_OFF_R01_http_boundary(self):
         import app
         import export_guard
+        import learning_host
+        expected_off={'mode':'OFF','running':False,'shadow':'BLOCKED','active':'UNAVAILABLE','last_operation':None,'last_result':None}
+        with learning_host._STATUS_LOCK:
+            previous_status=learning_host.status()
+            def restore_status():
+                with learning_host._STATUS_LOCK:
+                    learning_host._STATUS.clear()
+                    learning_host._STATUS.update(previous_status)
+            self.addCleanup(restore_status)
+            learning_host._STATUS.clear()
+            learning_host._STATUS.update(expected_off)
         marker='synthetic-off-r01-secret'
         export_guard.register_secret(marker)
         self.addCleanup(export_guard._SESSION_SECRETS.discard,marker)
@@ -296,9 +307,16 @@ class LearningOffBoundaryTests(unittest.TestCase):
                     self.assertEqual(status,200)
                     self.assertEqual(hdrs.get('Cache-Control'),'no-store')
                     self.assertEqual(hdrs.get('X-Content-Type-Options'),'nosniff')
-                    self.assertEqual(json.loads(body),{'mode':'OFF','running':False,'shadow':'BLOCKED','active':'UNAVAILABLE','last_operation':None,'last_result':None})
+                    self.assertEqual(json.loads(body),expected_off)
                     self.assertFalse((Path(td)/'learning').exists())
                     self.assertFalse((Path(td)/'studio.sqlite').exists())
+                    # Legitimate prior metadata remains visible through the real status() path.
+                    historical={**expected_off,'last_operation':'synthetic-prior-operation',
+                                'last_result':{'operation':'synthetic-prior-operation','purpose':'observe','state':'UNCERTAIN'}}
+                    learning_host._status(last_operation=historical['last_operation'],last_result=historical['last_result'])
+                    status,_,body=req('GET','/api/learning/status',{'X-Studio-Token':app.TOKEN})
+                    self.assertEqual(status,200)
+                    self.assertEqual(json.loads(body),historical)
                     # Negative control: known synthetic secret blocked by real Handler.respond + export_guard
                     with patch('learning_host.status',return_value={'mode':'OFF','running':False,'shadow':'BLOCKED','active':'UNAVAILABLE','last_operation':None,'last_result':marker}):
                         status,_,body=req('GET','/api/learning/status',{'X-Studio-Token':app.TOKEN})

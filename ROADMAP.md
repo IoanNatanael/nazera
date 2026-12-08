@@ -56,3 +56,7 @@ CI a trecut pe Windows și Linux, inclusiv scanarea istoricului. GitHub impune P
 Conectează extractorul la `ExperienceReader` printr-un adaptor pentru Core Iteration 2. Acceptarea primei iterații cere pagini validate de consumator, salvarea atomică a cursorului și a rezultatelor, reluare fără duplicate pe perechea ID–revizie, referințe verificabile la dovezi și excluderea rezultatelor incerte sau istorice incomplete din promovare. CI trebuie să treacă offline. Promovarea lecțiilor și comparația controlată memorie pornită/oprită urmează în iterații ulterioare.
 
 CLE-I1 packages the recovered Core with the product still OFF; it does not satisfy or authorize this host-adapter milestone. Keep the reader disconnected until Project Control separately authorizes that integration.
+
+## CLE cumulative integration CP03 — Draft candidate
+
+Review the cumulative CP03 candidate within the [validated OFF scope](docs/cle-cp03-validation.md). Later qualification requires real guarded Core admission, revocation propagation, reservation linkage and ST-33/T20 evidence under a separate mandate.

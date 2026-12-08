@@ -604,10 +604,16 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=N
         output=(None if kind in ('stop','finish') or kind=='review' and metadata is None else ident)
         record=journal.terminal(f,'succeeded',metrics=result.get('usage'),files=result.get('files',[]),evidence_id=output,
                                 result_summary=journal.result_summary(kind,result))
-        event(c,m,'action_finished',{'id':ident,'kind':kind,'status':m['status'],'usage':record['usage'],
+        terminal_seq=event(c,m,'action_finished',{'id':ident,'kind':kind,'status':m['status'],'usage':record['usage'],
                                      'review_verdict':result['review']['verdict'] if kind=='review' else None,
                                      'evidence_metadata':metadata,'journal':record})
-        if m['status'] in FINAL:event(c,m,m['status'],{'reason':'Abținere solicitată' if kind=='stop' else m['reason']})
+        closure_seq=None
+        if m['status'] in FINAL:closure_seq=event(c,m,m['status'],{'reason':'Abținere solicitată' if kind=='stop' else m['reason']})
+        # Optional operational receipt: exact journal event + actual finalized
+        # execution, committed with the original mission checkpoint. No
+        # change to Shared Experience Contract 1.0 or OFF learning state.
+        import cle_budget
+        cle_budget.record_action(c,mid,ident,f.get('security_execution'),terminal_seq,kind,closure_seq)
     return change(mid,op)
 
 def run_loop(mid):

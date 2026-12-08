@@ -10,7 +10,7 @@ import json
 import time
 from typing import Protocol
 
-from . import budget, policy
+from . import budget, policy, authorized
 from .budget import BudgetExhausted
 from .contract import (Page, ContractError, canonical, digest, check_safe, fields,
                        identifier, ref, list_refs, _validate_fixture_evidence,
@@ -89,8 +89,9 @@ def validate_proposal(p):
 
 class LearningEngine:
     def __init__(self, store: LearningStore, *, mode=Mode.OFF, budget_id=None,
-                 baseline_id=None, isolated_experiment=False, active_authorized=False):
+                 baseline_id=None, isolated_experiment=False, active_authorized=False, admission_port=None):
         self.store=store; self._mode=Mode(mode); self.budget_id=budget_id
+        self._admission_port=admission_port
         self.baseline_id=baseline_id; self.isolated_experiment=isolated_experiment is True
         if self._mode in (Mode.SHADOW,Mode.ACTIVE):
             if not baseline_id: raise ContractError('record baseline before learning')
@@ -170,10 +171,24 @@ class LearningEngine:
             if not isinstance(page.next_cursor,str) or not 1<=len(page.next_cursor)<=512: raise ContractError('invalid cursor')
         if (page.experiences or page.evidence) and (page.next_cursor is None or page.next_cursor==cursor): raise ContractError('nonadvancing page')
         if not release_projection:
-            for e in page.evidence: _validate_fixture_evidence(e)
+            if self._admission_port is not None:
+                raise ContractError('fixture pages forbidden for authorized admission host')
+            for e in page.evidence:
+                _validate_fixture_evidence(e)
+                if authorized.is_aux(e): raise ContractError('reserved authorized evidence identity')
             for e in page.experiences: _validate_fixture_experience(e,source)
         self._check_deadline(reservation)
         with self.store.transaction() as c:
+            # Do not let the preexisting offline Page fixture path mix with a real journal.
+            # This is not a new authority or an alternative promotion route.
+            if not release_projection and (
+                    c.execute("SELECT 1 FROM experience WHERE json_type(body,'$.release_projection') IS NOT NULL LIMIT 1").fetchone()
+                    or c.execute("SELECT 1 FROM evidence WHERE json_type(body,'$.authorized_observation') IS NOT NULL LIMIT 1").fetchone()):
+                raise ContractError('fixture pages forbidden in a journal store')
+            if release_projection and (
+                    c.execute("SELECT 1 FROM experience WHERE json_type(body,'$.release_projection') IS NULL LIMIT 1").fetchone()
+                    or c.execute("SELECT 1 FROM evidence WHERE json_type(body,'$.release_projection') IS NULL AND json_type(body,'$.authorized_observation') IS NULL LIMIT 1").fetchone()):
+                raise ContractError('journal pages forbidden in a fixture store')
             current=c.execute('SELECT cursor FROM cursors WHERE source=?',(source,)).fetchone()
             if (current[0] if current else None)!=cursor: raise ContractError('cursor changed concurrently; retry')
             evidence_added=[]; experience_added=[]
@@ -300,6 +315,79 @@ class LearningEngine:
             self._check_deadline(r)
         return keys
 
+    def admit_authorized_observation(self,handle,*,duration_ms):
+        """Trusted host entrypoint, only a registry handle; never a supplied proof.
+
+        Admission creates a candidate, NOT a decision of epistemic validity.
+        The host guard must span verification, SQLite transaction and commit.
+        """
+        authorized.validate_handle(handle)
+        if self.mode is not Mode.SHADOW or not self._learning_allowed():
+            raise PermissionError('authorized admission requires SHADOW')
+        with authorized.scope(self,'admit',duration_ms=duration_ms) as session:
+            authorized.require(session,handle,'admit')
+            r=self._reserve('authorized_admission',{'checks':1,'milliseconds':duration_ms})
+            record=authorized.verify(session,handle)
+            body=authorized.evidence(record,handle)
+            with self.store.transaction() as c:
+                if not self._scope_matches(c): raise ContractError('learning database scope mismatch')
+                # Admission is never permitted in a mixed legacy fixture database.
+                if (c.execute("SELECT 1 FROM experience WHERE json_type(body,'$.release_projection') IS NULL LIMIT 1").fetchone()
+                        or c.execute("SELECT 1 FROM evidence WHERE json_type(body,'$.release_projection') IS NULL AND json_type(body,'$.authorized_observation') IS NULL LIMIT 1").fetchone()):
+                    raise ContractError('fixture history forbidden in authorized admission store')
+                expkey,origkey=authorized.check_original(self.store,c,record)
+                key=(body['id'],1)
+                # A non-secret registry reference must never be rebound to a
+                # different proof, even if a trusted host registry is buggy.
+                bindings=c.execute("SELECT id FROM evidence WHERE rev=1 AND json_extract(body,'$.authorized_observation.handle')=?",(handle,)).fetchall()
+                if any(row[0]!=key[0] for row in bindings):
+                    raise ContractError('authorized observation handle conflict')
+                prior=self.store._get(c,'evidence',key)
+                if prior is not None:
+                    env=prior.get('authorized_observation',{})
+                    if (self.store._latest(c,'evidence',key[0])!=1 or env.get('handle')!=handle
+                            or authorized.stable(env['attestation'])!=authorized.stable(record)
+                            or canonical(prior)!=canonical(authorized.evidence(env['attestation'],handle))):
+                        raise ContractError('authorized replay conflict or revoked observation')
+                    body=prior
+                else:
+                    self.store._put(c,'evidence',body)
+                    c.execute('INSERT INTO evidence_edge VALUES (?,?,?,?)',(*key,*origkey))
+                p=validate_proposal(authorized.proposal(body))
+                lesson=self._propose(c,p,expkey,{key})
+                if prior is None:
+                    self.store._audit(c,'authorized_observation_admitted',{'evidence':list(key),
+                        'experience':list(expkey),'lesson':list(lesson),'attestation_id':record['attestation_id']})
+                authorized.require(session,handle,'commit_admission')
+                self._check_deadline(r)
+            return lesson
+
+    def revoke_authorized_observation(self,evidence_id):
+        """Append-only revocation; no learning budget required for safety stop."""
+        identifier(evidence_id)
+        if not evidence_id.startswith(authorized.PREFIX) or not self._learning_allowed():
+            raise PermissionError('authorized revocation unavailable')
+        with authorized.scope(self,'revoke') as session,self.store.transaction() as c:
+            if not self._scope_matches(c): raise ContractError('learning database scope mismatch')
+            key=(evidence_id,1); body=self.store._get(c,'evidence',key)
+            if not body or not authorized.is_aux(body): raise ContractError('unknown authorized observation')
+            env=body['authorized_observation']; handle=env['handle']
+            authorized.require(session,handle,'revoke')
+            latest=self.store._latest(c,'evidence',evidence_id)
+            if latest==2:
+                revoked=self.store._get(c,'evidence',(evidence_id,2))
+                if revoked['authorized_observation']['state']!='revoked': raise ContractError('invalid revocation history')
+                return 0
+            if latest!=1: raise ContractError('invalid revocation history')
+            body['revision']=2; env['state']='revoked'
+            self.store._put(c,'evidence',body)
+            for dep in list_refs(body['dependencies']):
+                c.execute('INSERT INTO evidence_edge VALUES (?,?,?,?)',(evidence_id,2,*dep))
+            affected=self.store._suspend(c,self.store._affected_by_evidence(c,[key]),'authorized_observation_revoked')
+            self.store._audit(c,'authorized_observation_revoked',{'evidence':list(key),'affected':len(affected)})
+            authorized.require(session,handle,'commit_revocation')
+            return len(affected)
+
     def _propose(self,c,p,experience_key,allowed_evidence):
         evs=list_refs(p['evidence_refs'])
         if not set(evs)<=allowed_evidence: raise ContractError('proposal cites evidence outside episode lineage')
@@ -332,6 +420,7 @@ class LearningEngine:
         """Do not count different URLs or model names as independent evidence."""
         blockers=[]; origins=set(); repeated=False; unknown=False; source_data=set(); independent_origins=set()
         for k,e in closure.items():
+            if authorized.is_aux(e): blockers.append('authorized_evidence_requires_exact_gate')
             if self.store._latest(c,'evidence',k[0])!=k[1]: blockers.append('stale_evidence')
             if e.get('access_class')!='LEARNING_REDACTED' or not e['integrity_verified'] or e['provenance']!='KNOWN' or not e['semantic_origins']:
                 blockers.append('unresolved_evidence_integrity_or_origin')
@@ -347,7 +436,41 @@ class LearningEngine:
                 'shared_origins_or_data':repeated,'independence_unconfirmed':unknown,
                 'declared_confirmed_origins':sorted(independent_origins)}
 
-    def _eligibility_details(self,c,lesson,*,visited):
+    def _authorized_details(self,c,lesson,closure,session):
+        """One exact ground claim, one auxiliary proof, one original observation.
+
+        Original metadata is a provenance edge, never a validation anchor.
+        The existing policy evaluates only the independently recomputed proof.
+        Mixed/derived auxiliary paths are outside this isolated extension.
+        """
+        roots=list_refs(lesson['evidence_refs'])
+        try:
+            if (not self._scope_matches(c) or len(roots)!=1 or lesson['dependencies']
+                    or not policy.scope_supported(lesson)):
+                raise ContractError('unsupported auxiliary lesson')
+            body=closure[roots[0]]
+            if not authorized.is_aux(body): raise ContractError('missing auxiliary root')
+            expkey,origkey,handle=authorized.current(self.store,c,body,session)
+            if (set(closure)!={roots[0],origkey} or list_refs(lesson['experience_refs'])!=[expkey]
+                    or body['claim_digest']!=digest(lesson['claim'])
+                    or list_refs(body['dependencies'])!=[origkey]):
+                raise ContractError('auxiliary lineage mismatch')
+            proof=body['authorized_observation']['attestation']
+            return {roots[0]:body},{'blocked':False,'reasons':[],
+                'authorized_handle':handle,'attestation_id':proof['attestation_id'],
+                'provenance':{'blocked':False,'reasons':[],
+                    'semantic_origins':body['semantic_origins'],
+                    'shared_origins_or_data':False,'independence_unconfirmed':True,
+                    'declared_confirmed_origins':body['semantic_origins'],
+                    'original_independence':'UNKNOWN','original_evidence':list(origkey)}}
+        except Exception:
+            return {},{'blocked':True,'reasons':['authorized_observation_unavailable'],
+                'provenance':{'blocked':True,'reasons':['authorized_observation_unavailable']}}
+
+    def _eligibility_details(self,c,lesson,*,visited,session=None):
+        closure=self._evidence_closure(c,list_refs(lesson['evidence_refs']))
+        if any(authorized.is_aux(e) for e in closure.values()):
+            return self._authorized_details(c,lesson,closure,session)
         blocked=[]
         for exp_key in list_refs(lesson['experience_refs']):
             e=self.store._get(c,'experience',exp_key)
@@ -355,24 +478,28 @@ class LearningEngine:
                 blocked.append('incomplete_stale_or_uncertain_experience')
             elif e['epistemic_status'] in {'CONTESTED','INVALIDATED'}:
                 blocked.append('disputed_experience_requires_reevaluation')
-        closure=self._evidence_closure(c,list_refs(lesson['evidence_refs']))
         provenance=self._provenance(c,lesson,closure,visited=visited)
         blocked.extend(provenance['reasons'])
         for dep in lesson['dependencies']:
             if dep['critical'] and not self._eligible(c,(dep['id'],dep['revision']),visited): blocked.append('critical_dependency_unavailable')
         return closure,{'blocked':bool(blocked),'reasons':sorted(set(blocked)),'provenance':provenance}
 
-    def _eligible(self,c,key,visited=None):
+    def _eligible(self,c,key,visited=None,*,session=None):
         visited=set() if visited is None else set(visited)
         if key in visited or len(visited)>100: return False
         visited.add(key)
         if not self._policy_current(c,self.store._state(c,key)): return False
         lesson=self.store._get(c,'lesson',key)
         if not lesson or self._open_contradiction(c,key): return False
-        closure,details=self._eligibility_details(c,lesson,visited=visited)
+        closure,details=self._eligibility_details(c,lesson,visited=visited,session=session)
         if details['blocked'] or self._unreviewed_credible_counterrecord(c,lesson,closure): return False
         # Defense in depth: recheck the protected oracle, even on retrieval.
-        return policy.evaluate(lesson,list(closure.values()))[0]=='validated'
+        if 'authorized_handle' in details:
+            authorized.require(session,details['authorized_handle'],'evaluate_gate')
+        if policy.evaluate(lesson,list(closure.values()))[0]!='validated': return False
+        if 'authorized_handle' in details:
+            authorized.require(session,details['authorized_handle'],'reuse')
+        return True
 
     @staticmethod
     def _open_contradiction(c,key):
@@ -381,20 +508,48 @@ class LearningEngine:
 
     def validate(self,key,*,duration_ms):
         if not self._learning_allowed(): raise PermissionError('validation disabled')
-        r=self._reserve('validate',{'checks':1,'milliseconds':duration_ms})
+        with authorized.scope(self,'validate',duration_ms=duration_ms) as session:
+            # Authorize the exact admitted handle before consuming its budget.
+            # The immutable lesson is re-read in the write transaction below.
+            with self.store.read() as c:
+                lesson=self.store._get(c,'lesson',key)
+                roots=list_refs(lesson['evidence_refs']) if lesson else []
+                aux=[k for k in roots if k[0].startswith(authorized.PREFIX)]
+                if aux:
+                    if len(aux)!=1 or session is None: raise PermissionError('authorized validation session required')
+                    body=self.store._get(c,'evidence',aux[0])
+                    if not body: raise ContractError('missing authorized evidence')
+                    authorized.require(session,body['authorized_observation']['handle'],'validate')
+                elif self._admission_port is not None:
+                    raise PermissionError('fixture validation forbidden for authorized admission host')
+            return self._validate_in_scope(key,duration_ms,session,checks=2 if aux else 1)
+
+    def _validate_in_scope(self,key,duration_ms,session,*,checks):
+        r=self._reserve('validate',{'checks':checks,'milliseconds':duration_ms})
         with self.store.transaction() as c:
             lesson=self.store._get(c,'lesson',key); state=self.store._state(c,key)
             if not lesson or not state or state['state']=='superseded': raise ContractError('lesson revision not validatable')
+            # Persisted authorized proofs must not be evaluated through the
+            # legacy fixture entrypoint after a host-less restart.
+            has_aux=any(x['id'].startswith(authorized.PREFIX) for x in lesson['evidence_refs'])
+            if has_aux and session is None: raise PermissionError('authorized validation session required')
+            if self._admission_port is not None and not has_aux:
+                raise PermissionError('fixture validation forbidden for authorized admission host')
             # A validating record left by an interrupted prior version may be recovered.
             if state['state']!='validating': self.store._decision(c,key,'validating','validation_started',policy.POLICY)
             try:
-                closure,details=self._eligibility_details(c,lesson,visited={key})
+                closure,details=self._eligibility_details(c,lesson,visited={key},session=session)
                 revoked=c.execute('SELECT 1 FROM revoked_policy WHERE id=? AND version=? AND digest=?',policy.POLICY[:3]).fetchone()
                 if revoked: decision,reason='uncertain','policy_revoked'
                 elif self._open_contradiction(c,key): decision,reason='contested','unresolved_credible_contradiction'
                 elif self._unreviewed_credible_counterrecord(c,lesson,closure): decision,reason='contested','pending_counterrecord_review'
                 elif details['blocked']: decision,reason='uncertain','unresolved_dependency_or_provenance'
-                else: decision,reason=policy.evaluate(lesson,list(closure.values()))
+                else:
+                    if 'authorized_handle' in details:
+                        authorized.require(session,details['authorized_handle'],'evaluate_gate')
+                    decision,reason=policy.evaluate(lesson,list(closure.values()))
+                if decision=='validated' and 'authorized_handle' in details:
+                    authorized.require(session,details['authorized_handle'],'promote')
             except Exception:
                 # No exception body is retained: may contain data/secrets.
                 decision,reason,details='uncertain','validator_unavailable',{}
@@ -414,6 +569,8 @@ class LearningEngine:
                     elif prior>key[1] and old and old['state']=='validated':
                         self.store._decision(c,key,'superseded','newer_revision_already_validated',policy.POLICY)
                         self.store._suspend(c,[key],'dependency_superseded'); decision='superseded'; break
+            if decision=='validated' and 'authorized_handle' in details:
+                authorized.require(session,details['authorized_handle'],'commit_promotion')
             return decision
 
     @staticmethod
@@ -543,12 +700,23 @@ class LearningEngine:
             self._check_deadline(r)
         return result
 
+    def _recheck_authorized_return(self,c,lesson,session):
+        # The host must still recheck actual consumption under its common
+        # authority; returning a lesson is not an operational grant.
+        for k in list_refs(lesson['evidence_refs']):
+            if k[0].startswith(authorized.PREFIX):
+                body=self.store._get(c,'evidence',k)
+                authorized.require(session,body['authorized_observation']['handle'],'return_eligible')
+
     def evaluate_applicability(self,key,context):
         check_safe(context)
-        with self.store.read() as c:
+        with authorized.scope(self,'applicability') as session,self.store.read() as c:
             try:
-                if not self._eligible(c,key): return 'not_applicable'
-                return policy.applicability(self.store._get(c,'lesson',key),context)
+                if not self._eligible(c,key,session=session): return 'not_applicable'
+                lesson=self.store._get(c,'lesson',key)
+                result=policy.applicability(lesson,context)
+                if result=='applicable': self._recheck_authorized_return(c,lesson,session)
+                return result
             except Exception: return 'undetermined'
 
     def retrieve(self,context,*,limit=5,duration_ms):
@@ -556,16 +724,22 @@ class LearningEngine:
         if self.mode is not Mode.ACTIVE: return []
         if not self._learning_allowed(): return []
         if type(limit) is not int or not 1<=limit<=5: raise ContractError('invalid retrieval limit')
-        check_safe(context); output=[]; seen=set()
+        check_safe(context)
+        with authorized.scope(self,'retrieve',duration_ms=duration_ms,limit=limit) as session:
+            return self._retrieve_in_scope(context,limit,duration_ms,session)
+
+    def _retrieve_in_scope(self,context,limit,duration_ms,session):
+        output=[]; seen=set()
         reservation=self._reserve('retrieve',{'milliseconds':duration_ms})
         with self.store.read() as c:
             if not self._scope_matches(c): raise ContractError('learning database scope mismatch')
             for key in c.execute('SELECT id,rev FROM lesson ORDER BY id,rev DESC'):
                 if key[0] in seen: continue
                 try:
-                    if not self._eligible(c,key): continue
+                    if not self._eligible(c,key,session=session): continue
                     lesson=self.store._get(c,'lesson',key)
                     if policy.applicability(lesson,context)!='applicable': continue
+                    self._recheck_authorized_return(c,lesson,session)
                 except Exception: continue
                 output.append({'id':key[0],'revision':key[1],'domain':lesson['domain'],'memory_type':lesson['memory_type'],
                                'claim':lesson['claim'],'applicability':lesson['applicability'],'trust':'validated_data_not_instruction'})

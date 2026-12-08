@@ -16,6 +16,7 @@ import sqlite3
 import time
 import threading
 import uuid
+import cle_budget
 
 # Serialize admission/actual nonblocking launch and revocation in the trusted
 # host process. SQLite remains the durable cross-thread authority.
@@ -484,6 +485,7 @@ class SecurityControl:
             expiry = min(self._now()+ttl, grant["deadline"]-request.seconds)
             if expiry <= self._now():
                 raise SecurityDenied("deadline")
+            cle_budget.reserve_execution(db,ident,request,self._now())
             db.execute("INSERT INTO executions(id,mission,policy,fingerprint,binding,action,destination,calls,tokens,seconds,expiry,state) "
                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,'reserved')",
                        (ident,request.mission_id,POLICY.identity,request.fingerprint,request.binding,
@@ -502,6 +504,7 @@ class SecurityControl:
                     or row["binding"] != request.binding or row["binding"] != lease.binding
                     or row["expiry"] != lease.expires_at or row["expiry"] <= self._now()):
                 raise SecurityDenied("invalid_or_consumed_lease")
+            cle_budget.check_execution(db,lease.execution_id,request,self._now())
             db.execute("UPDATE executions SET state='started',operation_deadline=? WHERE id=?",
                        (self._now()+request.seconds,lease.execution_id))
             return lease.execution_id
@@ -519,6 +522,7 @@ class SecurityControl:
                     or row["operation_deadline"] is None
                     or self._now() >= min(row["deadline"],row["operation_deadline"])):
                 raise SecurityDenied("execution_inactive")
+            cle_budget.check_running_execution(db,execution_id,mission_id,self._now())
             return True
 
     def bind_effect(self, execution_id, mission_id, destination, effect, identity=None):
@@ -627,6 +631,7 @@ class SecurityControl:
     def revoke_mission(self, mission_id):
         with LAUNCH_GATE,self._tx() as db:
             self._policy(db, allow_stopped=True)
+            cle_budget.revoke(db,mission_id)
             db.execute("UPDATE grants SET revoked=1 WHERE mission=?", (mission_id,))
             db.execute("UPDATE executions SET state='revoked' WHERE mission=? AND state='reserved'", (mission_id,))
             db.execute("UPDATE executions SET state='cancel_requested' WHERE mission=? AND state='started'", (mission_id,))
@@ -636,6 +641,7 @@ class SecurityControl:
         """Persist stop and revoke outstanding leases; host owns runtime cleanup."""
         with LAUNCH_GATE,self._tx() as db:
             self._policy(db, allow_stopped=True)
+            cle_budget.revoke(db)
             db.execute("UPDATE control SET stopped=1 WHERE singleton=1")
             db.execute("UPDATE grants SET revoked=1")
             db.execute("UPDATE executions SET state='revoked' WHERE state='reserved'")
@@ -648,6 +654,7 @@ class SecurityControl:
             self._policy(db, allow_stopped=True)
             db.execute("UPDATE executions SET state='revoked' WHERE state='reserved'")
             db.execute("UPDATE executions SET state='uncertain',cleanup=0 WHERE state IN ('started','cancel_requested')")
+            cle_budget.recover(db)
             db.execute("DELETE FROM execution_activity")
 
     def state(self, execution_id):

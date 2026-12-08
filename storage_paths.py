@@ -23,6 +23,9 @@ PROFILE_DATABASES = {
     'intelligence/benchmarks.sqlite': 'results',
     'semantic/memory.sqlite': 'chunks',
 }
+# Learning inventory is validated by the authorized host, not by normal OFF startup.
+LEARNING_DATABASES = {'OBSERVE': 'learning/observe.sqlite', 'SHADOW': 'learning/shadow.sqlite'}
+
 
 
 class ProfileError(RuntimeError):

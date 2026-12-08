@@ -234,16 +234,20 @@ def operation(db, owner, purpose, binding, requested, now):
     return ident
 
 
-def check_operation(db, ident, owner, purpose, binding, now, *, states=('ADMITTED',)):
+def check_operation(db, ident, owner, purpose, binding, now, *, states=('ADMITTED',), slot_kind='shadow'):
     from security_control import POLICY
     info=envelope(db)
     if info is None:
         deny('cle_global_envelope_required')
+    if slot_kind!='shadow':
+        if slot_kind!='operator' or purpose!='evidence' or not db.execute("SELECT 1 FROM sqlite_master WHERE name='cle_active_profile' AND type='table'").fetchone():deny('cle_operation_inactive')
+        import cle_active_profile as active
+        active.require_active_harness()
     slot=db.execute('SELECT owner,kind FROM execution_activity').fetchone()
     ctl=db.execute('SELECT policy,stopped FROM control WHERE singleton=1').fetchone()
     grant=db.execute('SELECT policy,revoked,deadline FROM grants WHERE mission=?',(owner,)).fetchone()
     row=db.execute('SELECT o.owner,o.purpose,o.binding,o.state,c.domain,c.deadline,c.amounts,c.envelope FROM cle_operation o JOIN cle_charge c ON c.id=o.id WHERE o.id=?',(ident,)).fetchone()
-    if ctl is None or tuple(ctl)!=(POLICY.identity,0) or grant is None or grant[0]!=POLICY.identity or grant[1] or slot is None or tuple(slot)!=(owner,'shadow') or row is None or tuple(row[:3])!=(owner,purpose,binding) or row[3] not in states or row[4]!='learning' or row[7]!=info[0] or now>=min(grant[2],row[5],info[4]):
+    if ctl is None or tuple(ctl)!=(POLICY.identity,0) or grant is None or grant[0]!=POLICY.identity or grant[1] or slot is None or tuple(slot)!=(owner,slot_kind) or row is None or tuple(row[:3])!=(owner,purpose,binding) or row[3] not in states or row[4]!='learning' or row[7]!=info[0] or now>=min(grant[2],row[5],info[4]):
         deny('cle_operation_inactive')
     return amounts(json.loads(row[6]))
 

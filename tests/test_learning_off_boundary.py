@@ -24,11 +24,12 @@ CONTRACT_BLOBS={
 CORE_BLOBS={
     '__init__.py':'be3e714822a58044fd955c76fddef30b3d4beb5c','budget.py':'7103e49eb600de1273be9f606c5bf15ae8dff0a5',
     'contract.py':'617c717eef309bde28ee98d558ffb1d76364bf21','demo.py':'c173c78df1290f81d33b8cd8141693e1350e6b68',
-    'engine.py':'330e68a8fb04f09f7c3f59a24810c1fd2a5d80f8','offline.py':'76852d18deee0bb9d0ebce2770ec9ee29f5303d1',
+    'engine.py':'e1ddb7a8d4bc5fdc387d26c53e3b506c743dce30','offline.py':'76852d18deee0bb9d0ebce2770ec9ee29f5303d1',
     'policy.py':'4070bc531c8a66d161a17c1f70e3c5b3332a98d3','release_reader.py':'1695348d9a1831a980516c57f31dda42a6c353c5',
     'store.py':'70d60cf0b9171f00203eb2851ac7498edacfac6d',
-    'authorized.py':'d8a04094d51bf4be35f11a808f2163e3fade9e1b',
+    'authorized.py':'9335accdb73dfadd1ae648d41dff6d72447c36fb',
     'semantic.py':'fda0f1e3631d2c1c6e8d1f9437295d3a70f057ea',
+    'exact_use.py':'b8deb6b766cba8a8d8f4aaad67abe91758ca1768',
 }
 
 def git_blob(path):
@@ -45,7 +46,7 @@ class LearningOffBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td,isolated_storage(td),ExitStack() as stack:
             forbidden=[]
             for obj,names in ((LearningStore,('__init__',)),(ExperienceReader,('__init__',)),
-                              (LearningEngine,('__init__','ingest','detect','extract','validate','retrieve')),
+                              (LearningEngine,('__init__','ingest','detect','extract','validate','retrieve','admit_authorized_observation','retrieve_authorized','reverify_for_consumption')),
                               (budget,('initialize','reserve'))):
                 for name in names:
                     forbidden.append(stack.enter_context(patch.object(obj,name,side_effect=AssertionError('OFF touched Learning'))))
@@ -91,7 +92,7 @@ class LearningOffBoundaryTests(unittest.TestCase):
     def test_detached_learning_imports_are_limited_to_explicit_host_functions(self):
         # Reconciles Worker I's detached-only AST check with the approved host
         # imports. No arbitrary modules, top-level Core imports or activation.
-        allowed={'learning_host.py','learning_authority_port.py','learning_admission_port.py','cle_admission_registry.py','cle_shadow_profile.py'}
+        allowed={'learning_host.py','learning_authority_port.py','learning_admission_port.py','cle_admission_registry.py','cle_shadow_profile.py','cle_active_manifest.py','cle_active_profile.py','cle_exact_host.py'}
         for path in ROOT.glob('*.py'):
             if path.name=='learning_evidence_adapter.py':continue
             tree=ast.parse(path.read_text(encoding='utf-8'),filename=str(path))

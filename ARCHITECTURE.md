@@ -125,3 +125,7 @@ Runtime stays OFF by default. The private status route reports volatile state. T
 ## CLE CP04 — synthetic qualification candidate
 
 The synthetic harness anchors the SHADOW store and binds Core reservations to the common authority. GuardedStore requires journal history within protected reads and writes. Optional process reauthorization is explicit and bound to the existing temporary profile and manifest. See [CP04](docs/cle-cp04-validation.md).
+
+## CLE CP05 — functional qualification candidate
+
+CP05 binds one exact lesson and an immutable application context to separate retrieval and consumption rechecks. A historical result confers no authority. The fixed consumer runs under a distinct existing execution lease in the synthetic harness. See [CP05 qualification](docs/cle-cp05-validation.md).

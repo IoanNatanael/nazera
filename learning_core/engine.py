@@ -10,7 +10,7 @@ import json
 import time
 from typing import Protocol
 
-from . import budget, policy, authorized, semantic
+from . import budget, policy, authorized, semantic, exact_use
 from .budget import BudgetExhausted
 from .contract import (Page, ContractError, canonical, digest, check_safe, fields,
                        identifier, ref, list_refs, _validate_fixture_evidence,
@@ -100,6 +100,8 @@ class LearningEngine:
                 if baseline is None: raise ContractError('baseline not found')
                 b=json.loads(baseline[0])
                 if digest(b)!=baseline[1]: raise ContractError('baseline integrity mismatch')
+                if self._mode is Mode.ACTIVE and admission_port is not None and b['environment']!='synthetic':
+                    raise ContractError('authorized ACTIVE requires a synthetic OFF baseline')
                 if b['environment']=='synthetic' and not self.isolated_experiment:
                     raise ContractError('synthetic baseline is experimental only')
         if self._mode is Mode.ACTIVE and not (self.isolated_experiment and active_authorized is True):
@@ -324,8 +326,11 @@ class LearningEngine:
         The host guard must span verification, SQLite transaction and commit.
         """
         authorized.validate_handle(handle)
-        if self.mode is not Mode.SHADOW or not self._learning_allowed():
-            raise PermissionError('authorized admission requires SHADOW')
+        if (self.mode not in (Mode.SHADOW,Mode.ACTIVE) or self._admission_port is None
+                or not self._learning_allowed()):
+            raise PermissionError('authorized admission requires guarded SHADOW or ACTIVE')
+        if self.mode is Mode.ACTIVE and not self.isolated_experiment:
+            raise PermissionError('authorized ACTIVE requires isolated experiment')
         with authorized.scope(self,'admit',duration_ms=duration_ms) as session:
             authorized.require(session,handle,'admit')
             with self.store.read() as c:
@@ -767,6 +772,8 @@ class LearningEngine:
     def retrieve(self,context,*,limit=5,duration_ms):
         """Only ACTIVE isolated experiment; returns structured data, not prompts."""
         if self.mode is not Mode.ACTIVE: return []
+        if self._admission_port is not None:
+            raise PermissionError('use exact authorized retrieval')
         if not self._learning_allowed(): return []
         if type(limit) is not int or not 1<=limit<=5: raise ContractError('invalid retrieval limit')
         check_safe(context)
@@ -792,3 +799,63 @@ class LearningEngine:
                 if len(output)==limit: break
         self._check_deadline(reservation)
         return output
+
+    def retrieve_authorized(self, request: exact_use.ExactUseRequest, *, duration_ms: int) -> exact_use.ExactUseResult:
+        """Examine exactly one lesson; no alternative candidate search."""
+        return self._exact_use('retrieve',request,duration_ms,None)
+
+    def reverify_for_consumption(self, request: exact_use.ExactUseRequest, *, expected_data_digest: str,
+                                 duration_ms: int) -> exact_use.ExactUseResult:
+        """Fresh epistemic check, never an operational consumption grant."""
+        exact_use.require_digest(expected_data_digest)
+        return self._exact_use('consume_recheck',request,duration_ms,expected_data_digest)
+
+    def _exact_use(self,operation,request,duration_ms,expected_data_digest):
+        X=exact_use
+        if type(request) is not X.ExactUseRequest:
+            raise ContractError('typed exact-use request required')
+        if (self.mode is not Mode.ACTIVE or self._admission_port is None or not self.isolated_experiment
+                or not self._learning_allowed()):
+            raise PermissionError('exact use requires guarded ACTIVE experiment')
+        context=X.ExactUseContext(authorized.AdmissionContext(operation,self.mode.value,self.baseline_id,
+            self.budget_id,str(self.store.path),duration_ms,1),request,expected_data_digest)
+        key=request.lesson.as_key(); handle=request.handle
+        not_eligible=X.ExactUseResult(X.ExactUseStatus.NOT_ELIGIBLE,None,None)
+        undetermined=X.ExactUseResult(X.ExactUseStatus.UNDETERMINED,None,None)
+        # Keep the host fence open until the guarded read and result finish.
+        with self._admission_port.session(context) as session:
+            authorized.require(session,handle,operation)
+            reservation=self._reserve('authorized_retrieve' if operation=='retrieve' else 'authorized_consume_recheck',
+                                      {'checks':2,'milliseconds':duration_ms})
+            with self.store.read() as c:
+                self._check_deadline(reservation)
+                if not self._scope_matches(c): raise ContractError('learning database scope mismatch')
+                authorized.require_journal_history(c)
+                # One primary-key lookup, no search or fallback. Require the
+                # latest revision and a single auxiliary root before evaluating.
+                lesson=self.store._get(c,'lesson',key)
+                if lesson is None or self.store._latest(c,'lesson',key[0])!=key[1]: return not_eligible
+                state=self.store._state(c,key)
+                if not self._policy_current(c,state) or lesson['dependencies'] or not policy.scope_supported(lesson):
+                    return not_eligible
+                roots=list_refs(lesson['evidence_refs'])
+                if len(roots)!=1 or not roots[0][0].startswith(authorized.PREFIX): return not_eligible
+                root=self.store._get(c,'evidence',roots[0])
+                if not root or root.get('authorized_observation',{}).get('handle')!=handle: return not_eligible
+                # The existing gate remains the sole eligibility evaluator.
+                # Exact authorized claims have no critical lesson dependencies.
+                if not self._eligible(c,key,session=session): return not_eligible
+                applicability=policy.applicability(lesson,request.application.as_policy_context())
+                if applicability!='applicable':
+                    return undetermined if applicability=='undetermined' else not_eligible
+                proof=root['authorized_observation']['attestation']
+                info=semantic.describe(lesson,proof)
+                recorded=state.get('details',{}).get('semantic')
+                if recorded!=info: return not_eligible
+                data=X.KnowledgeData(key[0],key[1],info['semantic_id'],info['reference_family'],
+                                     lesson['domain'],lesson['memory_type'],canonical(lesson['claim']))
+                data_digest=digest(data.as_record())
+                if expected_data_digest is not None and expected_data_digest!=data_digest: return not_eligible
+                self._recheck_authorized_return(c,lesson,session)
+                self._check_deadline(reservation)
+                return X.ExactUseResult(X.ExactUseStatus.ELIGIBLE,data,data_digest)

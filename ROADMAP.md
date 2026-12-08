@@ -64,3 +64,7 @@ Review the cumulative CP03 candidate within the [validated OFF scope](docs/cle-c
 ## CLE CP04 — synthetic qualification candidate
 
 CP04 delivers the guarded synthetic CLE-I4 path for review. ST-33/T20 and external qualification remain separate. See [CP04 scope and evidence](docs/cle-cp04-validation.md).
+
+## CLE CP05 — functional qualification candidate
+
+CP05 functional evidence is available for Draft review. Independent SECURITY, SEC-002 and broader ST-33 acceptance are tracked separately. See [the CP05 matrix](docs/cle-cp05-validation.md).

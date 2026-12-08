@@ -254,3 +254,7 @@ The [CP03 validation matrix](docs/cle-cp03-validation.md) records input hashes, 
 ## CLE CP04 — synthetic qualification candidate
 
 The [CP04 matrix](docs/cle-cp04-validation.md) records authorized artifact hashes, integrated and component evidence, and the remaining operational qualifications.
+
+## CLE CP05 — functional qualification candidate
+
+The [CP05 matrix](docs/cle-cp05-validation.md) records artifact identity, ET01–15, HT01–18, T20, the available ST-33 controls and the remaining independent qualifications.

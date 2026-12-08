@@ -196,6 +196,9 @@ class _Session:
     workspace: Path
     request_id: str = ''
     effect: list = field(default_factory=lambda:[False], compare=False, repr=False)
+    slot_kind: str = 'shadow'
+    consumer_lease: object = None
+    consumer_request: object = None
 
     def mark_effect(self):
         # Conservative boundary: subsequent error cannot prove absence.
@@ -204,7 +207,7 @@ class _Session:
     def _check(self, db):
         import execution_authority as authority
         if authority.is_stopped() or time.monotonic()>=self.deadline_mono:_deny('cle_operation_revoked_or_expired')
-        return budget.check_operation(db,self.id,self.owner,self.purpose,self.binding,time.time())
+        return budget.check_operation(db,self.id,self.owner,self.purpose,self.binding,time.time(),**({'slot_kind':self.slot_kind} if self.slot_kind!='shadow' else {}))
 
     def guard(self):
         authority,engine,_,paths,SC,_,gate=_runtime()
@@ -231,16 +234,22 @@ def _status_for(ident, **changes):
 
 
 @contextmanager
-def _session(purpose, binding, duration_ms, request_id=None, *, admission=None):
+def _session(purpose, binding, duration_ms, request_id=None, *, admission=None, consumer=None):
     if type(duration_ms) is not int or not MIN_DURATION<=duration_ms<=MAX_DURATION:_deny('cle_invalid_duration')
     if request_id is None:request_id=uuid.uuid4().hex
     if type(request_id) is not str or not budget.HEX32.fullmatch(request_id):_deny('cle_invalid_request_id')
+    if consumer is not None:
+        import cle_active_profile as active
+        active.require_active_harness()
+        if (type(consumer) is not dict or set(consumer)!={'mission_id','payload_digest','invocation_digest'} or purpose!='evidence' or not admission or admission[0].mode!='ACTIVE' or admission[0].operation!='consume_recheck' or consumer['invocation_digest']!=admission[2]):_deny('cle_active_consumer_denied')
+    elif admission and admission[0].operation=='consume_recheck':_deny('cle_active_consumer_required')
     authority,engine,ae,paths,SC,Grant,gate=_runtime()
     if authority.current() is not None:_deny('cle_admission_denied')
     owner='learning:'+uuid.uuid4().hex
     if not budget.HEX64.fullmatch(binding):_deny('cle_invalid_binding')
     started=time.monotonic()
-    replay=None;ident=None
+    replay=None;ident=None;consumer_lease=None;consumer_request=None
+    slot_kind='operator' if consumer is not None else 'shadow'
     with _bounded_gate(gate,started+duration_ms/1000):
         with engine.conn() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -254,9 +263,9 @@ def _session(purpose, binding, duration_ms, request_id=None, *, admission=None):
                 if info is None:_deny('cle_global_envelope_required')
                 now=time.time()
                 if now+duration_ms/1000>info[4]:_deny('cle_global_deadline')
-                ledger.register_grant(Grant(owner,frozenset(),frozenset(),1,0,0,
+                ledger.register_grant(Grant(owner,frozenset({'calculate'}) if consumer is not None else frozenset(),frozenset(),1,0,0,
                                             (duration_ms+999)//1000,now+duration_ms/1000,frozenset({'LOCAL'})))
-                ledger.acquire_activity(owner,'shadow')
+                ledger.acquire_activity(owner,slot_kind)
                 if admission is None:
                     ident=budget.operation(db,owner,purpose,binding,budget.vector(actions=1,milliseconds=duration_ms),now)
                 else:
@@ -266,6 +275,10 @@ def _session(purpose, binding, duration_ms, request_id=None, *, admission=None):
                     else:_deny('cle_admission_context_denied')
                     if purpose!='evidence':_deny('cle_admission_context_denied')
                     ident=reserve(db,owner,context,handle,binding,budget.vector(actions=1,checks=CHECKS[context.operation],milliseconds=duration_ms),now,invocation=invocation)
+                if consumer is not None:
+                    from security_control import ExecutionRequest
+                    consumer_request=ExecutionRequest.create(owner,'calculate',{'cle_consumer':consumer,'learning_operation':ident},seconds=1)
+                    consumer_lease=ledger.reserve(consumer_request)
                 budget.bind_request(db,request_id,ident)
         if replay is None:
             authority._OPERATOR_OWNERS.add(owner)
@@ -274,12 +287,12 @@ def _session(purpose, binding, duration_ms, request_id=None, *, admission=None):
     if replay is not None:
         yield _Replay(replay)
         return
-    session=_Session(owner,ident,purpose,binding,duration_ms,started+duration_ms/1000,paths.profile,paths.workspace,request_id)
+    session=_Session(owner,ident,purpose,binding,duration_ms,started+duration_ms/1000,paths.profile,paths.workspace,request_id,slot_kind=slot_kind,consumer_lease=consumer_lease,consumer_request=consumer_request)
     try:
         with _bounded_gate(gate,session.deadline_mono),engine.conn() as db:
             db.execute('BEGIN IMMEDIATE');SC.in_transaction(db)
             if session.check_fast():_deny('cle_operation_revoked_or_expired')
-            budget.check_operation(db,ident,owner,purpose,binding,time.time(),states=('RESERVED',))
+            budget.check_operation(db,ident,owner,purpose,binding,time.time(),states=('RESERVED',),**({'slot_kind':slot_kind} if slot_kind!='shadow' else {}))
             db.execute("UPDATE cle_operation SET state='ADMITTED' WHERE id=? AND state='RESERVED'",(ident,))
         _status_for(ident,last_result={'operation':ident,'purpose':purpose,'state':'ADMITTED'})
         yield session

@@ -97,3 +97,7 @@ The cumulative candidate starts from Draft PR #25 at `bf6d369644ca9bf98db0dbe534
 ## CLE CP04 — synthetic qualification candidate
 
 CP04 extends the CP03 checkpoint in Draft PR #26. The integrated temporary harness exercises the real admission and Learning Gate path. Product default remains OFF. See the [CP04 validation matrix](docs/cle-cp04-validation.md).
+
+## CLE CP05 — functional qualification candidate
+
+CP05 extends CP04 in Draft PR #26. The fixed consumer and the real authority are qualified on the temporary synthetic path. Product default is OFF. See the [CP05 matrix](docs/cle-cp05-validation.md).

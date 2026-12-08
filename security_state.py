@@ -43,6 +43,14 @@ def snapshot(db):
         if 'cle_shadow_profile' in found:
             if cle_present!=set(CLE_TABLES):raise deny()
             tables=(*tables,'cle_shadow_profile')
+        # CP05 experimental administrative journal and manifest are one group.
+        # Do not silently adopt a partial installation or combine SHADOW and ACTIVE.
+        active=('cle_active_profile','cle_active_admin')
+        active_present=set(active)&found
+        if active_present:
+            if active_present!=set(active) or cle_present!=set(CLE_TABLES) or 'cle_shadow_profile' in found:
+                raise deny()
+            tables=(*tables,*active)
     present=set(tables)&found
     if not present or activation is not None and activation not in found:return None
     if present!=set(tables):raise deny()

@@ -106,3 +106,7 @@ EIR-01–03 remain open for the real guarded Core admission, propagation and res
 ## CLE CP04 — synthetic qualification candidate
 
 CP04 reauthorizes only an opted-in, intact temporary profile. Split-commit uncertainty requires reconciliation. The tests establish neither cross-database atomicity nor a hard latency bound. See [CP04 limitations](docs/cle-cp04-validation.md).
+
+## CLE CP05 — functional qualification candidate
+
+CP05 measures pinned source and module origins. It does not attest memory contents. The authority and Core stores have separate commit boundaries and keep uncertainty quarantined where needed. See [CP05 evidence and limits](docs/cle-cp05-validation.md).

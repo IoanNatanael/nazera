@@ -12,21 +12,28 @@ import time
 
 import cle_budget as b
 
-CHECKS={'admit':1,'validate':2,'applicability':2,'ingest':0}
+CHECKS={'admit':1,'validate':2,'applicability':2,'ingest':0,'retrieve':2,'consume_recheck':2}
 STAGES={
     'ingest':(),
     'admit':('admit','resolve','verify','verified','commit_admission'),
     'validate':('validate','resolve','verify','verified','eligible','evaluate_gate','promote','commit_promotion'),
     'applicability':('resolve','verify','verified','eligible','evaluate_gate','reuse','return_eligible'),
     'revoke':('revoke','commit_revocation'),
+    'retrieve':('retrieve','resolve','verify','verified','eligible','evaluate_gate','reuse','return_eligible'),
+    'consume_recheck':('consume_recheck','resolve','verify','verified','eligible','evaluate_gate','reuse','return_eligible'),
 }
 
 
 def scope(context):
     from learning_core.authorized import AdmissionContext
     from learning_core.contract import identifier
-    if type(context) is not AdmissionContext or context.mode!='SHADOW' or context.operation not in STAGES or context.limit is not None:
+    if type(context) is not AdmissionContext or context.mode not in ('SHADOW','ACTIVE') or context.operation not in STAGES:
         b.deny('cle_admission_context_denied')
+    exact=context.operation in ('retrieve','consume_recheck')
+    if exact:
+        if context.mode!='ACTIVE' or type(context.limit) is not int or context.limit!=1:b.deny('cle_admission_context_denied')
+    elif context.limit is not None:b.deny('cle_admission_context_denied')
+    if context.mode=='ACTIVE' and context.operation=='applicability':b.deny('cle_admission_context_denied')
     for value in (context.baseline_id,context.budget_id):identifier(value)
     if type(context.store_path) is not str or not Path(context.store_path).is_absolute():b.deny('cle_admission_store_denied')
     return b.canonical({k:getattr(context,k) for k in ('mode','baseline_id','budget_id','store_path')})
@@ -122,15 +129,25 @@ def reserve(db,owner,context,handle,binding,requested,now,*,invocation=None):
     b.require_transaction(db)
     if b.unresolved(db):b.deny('cle_reconciliation_required')
     if context.operation not in CHECKS or binding!=operation_binding(context,handle,invocation):b.deny('cle_admission_context_denied')
+    if context.mode=='ACTIVE':
+        import cle_active_profile as active
+        import learning_host as host
+        import execution_authority as authority
+        paths=host._runtime()[3]
+        def guard():
+            if authority.is_stopped():b.deny('cle_active_stopped')
+        active.verify(db,paths,json.loads(scope(context)),guard)
+        if context.operation in ('retrieve','consume_recheck') and invocation is None:b.deny('cle_active_exact_context_denied')
     if context.operation!='ingest':lookup(db,context,handle)
-    else:
+    elif context.mode=='SHADOW':
         import cle_shadow_profile as profile
         if profile.load(db)['scope']!=json.loads(scope(context)):b.deny('cle_shadow_scope_changed')
     req=b.amounts(requested)
     slot=db.execute('SELECT owner,kind FROM execution_activity').fetchone()
     ctl=db.execute('SELECT policy,stopped FROM control WHERE singleton=1').fetchone()
     grant=db.execute('SELECT policy,revoked,deadline FROM grants WHERE mission=?',(owner,)).fetchone()
-    if (slot is None or tuple(slot)!=(owner,'shadow') or ctl is None or tuple(ctl)!=(POLICY.identity,0)
+    kind='operator' if context.mode=='ACTIVE' and context.operation=='consume_recheck' else 'shadow'
+    if (slot is None or tuple(slot)!=(owner,kind) or ctl is None or tuple(ctl)!=(POLICY.identity,0)
             or grant is None or tuple(grant[:2])!=(POLICY.identity,0) or now+req['milliseconds']/1000>grant[2]
             or req['actions']!=1 or req['checks']!=CHECKS[context.operation] or any(req[k] for k in ('calls','tokens','cost_micros'))):
         b.deny('cle_admission_reservation_denied')

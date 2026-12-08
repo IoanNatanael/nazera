@@ -17,6 +17,7 @@ from .contract import ContractError, canonical, digest, identifier, check_safe
 from .release_reader import _evidence_key
 
 if TYPE_CHECKING:
+    from .exact_use import ExactUseContext
     from learning_evidence_adapter import (AuthorizedEvidenceAdapter, EvidenceRequest,
                                           AuthorityDecision)
 
@@ -51,7 +52,7 @@ class AdmissionSession(Protocol):
     def check(self, handle: str, stage: str) -> AuthorityDecision: ...
 
 class AdmissionPort(Protocol):
-    def session(self, context: AdmissionContext) -> ContextManager[AdmissionSession]: ...
+    def session(self, context: AdmissionContext | ExactUseContext) -> ContextManager[AdmissionSession]: ...
 
 @contextmanager
 def scope(engine, operation, *, duration_ms=None, limit=None):

@@ -148,3 +148,7 @@ Combined the verified Boundary-01 and Host GEN2 CP03 deltas. Preserved the produ
 ## CLE CP04 — synthetic qualification candidate
 
 Combined the CP04 epistemic and Host deltas on CP03, pinned the reconciled OFF guard and added explicit synthetic restart reauthorization. See [CP04](docs/cle-cp04-validation.md).
+
+## CLE CP05 — functional qualification candidate
+
+Integrated CP05 exact use, the temporary ACTIVE manifest and deterministic consumer. Added qualification of the real dispatch, accounting and restart path with the product OFF. See [CP05](docs/cle-cp05-validation.md).

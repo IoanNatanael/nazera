@@ -28,7 +28,7 @@ BASE_BLOBS = {
     'evidence_integrity.py':'961c675c3d18b029feb94ac84179d6f6a8b6caf0',
     'identity.py':'6eb5fefb24130243f93d1a164efe37088e374a52',
     'learning_core/policy.py':'4070bc531c8a66d161a17c1f70e3c5b3332a98d3',
-    'learning_core/engine.py':'330e68a8fb04f09f7c3f59a24810c1fd2a5d80f8',
+    'learning_core/engine.py':'e1ddb7a8d4bc5fdc387d26c53e3b506c743dce30',
     'learning_core/contract.py':'617c717eef309bde28ee98d558ffb1d76364bf21',
     'learning_core/release_reader.py':'1695348d9a1831a980516c57f31dda42a6c353c5',
 }

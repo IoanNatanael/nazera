@@ -261,9 +261,11 @@ def _session(purpose, binding, duration_ms, request_id=None, *, admission=None):
                     ident=budget.operation(db,owner,purpose,binding,budget.vector(actions=1,milliseconds=duration_ms),now)
                 else:
                     from cle_admission_registry import reserve,CHECKS
-                    context,handle=admission
+                    if len(admission)==2:context,handle=admission;invocation=None
+                    elif len(admission)==3:context,handle,invocation=admission
+                    else:_deny('cle_admission_context_denied')
                     if purpose!='evidence':_deny('cle_admission_context_denied')
-                    ident=reserve(db,owner,context,handle,binding,budget.vector(actions=1,checks=CHECKS[context.operation],milliseconds=duration_ms),now)
+                    ident=reserve(db,owner,context,handle,binding,budget.vector(actions=1,checks=CHECKS[context.operation],milliseconds=duration_ms),now,invocation=invocation)
                 budget.bind_request(db,request_id,ident)
         if replay is None:
             authority._OPERATOR_OWNERS.add(owner)

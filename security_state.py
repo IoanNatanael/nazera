@@ -38,6 +38,11 @@ def snapshot(db):
         if cle_present:
             if cle_present!=set(CLE_TABLES) or not set(tables)<=found:raise deny()
             tables=(*tables,*CLE_TABLES)
+        # Optional SHADOW manifest is additive. Absence preserves CP03 digest;
+        # removing an existing manifest changes the expected anchored digest.
+        if 'cle_shadow_profile' in found:
+            if cle_present!=set(CLE_TABLES):raise deny()
+            tables=(*tables,'cle_shadow_profile')
     present=set(tables)&found
     if not present or activation is not None and activation not in found:return None
     if present!=set(tables):raise deny()

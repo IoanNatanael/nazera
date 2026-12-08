@@ -60,3 +60,7 @@ CLE-I1 packages the recovered Core with the product still OFF; it does not satis
 ## CLE cumulative integration CP03 — Draft candidate
 
 Review the cumulative CP03 candidate within the [validated OFF scope](docs/cle-cp03-validation.md). Later qualification requires real guarded Core admission, revocation propagation, reservation linkage and ST-33/T20 evidence under a separate mandate.
+
+## CLE CP04 — synthetic qualification candidate
+
+CP04 delivers the guarded synthetic CLE-I4 path for review. ST-33/T20 and external qualification remain separate. See [CP04 scope and evidence](docs/cle-cp04-validation.md).

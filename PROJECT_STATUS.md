@@ -93,3 +93,7 @@ See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.
 ## CLE cumulative integration CP03 — Draft candidate
 
 The cumulative candidate starts from Draft PR #25 at `bf6d369644ca9bf98db0dbe5349542a062b5ea77`. The two archives, combined OFF tests, exact Worker I engine and real authority ledger are covered in [the CP03 validation matrix](docs/cle-cp03-validation.md). The candidate is for Draft review in its OFF scope. EIR-01–03 remain open.
+
+## CLE CP04 — synthetic qualification candidate
+
+CP04 extends the CP03 checkpoint in Draft PR #26. The integrated temporary harness exercises the real admission and Learning Gate path. Product default remains OFF. See the [CP04 validation matrix](docs/cle-cp04-validation.md).

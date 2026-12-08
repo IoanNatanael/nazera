@@ -144,13 +144,20 @@ class HostIntegrationTests(unittest.TestCase):
         self.assertFalse(self.db.exists())
 
     def test_request_and_observation_persist_under_common_integrity_anchor(self):
+        import cle_shadow_profile
         import security_state
         from learning_admission_port import register_observation, revoke_observation
         from learning_core.authorized import AdmissionContext
         from learning_core.contract import canonical
         from learning_evidence_adapter import EvidenceRef, EvidenceRequest
+        from test_cle_cp04_shadow_local import synthetic_baseline
 
-        self.configure()
+        self.profile = self.enterContext(cle_shadow_profile.synthetic_profile())
+        self.enterContext(isolated_storage(self.profile))
+        self.source = self.profile / 'studio.sqlite'
+        host.configure_envelope(total=b.vector(actions=30,milliseconds=500_000,checks=40),
+            execution=b.vector(actions=12,milliseconds=100_000),
+            learning=b.vector(actions=18,milliseconds=400_000,checks=40),deadline=time.time()+1800)
         mid = self.mission()
         request_id = 'f' * 32
         result = host.observe(request_id=request_id)
@@ -160,14 +167,16 @@ class HostIntegrationTests(unittest.TestCase):
         request = EvidenceRequest(reader.source_id, mid, exp['experience_id'], exp['revision'],
                                   EvidenceRef(exp['output_evidence_id'], 1))
         shadow = self.profile / 'learning' / 'shadow.sqlite'
-        shadow.touch()  # Registration checks the path but never opens the store.
         context = AdmissionContext('admit', 'SHADOW', 'fixture-baseline', 'fixture-budget',
                                    str(shadow), 1000)
+        baseline, allocation = synthetic_baseline(context)
+        cle_shadow_profile.initialize(context, baseline, allocation, time.time()+900)
+        before = shadow.read_bytes()
         claim = canonical({'kind': 'exact_arithmetic', 'op': 'mul', 'a': 17, 'b': 23,
                            'numerator': 391, 'denominator': 1})
         handle = register_observation(context, request, claim)
         revoke_observation(replace(context, operation='revoke', duration_ms=None), handle)
-        self.assertEqual(shadow.read_bytes(), b'')
+        self.assertEqual(shadow.read_bytes(), before)
 
         anchor = security_state.anchor_path(self.source).read_bytes()
         with closing(security_state.connect(self.source)) as db:

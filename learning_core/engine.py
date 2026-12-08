@@ -10,7 +10,7 @@ import json
 import time
 from typing import Protocol
 
-from . import budget, policy, authorized
+from . import budget, policy, authorized, semantic
 from .budget import BudgetExhausted
 from .contract import (Page, ContractError, canonical, digest, check_safe, fields,
                        identifier, ref, list_refs, _validate_fixture_evidence,
@@ -185,10 +185,10 @@ class LearningEngine:
                     c.execute("SELECT 1 FROM experience WHERE json_type(body,'$.release_projection') IS NOT NULL LIMIT 1").fetchone()
                     or c.execute("SELECT 1 FROM evidence WHERE json_type(body,'$.authorized_observation') IS NOT NULL LIMIT 1").fetchone()):
                 raise ContractError('fixture pages forbidden in a journal store')
-            if release_projection and (
-                    c.execute("SELECT 1 FROM experience WHERE json_type(body,'$.release_projection') IS NULL LIMIT 1").fetchone()
-                    or c.execute("SELECT 1 FROM evidence WHERE json_type(body,'$.release_projection') IS NULL AND json_type(body,'$.authorized_observation') IS NULL LIMIT 1").fetchone()):
-                raise ContractError('journal pages forbidden in a fixture store')
+            if release_projection:
+                try: authorized.require_journal_history(c)
+                except ContractError as exc:
+                    raise ContractError('journal pages forbidden in a fixture store') from exc
             current=c.execute('SELECT cursor FROM cursors WHERE source=?',(source,)).fetchone()
             if (current[0] if current else None)!=cursor: raise ContractError('cursor changed concurrently; retry')
             evidence_added=[]; experience_added=[]
@@ -258,6 +258,7 @@ class LearningEngine:
 
     def detect(self, *, duration_ms, limit=500):
         if not self._learning_allowed(): return 0
+        if self._admission_port is not None: return 0  # authorized admission owns proposals
         if type(limit) is not int or not 1<=limit<=5000: raise ContractError('invalid detection limit')
         r=self._reserve('detect',{'milliseconds':duration_ms})
         count=0
@@ -291,6 +292,7 @@ class LearningEngine:
         unless explicitly authorized by the trusted host.
         """
         if not self._learning_allowed(): return []
+        if self._admission_port is not None: return []  # no fixture extraction in host path
         if type(provider.live) is not bool: raise ContractError('provider must declare live flag')
         if provider.live and (authorized_live is not True or not self.isolated_experiment): raise PermissionError('live extraction requires isolated explicit authorization')
         if provider.live and (request.get('calls',0)<1 or request.get('tokens',0)<1): raise ContractError('live extraction requires call and token reservation')
@@ -326,15 +328,15 @@ class LearningEngine:
             raise PermissionError('authorized admission requires SHADOW')
         with authorized.scope(self,'admit',duration_ms=duration_ms) as session:
             authorized.require(session,handle,'admit')
+            with self.store.read() as c:
+                authorized.require_journal_history(c)
             r=self._reserve('authorized_admission',{'checks':1,'milliseconds':duration_ms})
             record=authorized.verify(session,handle)
             body=authorized.evidence(record,handle)
             with self.store.transaction() as c:
                 if not self._scope_matches(c): raise ContractError('learning database scope mismatch')
                 # Admission is never permitted in a mixed legacy fixture database.
-                if (c.execute("SELECT 1 FROM experience WHERE json_type(body,'$.release_projection') IS NULL LIMIT 1").fetchone()
-                        or c.execute("SELECT 1 FROM evidence WHERE json_type(body,'$.release_projection') IS NULL AND json_type(body,'$.authorized_observation') IS NULL LIMIT 1").fetchone()):
-                    raise ContractError('fixture history forbidden in authorized admission store')
+                authorized.require_journal_history(c)
                 expkey,origkey=authorized.check_original(self.store,c,record)
                 key=(body['id'],1)
                 # A non-secret registry reference must never be rebound to a
@@ -357,7 +359,8 @@ class LearningEngine:
                 lesson=self._propose(c,p,expkey,{key})
                 if prior is None:
                     self.store._audit(c,'authorized_observation_admitted',{'evidence':list(key),
-                        'experience':list(expkey),'lesson':list(lesson),'attestation_id':record['attestation_id']})
+                        'experience':list(expkey),'lesson':list(lesson),'attestation_id':record['attestation_id'],
+                        'semantic':semantic.describe(p,record)})
                 authorized.require(session,handle,'commit_admission')
                 self._check_deadline(r)
             return lesson
@@ -409,7 +412,8 @@ class LearningEngine:
         for e in evs: c.execute('INSERT INTO lesson_evidence VALUES (?,?,?,?)',(*key,*e))
         for dep in body['dependencies']:
             c.execute('INSERT INTO lesson_edge VALUES (?,?,?,?,?)',(*key,dep['id'],dep['revision'],int(dep['critical'])))
-        self.store._decision(c,key,'candidate','proposed_by_extractor')
+        self.store._decision(c,key,'candidate','proposed_by_extractor',
+                             details={'semantic':semantic.describe(body)})
         return key
 
     def _policy_current(self,c,state):
@@ -456,21 +460,34 @@ class LearningEngine:
                     or list_refs(body['dependencies'])!=[origkey]):
                 raise ContractError('auxiliary lineage mismatch')
             proof=body['authorized_observation']['attestation']
+            semantic_identity=semantic.describe(lesson,proof)
             return {roots[0]:body},{'blocked':False,'reasons':[],
                 'authorized_handle':handle,'attestation_id':proof['attestation_id'],
+                'semantic':semantic_identity,
                 'provenance':{'blocked':False,'reasons':[],
                     'semantic_origins':body['semantic_origins'],
                     'shared_origins_or_data':False,'independence_unconfirmed':True,
                     'declared_confirmed_origins':body['semantic_origins'],
+                    'reference_families':[semantic_identity['reference_family']],
                     'original_independence':'UNKNOWN','original_evidence':list(origkey)}}
         except Exception:
             return {},{'blocked':True,'reasons':['authorized_observation_unavailable'],
                 'provenance':{'blocked':True,'reasons':['authorized_observation_unavailable']}}
 
     def _eligibility_details(self,c,lesson,*,visited,session=None):
+        if self._admission_port is not None:
+            # Same history prerequisite as admission and validation. Run inside
+            # the guarded scope; do not require new reads during host startup.
+            try: authorized.require_journal_history(c)
+            except ContractError:
+                return {},{'blocked':True,'reasons':['fixture_history_not_eligible'],
+                           'provenance':{'blocked':True,'reasons':['fixture_history_not_eligible']}}
         closure=self._evidence_closure(c,list_refs(lesson['evidence_refs']))
         if any(authorized.is_aux(e) for e in closure.values()):
             return self._authorized_details(c,lesson,closure,session)
+        if self._admission_port is not None:
+            return {},{'blocked':True,'reasons':['fixture_history_not_eligible'],
+                       'provenance':{'blocked':True,'reasons':['fixture_history_not_eligible']}}
         blocked=[]
         for exp_key in list_refs(lesson['experience_refs']):
             e=self.store._get(c,'experience',exp_key)
@@ -512,6 +529,7 @@ class LearningEngine:
             # Authorize the exact admitted handle before consuming its budget.
             # The immutable lesson is re-read in the write transaction below.
             with self.store.read() as c:
+                if self._admission_port is not None: authorized.require_journal_history(c)
                 lesson=self.store._get(c,'lesson',key)
                 roots=list_refs(lesson['evidence_refs']) if lesson else []
                 aux=[k for k in roots if k[0].startswith(authorized.PREFIX)]
@@ -527,6 +545,7 @@ class LearningEngine:
     def _validate_in_scope(self,key,duration_ms,session,*,checks):
         r=self._reserve('validate',{'checks':checks,'milliseconds':duration_ms})
         with self.store.transaction() as c:
+            if self._admission_port is not None: authorized.require_journal_history(c)
             lesson=self.store._get(c,'lesson',key); state=self.store._state(c,key)
             if not lesson or not state or state['state']=='superseded': raise ContractError('lesson revision not validatable')
             # Persisted authorized proofs must not be evaluated through the
@@ -554,7 +573,12 @@ class LearningEngine:
                 # No exception body is retained: may contain data/secrets.
                 decision,reason,details='uncertain','validator_unavailable',{}
             self._check_deadline(r)
+            details.setdefault('semantic',semantic.describe(lesson))
+            if decision=='refuted' and reason=='independent_reference_counterexample':
+                details['semantic_refutation']=details['semantic']['semantic_id']
             self.store._decision(c,key,decision,reason,policy.POLICY,details)
+            if decision=='refuted' and reason=='independent_reference_counterexample':
+                self._suspend_semantic_peers(c,key,lesson,r)
             if decision in {'uncertain','refuted','contested'}:
                 # The root already has its decision. Suspend all critical dependents.
                 dependents=c.execute('SELECT id,rev FROM lesson_edge WHERE dep_id=? AND dep_rev=? AND critical=1',key).fetchall()
@@ -572,6 +596,27 @@ class LearningEngine:
             if decision=='validated' and 'authorized_handle' in details:
                 authorized.require(session,details['authorized_handle'],'commit_promotion')
             return decision
+
+    def _suspend_semantic_peers(self,c,key,lesson,reservation):
+        """Only a protected epistemic refutation, not an access revocation.
+
+        Use the existing append-only suspension. Equivalent peers are never
+        directly marked refuted; only validate() can make that decision.
+        The protected oracle independently checks any future use of an alias.
+        No change to historical lesson IDs or digests is required.
+        """
+        target=semantic.lesson_identity(lesson)
+        if target is None: return
+        roots=[]
+        for peer in c.execute("SELECT l.id,l.rev FROM lesson l JOIN decision d ON d.seq=(SELECT MAX(seq) FROM decision WHERE id=l.id AND rev=l.rev) WHERE d.state='validated' AND json_extract(l.body,'$.claim.kind')=?",(lesson['claim']['kind'],)):
+            self._check_deadline(reservation)
+            if peer==key: continue
+            other=self.store._get(c,'lesson',peer)
+            if semantic.lesson_identity(other)==target:
+                roots.append(peer)
+        affected=self.store._suspend(c,roots,'semantic_claim_refuted')
+        self.store._audit(c,'semantic_refutation',{'lesson':list(key),'semantic_id':target,'affected':len(affected)})
+        self._check_deadline(reservation)
 
     @staticmethod
     def _root_counterrecord(e):

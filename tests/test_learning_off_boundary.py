@@ -24,9 +24,11 @@ CONTRACT_BLOBS={
 CORE_BLOBS={
     '__init__.py':'be3e714822a58044fd955c76fddef30b3d4beb5c','budget.py':'7103e49eb600de1273be9f606c5bf15ae8dff0a5',
     'contract.py':'617c717eef309bde28ee98d558ffb1d76364bf21','demo.py':'c173c78df1290f81d33b8cd8141693e1350e6b68',
-    'engine.py':'9a867ec5f0c58193377ac9e0dd6353911a2b4ca4','offline.py':'76852d18deee0bb9d0ebce2770ec9ee29f5303d1',
+    'engine.py':'330e68a8fb04f09f7c3f59a24810c1fd2a5d80f8','offline.py':'76852d18deee0bb9d0ebce2770ec9ee29f5303d1',
     'policy.py':'4070bc531c8a66d161a17c1f70e3c5b3332a98d3','release_reader.py':'1695348d9a1831a980516c57f31dda42a6c353c5',
     'store.py':'70d60cf0b9171f00203eb2851ac7498edacfac6d',
+    'authorized.py':'d8a04094d51bf4be35f11a808f2163e3fade9e1b',
+    'semantic.py':'fda0f1e3631d2c1c6e8d1f9437295d3a70f057ea',
 }
 
 def git_blob(path):
@@ -81,17 +83,15 @@ class LearningOffBoundaryTests(unittest.TestCase):
     def test_shared_experience_contract_files_match_v0124_baseline(self):
         for relative,expected in CONTRACT_BLOBS.items():
             with self.subTest(path=relative):self.assertEqual(git_blob(ROOT/relative),expected)
-    def test_core_iteration3_source_is_unchanged(self):
+    def test_core_source_matches_the_exact_approved_blobs(self):
         for relative,expected in CORE_BLOBS.items():
             with self.subTest(path=relative):
-                allowed={expected}
-                if relative=='engine.py':allowed.add('e0724f6acc48a2baa2b879a30e4df278f177b2a7')
-                self.assertIn(git_blob(ROOT/'learning_core'/relative),allowed)
+                self.assertEqual(git_blob(ROOT/'learning_core'/relative),expected)
 
     def test_detached_learning_imports_are_limited_to_explicit_host_functions(self):
         # Reconciles Worker I's detached-only AST check with the approved host
         # imports. No arbitrary modules, top-level Core imports or activation.
-        allowed={'learning_host.py','learning_authority_port.py','learning_admission_port.py','cle_admission_registry.py'}
+        allowed={'learning_host.py','learning_authority_port.py','learning_admission_port.py','cle_admission_registry.py','cle_shadow_profile.py'}
         for path in ROOT.glob('*.py'):
             if path.name=='learning_evidence_adapter.py':continue
             tree=ast.parse(path.read_text(encoding='utf-8'),filename=str(path))

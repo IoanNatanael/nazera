@@ -12,8 +12,9 @@ import time
 
 import cle_budget as b
 
-CHECKS={'admit':1,'validate':2,'applicability':2}
+CHECKS={'admit':1,'validate':2,'applicability':2,'ingest':0}
 STAGES={
+    'ingest':(),
     'admit':('admit','resolve','verify','verified','commit_admission'),
     'validate':('validate','resolve','verify','verified','eligible','evaluate_gate','promote','commit_promotion'),
     'applicability':('resolve','verify','verified','eligible','evaluate_gate','reuse','return_eligible'),
@@ -31,10 +32,17 @@ def scope(context):
     return b.canonical({k:getattr(context,k) for k in ('mode','baseline_id','budget_id','store_path')})
 
 
-def operation_binding(context,handle):
+def operation_binding(context,handle,invocation=None):
     from learning_core.authorized import validate_handle
-    validate_handle(handle);scope(context)
-    return b.digest({'context':asdict(context),'handle':handle})
+    scope(context)
+    if context.operation=='ingest':
+        if handle is not None:b.deny('cle_admission_context_denied')
+    else:validate_handle(handle)
+    value={'context':asdict(context),'handle':handle}
+    if invocation is not None:
+        if type(invocation) is not str or not b.HEX64.fullmatch(invocation):b.deny('cle_admission_invocation_denied')
+        value['invocation']=invocation
+    return b.digest(value)
 
 
 def operator_check(db, owner, now):
@@ -53,6 +61,7 @@ def register(db,owner,context,request,claim_json,material,now):
     from learning_evidence_adapter import _request_valid
     from learning_core import contract,policy
     b.require_transaction(db);operator_check(db,owner,now)
+    if context.operation!='admit':b.deny('cle_admission_context_denied')
     if not b.installed(db):b.deny('cle_global_envelope_required')
     _request_valid(request)
     claim=json.loads(claim_json)
@@ -106,14 +115,17 @@ def tombstone(db,owner,context,handle,now):
         db.execute('UPDATE cle_observation SET revoked=1,propagation_pending=1 WHERE handle=?',(handle,))
 
 
-def reserve(db,owner,context,handle,binding,requested,now):
+def reserve(db,owner,context,handle,binding,requested,now,*,invocation=None):
     """One precharge per invocation; never a bearer-handle authorization."""
     from security_control import POLICY
     import uuid
     b.require_transaction(db)
     if b.unresolved(db):b.deny('cle_reconciliation_required')
-    if context.operation not in CHECKS or binding!=operation_binding(context,handle):b.deny('cle_admission_context_denied')
-    lookup(db,context,handle)
+    if context.operation not in CHECKS or binding!=operation_binding(context,handle,invocation):b.deny('cle_admission_context_denied')
+    if context.operation!='ingest':lookup(db,context,handle)
+    else:
+        import cle_shadow_profile as profile
+        if profile.load(db)['scope']!=json.loads(scope(context)):b.deny('cle_shadow_scope_changed')
     req=b.amounts(requested)
     slot=db.execute('SELECT owner,kind FROM execution_activity').fetchone()
     ctl=db.execute('SELECT policy,stopped FROM control WHERE singleton=1').fetchone()

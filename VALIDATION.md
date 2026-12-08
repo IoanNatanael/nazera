@@ -250,3 +250,7 @@ See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.
 ## CLE cumulative integration CP03 — Draft candidate
 
 The [CP03 validation matrix](docs/cle-cp03-validation.md) records input hashes, test counts, local corrections, observed common-ledger integrity and the remaining AdmissionPort, EIR and Host contract evidence.
+
+## CLE CP04 — synthetic qualification candidate
+
+The [CP04 matrix](docs/cle-cp04-validation.md) records authorized artifact hashes, integrated and component evidence, and the remaining operational qualifications.

@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from typing import Protocol, ContextManager, TYPE_CHECKING
 import json
 import re
-from . import policy
+from . import policy, semantic
 from .contract import ContractError, canonical, digest, identifier, check_safe
 from .release_reader import _evidence_key
 
@@ -104,6 +104,7 @@ def verify(session, handle):
     require(session,handle,'verified')
     record=json.loads(canonical(a.as_record()))
     check_safe(record)
+    semantic.reference_family(record)
     return record
 
 
@@ -200,3 +201,23 @@ def current(store,c,body,session):
 
 def is_aux(body):
     return 'authorized_observation' in body or body.get('id','').startswith(PREFIX)
+
+
+def require_journal_history(c):
+    """Structural prerequisite for authorized profile use, not proof of adoption.
+
+    Must execute under the host's protected read/transaction. The host still
+    owns provenance, registered path/scope, integrity anchor and exclusivity.
+    Existing fixture databases remain untouched and standalone-only.
+    """
+    if (c.execute("SELECT 1 FROM experience WHERE COALESCE(json_type(body,'$.release_projection'),'')<>'object' LIMIT 1").fetchone()
+            or c.execute("SELECT 1 FROM evidence WHERE COALESCE(json_type(body,'$.release_projection'),'')<>'object' AND COALESCE(json_type(body,'$.authorized_observation'),'')<>'object' LIMIT 1").fetchone()
+            or c.execute("""SELECT 1 FROM lesson l WHERE
+                COALESCE(json_array_length(l.body,'$.evidence_refs'),-1)<>1
+                OR NOT EXISTS(SELECT 1 FROM lesson_evidence le JOIN evidence e ON e.id=le.ev_id AND e.rev=le.ev_rev
+                    WHERE le.id=l.id AND le.rev=l.rev AND substr(e.id,1,14)='authorized-ev:'
+                    AND json_type(e.body,'$.authorized_observation')='object')
+                OR NOT EXISTS(SELECT 1 FROM lesson_experience lx JOIN experience x ON x.id=lx.exp_id AND x.rev=lx.exp_rev
+                    WHERE lx.id=l.id AND lx.rev=l.rev AND json_type(x.body,'$.release_projection')='object')
+                LIMIT 1""").fetchone()):
+        raise ContractError('fixture history forbidden in authorized admission store')

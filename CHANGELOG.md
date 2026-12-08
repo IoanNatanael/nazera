@@ -144,3 +144,7 @@ See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.
 ## CLE cumulative integration CP03 — Draft candidate
 
 Combined the verified Boundary-01 and Host GEN2 CP03 deltas. Preserved the product OFF default and added an integration check for the shared anchor over request receipts and observation tombstones. See [CP03 validation](docs/cle-cp03-validation.md).
+
+## CLE CP04 — synthetic qualification candidate
+
+Combined the CP04 epistemic and Host deltas on CP03, pinned the reconciled OFF guard and added explicit synthetic restart reauthorization. See [CP04](docs/cle-cp04-validation.md).

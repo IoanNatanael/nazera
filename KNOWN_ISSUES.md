@@ -102,3 +102,7 @@ See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.
 ## CLE cumulative integration CP03 — Draft candidate
 
 EIR-01–03 remain open for the real guarded Core admission, propagation and restart path. The current evidence does not establish a hard latency bound, cross-database atomicity or ST-33/T20 acceptance. See [CP03 validation](docs/cle-cp03-validation.md).
+
+## CLE CP04 — synthetic qualification candidate
+
+CP04 reauthorizes only an opted-in, intact temporary profile. Split-commit uncertainty requires reconciliation. The tests establish neither cross-database atomicity nor a hard latency bound. See [CP04 limitations](docs/cle-cp04-validation.md).

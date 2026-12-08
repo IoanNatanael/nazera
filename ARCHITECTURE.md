@@ -121,3 +121,7 @@ See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.
 ## CLE cumulative integration CP03 — Draft candidate
 
 Runtime stays OFF by default. The private status route reports volatile state. Trusted local OBSERVE and the explicit admission interfaces share the existing authority ledger and its integrity anchor. The Worker I extension remains responsible for epistemic evaluation. See [CP03 validation](docs/cle-cp03-validation.md).
+
+## CLE CP04 — synthetic qualification candidate
+
+The synthetic harness anchors the SHADOW store and binds Core reservations to the common authority. GuardedStore requires journal history within protected reads and writes. Optional process reauthorization is explicit and bound to the existing temporary profile and manifest. See [CP04](docs/cle-cp04-validation.md).

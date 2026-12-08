@@ -7,6 +7,7 @@ from contextlib import closing
 from copy import deepcopy
 from dataclasses import replace
 import hashlib
+import importlib
 import json
 from pathlib import Path
 import sqlite3
@@ -26,12 +27,13 @@ from learning_evidence_adapter import (Access, Attestation, AuthorityDecision,
 BASE_BLOBS = {
     'experience_journal.py':'43cc47b7922d65d7b5b3582b5ed3440cce0f7055',
     'evidence_integrity.py':'961c675c3d18b029feb94ac84179d6f6a8b6caf0',
-    'identity.py':'6eb5fefb24130243f93d1a164efe37088e374a52',
     'learning_core/policy.py':'4070bc531c8a66d161a17c1f70e3c5b3332a98d3',
     'learning_core/engine.py':'e1ddb7a8d4bc5fdc387d26c53e3b506c743dce30',
     'learning_core/contract.py':'617c717eef309bde28ee98d558ffb1d76364bf21',
     'learning_core/release_reader.py':'1695348d9a1831a980516c57f31dda42a6c353c5',
 }
+HISTORIC_IDENTITY_BLOB = '6eb5fefb24130243f93d1a164efe37088e374a52'
+CURRENT_IDENTITY_BLOB = 'e0293de7b9f44ac65fd6b5ebb2701997e57a60b6'
 LIMITATION = 'Numeric inputs and unit label supplied by agent; dimensional validity not checked.'
 MISSION = '1'*32
 EVIDENCE = '2'*32
@@ -126,12 +128,18 @@ class CLEI3Test(unittest.TestCase):
         for name,expected in BASE_BLOBS.items():
             if blob(root/name)!=expected:
                 raise AssertionError('not the CLE-I3 pinned baseline: '+name)
+        if blob(root/'identity.py')!=CURRENT_IDENTITY_BLOB:
+            raise AssertionError('not the authorized v0.13.0 identity')
         if Path(policy.__file__).resolve()!=root/'learning_core'/'policy.py':
             raise AssertionError('policy imported from different checkout')
         if Path(identity.__file__).resolve()!=root/'identity.py':
             raise AssertionError('identity imported from different checkout')
         if Path(journal_integrity.__file__).resolve()!=root/'evidence_integrity.py':
             raise AssertionError('producer imported from different checkout')
+        for name in ('learning_core.engine','learning_core.contract','learning_core.release_reader'):
+            module=importlib.import_module(name)
+            if Path(module.__file__).resolve()!=root/Path(*name.split('.')).with_suffix('.py'):
+                raise AssertionError('Learning Core imported from different checkout: '+name)
 
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(prefix='cle-i3-synthetic-');self.addCleanup(self.tmp.cleanup)

@@ -1,3 +1,13 @@
+## v0.13.0 — release identity pin correction (9 December 2026)
+
+At candidate `ff56ce945faa27fbb101bb293a522ac42fb3e7c5`, [CI 48172720874](https://github.com/IoanNatanael/nazera/actions/runs/48172720874) failed all three offline jobs and Quality gate; Gitleaks history passed. The two affected suites rejected the authorized v0.13.0 `identity.py` because their historical v0.12.4 blob pin was applied to the current checkout. Each suite reported the same identity mismatch; this was a test-source qualification error, not evidence that the product had changed beyond the authorized identity lines.
+
+The focused correction retains the historical identity blob `6eb5fefb24130243f93d1a164efe37088e374a52` for a selected v0.12.4 source and pins the current candidate identity to `e0293de7b9f44ac65fd6b5ebb2701997e57a60b6`. The release-reader suite also requires each loaded module to come from the selected source directory. Pins for the journal, evidence, Learning Core and autonomous demo remain unchanged; neither arbitrary versions nor calculated-at-runtime pins are accepted. Git confirms the historical blob at `c62dafaa14fb514b3ef43d9aad397da3e9321bc6:identity.py` and the candidate blob at the authorized v0.13.0 identity.
+
+Local verification: affected suites **42/42 PASS**; full offline suite **690 run, 668 PASS, 22 existing SKIP**, followed by autonomous acceptance **8/8 PASS**. These are local results with a temporary synthetic profile, not a new experimental qualification.
+
+---
+
 ## v0.13.0 — final OFF qualification reconciliation (8 December 2026)
 
 Exact qualified head `bf76812181b5f6520b9c048dba3d76a63da2926e`, Draft PR #26. Read-only GitHub source/diff/job inspection and report reconciliation only; no suite rerun. [Normative manifest](docs/v0.13.0-evidence-manifest.md) preserves CP01–05, B01/B02, EXT-03/06, B03-F1/F2/F3 and F2-R1/R2 and the individual N01–N27 negative cases; [F3 residual register](docs/v0.13.0-residual-register.md) records all remaining obligations.

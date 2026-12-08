@@ -1,8 +1,9 @@
-"""Read the actual v0.12.4 reader, never a hand-written replacement.
+"""Read the pinned v0.12.4 reader with the selected source identity.
 
 Set NAZERA_RELEASE_READER_DIR to a directory with the three pinned release
-modules, or run this test in the v0.12.4 checkout. The full demo additionally
-requires the complete v0.12.4 checkout. Missing optional source is reported as
+modules, or run this test in the candidate checkout. A separate historical
+checkout keeps the original v0.12.4 identity pin. The full demo additionally
+requires the complete source checkout. Missing optional source is reported as
 SKIP; an explicitly supplied but nonmatching source is a test failure.
 """
 from contextlib import closing
@@ -29,8 +30,9 @@ BLOBS={
     'experience_journal.py':'43cc47b7922d65d7b5b3582b5ed3440cce0f7055',
     'experience_errors.py':'eabdba12f90d5823392188de59e35f8ae6a48da5',
     'evidence_integrity.py':'961c675c3d18b029feb94ac84179d6f6a8b6caf0',
-    'identity.py':'6eb5fefb24130243f93d1a164efe37088e374a52',
 }
+HISTORIC_IDENTITY_BLOB='6eb5fefb24130243f93d1a164efe37088e374a52'
+CURRENT_IDENTITY_BLOB='e0293de7b9f44ac65fd6b5ebb2701997e57a60b6'
 REPO_ROOT=Path(__file__).resolve().parents[1]
 
 
@@ -51,17 +53,22 @@ class ReleaseSource:
         root=Path(selected).resolve() if selected else REPO_ROOT
         if not selected and not (root/'experience_journal.py').is_file():
             raise unittest.SkipTest('v0.12.3 reader source not present; set NAZERA_RELEASE_READER_DIR')
+        identity_blob=HISTORIC_IDENTITY_BLOB if root!=REPO_ROOT else CURRENT_IDENTITY_BLOB
         for name,expected in BLOBS.items():
             path=root/name
             if not path.is_file() or git_blob(path)!=expected:
                 raise AssertionError(f'not the pinned v0.12.3 blob: {path}')
+        if not (root/'identity.py').is_file() or git_blob(root/'identity.py')!=identity_blob:
+            raise AssertionError(f'not the selected identity blob: {root / "identity.py"}')
         # Import verified modules, not a local test double or another checkout.
         sys.path.insert(0,str(root))
         cls.addClassCleanup(sys.path.remove,str(root))
         cls.journal=importlib.import_module('experience_journal')
         cls.integrity=importlib.import_module('evidence_integrity')
         for module in (cls.journal,cls.integrity,importlib.import_module('experience_errors'),importlib.import_module('identity')):
-            if git_blob(module.__file__)!=BLOBS[Path(module.__file__).name]:
+            name=Path(module.__file__).name
+            expected=identity_blob if name=='identity.py' else BLOBS[name]
+            if Path(module.__file__).resolve()!=root/name or git_blob(module.__file__)!=expected:
                 raise AssertionError('loaded module is not pinned release source')
         cls.release_root=root
 

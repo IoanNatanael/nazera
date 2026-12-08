@@ -8,7 +8,7 @@ import re
 from urllib.parse import quote,unquote
 
 _GET={
-    '/', '/style.css','/ui.js','/api/health','/api/security/status',
+    '/', '/style.css','/ui.js','/api/health','/api/security/status','/api/learning/status',
     '/api/intelligence/capacity','/api/ecosystem','/api/ecosystem/routes',
     '/api/intelligence/suite','/api/intelligence/status','/api/external',
     '/api/storage','/api/providers','/api/engineering/catalog',

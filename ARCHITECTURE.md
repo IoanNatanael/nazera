@@ -91,7 +91,11 @@ La prima deschidere prin motor, tabela aditivă `agent_journal_meta` primește i
 
 ## Extindere viitoare
 
-Motorul de învățare va utiliza jurnalul și dovezile existente, fără a înlocui profilul sau a acorda permisiuni noi. Experiențele, lecțiile și statisticile propuse vor fi proiectate și validate separat în v0.13.0.
+### CLE-I1 — packaged Core, product OFF
+
+The original Learning Core Iteration 3 package is present under `learning_core/`, with its SQLite schema 3 and tests. No production module imports or constructs it, and no ExperienceReader is connected to active processing. The engine's default mode is `OFF`; OFF performs no journal read or Learning budget consumption. The product agent cannot extract, validate, promote or retrieve lessons. The original operational journal and its Shared Experience Contract 1.0 projection remain unchanged. See [continuity checkpoint](docs/learning-core-continuity.md) and [baseline manifest](docs/learning-core-baseline-manifest.json).
+
+Host scheduling, budgets, evidence eligibility, promotion, agent retrieval, migration/backup and any ACTIVE product operation remain separate authorization and qualification work.
 
 ## Infrastructură v0.12.1
 
@@ -113,3 +117,15 @@ Code target `97103b5702f2203b635df2f0ce51d20e40705be1` — [CI PR 47448701713](h
 The prior code checkpoint `7239aaae0ba464f5cb0f057711d33bc35e410825` passed both push/PR CI (47447894090, 47447900047); 292 tests on both Windows configurations, 287 passed + 5 skipped on Ubuntu, autonomous selftest 8/8. Corrective commits after the original audit: 69dc0c2, 945aedb, cdf9771, ee3e502, 63d7eb4, a2ef60b, 1f827da, a85b496, c34df27, 7239aaa, b7874a8 and 97103b5. Intermediate CI failures were conservatively retained, including the old lab fixture expecting paths instead of bytes and the old over-limit log fixture expecting a truncated file instead of withholding. No force push.
 
 See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated CMD runbook](docs/hardening-local-qualification.md). NO-GO for merge, release, integral runtime qualification and Learning integration. Restricted re-audit only. Python Lab production, OpenFOAM, POSIX native, Codex/Claude CLI, opaque binary exports and lesson promotion remain blocked. Core Iteration 3 remains separate. No personal profile or actual inference accessed.
+
+## CLE cumulative integration CP03 — Draft candidate
+
+Runtime stays OFF by default. The private status route reports volatile state. Trusted local OBSERVE and the explicit admission interfaces share the existing authority ledger and its integrity anchor. The Worker I extension remains responsible for epistemic evaluation. See [CP03 validation](docs/cle-cp03-validation.md).
+
+## CLE CP04 — synthetic qualification candidate
+
+The synthetic harness anchors the SHADOW store and binds Core reservations to the common authority. GuardedStore requires journal history within protected reads and writes. Optional process reauthorization is explicit and bound to the existing temporary profile and manifest. See [CP04](docs/cle-cp04-validation.md).
+
+## CLE CP05 — functional qualification candidate
+
+CP05 binds one exact lesson and an immutable application context to separate retrieval and consumption rechecks. A historical result confers no authority. The fixed consumer runs under a distinct existing execution lease in the synthetic harness. See [CP05 qualification](docs/cle-cp05-validation.md).

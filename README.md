@@ -5,19 +5,22 @@
 
 NAZERA is a local-first, Windows-first autonomous engineering intelligence ecosystem. Its first agent, **NAZENT**, coordinates language models, numerical tools and scientific workflows with explicit permissions, budgets, persistent checkpoints and evidence.
 
-> Experimental pre-alpha software under active development. Not a certified engineering tool. The stable release is on main; see [PROJECT_STATUS.md](PROJECT_STATUS.md) for the actual release and candidate status.
+> Experimental pre-alpha software under active development. Not a certified engineering tool. Stable reference: v0.12.4 Restricted. The v0.13.0 CLE candidate is qualified for **OFF distribution only**, not yet published. See [PROJECT_STATUS.md](PROJECT_STATUS.md), [draft release notes](docs/v0.13.0-release-notes.md) and [known limitations](KNOWN_ISSUES.md).
+
+**Learning is OFF in the product.** OBSERVE, SHADOW and ACTIVE are not authorized. The integral Epistemic Integrity Gate is not accepted. The experimental harnesses are not production features. Do not configure a Learning envelope, adopt an experimental database, or bypass Restricted. Existing Q2/Q3, Python Lab and unqualified native/CLI capabilities remain restricted.
 
 ## What it does
 
 - A serial autonomous agent loop: observe, decide, validate, reserve, execute, checkpoint and replan.
 - Ollama local coordinator; explicitly authorized free-tier cloud specialists. No inference simply by opening the UI.
-- Python scientific laboratory in Docker; native engineering adapters for FreeCAD, Gmsh, CalculiX, OpenModelica, ngspice, OpenFOAM and ParaView on the v0.12 release line.
+- Python scientific laboratory in Docker and native engineering adapters on the v0.12 release line; these are historical/implemented components, **not enabled or qualified for operational use in Restricted**.
+- Integrated CLE host and evidence contracts with synthetic exact-use qualification; no normal execution consumes Learning data.
 - Numerical and analytical checks, SHA-256 evidence manifests, separate diagnostics, review and reports. Hashes verify integrity, not scientific truth.
 - Public engineering regression benchmark E01–E12; versioned results, separate delivery outcomes and approved profiles. Public reference answers are not a blind intelligence evaluation.
 
 ## Quick start — Windows CMD
 
-Install a supported Python 3 interpreter (CI targets 3.12 and 3.14); Git and Node are needed for development checks. Docker Desktop in Linux container mode is optional until using the scientific laboratory; Ollama and native simulators are optional for their respective tasks.
+Install a supported Python 3 interpreter (CI targets 3.12 and 3.14); Git and Node are needed for development checks. The qualified OFF/Restricted path does not require Docker or native solvers. Do not enable unqualified capabilities.
 
 ```cmd
 git clone https://github.com/IoanNatanael/nazera.git
@@ -27,7 +30,7 @@ START.bat
 
 Open [http://127.0.0.1:8773](http://127.0.0.1:8773). Try NAZENT's offline demo before enabling models or cloud routes. The application stores data separately from its source checkout, under %LOCALAPPDATA%\NAZERA on migrated Windows systems. For setup, upgrade and backups read [CONTRIBUTING.md](CONTRIBUTING.md). Do not overwrite or reset existing data.
 
-For the optional Python Lab, run SETUP_LAB.bat explicitly; a missing image requires internet for its initial build. Existing validated images are reused. The v0.12.1 locked candidate is a separate, opt-in reproduction experiment: [LAB_REPRODUCIBILITY.md](LAB_REPRODUCIBILITY.md).
+The Python Lab and live Docker/native runtime paths are not qualified for this Restricted release scope. Do not run SETUP_LAB.bat to enable them under this release mandate. The historical v0.12.1 locked lab candidate is documented in [LAB_REPRODUCIBILITY.md](LAB_REPRODUCIBILITY.md).
 
 ## Verification
 

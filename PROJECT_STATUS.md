@@ -1,3 +1,26 @@
+## Current release-preparation checkpoint — v0.13.0 CLE integrated OFF (8 December 2026)
+
+**Current source of truth:** stable release reference `v0.12.4` / `main` at `c62dafaa14fb514b3ef43d9aad397da3e9321bc6`; [Draft PR #26](https://github.com/IoanNatanael/nazera/pull/26), `feature/cle-host-adapter`, exact qualified head `bf76812181b5f6520b9c048dba3d76a63da2926e`, unmerged. [CI 48146310528](https://github.com/IoanNatanael/nazera/actions/runs/48146310528) passed all 5 jobs. The earlier failed run 48144431848 is retained; R2 corrected OFF-R01 volatile test state isolation, not product code. The comparison from `6c9c81c391f5b55925d522367bce857d8c38e546` contains only the OFF boundary test and its documentation.
+
+| Decision / mode | Current disposition |
+|---|---|
+| Infrastructure Safety Gate | Restricted; existing scope and prohibitions conserved |
+| B03 Security Release Gate OFF | PASS — Project Control |
+| B04 | Limited acceptance for distribution of inactive integration |
+| Epistemic Integrity Gate integral | NOT ACCEPTED |
+| Product Learning | OFF; OBSERVE, SHADOW, ACTIVE NO-GO |
+| Publication | HOLD pending Gitleaks, final candidate CI, approved merge and final main CI |
+
+CP01–05 are preserved with their scoped functional evidence; B01 18/18 and B02 3/3 accepted independently as reported, EXT-03 exact DC path accepted, EXT-06 reconciled. Functional T20/ST-33 does not establish improved intelligence or integral adversarial qualification. EIG-06 records zero unjustified promotions in at least 27 documented cases, not the complete corpus. The 12 residual positions remain explicit. No qualification campaigns were repeated here; private raw evidence was not accessed.
+
+Read [normative evidence manifest](docs/v0.13.0-evidence-manifest.md), [F3 residual register](docs/v0.13.0-residual-register.md), [release notes (draft)](docs/v0.13.0-release-notes.md), [publication proposal](docs/v0.13.0-publication-proposal.md). These are the current release-preparation records. B0 historical `v0.12.3` and B1 Infrastructure `v0.12.4` refs verified; B2 Learning OFF candidate pinned, final main identity and complete experimental environment remain to be recorded. No NEBS or live evaluation.
+
+**Publication gate:** The separately authorized candidate identity is `VERSION = "0.13.0"` and `RELEASE = "Continuous Learning Engine — OFF Integration"`. The tag must match the verified executable identity; staged and intended-history Gitleaks and final candidate CI are required before publication. No merge, tag or release executed. Do not initialize a Learning envelope or activate experimental capabilities in product. Q2/Q3, Python Lab and other unqualified paths remain restricted.
+
+---
+
+Historical checkpoints below are retained as evidence at their original dates; their then-current release, branch, pending gate and next-step statements do not override the current disposition above. In particular, the prior v0.12.4 identity/tag blocker was subsequently resolved at `c62dafaa`; the v0.13.0 identity change was separately authorized for this candidate.
+
 ## Final Restricted integration checkpoint (7 December 2026)
 
 **Verified in GitHub:** PR #22 candidate `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb` is integrated into `main` by merge commit `e4e553d39c0799aa33bfd3ad9df7c45e9abc6f7f`. Its tree is `9831fb2975f0dc0d3877f5e2e59277094e6b74f6`, identical to the authorized candidate tree. PR CI run [47923994644](https://github.com/IoanNatanael/nazera/actions/runs/47923994644) and post-merge main CI run [47926846280](https://github.com/IoanNatanael/nazera/actions/runs/47926846280) each passed all 5 jobs. The four Shared Experience Contract 1.0 producer/document blobs remain unchanged from v0.12.3.
@@ -23,6 +46,14 @@ Restricted status: Python Lab, native simulator templates, OpenFOAM, native POSI
 **Recommendation:** GO conditionally for Restricted integration on the pinned candidate after dependency/base/CI checks; NO-GO for release or activation of Q2/Q3/learning capabilities. This checkpoint is documentation-only.
 
 # Starea proiectului — predare între agenți
+
+## CLE-I0 / CLE-I1 — Continuous Learning Engine, OFF (8 December 2026)
+
+Branch `feature/continuous-learning-engine` is based exactly on authorized `main` baseline `c62dafaa14fb514b3ef43d9aad397da3e9321bc6`; annotated stable tag `v0.12.4` resolves to the same commit. The original Core Iteration 3 archive is verified at 65,072 bytes / SHA-256 `d9487a27ed989e401c6bad6fdb39c05f2577efd1f37308616000ff86a9f4faa3`, with 19 inventory entries and SQLite schema 3. See [baseline manifest](docs/learning-core-baseline-manifest.json) and [continuity checkpoint](docs/learning-core-continuity.md).
+
+The archive's historic result (82 passed + 1 skip) and the later independent report (83/83 on Windows and Linux) are recorded separately. This session re-executed the archived Core suite: 83/83 on a temporary profile with the pinned v0.12.3 producer, then 86/86 on the v0.12.4 branch including three OFF/contract boundary checks. Full product offline CI passed 458 tests (457 passed, 1 skipped) plus autonomous acceptance 8/8. Shared Experience Contract 1.0 file blobs match the v0.12.3 tag.
+
+Core is packaged but not imported by any product runtime entrypoint; no host constructs the reader or Learning Engine. Product behavior remains OFF. No operational journal, profile, identity/version, security boundary or Learning Core implementation was modified. Draft PR only; no merge or release. GO for review of this OFF-only packaging candidate; Draft PR #25 and Quality gate run [47941043767](https://github.com/IoanNatanael/nazera/actions/runs/47941043767) passed 5/5, including Gitleaks history; NO-GO for host activation, ACTIVE product mode, learning retrieval, promotion, Learning Host Adapter, merge or release in this mandate.
 
 ## Corrective candidate — RES-04.1 (2026-12-07)
 
@@ -81,3 +112,15 @@ Code target `97103b5702f2203b635df2f0ce51d20e40705be1` — [CI PR 47448701713](h
 The prior code checkpoint `7239aaae0ba464f5cb0f057711d33bc35e410825` passed both push/PR CI (47447894090, 47447900047); 292 tests on both Windows configurations, 287 passed + 5 skipped on Ubuntu, autonomous selftest 8/8. Corrective commits after the original audit: 69dc0c2, 945aedb, cdf9771, ee3e502, 63d7eb4, a2ef60b, 1f827da, a85b496, c34df27, 7239aaa, b7874a8 and 97103b5. Intermediate CI failures were conservatively retained, including the old lab fixture expecting paths instead of bytes and the old over-limit log fixture expecting a truncated file instead of withholding. No force push.
 
 See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated CMD runbook](docs/hardening-local-qualification.md). NO-GO for merge, release, integral runtime qualification and Learning integration. Restricted re-audit only. Python Lab production, OpenFOAM, POSIX native, Codex/Claude CLI, opaque binary exports and lesson promotion remain blocked. Core Iteration 3 remains separate. No personal profile or actual inference accessed.
+
+## CLE cumulative integration CP03 — Draft candidate
+
+The cumulative candidate starts from Draft PR #25 at `bf6d369644ca9bf98db0dbe5349542a062b5ea77`. The two archives, combined OFF tests, exact Worker I engine and real authority ledger are covered in [the CP03 validation matrix](docs/cle-cp03-validation.md). The candidate is for Draft review in its OFF scope. EIR-01–03 remain open.
+
+## CLE CP04 — synthetic qualification candidate
+
+CP04 extends the CP03 checkpoint in Draft PR #26. The integrated temporary harness exercises the real admission and Learning Gate path. Product default remains OFF. See the [CP04 validation matrix](docs/cle-cp04-validation.md).
+
+## CLE CP05 — functional qualification candidate
+
+CP05 extends CP04 in Draft PR #26. The fixed consumer and the real authority are qualified on the temporary synthetic path. Product default is OFF. See the [CP05 matrix](docs/cle-cp05-validation.md).

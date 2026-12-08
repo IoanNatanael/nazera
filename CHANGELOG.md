@@ -1,3 +1,11 @@
+## v0.13.0 — Continuous Learning Engine, inactive integration (release preparation; not published)
+
+- Preserve Core Iteration 3 / SQLite 3 and Shared Experience Contract 1.0; CP01–05 host/evidence/admission and bounded exact-use experimental integration with common authority, guarded profiles, revocation and conservative accounting/recovery. Product remains OFF and Restricted.
+- Functional T20/ST-33, ET01–15 and HT01–18 scoped evidence; B01 18/18, B02 3/3 and EXT-03 accepted as reported; EXT-06 reconciled. No integral epistemic or performance claim.
+- B03-F1/F2/F3 and F2-R1/R2 preserved. Initial CI 48144431848 failed; R2 isolated OFF-R01 volatile state, final candidate `bf76812181b5f6520b9c048dba3d76a63da2926e` passed CI 48146310528 5/5. AST negative control count corrected from 19 to 20 without altering tests.
+- Project Control accepts B03 OFF and B04 inactive distribution only. EIG integral NOT ACCEPTED; OBSERVE/SHADOW/ACTIVE NO-GO. [Release notes](docs/v0.13.0-release-notes.md), [manifest](docs/v0.13.0-evidence-manifest.md), [residuals](docs/v0.13.0-residual-register.md).
+- Publication remains pending: candidate executable identity is 0.13.0 / Continuous Learning Engine — OFF Integration after the separately authorized identity change; Gitleaks and final reviewed CI are required. No merge/tag/release here. Historical entries below retain original checkpoint status.
+
 ## v0.12.4 Restricted - integrated; tag and release pending (7 December 2026)
 
 The Restricted infrastructure candidate `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb` was integrated into `main` by merge commit `e4e553d39c0799aa33bfd3ad9df7c45e9abc6f7f`. CI passed 5/5 on the retargeted PR run [47923994644](https://github.com/IoanNatanael/nazera/actions/runs/47923994644) and on `main` after integration [47926846280](https://github.com/IoanNatanael/nazera/actions/runs/47926846280). Project Control accepted Infrastructure Safety Gate - Restricted for the qualified scope.
@@ -13,6 +21,14 @@ This entry records integration, not a published release. Q2/Q3, Python Lab, unqu
 - Recommended staged integration of PR #20 then PR #22; Q2/Q3 and Learning remain disabled until separate gates.
 
 # Changelog NAZERA
+
+## v0.13.0 CLE-I1 — Core packaged OFF (Draft; not released)
+
+- Recover and verify the original Learning Core Iteration 3 archive and include its Core package, original tests and historical documentation without semantic edits to Core source.
+- Keep product runtime disconnected from Learning Core. No import, reader, Learning database, extraction, validation, promotion or retrieval is wired into the agent; Core itself defaults to OFF.
+- Draft PR #25 is based on `c62dafaa14fb514b3ef43d9aad397da3e9321bc6`; CI Quality gate run `47941043767` passed 5/5, and Gitleaks found no issues in the index or 107-commit history. No merge or release.
+- Mechanically update release-reader test source pins to exact v0.12.4 Restricted baseline. Preserve Shared Experience Contract 1.0 files and operational journal behavior.
+- Add baseline manifest, continuity record and OFF/contract boundary regressions. No version identity change, profile migration, merge or release.
 
 ## Corrective candidate — RES-04.1 (not released)
 
@@ -132,3 +148,15 @@ Code target `97103b5702f2203b635df2f0ce51d20e40705be1` — [CI PR 47448701713](h
 The prior code checkpoint `7239aaae0ba464f5cb0f057711d33bc35e410825` passed both push/PR CI (47447894090, 47447900047); 292 tests on both Windows configurations, 287 passed + 5 skipped on Ubuntu, autonomous selftest 8/8. Corrective commits after the original audit: 69dc0c2, 945aedb, cdf9771, ee3e502, 63d7eb4, a2ef60b, 1f827da, a85b496, c34df27, 7239aaa, b7874a8 and 97103b5. Intermediate CI failures were conservatively retained, including the old lab fixture expecting paths instead of bytes and the old over-limit log fixture expecting a truncated file instead of withholding. No force push.
 
 See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated CMD runbook](docs/hardening-local-qualification.md). NO-GO for merge, release, integral runtime qualification and Learning integration. Restricted re-audit only. Python Lab production, OpenFOAM, POSIX native, Codex/Claude CLI, opaque binary exports and lesson promotion remain blocked. Core Iteration 3 remains separate. No personal profile or actual inference accessed.
+
+## CLE cumulative integration CP03 — Draft candidate
+
+Combined the verified Boundary-01 and Host GEN2 CP03 deltas. Preserved the product OFF default and added an integration check for the shared anchor over request receipts and observation tombstones. See [CP03 validation](docs/cle-cp03-validation.md).
+
+## CLE CP04 — synthetic qualification candidate
+
+Combined the CP04 epistemic and Host deltas on CP03, pinned the reconciled OFF guard and added explicit synthetic restart reauthorization. See [CP04](docs/cle-cp04-validation.md).
+
+## CLE CP05 — functional qualification candidate
+
+Integrated CP05 exact use, the temporary ACTIVE manifest and deterministic consumer. Added qualification of the real dispatch, accounting and restart path with the product OFF. See [CP05](docs/cle-cp05-validation.md).

@@ -30,6 +30,27 @@ def anchor_path(path):
 def snapshot(db):
     found={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     _,tables,activation=RELATED.get(db.host_path.name,(ANCHOR,TABLES,None))
+    # Optional CLE envelope is anchored in the SAME snapshot as the existing
+    # common authority. The old digest is byte-identical while CLE is absent.
+    if db.host_path.name not in RELATED:
+        from cle_budget import TABLES as CLE_TABLES
+        cle_present=set(CLE_TABLES)&found
+        if cle_present:
+            if cle_present!=set(CLE_TABLES) or not set(tables)<=found:raise deny()
+            tables=(*tables,*CLE_TABLES)
+        # Optional SHADOW manifest is additive. Absence preserves CP03 digest;
+        # removing an existing manifest changes the expected anchored digest.
+        if 'cle_shadow_profile' in found:
+            if cle_present!=set(CLE_TABLES):raise deny()
+            tables=(*tables,'cle_shadow_profile')
+        # CP05 experimental administrative journal and manifest are one group.
+        # Do not silently adopt a partial installation or combine SHADOW and ACTIVE.
+        active=('cle_active_profile','cle_active_admin')
+        active_present=set(active)&found
+        if active_present:
+            if active_present!=set(active) or cle_present!=set(CLE_TABLES) or 'cle_shadow_profile' in found:
+                raise deny()
+            tables=(*tables,*active)
     present=set(tables)&found
     if not present or activation is not None and activation not in found:return None
     if present!=set(tables):raise deny()

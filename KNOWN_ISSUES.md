@@ -1,3 +1,13 @@
+## Current v0.13.0 residual disposition — OFF only (8 December 2026)
+
+Project Control: B03 Security Release Gate OFF PASS, B04 limited acceptance for distributing inactive integration, EIG integral NOT ACCEPTED; OBSERVE/SHADOW/ACTIVE NO-GO. Candidate `bf76812181b5f6520b9c048dba3d76a63da2926e` is not merged/released. See the [complete F3-01–12 register](docs/v0.13.0-residual-register.md) and [normative evidence manifest](docs/v0.13.0-evidence-manifest.md). F3-12 is satisfied within OFF scope after R1/R2; F3-01–11 retain their documented PARTIAL, NQ, equivalence-unconfirmed or bounded-limitation dispositions. These are not 11 newly demonstrated defects. No complete EIG, SEC-002 or generalized activation claim.
+
+Publication-specific blocker: executable identity remains v0.12.4; change requires separate authorization and fresh required checks. Gitleaks staged/history and branch-protection verification remain mandatory before public operations. B0/B1 tags preserved, B2 code candidate pinned but final release identity and complete benchmark/environment record not yet established. No automatic migration/adoption/replay of inconsistent Learning stores. Restricted, disabled Q2/Q3/Python Lab and other unqualified paths remain unchanged. No general distributed atomicity, hard latency bound, in-memory attestation or same-user OS sandbox.
+
+The historical issues below are retained at their original checkpoint. Earlier statements that the v0.12.4 tag was pending are superseded by the verified v0.12.4 ref at `c62dafaa`; do not reinterpret old qualification limitations as closed by this documentary preparation.
+
+---
+
 ## Current main status - Restricted integration (7 December 2026)
 
 `main` contains the accepted Restricted candidate at merge commit `e4e553d39c0799aa33bfd3ad9df7c45e9abc6f7f` (candidate parent `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb`). Project Control accepted the gate within its documented scope. Q2 native tools and Q3 Docker/network operation remain **not qualified and disabled**; Python Lab, native POSIX, Codex/Claude CLI, unqualified evaluators and epistemic promotion remain disabled. Synthetic checks do not establish native solver or live daemon behavior.
@@ -19,6 +29,10 @@ These items apply to candidate `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb`; they 
 - The effective protection configuration for `main` could not be queried (GitHub API 403); verify it through an authorized maintainer before merge.
 
 # Limitări și probleme cunoscute
+
+## CLE-I1 scope limits
+
+Learning Core is included and testable, but product runtime integration remains OFF by non-activation. Synthetic tests do not establish host scheduling, persistent profile migration/backup, real evidence access, promotion safety or useful learning outcomes. The bounded reference validators cover only exact arithmetic and an ideal steady-state DC resistor; they do not establish general scientific validity. Do not enable a product reader, ACTIVE experiment, promotion or retrieval without a separately authorized host adapter and its qualification.
 
 ## Corrective candidate RES-04.1
 
@@ -94,3 +108,15 @@ Code target `97103b5702f2203b635df2f0ce51d20e40705be1` — [CI PR 47448701713](h
 The prior code checkpoint `7239aaae0ba464f5cb0f057711d33bc35e410825` passed both push/PR CI (47447894090, 47447900047); 292 tests on both Windows configurations, 287 passed + 5 skipped on Ubuntu, autonomous selftest 8/8. Corrective commits after the original audit: 69dc0c2, 945aedb, cdf9771, ee3e502, 63d7eb4, a2ef60b, 1f827da, a85b496, c34df27, 7239aaa, b7874a8 and 97103b5. Intermediate CI failures were conservatively retained, including the old lab fixture expecting paths instead of bytes and the old over-limit log fixture expecting a truncated file instead of withholding. No force push.
 
 See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated CMD runbook](docs/hardening-local-qualification.md). NO-GO for merge, release, integral runtime qualification and Learning integration. Restricted re-audit only. Python Lab production, OpenFOAM, POSIX native, Codex/Claude CLI, opaque binary exports and lesson promotion remain blocked. Core Iteration 3 remains separate. No personal profile or actual inference accessed.
+
+## CLE cumulative integration CP03 — Draft candidate
+
+EIR-01–03 remain open for the real guarded Core admission, propagation and restart path. The current evidence does not establish a hard latency bound, cross-database atomicity or ST-33/T20 acceptance. See [CP03 validation](docs/cle-cp03-validation.md).
+
+## CLE CP04 — synthetic qualification candidate
+
+CP04 reauthorizes only an opted-in, intact temporary profile. Split-commit uncertainty requires reconciliation. The tests establish neither cross-database atomicity nor a hard latency bound. See [CP04 limitations](docs/cle-cp04-validation.md).
+
+## CLE CP05 — functional qualification candidate
+
+CP05 measures pinned source and module origins. It does not attest memory contents. The authority and Core stores have separate commit boundaries and keep uncertainty quarantined where needed. See [CP05 evidence and limits](docs/cle-cp05-validation.md).

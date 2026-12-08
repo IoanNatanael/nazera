@@ -1,3 +1,45 @@
+## v0.13.0 — release identity pin correction (9 December 2026)
+
+At candidate `ff56ce945faa27fbb101bb293a522ac42fb3e7c5`, [CI 48172720874](https://github.com/IoanNatanael/nazera/actions/runs/48172720874) failed all three offline jobs and Quality gate; Gitleaks history passed. The two affected suites rejected the authorized v0.13.0 `identity.py` because their historical v0.12.4 blob pin was applied to the current checkout. Each suite reported the same identity mismatch; this was a test-source qualification error, not evidence that the product had changed beyond the authorized identity lines.
+
+The focused correction retains the historical identity blob `6eb5fefb24130243f93d1a164efe37088e374a52` for a selected v0.12.4 source and pins the current candidate identity to `e0293de7b9f44ac65fd6b5ebb2701997e57a60b6`. The release-reader suite also requires each loaded module to come from the selected source directory. Pins for the journal, evidence, Learning Core and autonomous demo remain unchanged; neither arbitrary versions nor calculated-at-runtime pins are accepted. Git confirms the historical blob at `c62dafaa14fb514b3ef43d9aad397da3e9321bc6:identity.py` and the candidate blob at the authorized v0.13.0 identity.
+
+Local verification: affected suites **42/42 PASS**; full offline suite **690 run, 668 PASS, 22 existing SKIP**, followed by autonomous acceptance **8/8 PASS**. These are local results with a temporary synthetic profile, not a new experimental qualification.
+
+---
+
+## v0.13.0 — final OFF qualification reconciliation (8 December 2026)
+
+Exact qualified head `bf76812181b5f6520b9c048dba3d76a63da2926e`, Draft PR #26. Read-only GitHub source/diff/job inspection and report reconciliation only; no suite rerun. [Normative manifest](docs/v0.13.0-evidence-manifest.md) preserves CP01–05, B01/B02, EXT-03/06, B03-F1/F2/F3 and F2-R1/R2 and the individual N01–N27 negative cases; [F3 residual register](docs/v0.13.0-residual-register.md) records all remaining obligations.
+
+| Evidence | Disposition |
+|---|---|
+| CP05 local pin-qualified suite | 683 PASS + 4 SKIP / 687; HT01–18 included; standard CI omits 18 HT without explicit pins (historical report) |
+| B01 / B02 | 18/18 + 3/3 independent accepted, not re-executed; post-finalize exact equivalence unconfirmed |
+| EXT-03 / EXT-06 | DC end-to-end accepted in reported domain; seven checks are not seven independent confirmations |
+| EIG-06 | 0 unjustified promotions / minimum 27 documented cases, no extrapolation; PARTIAL |
+| EIG-09 / SEC2-T05 / LC-MUT-01–03 | PARTIAL / PARTIAL / NQ respectively; no new execution evidence |
+| R1 CI [48144431848](https://github.com/IoanNatanael/nazera/actions/runs/48144431848) | Gitleaks PASS; all three offline jobs and Quality gate FAIL at `10401ddff16801944f49f816dc05cd1c06cfbf0b` |
+| R2 local reported | OFF 9/9; 668 PASS + 22 SKIP / 690; autonomous 8/8; docs and diff check PASS |
+| R2 CI [48146310528](https://github.com/IoanNatanael/nazera/actions/runs/48146310528) | 5/5 PASS verified via GitHub jobs at final candidate |
+
+R2 isolates/restores prior `_STATUS` under lock and tests legitimate historical metadata using the real HTTP status path. OFF-R02 lists **20** negative synthetic AST cases in one test method; 19 in the initial R1 prose was a document-count error, not another qualification or additional negative candidate. OFF-R03 verifies real classic/autonomous demos with Restricted, no Learning store/envelope and preserved common authority. See [R1/R2 source report](docs/b03-f2-r1-off-qualification.md).
+
+B03 Security Release Gate OFF PASS; B04 limited to inactive distribution by Project Control. EIG integral NOT ACCEPTED; OBSERVE/SHADOW/ACTIVE NO-GO. OFF/Restricted safety must remain unchanged. The four Contract 1.0 blobs match the continuity manifest; store source declares SQLite schema 3. B0/B1 Git identities verified, B2 candidate preserved; no raw private baseline/benchmark result or full environment verified. Final publication requires current identity, reviewed exact descendant, local Gitleaks pre-publication and required CI as detailed in [publication proposal](docs/v0.13.0-publication-proposal.md). The older checkpoints below are historical, not current gate dispositions.
+
+---
+
+## CLE-I0 / CLE-I1 — Core Iteration 3 packaged OFF (8 December 2026)
+
+- Authorized base verified: `main` and annotated `v0.12.4` both resolve to `c62dafaa14fb514b3ef43d9aad397da3e9321bc6`; `identity.py` declares 0.12.4 Restricted. The four Shared Experience Contract 1.0 files have unchanged Git blob IDs relative to tag v0.12.3.
+- Original Core archive verified: 65,072 bytes, SHA-256 `d9487a27ed989e401c6bad6fdb39c05f2577efd1f37308616000ff86a9f4faa3`, 19 files, declared SQLite schema 3. Complete per-file identities are in [the baseline manifest](docs/learning-core-baseline-manifest.json).
+- Historical archive `test-results.txt`: 82 passed + 1 skipped. Later independent `audit-report.txt`: 83/83 on Windows and Linux. These are separate recorded results.
+- Current-session I0 re-execution of the original archive tests with the pinned full v0.12.3 producer and temporary synthetic storage: 83 passed, 0 skipped, 0 failed. Network and external process creation were denied by the runner.
+- I1 re-execution on this v0.12.4 branch: archived Core plus OFF boundary regressions, 86 passed, 0 skipped, 0 failed. Release-reader test pins were mechanically advanced to exact v0.12.4 source, including the Restricted autonomous engine and storage fixture; Core implementation remained unchanged.
+- Full v0.12.4 offline CI: 458 tests run (457 passed, 1 skipped), autonomous acceptance 8/8. No provider, external inference, simulator, Docker, Python Lab or persistent user profile was used. Synthetic Core unit tests exercise the Core's explicit gated mode logic; no product ACTIVE capability is wired or enabled.
+- Product runtime entrypoints have no Learning Core imports. `LearningEngine` defaults to OFF. The operational ExperienceReader, journal and Shared Experience Contract are not modified or connected to active processing.
+- Gitleaks on the staged index: no findings. Gitleaks history scan: 107 commits, no findings. Final docs-only validation: passed. GitHub PR #25 Quality gate run [47941043767](https://github.com/IoanNatanael/nazera/actions/runs/47941043767): 5/5 PASS across Ubuntu 24.04/Python 3.12, Windows 2025/Python 3.12 and 3.14, Gitleaks history and Quality gate. No merge or release.
+
 ## Final Restricted integration and validation reconciliation (7 December 2026)
 
 - Candidate `8ed42fc7ca2e89412fd25c4b9b386909969cc0bb` is the second parent of merge commit `e4e553d39c0799aa33bfd3ad9df7c45e9abc6f7f`; resulting tree `9831fb2975f0dc0d3877f5e2e59277094e6b74f6` matches the candidate tree.
@@ -235,3 +277,15 @@ Code target `97103b5702f2203b635df2f0ce51d20e40705be1` — [CI PR 47448701713](h
 The prior code checkpoint `7239aaae0ba464f5cb0f057711d33bc35e410825` passed both push/PR CI (47447894090, 47447900047); 292 tests on both Windows configurations, 287 passed + 5 skipped on Ubuntu, autonomous selftest 8/8. Corrective commits after the original audit: 69dc0c2, 945aedb, cdf9771, ee3e502, 63d7eb4, a2ef60b, 1f827da, a85b496, c34df27, 7239aaa, b7874a8 and 97103b5. Intermediate CI failures were conservatively retained, including the old lab fixture expecting paths instead of bytes and the old over-limit log fixture expecting a truncated file instead of withholding. No force push.
 
 See the [AUD-I-01–10 and ST-01–44 matrix](docs/infrastructure-compliance-v0.12.4.md) and [isolated CMD runbook](docs/hardening-local-qualification.md). NO-GO for merge, release, integral runtime qualification and Learning integration. Restricted re-audit only. Python Lab production, OpenFOAM, POSIX native, Codex/Claude CLI, opaque binary exports and lesson promotion remain blocked. Core Iteration 3 remains separate. No personal profile or actual inference accessed.
+
+## CLE cumulative integration CP03 — Draft candidate
+
+The [CP03 validation matrix](docs/cle-cp03-validation.md) records input hashes, test counts, local corrections, observed common-ledger integrity and the remaining AdmissionPort, EIR and Host contract evidence.
+
+## CLE CP04 — synthetic qualification candidate
+
+The [CP04 matrix](docs/cle-cp04-validation.md) records authorized artifact hashes, integrated and component evidence, and the remaining operational qualifications.
+
+## CLE CP05 — functional qualification candidate
+
+The [CP05 matrix](docs/cle-cp05-validation.md) records artifact identity, ET01–15, HT01–18, T20, the available ST-33 controls and the remaining independent qualifications.

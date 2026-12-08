@@ -53,7 +53,7 @@ All HT methods run only with explicit candidate pins and temporary synthetic pro
 | HT12 | Wrong restart token denied |
 | HT13 | Injected split commit remains unresolved and cannot replay |
 | HT14 | Revocation keeps the historical consumed result intact, marks it for reevaluation and propagates the tombstone |
-| HT15 | Contended common gate denies entry within the configured lease window in the observed run |
+| HT15 | Contended common gate denies entry. One Windows run observed about 7.03 s from call to denial. That timing includes work outside the admitted lease. |
 | HT16 | Product remains OFF and ordinary SHADOW entry is denied |
 | HT17 / T20 | Separate OFF baseline produces 391. Exact retrieval does not invoke the consumer. Consumption uses the typed 391 and returns 392. Incompatible, missing and revoked reuse paths deliver no further consumer invocation. Runtime pins remain stable. |
 | HT18 / ST-33 functional | Payload digest, durable succeeded execution and four linked global/Core reservations prove the consumed result. Checks are 1 admission + 2 validation + 2 retrieval + 2 recheck. The execution charge is separate with one action and zero Learning checks. Revoked reuse is denied. |

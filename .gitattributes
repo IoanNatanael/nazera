@@ -18,3 +18,6 @@
 /tests/test_rm_router.py text eol=lf
 /tests/test_rm_router_isolation.py text eol=lf
 /tests/test_rm_telemetry.py text eol=lf
+/rm_host_projection.py text eol=lf
+/tests/test_rm_host_projection.py text eol=lf
+/docs/rm-i4-passive-contract.md text eol=lf

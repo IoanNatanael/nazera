@@ -1,0 +1,20 @@
+# Preserve byte-exact Resource Manager fixtures across autocrlf settings.
+/docs/resource-management-rm-i3-validation.md text eol=lf
+/docs/resource-management-router-contract-v1.md text eol=lf
+/docs/rm-i1-foundation.md text eol=lf
+/docs/rm-i2-quotas-capacity.md text eol=lf
+/docs/telemetry-policy.json text eol=lf
+/resource_management/__init__.py text eol=lf
+/resource_management/capacity.py text eol=lf
+/resource_management/catalog.py text eol=lf
+/resource_management/competency.py text eol=lf
+/resource_management/contracts.py text eol=lf
+/resource_management/router.py text eol=lf
+/resource_management/telemetry.py text eol=lf
+/tests/test_rm_capacity.py text eol=lf
+/tests/test_rm_cost.py text eol=lf
+/tests/test_rm_i1_foundation.py text eol=lf
+/tests/test_rm_ranking.py text eol=lf
+/tests/test_rm_router.py text eol=lf
+/tests/test_rm_router_isolation.py text eol=lf
+/tests/test_rm_telemetry.py text eol=lf

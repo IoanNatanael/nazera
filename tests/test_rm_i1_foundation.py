@@ -101,13 +101,44 @@ class RMFoundationTests(unittest.TestCase):
     def test_I1_T01_import_isolation(self):
         allowed = {'dataclasses', 'enum', 'hashlib', 'json', 're', 'fractions', 'datetime'}
         local = {'contracts', 'catalog', 'competency'}
+        router_package_imports = (('contracts', 'rm'), ('capacity', 'cap'),
+                                  ('telemetry', 'tel'), ('competency', 'comp'))
+        router_path = ROOT/'resource_management'/'router.py'
+
+        def import_from_allowed(path, node):
+            if node.level == 1:
+                if node.module is None:
+                    imports = tuple((alias.name, alias.asname) for alias in node.names)
+                    return (path == router_path
+                            and imports == router_package_imports)
+                return node.module in local
+            return node.module in allowed
+
+        self.assertTrue(import_from_allowed(router_path, ast.ImportFrom(
+            module=None, names=[ast.alias(name=name, asname=alias)
+                                for name, alias in router_package_imports], level=1)))
+        negative_imports = (
+            (router_path, ast.ImportFrom(module=None,
+                names=[ast.alias(name='contracts', asname='rm'), ast.alias(name='os', asname='os')], level=1)),
+            (router_path, ast.ImportFrom(module=None,
+                names=[ast.alias(name='contracts', asname=None)], level=1)),
+            (router_path, ast.ImportFrom(module='router', names=[ast.alias(name='plan')], level=1)),
+            (ROOT/'resource_management'/'capacity.py', ast.ImportFrom(module=None,
+                names=[ast.alias(name='contracts', asname='rm')], level=1)),
+            (router_path, ast.ImportFrom(module=None,
+                names=[ast.alias(name='contracts', asname='rm')], level=2)),
+        )
+        for path, node in negative_imports:
+            with self.subTest(path=path.name, node=ast.dump(node)):
+                self.assertFalse(import_from_allowed(path, node))
+
         for path in (ROOT / 'resource_management').glob('*.py'):
             tree = ast.parse(path.read_text(encoding='utf-8'))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     self.assertTrue(all(n.name in allowed for n in node.names))
                 elif isinstance(node, ast.ImportFrom):
-                    self.assertTrue(node.module in (local if node.level == 1 else allowed))
+                    self.assertTrue(import_from_allowed(path, node), ast.dump(node))
                 elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                     self.assertNotIn(node.func.id, {'open', 'exec', 'eval', '__import__', 'compile'})
                 elif isinstance(node, ast.Attribute):

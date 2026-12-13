@@ -45,10 +45,11 @@ class IsolationTests(unittest.TestCase):
 
     def test_I3_T24_exact_conservation(self):
         for path,sha in PINS.items(): self.assertEqual(blob((ROOT/path).read_bytes()),sha,path)
-        path=ROOT/'tests/test_rm_i1_foundation.py'; raw=path.read_bytes()
-        needle=b"'capacity.py','telemetry.py','router.py'}"
-        self.assertEqual(raw.count(needle),1)
-        self.assertEqual(blob(raw.replace(needle,b"'capacity.py','telemetry.py'}")),'dc71c98f4765304a1ed82da585c49b2077eda6ab')
+        # Only I1-T01 import-shape compatibility changed for the cumulative suite.
+        # The previous M-087 file blob was 8d93edfd1dd7be2939d72664fe68f8b46f3cba95;
+        # the reviewed cumulative test file is pinned to f772febf989435e4c2e1e28798dd358e8dffc1a0.
+        path=ROOT/'tests/test_rm_i1_foundation.py'
+        self.assertEqual(blob(path.read_bytes()),'f772febf989435e4c2e1e28798dd358e8dffc1a0')
         # Exercise only the authorized T15 conservation check, not prior qualification suites.
         from test_rm_i1_foundation import RMFoundationTests
         RMFoundationTests('test_I1_T15_package_boundary_and_baseline_pins').test_I1_T15_package_boundary_and_baseline_pins()

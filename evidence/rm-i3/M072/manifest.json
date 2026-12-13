@@ -1,0 +1,11 @@
+{
+  "artifact": "NAZERA-M072-evidence.zip",
+  "source_mission": "M-072 RM-I3-R2",
+  "publication_mission": "M-084",
+  "size_bytes": 24597,
+  "sha256": "6a0faf6eb07d9c75462c6b3d2caddfa713ff445107c49402b07e83ffc969cef8",
+  "source_candidate_tree": "f65cbe26cb0a46c4c6f83d5b0ccde2fb236b25ab",
+  "repository_base_commit": "166dfeea9a2bbfbe0b26fbb65b8369c19e847859",
+  "archive_regenerated": false,
+  "internal_sha256_manifest": "PASS"
+}

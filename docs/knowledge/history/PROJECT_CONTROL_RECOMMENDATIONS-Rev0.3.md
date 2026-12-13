@@ -1,0 +1,68 @@
+# NAZERA — Project Control Recommendations
+
+Revizia 0.3 | 12 decembrie 2026 | Operational Lessons & Knowledge
+
+## Registru
+
+| ID | Dată | Incident / lecție | Recomandare | Stare / răspuns Project Control |
+|---|---|---|---|---|
+| PCR-001 | 2026-12-12 | LL-002-Q (provizoriu), O, P, M | Evaluează separarea percepției deterministe de raționamentul AI înainte de extinderea arhitecturii | PROPOSED — nepresentată ca decizie Project Control |
+
+| PCR-002 | 2026-12-12 | LL-002-R (provizoriu) | Evaluează actualitatea deciziilor de blocare și reconcilierea după schimbarea condițiilor | PROPOSED — decizie Project Control necomunicată |
+
+### PCR-001 — Percepție deterministă, raționament AI selectiv
+
+**Problema și dovezile:** operatorul identifică riscul consumului AI pentru reobservarea datelor deja accesibile software-ului convențional. LL-001-E documentează dificultăți ale inteligenței locale și preferința pentru soluții deterministe la probleme deterministe. Nu există aici o măsurare comparativă a acestei separări, nici dovada unui defect NAZERA.
+
+**Riscul:** cost și latență evitabile, consum local, dependență de furnizor și complexitate redundantă; risc plauzibil, necuantificat.
+
+**Principiu:** P7 — Bounded Intelligence, în combinație cu P2, P5, P9 și P10.
+
+**Recomandare:** Arhitecții să evalueze dacă observațiile autorizate, deja disponibile în componentele existente, pot fi reutilizate ca date structurate pentru modelul AI. Nu se solicită un motor nou de percepție sau un router suplimentar. Păstrează validitatea, actualitatea, proveniența, tratarea incertitudinii și limitele de acces; folosește AI pentru percepție atunci când informația deterministă nu este suficientă.
+
+**Verificare minimă:** comparație controlată pe același scenariu, conform LL-002-O/P; include calitatea rezultatului, tokenii/apelurile, latența, costurile și consumul local disponibil, inclusiv costul observatorului. Nicio promisiune de economie înaintea măsurării.
+
+**Roadmap:** posibil criteriu pentru evaluările arhitecturale și de performanță existente; prioritatea și orice modificare rămân exclusiv decizia Project Control. Nu se emite mandat de implementare.
+
+**Referințe:** LL-001-E, D, G, secțiunea 5; LL-002-M, O, P, Q (provizoriu).
+
+### PCR-002 — Actualitatea deciziilor și reconcilierea blocajelor
+
+**Problema și dovezile:** operatorul semnalează că o decizie inițial corectă poate rămâne în vigoare după eliminarea cauzei blocajului. LL-001-B/C/K documentează riscurile blocajelor și recuperării incomplete; nu există aici dovezi individuale că NAZERA manifestă exact acest defect.
+
+**Riscul:** activitate legitimă blocată de o decizie depășită sau, invers, reluare neautorizată după eliminarea unui singur impediment.
+
+**Principii:** P3, P4, P5, P6, P11, P13.
+
+**Recomandare:** verifică dacă mecanismele existente păstrează justificarea deciziei și permit reevaluarea la schimbări relevante ale condițiilor. Distinge cauza eliminată, decizia de reevaluat și reluarea autorizată. Păstrează aprobările și celelalte precondiții; verifică rezultatul reluării. Nu introduce implicit un motor nou sau o mașină de stări suplimentară.
+
+**Verificare minimă:** scenariile LL-002-R, inclusiv blocaj persistent, cauză eliminată cu alt impediment, lipsa aprobării necesare și reluare legitimă verificată fără duplicare. Măsoară blocarea reziduală și intervențiile operatorului.
+
+**Roadmap:** posibil criteriu în calificările de recuperare și execuție deja planificate; prioritizarea aparține Project Control. Nicio implementare autorizată.
+
+**Referințe:** LL-001-B/C/D/F/K; LL-002-R (provizoriu).
+
+## Șablon de recomandare
+
+### PCR-NNN — Titlu
+
+- Problema observată și contextul:
+- Dovezi disponibile și limitele lor:
+- Riscul pentru NAZERA (demonstrat / plauzibil / neconfirmat):
+- Principiul existent sau concluzia distinctă justificată:
+- Recomandare preventivă, inclusiv alternativa cea mai simplă:
+- Costuri de complexitate, resurse și intervenție umană:
+- Implicații posibile asupra roadmapului (spre decizia Project Control):
+- Verificare minimă propusă:
+- Referințe INC/LL:
+- Decizia Project Control și data (dacă este comunicată):
+
+Recomandările nu autorizează implementări, modificări de roadmap sau relaxarea limitelor de securitate. Distingem o propunere de o decizie acceptată.
+
+## Istoric
+
+- 0.1 — 2026-12-12: structură inițială.
+
+- 0.2 — 2026-12-12: PCR-001, propunere documentară spre evaluare.
+
+- 0.3 — 2026-12-12: PCR-002, propunere documentară spre evaluare.

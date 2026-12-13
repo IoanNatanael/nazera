@@ -1,0 +1,337 @@
+{
+  "mission": "M-094",
+  "date": "2026-12-14",
+  "scope": "docs/knowledge/ only",
+  "base_commit": "166dfeea9a2bbfbe0b26fbb65b8369c19e847859",
+  "base_tree": "4c6d83c5f70aa39fea7a10f4a70d108d60125c35",
+  "branch": "knowledge/operational-lessons",
+  "canonical_status": "PENDING_PROJECT_CONTROL_RECEIPT_AND_COMPLETENESS",
+  "source_page": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb",
+  "source_archive": "NAZERA-LL-002-Rev0.7.zip plus accessible 0.2–0.6 originals",
+  "documents": [
+    {
+      "path": "docs/knowledge/history/INCIDENT_REGISTER-Rev0.1.md",
+      "bytes": 3664,
+      "sha256": "5c89c62a132fe464f8618abca9c817a497968072f4c36a01fc005a8fba5db606",
+      "git_blob": "c6e69d8b1a28772b1ef5e8a9364d84908625a1f1",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / INCIDENT_REGISTER.md"
+    },
+    {
+      "path": "docs/knowledge/history/LESSONS_INDEX-Rev0.1.md",
+      "bytes": 3060,
+      "sha256": "c220221b7f1762102bd94fdb2e0e912149973d3fb5e57b6351c1f2005710a1d7",
+      "git_blob": "618d2c6580de958e87aaa9d3d80729c2509e454e",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / LESSONS_INDEX-Rev0.1.md"
+    },
+    {
+      "path": "docs/knowledge/history/LESSONS_INDEX-Rev0.2.md",
+      "bytes": 3928,
+      "sha256": "5524ce42d2684e2bf9eb0d1b5331b314d91ae4df2c2db9a1a56e6ee510b2c13d",
+      "git_blob": "b9f354316ea6f6c1123f8d21ae6a2112718bf40b",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / LESSONS_INDEX-Rev0.2.md"
+    },
+    {
+      "path": "docs/knowledge/history/LESSONS_INDEX-Rev0.3.md",
+      "bytes": 4112,
+      "sha256": "4b82bbc7ddaec28c3ea432a0b254559decc3142806e164626f21627286100e43",
+      "git_blob": "0f16879c987ed317c6db29346b977c0c3fb4b51e",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / LESSONS_INDEX-Rev0.3.md"
+    },
+    {
+      "path": "docs/knowledge/history/LESSONS_INDEX-Rev0.4.md",
+      "bytes": 4289,
+      "sha256": "e72faf63d5b2ec4557ec6fe299da0159969a31903d1a34493f6e4b622864a439",
+      "git_blob": "fce1fc771080b55fabec18d7235d16ceb61ade91",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / LESSONS_INDEX-Rev0.4.md"
+    },
+    {
+      "path": "docs/knowledge/history/LESSONS_INDEX-Rev0.5.md",
+      "bytes": 4797,
+      "sha256": "637d8c325d51aeaf517daceeafcdce5382c5eddb19df0a5cc774cf319222928e",
+      "git_blob": "ace8c2eba07e0ab4e82729afcc3abf930f832343",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / LESSONS_INDEX-Rev0.5.md"
+    },
+    {
+      "path": "docs/knowledge/history/LESSONS_INDEX-Rev0.6.md",
+      "bytes": 4965,
+      "sha256": "bea9b45bea1ebcdeec5e7760a98e58071ccbd2d88b24b17734392763b76fb17a",
+      "git_blob": "22ae1ae0ed0451c1efaf488b71ec0de8cbf62d27",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / LESSONS_INDEX-Rev0.6.md"
+    },
+    {
+      "path": "docs/knowledge/history/LESSONS_INDEX-Rev0.7.md",
+      "bytes": 5145,
+      "sha256": "93a18e1feab0d08cbac09d001bb4cb9a6b7ab96de80be2b261ec9db22acf9439",
+      "git_blob": "fd52ffde13ae1936b8b8048421da1f1ee0f6f9c5",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / LESSONS_INDEX.md"
+    },
+    {
+      "path": "docs/knowledge/history/LL-002-Rev0.1.md",
+      "bytes": 2837,
+      "sha256": "dd2f2383d7312c02748e04445d5ba59427474eb61aadbae8138291f4f7ca43c1",
+      "git_blob": "b4b00cd34230d7989fd1d326ecef02dc51fbe89b",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / LL-002-Rev0.1.md"
+    },
+    {
+      "path": "docs/knowledge/history/LL-002-Rev0.2.md",
+      "bytes": 9452,
+      "sha256": "5c00ecb4c0b7f2cfb8303d2db90fc8cf3906fb9c081c47063279050dcb79489d",
+      "git_blob": "1b93dae9f7e146454b1c69edffd6a331db504058",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / LL-002-Rev0.2.md"
+    },
+    {
+      "path": "docs/knowledge/history/LL-002-Rev0.3.md",
+      "bytes": 12363,
+      "sha256": "acc1d45e1ca85ca4ce783a7299eeb5cd2afa2baf6ef8dc6d03ea94a7de9e45c7",
+      "git_blob": "55855333b924c7cfc2f87b47098be75634bb6ccb",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / LL-002-Rev0.3.md"
+    },
+    {
+      "path": "docs/knowledge/history/LL-002-Rev0.4.md",
+      "bytes": 16352,
+      "sha256": "3494be5f8480c3e8e664c94aad7ebd5e0671c50b48e483c229bfbdd639cbf8ff",
+      "git_blob": "fdf45aee1a5076bc007d2002f8ac4be9021af08c",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / LL-002-Rev0.4.md"
+    },
+    {
+      "path": "docs/knowledge/history/LL-002-Rev0.5.md",
+      "bytes": 23614,
+      "sha256": "68de1852c59f67589386870f2da8b33e1c3eafff150785d5ab2f7dfd7a7fb8a9",
+      "git_blob": "223e95f5d2f27c542c342b98735ad73aaff88731",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / LL-002-Rev0.5.md"
+    },
+    {
+      "path": "docs/knowledge/history/LL-002-Rev0.6.md",
+      "bytes": 26732,
+      "sha256": "09b04ac865781b7aed9d9512a9ca2862a722aeb6cfb42a33a81c11b06a6d4097",
+      "git_blob": "f0b37e4be7b415f64a6e63b6385aaeb22a71c5d5",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / LL-002-Rev0.6.md"
+    },
+    {
+      "path": "docs/knowledge/history/LL-002-Rev0.7.md",
+      "bytes": 29005,
+      "sha256": "d0c0fed0721f44c232aaa3fd2e959c703b4ffe69fc20df1613dfc16578be1d9a",
+      "git_blob": "21f90c6bdc8dcfecb31bb623cc8e19f0d626be1b",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / LL-002-Rev0.7.md"
+    },
+    {
+      "path": "docs/knowledge/NAZERA-LL-001-Rev1.1(2).md",
+      "bytes": 22399,
+      "sha256": "c7c6cfdd0261423d7ffcfd7a236aa0833c99b8ed39cccb0183ac8dbbe9b0673a",
+      "git_blob": "cb3ca9ece71dcc150d93b52655203e9e0f1934ee",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / NAZERA-LL-001-Rev1.1(2).md"
+    },
+    {
+      "path": "docs/knowledge/history/PROJECT_CONTROL_RECOMMENDATIONS-Rev0.1.md",
+      "bytes": 1193,
+      "sha256": "cd50e5f85c8159e765edfccd94c011e9b510af4e0efaf9136b3c1c4a6054c726",
+      "git_blob": "3dcd4ec4d5d37cdde96a6601f45a7e26b152d64b",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / PROJECT_CONTROL_RECOMMENDATIONS-Rev0.1.md"
+    },
+    {
+      "path": "docs/knowledge/history/PROJECT_CONTROL_RECOMMENDATIONS-Rev0.2.md",
+      "bytes": 2970,
+      "sha256": "b1a5d052c7fb9c36af10a0e7b1c49855c2f9ca63ac195ba299b7573d798ed163",
+      "git_blob": "6144e582c6d4bc1ceaee85a3b9477c08165a4fa9",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / PROJECT_CONTROL_RECOMMENDATIONS-Rev0.2.md"
+    },
+    {
+      "path": "docs/knowledge/history/PROJECT_CONTROL_RECOMMENDATIONS-Rev0.3.md",
+      "bytes": 4660,
+      "sha256": "f9ddb6b710ec59cc0808d2dcbd83e7faf9b2472d549911d110cf4ceff4d739ce",
+      "git_blob": "706a11718e12d763b71051a6c050cd900a05744c",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / PROJECT_CONTROL_RECOMMENDATIONS-Rev0.3.md"
+    },
+    {
+      "path": "docs/knowledge/history/PROJECT_CONTROL_RECOMMENDATIONS-Rev0.4.md",
+      "bytes": 6874,
+      "sha256": "bed628765b2856f71df8b34e9d112c612524293669fcee4c57df93927017d293",
+      "git_blob": "39c742ceb19c6492d6d6657af77d0e85fc23f998",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / PROJECT_CONTROL_RECOMMENDATIONS-Rev0.4.md"
+    },
+    {
+      "path": "docs/knowledge/history/PROJECT_CONTROL_RECOMMENDATIONS-Rev0.5.md",
+      "bytes": 9346,
+      "sha256": "f16ff262c7668d7734e5a2d7ad3bf8a27312df01c079ace0dca19ca14721a334",
+      "git_blob": "852c61eb8cbb6eb86cd6d2f296163609bf4d1599",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / PROJECT_CONTROL_RECOMMENDATIONS-Rev0.5.md"
+    },
+    {
+      "path": "docs/knowledge/history/PROJECT_CONTROL_RECOMMENDATIONS-Rev0.6.md",
+      "bytes": 11484,
+      "sha256": "d499889fd2859219a7b15325707b27e206c34ea1fa1fbe027f4e1d375cf5f481",
+      "git_blob": "9edb343a9b4463c49edf4795147affe308f913fe",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / PROJECT_CONTROL_RECOMMENDATIONS-Rev0.6.md"
+    },
+    {
+      "path": "docs/knowledge/history/PROJECT_CONTROL_RECOMMENDATIONS-Rev0.7.md",
+      "bytes": 12918,
+      "sha256": "d398dfcc278cd41ed2219f4545acabbdc4841b302424febcd9b5ca89e047f4e5",
+      "git_blob": "0dae4154e1994140554cc9e4f18660c932d19483",
+      "kind": "exact_original_markdown",
+      "source": "https://chatgpt.com/space/page_1998a4e6e0408191a6d1d176aec3f4fb / NAZERA-LL-002-Rev0.7.zip / PROJECT_CONTROL_RECOMMENDATIONS.md"
+    },
+    {
+      "path": "docs/knowledge/LL-002-Rev0.8.md",
+      "bytes": 35098,
+      "sha256": "7695d0bb23310811f6b6b55c14520ce0e52cf22b045c0f5ca145142a75d2bc67",
+      "git_blob": "0f9206e0b72b4e3004109a830ece4a7ef66152db",
+      "kind": "derived_approved_revision",
+      "source": "M-090 #36 comments 7681593210, 7681630939; M-091 #37 comment 7681822959; base revision retained in history/",
+      "original_source_sha256": "d0c0fed0721f44c232aaa3fd2e959c703b4ffe69fc20df1613dfc16578be1d9a"
+    },
+    {
+      "path": "docs/knowledge/LESSONS_INDEX.md",
+      "bytes": 6327,
+      "sha256": "700e38868cfa9766f7f199d4d8fcd2f8d169325ac20a5e7398ea0781f56dbc55",
+      "git_blob": "e8e5e48392f9777833d1bcf0f128c51089560417",
+      "kind": "derived_approved_revision",
+      "source": "M-090 #36 comments 7681593210, 7681630939; M-091 #37 comment 7681822959; base revision retained in history/",
+      "original_source_sha256": "93a18e1feab0d08cbac09d001bb4cb9a6b7ab96de80be2b261ec9db22acf9439"
+    },
+    {
+      "path": "docs/knowledge/INCIDENT_REGISTER.md",
+      "bytes": 11077,
+      "sha256": "fd15cfd2abdf7fe3dcea092179f024b80582ffe6f826e92b85de79a3a8756a3c",
+      "git_blob": "e9907f123fa62ba734f066056fb2f29580c91f21",
+      "kind": "derived_approved_revision",
+      "source": "M-090 #36 comments 7681593210, 7681630939; M-091 #37 comment 7681822959; base revision retained in history/",
+      "original_source_sha256": "5c89c62a132fe464f8618abca9c817a497968072f4c36a01fc005a8fba5db606"
+    },
+    {
+      "path": "docs/knowledge/PROJECT_CONTROL_RECOMMENDATIONS.md",
+      "bytes": 16270,
+      "sha256": "540e4d489d53757368455143724619972705d02496d275b5edbc5b64b73ec471",
+      "git_blob": "80652a15bf730592b0abd737dab77f73b592bd9b",
+      "kind": "derived_approved_revision",
+      "source": "M-090 #36 comments 7681593210, 7681630939; M-091 #37 comment 7681822959; base revision retained in history/",
+      "original_source_sha256": "d398dfcc278cd41ed2219f4545acabbdc4841b302424febcd9b5ca89e047f4e5"
+    },
+    {
+      "path": "docs/knowledge/history/decisions/ROLE-APPROVAL-7681046616.md",
+      "bytes": 1946,
+      "sha256": "8df31d1c9d3c2ac5253b6fa6b4288465df2fe8b1d7d220fe6f0d1e040c3e84f7",
+      "git_blob": "403cb36a83f40b83359921e948703258cc3af183",
+      "kind": "exact_github_comment_body_utf8_snapshot",
+      "source": "https://github.com/IoanNatanael/nazera/issues/36#issuecomment-7681046616"
+    },
+    {
+      "path": "docs/knowledge/history/decisions/M-090-REPORT-7681593210.md",
+      "bytes": 13742,
+      "sha256": "a4d7e34f7f8e82d7c5a438bde6aaa6888b2df2325f0805ad183c01e90e4bdfb9",
+      "git_blob": "90d500029239f0ca1f906de3aae4492ef4fbe2e0",
+      "kind": "exact_github_comment_body_utf8_snapshot",
+      "source": "https://github.com/IoanNatanael/nazera/issues/36#issuecomment-7681593210"
+    },
+    {
+      "path": "docs/knowledge/history/decisions/M-090-APPROVAL-7681630939.md",
+      "bytes": 1953,
+      "sha256": "7b16340cef249db4542eed9b6c601d147d7132b48872d4aa19fee88124a19e53",
+      "git_blob": "4e83358f36325efa79fef72a9ee455622f009232",
+      "kind": "exact_github_comment_body_utf8_snapshot",
+      "source": "https://github.com/IoanNatanael/nazera/issues/36#issuecomment-7681630939"
+    },
+    {
+      "path": "docs/knowledge/history/decisions/M-091-REPORT-7681726163.md",
+      "bytes": 1739,
+      "sha256": "4d3ba9dfdca29a17097cc234cacb9ebb434e7949ccb2c36fd6e905c7d2bc65a9",
+      "git_blob": "825d14a39b5dfb00c5d37246b931cf6adfc52540",
+      "kind": "exact_github_comment_body_utf8_snapshot",
+      "source": "https://github.com/IoanNatanael/nazera/issues/37#issuecomment-7681726163"
+    },
+    {
+      "path": "docs/knowledge/history/decisions/M-091-APPROVAL-7681822959.md",
+      "bytes": 1481,
+      "sha256": "94d956c6b9ba35f95219a5e34eb2fd8a2263c5c3a88d0fe3678914b932c37dcc",
+      "git_blob": "bd23910b1995f199fa01002b5bb74816d2082925",
+      "kind": "exact_github_comment_body_utf8_snapshot",
+      "source": "https://github.com/IoanNatanael/nazera/issues/37#issuecomment-7681822959"
+    }
+  ],
+  "historical_zip_inventory": [
+    {
+      "name": "NAZERA-LL-002-Rev0.2.zip",
+      "bytes": 7525,
+      "sha256": "a6550477c5923e5d2d207b86c20e1896477f797596551bb3f8d651afa1b3098b",
+      "members": 3,
+      "crc_check": "PASS",
+      "every_member_matches_preserved_original_markdown_by_sha256": true,
+      "container_status": "NOT_COPIED_TO_GITHUB; original retained in historical source; all member bytes represented in migrated Markdown"
+    },
+    {
+      "name": "NAZERA-LL-002-Rev0.3.zip",
+      "bytes": 22507,
+      "sha256": "c5342a0e179544d6ef4a6f6dfeea368f153ac2f8ef538f2754e911e16d88e832",
+      "members": 10,
+      "crc_check": "PASS",
+      "every_member_matches_preserved_original_markdown_by_sha256": true,
+      "container_status": "NOT_COPIED_TO_GITHUB; original retained in historical source; all member bytes represented in migrated Markdown"
+    },
+    {
+      "name": "NAZERA-LL-002-Rev0.4.zip",
+      "bytes": 33572,
+      "sha256": "a34ab5ca66f7ffa792a2dffa247865f9321a411160d5de011d542790ba212e19",
+      "members": 13,
+      "crc_check": "PASS",
+      "every_member_matches_preserved_original_markdown_by_sha256": true,
+      "container_status": "NOT_COPIED_TO_GITHUB; original retained in historical source; all member bytes represented in migrated Markdown"
+    },
+    {
+      "name": "NAZERA-LL-002-Rev0.5.zip",
+      "bytes": 47686,
+      "sha256": "d1ca3f2e989f84fd83e322e01f8da8db869e3d3aaa72fde1559eaaeadea44f4a",
+      "members": 16,
+      "crc_check": "PASS",
+      "every_member_matches_preserved_original_markdown_by_sha256": true,
+      "container_status": "NOT_COPIED_TO_GITHUB; original retained in historical source; all member bytes represented in migrated Markdown"
+    },
+    {
+      "name": "NAZERA-LL-002-Rev0.6.zip",
+      "bytes": 63413,
+      "sha256": "9a87472ae426a150bcf2c4053068d9baa1d7bb1eb0701b9f4448ae3118c26605",
+      "members": 19,
+      "crc_check": "PASS",
+      "every_member_matches_preserved_original_markdown_by_sha256": true,
+      "container_status": "NOT_COPIED_TO_GITHUB; original retained in historical source; all member bytes represented in migrated Markdown"
+    },
+    {
+      "name": "NAZERA-LL-002-Rev0.7.zip",
+      "bytes": 88384,
+      "sha256": "38257a1185f8f370f05bf5980664f0e669d23c7e0363a6051724d45209833341",
+      "members": 23,
+      "crc_check": "PASS",
+      "every_member_matches_preserved_original_markdown_by_sha256": true,
+      "container_status": "NOT_COPIED_TO_GITHUB; original retained in historical source; all member bytes represented in migrated Markdown"
+    }
+  ],
+  "historical_zip_mapping": "Original member names LESSONS_INDEX.md and PROJECT_CONTROL_RECOMMENDATIONS.md in ZIP 0.2–0.7 map to their respective history/…-Rev0.x.md; INCIDENT_REGISTER.md maps to history/INCIDENT_REGISTER-Rev0.1.md; other Markdown names unchanged except history/ prefix. The ZIP containers themselves are not duplicated; this does not assert preservation of archive packaging bytes on GitHub.",
+  "gaps": [
+    "LL-002-B–L unreconciled; no reconstruction",
+    "M-052 historical transport unresolved; NEXUS primary logs not obtained",
+    "Exact ZIP transport containers not uploaded; their entire document content is represented byte-exact in historical Markdown; GPT Space untouched",
+    "No general validation of preventive controls; INC-005 main protection remains inactive; free quota not measured"
+  ],
+  "verification": "Original SHA-256 and length computed from mounted originals and matched against authorized file reads; ZIP contents matched against all 23 originals; Git blob OIDs matched at object creation. Revised files are derived only from approved M-090 delta and M-091 append. GitHub comment bodies saved as UTF-8 snapshots, not claimed to be original underlying database bytes. Manifest excludes its own digest; report #40 supplies commit/path/readback."
+}

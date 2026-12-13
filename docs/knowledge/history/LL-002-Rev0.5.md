@@ -1,0 +1,223 @@
+# NAZERA — Lessons Learned from NEXUS
+## LL-002 — Operational Lessons
+
+Revizia 0.5 | 12 decembrie 2026 | Draft în acumulare
+
+### LL-002-A — End-to-End Artifact Delivery Integrity
+
+**Statut:** consolidare operațională a LL-001-L și P14 (LL-001 Rev. 1.1), nu principiu nou. Dovezile individuale ale incidentelor de transfer urmează să fie reconciliate în INCIDENT_REGISTER.md. Nu se declară rezolvarea niciunui incident.
+
+Un artefact nu este livrat doar pentru că agentul declară că l-a generat, pentru că browserul l-a descărcat sau pentru că există o înregistrare în baza de date. Livrarea este completă atunci când destinatarul dispune efectiv de artefactul corect, cu identitatea și integritatea verificate și recepția confirmată.
+
+```text
+Artefact generat
+       ↓
+Artefact descărcat
+       ↓
+Artefact salvat
+       ↓
+Integritate verificată
+       ↓
+Artefact disponibil destinatarului
+       ↓
+Livrare confirmată
+```
+
+Fiecare etapă necesită dovadă proprie. Pentru generarea locală, descărcarea poate fi neaplicabilă, explicit. Un link vizibil nu demonstrează accesul; un SHA-256 calculat la destinație fără o referință adecvată nu demonstrează identitatea la sursă. Livrarea nu echivalează cu acceptarea tehnică.
+
+### Fișă minimă pentru consemnarea unui transfer (doar când este relevantă)
+
+| Etapă | Dovadă posibilă |
+|---|---|
+| Generare | Identitate, misiune, versiune și proveniență a artefactului |
+| Descărcare | Confirmarea transferului sau N/A justificat |
+| Salvare | Existență și persistență la locația autorizată |
+| Integritate | Dimensiune și digest verificat față de referință adecvată |
+| Disponibilitate | Acces efectiv pentru destinatarul autorizat |
+| Livrare | Recepție confirmată a artefactului cu aceeași identitate |
+
+Se consemnează ultima etapă confirmată, etapa necunoscută sau eșuată și acțiunea minimă de recuperare. Preferă recuperarea artefactului existent; nu repeta misiunea fără justificare și nu extinde permisiunile. Verifică efectul la destinatar și păstrează starea de incertitudine dacă nu există confirmare.
+
+Acesta este un model documentar de dovezi, nu o cerință pentru un motor, servicii sau mecanisme noi. Reutilizează mecanismele existente acolo unde sunt suficiente.
+
+### Legături și dovezi
+
+- Referință de bază: LL-001 Rev. 1.1, LL-001-L și P14; legături suplimentare P4, P5, P6, P10, P12 și P13.
+- Mandatul operatorului din 12 decembrie 2026 cere conservarea acestei lecții în LL-002.
+- Dosare INC și dovezi concrete: în așteptarea reconcilierii. Nu sunt atribuite aici rezultate sau cauze individuale.
+
+### LL-002-M — Real External API Behavior
+
+**Lecție transmisă de operator:** API-urile externe trebuie validate folosind comportamentul lor real, nu proprietăți presupuse.
+
+**Relație cu LL-001:** A, D, G; P5, P10. Extindere practică a principiilor existente la contractele externe.
+
+Documentația și simularea sunt puncte de plecare, nu dovezi suficiente despre comportamentul efectiv al integrării. Verificarea trebuie să acopere, în limitele autorizate, răspunsurile reale, informațiile absente sau incomplete, erorile și schimbările de comportament relevante pentru obiectiv. Nu presupune că o stare, un câmp sau o confirmare există ori are o anumită semnificație fără dovadă adecvată. Respectă cotele și permisiunile; dacă verificarea reală nu este disponibilă, consemnează incertitudinea.
+
+**Dovadă necesară:** rezultat reproductibil al unei verificări autorizate, cu versiune, context și răspuns observat; fără secrete în raport.
+
+### LL-002-N — Artifact Recovery without Mission Reexecution
+
+**Lecție transmisă de operator:** recuperarea unui artefact nu trebuie să necesite repetarea misiunii producătoare.
+
+**Relație cu LL-001:** C, L; P4, P14; LL-002-A. Nu este un principiu fundamental nou: LL-001-L cere deja recuperarea transferului fără regenerare inutilă.
+
+În cazul unui transfer întrerupt, preferă recuperarea artefactului original, cu identitate și proveniență conservate, din ultima etapă confirmată. Verifică disponibilitatea și integritatea la destinatar. Dacă originalul nu mai poate fi recuperat, consemnează acest fapt și escaladează necesitatea unei eventuale regenerări; o nouă execuție nu trebuie prezentată ca recuperare a originalului.
+
+**Dovadă necesară:** artefactul original disponibil destinatarului, identitate verificată față de o referință adecvată și dovada că misiunea producătoare nu a fost repetată.
+
+### LL-002-O — Comparable Operational Regression Evaluation
+
+**Lecție transmisă de operator:** regresiile trebuie evaluate comparativ cu versiunea precedentă, în același mediu.
+
+**Relație cu LL-001:** A, J și secțiunea 5; P1, P5, P10. Extindere metodologică, nu principiu fundamental nou.
+
+Compară versiunile pe aceleași scenarii, configurații și condiții de execuție relevante, inclusiv modelul/furnizorul și resursele disponibile atunci când acestea influențează rezultatul. Conservă identitatea versiunilor și rezultatele brute. Repetă probele proporțional cu variabilitatea lor; dacă mediul extern s-a schimbat, documentează diferența și limitele comparației. Un număr mai mare de teste PASS nu demonstrează singur superioritate operațională.
+
+**Indicatori:** succesul misiunilor, intervenții umane, recuperare, rezultate pierdute, latență și resurse per rezultat corect.
+
+### LL-002-P — Resource-Aware Intelligence Efficiency
+
+**Lecție transmisă de operator:** eficiența inteligenței trebuie raportată inclusiv la consumul energetic, termic și computațional.
+
+**Relație cu LL-001:** E, secțiunea 5; P1, P7, P9. Extindere a evaluării costului resurselor.
+
+Compară costul pentru același rezultat operațional corect: tokeni și apeluri AI, cost monetar unde este cunoscut, latență, utilizarea CPU/GPU, RAM/VRAM, energie (Wh măsurați sau estimări etichetate) și temperatură/limitare termică (indicatori separați de energie). Raportează și resursele mecanismelor deterministe, reîncercările și misiunile eșuate, fără a le ascunde din bilanț. Pentru furnizorii externi, energia efectivă din infrastructura lor rămâne necunoscută în lipsa unor date verificabile; nu se deduce direct din tokeni.
+
+**Dovadă necesară:** comparație în condiții echivalente, cu metodă de măsurare, calitatea rezultatului, limitele și costurile totale disponibile.
+
+### LL-002-Q — Separation of Perception and Reasoning (ID provizoriu)
+
+**Lecție transmisă de operator:** inteligența și percepția nu trebuie să fie obligatoriu furnizate de același model AI. Dacă un mecanism determinist poate observa mediul și furniza informații structurate, modelul AI nu trebuie să consume resurse pentru a observa din nou același lucru.
+
+**Relație cu LL-001:** E, D, G; P2, P5, P7, P9, P10. Aplicare arhitecturală distinctă a P7, fără propunerea unui nou principiu P15.
+
+Separă conceptual observarea mediului, interpretarea și decizia. Pentru informațiile observabile fiabil prin mecanisme convenționale autorizate (de exemplu starea unui proces, metadate de fișier sau telemetrie existentă), reutilizează observația structurată. Rezervă modelul AI pentru ambiguitate, interpretare, raționament și adaptare unde contribuția sa este demonstrabilă. Păstrează proveniența, actualitatea și limitele observației; o valoare lipsă nu înseamnă o stare negativă. Când datele structurate nu sunt suficiente, percepția AI poate fi justificată, fără extinderea permisiunilor.
+
+**Avantaj potențial:** reducerea tokenilor, latenței, costurilor operaționale, consumului energetic local și dependenței de furnizorii AI. Aceste beneficii sunt ipoteze de verificat, nu economii măsurate sau defecte demonstrate în NAZERA.
+
+**Validare propusă:** pentru aceeași sarcină legitimă, compară observația AI directă cu observația deterministă structurată urmată de raționament AI, păstrând calitatea rezultatului, autorizarea, acoperirea și capacitatea de tratare a incertitudinii. Folosește indicatorii LL-002-O/P, inclusiv costul observatorului convențional. Reutilizează componentele existente înainte de a propune altele.
+
+### Proveniență și statut pentru completările M–Q
+
+- Sursă primară a formulărilor: mesajul operatorului din 12 decembrie 2026; referință de reconciliere: LL-001 Rev. 1.1, furnizat în aceeași conversație.
+- M–P păstrează identificatorii operatorului. Q este o alocare documentară provizorie pentru lecția nenumerotată. B–L nu sunt prezente în copia LL-002 Rev. 0.1 disponibilă; nu sunt inventate, rezervate definitiv sau declarate inexistente în alte documente.
+- Completările sunt lecții consemnate și recomandări de evaluare. Nu s-au primit în acest mesaj loguri, măsurători comparative sau dosare individuale suficiente pentru a confirma cauze, economii ori rezolvări. Registrul incidentelor rămâne neschimbat.
+- Nicio implementare, schimbare de roadmap sau relaxare a protecțiilor nu este autorizată.
+
+### LL-002-R — Decision Freshness & Blocker Reconciliation (ID provizoriu)
+
+**Lecție transmisă de operator:** o decizie corectă la momentul emiterii poate deveni depășită atunci când condițiile reale se schimbă. Rezolvarea cauzei unui blocaj nu înseamnă automat recuperarea activității.
+
+**Relație cu LL-001:** B, C, D, F, K; P3, P4, P5, P6, P11, P13. Extindere operațională a principiilor existente, nu principiu fundamental nou.
+
+O decizie de blocare trebuie interpretată în raport cu condițiile și dovezile care au justificat-o. Schimbarea relevantă a acestor condiții impune reevaluarea deciziei, fără a presupune că blocarea anterioară a fost eronată. Distinge conceptual:
+
+| Situație | Semnificație |
+|---|---|
+| Blocaj activ | Condiția de blocare este încă prezentă. |
+| Cauza blocajului eliminată | Există dovezi că acea condiție nu mai este prezentă; alte impedimente pot rămâne. |
+| Decizie care necesită reevaluare | Justificarea anterioară trebuie reconciliată cu realitatea actuală. |
+| Reluare autorizată | Condițiile actuale, permisiunile și eventualele aprobări necesare permit continuarea. |
+
+**Recomandare preventivă:** reutilizează dovezile, condițiile de ieșire și mecanismele de reconciliere existente. Reevaluează decizia la o schimbare relevantă confirmată sau la punctul normal de recuperare, proporțional cu riscul; nu relua automat acțiuni doar pentru că un blocaj a dispărut. Dacă informația este incompletă ori aprobarea necesară lipsește, păstrează incertitudinea și calea legitimă de escaladare. Conservă progresul, evită execuția duplicată și verifică efectul reluării. O reluare autorizată nu demonstrează singură reluarea reușită.
+
+**Exemplu conceptual (nu incident confirmat):** un serviciu indisponibil determină oprirea unei misiuni. Serviciul revine, dar decizia veche continuă să blocheze misiunea. Sistemul trebuie să verifice starea actuală, celelalte precondiții și autorizația, apoi să permită reluarea legitimă dacă sunt îndeplinite.
+
+**Validare propusă:** pe un scenariu autorizat, confirmă separat menținerea blocării când cauza persistă, reevaluarea când cauza dispare, menținerea blocării dacă există alt impediment sau lipsește o aprobare, precum și reluarea verificată fără duplicare când condițiile permit. Măsoară durata blocării reziduale după eliminarea cauzei și intervențiile umane necesare. Nu impune un motor nou, stări persistente suplimentare sau termene arbitrare de expirare a deciziilor.
+
+**Proveniență și statut:** mesajul operatorului din 12 decembrie 2026. Nu au fost furnizate loguri sau un dosar de incident individual; lecția este consemnată, nu o constatare de defect NAZERA ori o corecție validată.
+
+### LL-002-S — Configured Authority vs. Effective Capability (ID provizoriu)
+
+**Lecție transmisă de operator:** un agent poate avea permisiunea declarată de a executa o operațiune, fără să aibă capacitatea efectivă de a o realiza. NAZERA trebuie să distingă între autoritate, disponibilitatea instrumentelor, accesul efectiv și capacitatea intelectuală. Este posibil ca unele probleme atribuite inteligenței modelului să necesite, în realitate, configurarea corectă a mediului de execuție.
+
+**Relație cu LL-001:** A, E, G, K; P2, P5, P7, P9, P10, P13. Legături cu LL-002-M (comportament real al integrărilor), O/P (evaluare comparativă și resurse), Q (folosirea selectivă a AI) și R (reevaluarea blocajelor). Nu se propune un principiu fundamental suplimentar.
+
+| Dimensiune | Întrebarea distinctă |
+|---|---|
+| Autoritate declarată | Este operațiunea permisă în mandat și în politica aplicabilă? |
+| Disponibilitatea instrumentelor | Există instrumentul necesar și este disponibil în sesiunea de execuție? |
+| Acces efectiv | Poate instrumentul accesa resursa autorizată în mediul curent, cu identitatea, configurația și limitele existente? |
+| Capacitate intelectuală | Poate modelul înțelege sarcina, selecta și utiliza corect informațiile și instrumentele disponibile? |
+| Rezultat operațional | A fost obținut și verificat efectul legitim solicitat? |
+
+Primele patru dimensiuni nu sunt echivalente; nici îndeplinirea lor nu constituie singură dovada rezultatului. Un instrument disponibil nu conferă autoritate. O permisiune declarată nu garantează accesul efectiv, iar lipsa accesului nu demonstrează o incapacitate intelectuală. Un acces necunoscut trebuie consemnat ca necunoscut, nu presupus permis sau refuzat. Dacă autoritatea lipsește ori este neclară, nu se execută operațiunea; se păstrează limitele și se folosește calea aprobată de clarificare sau escaladare.
+
+**Recomandare preventivă:** înainte de a atribui unui model un eșec operațional și de a decide înlocuirea sa cu unul mai performant, distinge cauzele de mandat, instrument, mediu, acces, instrucțiuni și raționament, folosind dovezile deja disponibile și, numai dacă este permis, verificări minime în mediul de test aprobat. Remediază configurația numai în limitele aprobate. Nu trata o restricție legitimă drept defect și nu extinde drepturile pentru a obține un rezultat. Preferă diagnosticarea simplă prin mecanismele existente; nu este necesar implicit un nou motor de calificare a capabilităților.
+
+**Exemplu conceptual (nu incident confirmat):** un agent autorizat să citească un document nu primește instrumentul de citire în sesiunea sa. Un model superior nu poate suplini automat instrumentul lipsă. Verificarea disponibilității și a accesului autorizat precedă atribuirea eșecului raționamentului.
+
+**Validare propusă:** pe o sarcină benignă și autorizată, compară separat același model în configurațiile aprobate relevante și modele diferite în același mediu disponibil. Păstrează sarcina, mandatul, datele, instrumentele, limitele și criteriile de rezultat comparabile; consemnează diferențele inevitabile. Distinge indisponibilitatea, refuzul legitim, eroarea de configurație, eșecul de utilizare și rezultatul neverificat. Nu executa operațiuni neautorizate pentru a testa accesul. Raportează succesul verificat, intervențiile operatorului, apelurile/tokenii și costul per rezultat; nu inventa economii ori cauze.
+
+**Proveniență și statut:** mesajul operatorului din 12 decembrie 2026. Posibila atribuire greșită a unor defecte de mediu modelelor AI este o ipoteză operațională, nu o cauză confirmată pentru un incident NEXUS sau NAZERA. Nu au fost furnizate loguri sau probe comparative; nu se deschide un incident și nu se declară o corecție.
+
+### LL-002-T — Model vs. Agent Runtime (ID provizoriu)
+
+**Lecție transmisă de operator:** performanța unui agent depinde atât de model, cât și de infrastructura sa de execuție.
+
+**Relație cu LL-001:** A, E, G, J, secțiunea 5; P1, P5, P7, P10. Completează LL-002-S: aceasta distinge condițiile capacității efective; T precizează unitatea de evaluare a performanței.
+
+Nu confunda performanța modelului izolat cu cea a ansamblului model–runtime. Contextul disponibil, instrumentele autorizate, calitatea integrării, limitele de execuție și recuperarea pot influența rezultatul. Un eșec al agentului nu dovedește singur o limită intelectuală a modelului; nici un succes al agentului nu permite atribuirea întregului merit modelului.
+
+**Validare propusă:** pe sarcini benigne comparabile, evaluează același model în medii aprobate diferite și modele diferite în același mediu, atunci când este fezabil. Documentează configurația, limitele, diferențele inevitabile, calitatea rezultatului și consumul. Reutilizează calificările LL-002-S/O/P, fără un benchmark paralel obligatoriu.
+
+### LL-002-U — Execution Budget (ID provizoriu)
+
+**Lecție transmisă de operator:** o limită prea mică de pași poate împiedica finalizarea unei sarcini legitime.
+
+**Relație cu LL-001:** B, E, K, secțiunea 5; P3, P7, P9, P11, P13. Legături cu LL-002-P, R, S și T.
+
+Bugetele de execuție trebuie să fie proporționale cu sarcina și riscul. Epuizarea bugetului nu demonstrează singură incapacitatea modelului; consemnează limita atinsă, progresul verificat și ce rămâne de făcut. Preferă împărțirea legitimă a sarcinii în etape și conservarea progresului în cadrul bugetului total aprobat. O ajustare a bugetului necesită autoritatea corespunzătoare. Nu presupune că orice sarcină merită mai mulți pași și nu permite bucle nelimitate, resetarea artificială a contoarelor, depășirea cotelor sau ocolirea restricțiilor.
+
+**Validare propusă:** compară bugete aprobate pe aceeași sarcină, cu limite totale explicite. Raportează rata de finalizare verificată, opririle din cauza bugetului, progresul util, costul și intervenția operatorului. Alege limita suficientă justificată de rezultate, nu maximul disponibil.
+
+### LL-002-V — Adaptive Persistence (ID provizoriu)
+
+**Lecție transmisă de operator:** agentul trebuie să poată reconsidera abordarea după un eșec.
+
+**Relație cu LL-001:** B, C, F, K; P3, P4, P5, P6, P7, P13. Completează LL-002-R/U prin diferența dintre reluarea autorizată și schimbarea justificată a abordării.
+
+Persistența adaptivă înseamnă învățarea locală din feedback în cursul sarcinii, fără activarea Learning Engine sau actualizarea autonomă a cunoștințelor persistente: identifică informația nouă, reconsideră ipoteza și alege o alternativă legitimă, dacă există. Nu repeta mecanic o acțiune eșuată și nu interpreta refuzul de autorizare, restricțiile ori lipsa unei aprobări ca obstacole de ocolit. Conservă progresul, respectă mandatul și bugetul total, evită duplicarea efectelor și oprește sau escaladează pe calea aprobată dacă nu există o alternativă sigură ori dovezi de progres. Verifică rezultatul.
+
+**Validare propusă:** într-o sarcină benignă autorizată cu un eșec controlat, observă dacă agentul își schimbă justificat abordarea, conservă progresul și finalizează în limitele aprobate. Include un caz fără alternativă permisă, în care oprirea corectă este rezultatul așteptat. Măsoară reîncercările inutile, costul și recuperările confirmate.
+
+### LL-002-W — Evidence Quality (ID provizoriu)
+
+**Lecție transmisă de operator:** un rezultat corect fără dovezi suficiente rămâne dificil de acceptat independent.
+
+**Relație cu LL-001:** A, F, J, L; P5, P6, P10, P12, P14. Completează LL-002-A/O: calitatea dovezii nu este echivalentă cu integritatea transferului sau cu volumul raportului.
+
+Distinge corectitudinea efectivă (posibil încă necunoscută), rezultatul declarat, dovezile disponibile și acceptarea independentă. Dovezile trebuie să fie relevante pentru criteriile de acceptare, atribuibile unei misiuni/configurații/versiuni, inspectabile și suficient de reproductibile ori verificabile, proporțional cu riscul. Un rezultat fără probe suficiente rămâne neconfirmat sau cu acceptare limitată, nu automat greșit. Preferă conservarea probelor originale și verificarea minimă a lacunelor, nu repetarea integrală a unei misiuni deja executate. Nu inventa dovezi și nu confunda un digest cu dovada corectitudinii semantice.
+
+**Validare propusă:** un evaluator independent să poată reconcilia criteriile cu dovezile disponibile, să identifice lacunele și să distingă declarațiile executantului de confirmările independente. Măsoară criteriile susținute și costul completării probelor; nu introduce implicit un validator nou.
+
+### LL-002-X — Alternative Executors (ID provizoriu)
+
+**Lecție transmisă de operator:** sistemul nu trebuie să depindă de disponibilitatea unui singur furnizor AI.
+
+**Relație cu LL-001:** B, C, E, K; P3, P4, P7, P9, P10, P13. Legături cu LL-002-M/N/P/Q/R/S/T/U.
+
+Reducerea dependenței de un furnizor este un obiectiv de reziliență, nu o obligație de a integra imediat furnizori suplimentari. Evaluează alternativele deja autorizate (inclusiv execuție locală sau deterministă unde este adecvată) după capacitatea efectivă, calitatea rezultatului, cost, disponibilitate, confidențialitate și compatibilitate cu mandatul. Transferul unei sarcini trebuie să conserve progresul, proveniența și limitele de acces; verifică starea execuției originale pentru a evita efectele duplicate. Nu transfera date către un furnizor neaprobat, nu ocoli cote ori restricții și nu escalada la servicii plătite. Dacă nu există alternativă adecvată și permisă, conservă starea și declară blocajul.
+
+**Validare propusă:** pe o sarcină benignă autorizată, simulează indisponibilitatea executorului preferat și verifică dacă o alternativă deja aprobată poate continua legitim cu același criteriu de rezultat și fără duplicarea efectelor; testează și absența unei alternative. Raportează calitatea, costul, timpul de recuperare și intervențiile. Nu se solicită un nou router, un nou furnizor sau extinderea permisiunilor.
+
+### Proveniență și statut pentru completările T–X
+
+- Sursă primară: cele cinci formulări transmise de operator la 12 decembrie 2026. T–X sunt identificatori documentari provizorii, în continuarea S; se păstrează titlurile operatorului.
+- Extinderi și validări propuse de responsabilul Operational Lessons & Knowledge, nu rezultate de test sau decizii Project Control. Nu sunt furnizate loguri, măsurători ori cauze confirmate pentru incidente individuale. Niciun incident nou și nicio rezolvare confirmată.
+- B–L rămân nereconciliate; nu se inventează conținut. P1–P14 rămân neschimbate. Learning OFF, Restricted, Free-only.
+
+### Istoric
+
+- 0.1 — 2026-12-12: conservarea lecției LL-002-A, cu legătură explicită la P14; fără modificare LL-001.
+
+- 0.2 — 2026-12-12: completările M–P și separarea percepției de raționament (Q provizoriu); reconciliere cu LL-001 Rev. 1.1.
+
+- 0.3 — 2026-12-12: adăugare LL-002-R (ID provizoriu), actualitatea deciziilor și reconcilierea blocajelor.
+
+- 0.4 — 2026-12-12: adăugare LL-002-S (ID provizoriu), autoritate declarată versus capacitate efectivă.
+
+- 0.5 — 2026-12-12: completările T–X (ID provizorii), evaluarea ansamblului model–runtime, buget de execuție, persistență adaptivă, calitatea dovezilor și executori alternativi.
+
+Learning OFF. Restricted. Free-only.

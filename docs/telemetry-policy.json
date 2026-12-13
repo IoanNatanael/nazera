@@ -1,0 +1,68 @@
+{
+  "schema": "rm-telemetry-qualification/1.0",
+  "revision": "M032-telemetry-qualification-r1",
+  "contract": "rm/1.0",
+  "scope": "synthetic-qualification-only",
+  "production_defaults": false,
+  "source": "M-029 §9; M-028 CL02 and M-031 §5, §5.2; Project Control M-032",
+  "temporal": {
+    "observed_at": "2026-01-01T00:00:00Z",
+    "as_of": "2026-01-01T00:00:00.500Z",
+    "valid_until": "2026-01-01T00:00:01Z",
+    "snapshot_valid_until": "2026-01-01T00:00:00.750Z",
+    "boundary_ttl_ms": 500,
+    "positive_ttl_ms": 501,
+    "interval": "observed_at <= as_of < valid_until",
+    "max_age": "may only shorten explicit validity",
+    "implicit_clock": false
+  },
+  "statistics": {
+    "max_age_ms": 1000,
+    "min_samples": 20,
+    "expiry_control_ms": 500,
+    "insufficient_control": {
+      "available": 2,
+      "min_samples": 3
+    },
+    "mean": "integer-ceiling",
+    "p50": "nearest-rank",
+    "p95": "nearest-rank",
+    "nearest_rank": "sorted ascending, 1-based ceil(p*n/100); no interpolation",
+    "identical_duplicates": "collapse",
+    "conflicting_same_provenance_time": "reject",
+    "eligible_samples": "KNOWN and FRESH only",
+    "insufficient_result": {
+      "state": "UNKNOWN",
+      "mean_ms": null,
+      "p50_ms": null,
+      "p95_ms": null
+    },
+    "skewed_control": {
+      "samples_ms": [
+        1,
+        1,
+        1,
+        97
+      ],
+      "mean_ms": 25,
+      "p50_ms": 1,
+      "p95_ms": 97
+    }
+  },
+  "implementation": {
+    "module": "resource_management/telemetry.py",
+    "telemetry_sha256": "df36c104c45dc198ff5ecc495a03185d62aa6d091d00579807c8da79067b8732",
+    "runtime_identity": {
+      "implementation": "CPython",
+      "python_version": "3.13.5",
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41"
+    },
+    "runtime_identity_scope": "M-032 local qualification environment, not a production requirement",
+    "interpreter_flags": [
+      "-I",
+      "-S",
+      "-B"
+    ],
+    "policy_consumption": "explicit caller parameters; manifest is a qualification fixture, not runtime config"
+  }
+}

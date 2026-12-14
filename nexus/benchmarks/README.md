@@ -50,3 +50,7 @@ Before commissioning a new test, consult the existing index, script revision, mo
 ## Disposition — 2026-12-14
 
 Experimental NEXUS work paused by operator; NAZERA is priority. Do not repeat tests or begin WSP/fine-tuning without a documented concrete need and authorization. Codex remains primary. Nemotron llama.cpp optimization not performed. Future GitHub publication only after explicit operator approval. This archive update has operator approval. No new run, main merge, CI or deployment authorized.
+
+## CPU Brain + GPU Worker — NX-HW-004/005
+
+[Assessment and reproducible profiles](runs/20261214/nx-hw-005/assessment.md), [raw dual report](runs/20261214/nx-hw-005/report.json), [dual test script](scripts/nx_hw_005.py). Gemma CPU 12.70 t/s standalone, 11.31 dual; Ornith GPU 26.93 standalone, 25.83 dual. Minimum sampled available RAM 3.879 GiB. Operator reports browser and NEXUS closed. Feasible in tested setup only; full runtime load not qualified. No new experiments authorized.

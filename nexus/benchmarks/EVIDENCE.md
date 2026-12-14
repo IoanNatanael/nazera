@@ -65,3 +65,16 @@ Original ZIPs retained byte-for-byte, ZIP CRC checked; Git blob hashes matched l
 | runs/20261214/nx-bench-004-gemma-g0/assessment.md | f52a991c8dbf846f2e5d8d5e6ef42011cf3ba88261818d77a4e174b04de290c8 | a2d2ff47540137efda9ab83a4a56f710f1b4b67b | 1546 |
 | profiles/GEMMA4-E4B-G0-F16-512.md | 81249ef8292598829c59b715c52dd46f507926536bcda35bba443feff82b34fd | 1c888203844f9b205e7c1f3e296d892b829fa483 | 1768 |
 | RANKING-20261214.md | c2e30309baa097d122bb972da19bc330e0593b1656a8d8150cca81c2ac3f2ac5 | 86e3492f4c0a84a7b45b138c8be9562d684f0d1c | 4113 |
+
+## NX-HW-004/005 — additional operator-approved evidence
+
+Original ZIP CRC checks passed, source hashes retained. Report and telemetry extracted unchanged. Assessment is derived from supplied reports and console/screenshots. Screenshots are described, not separately uploaded. No production activation.
+
+| Relative path | SHA256 | Git blob SHA | Bytes |
+|---|---|---|---:|
+| runs/20261214/nx-hw-004/CPU-T8-TB12-F16-20261214_200034.zip | 42ff26dc23ec7a6de081940f3c32f9cb72243dea3c193ede66e06b9f2dfd0534 | 0888fc3fef80f90dff28f69cd17d726616ab4a10 | 6093 |
+| runs/20261214/nx-hw-005/DUAL_20261214_200645_580711.zip | b48967b9e73aecc95f9a388dfa873db0cd5b82af554d2b24dd6b73dd28444d7d | 145cca821da9b379832bbed789eae8eaba737b56 | 8506 |
+| scripts/nx_hw_005.py | f10adfd063e30dadc00d92a5f0a6837e7a74fe48c4f9c1690d8b2bf1b0c3b001 | 143241bc36dc69b2ef4fb4de4a9d9b44e2955792 | 6559 |
+| runs/20261214/nx-hw-005/report.json | 4700c7b890fb3c459bf6835825ca2a6175ec366de08edca26ce3f6b9c3f97cfc | 35256ffce4f5328050c31c5d27a056f482329192 | 1212 |
+| runs/20261214/nx-hw-005/telemetry.csv | 2bd0a57a5f71e2bee47a851bcd7eb58307350124ba459c6c2a2a65c1692241dc | f95718a46abce6c45d9d4b93ba6707f9a5512d0e | 2162 |
+| runs/20261214/nx-hw-005/assessment.md | 6fd9c069354c5e0c000b6829d858a5cf0dbe45a6e048253193cabfc57baff147 | 3debaec659639b1f3ea29491f8f919a37eef2ecc | 2523 |

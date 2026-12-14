@@ -1,0 +1,36 @@
+{
+  "results": [
+    {
+      "model": "ornith:9b",
+      "status": "OK",
+      "start_s": 0.043790900002932176,
+      "end_s": 40.14304360000824,
+      "wall_s": 40.099,
+      "prompt_tokens": 19,
+      "generated_tokens": 1024,
+      "generation_tps": 25.82954500006666,
+      "prompt_tps": 39.63783535694914,
+      "historical_tps": 26.929818,
+      "change_pct": -4.09,
+      "stop_type": "limit"
+    },
+    {
+      "model": "gemma4:e4b",
+      "status": "OK",
+      "start_s": 0.04374040001130197,
+      "end_s": 90.80799550001393,
+      "wall_s": 90.764,
+      "prompt_tokens": 20,
+      "generated_tokens": 1024,
+      "generation_tps": 11.307864389767563,
+      "prompt_tps": 68.14031453569189,
+      "historical_tps": 12.695439,
+      "change_pct": -10.93,
+      "stop_type": "limit"
+    }
+  ],
+  "request_overlap_seconds": 40.099,
+  "minimum_sampled_free_ram_gib": 3.879,
+  "status": "COMPLETED",
+  "limitations": "TPS is averaged over each complete request; requests may finish at different times, so not an overlap-only throughput measure. Telemetry is sampled, not peak. Historical baselines are single runs. Does not verify GPU offload settings or intelligence."
+}

@@ -2,6 +2,8 @@
 import re
 import unicodedata
 
+REPORTABLE_STATES = ('RESULT_READY', 'FAILED', 'BLOCKED', 'CANCELLED', 'UNCERTAIN')
+
 def report_question(text):
     norm = "".join(c for c in unicodedata.normalize("NFD", str(text).lower()) if unicodedata.category(c) != "Mn")
     if re.match(r"^\s*(?:spune(?:-i)?|zi(?:-i)?|scrie(?:-i)?|anunta)\b", norm) and "coordonator" in norm:
@@ -22,7 +24,7 @@ def _version_matches(mission, report):
 
 def audit_reports(missions, reports):
     """Classify local evidence, not delivery or technical acceptance. No side effects."""
-    ready = [m for m in missions if m.get('state') == 'RESULT_READY']
+    ready = [m for m in missions if m.get('state') in REPORTABLE_STATES]
     cases = {}
     for m in ready:
         matched = _matching_reports(m, reports)
@@ -45,18 +47,19 @@ def audit_reports(missions, reports):
 
 
 def describe_reports(missions, reports):
-    ready = sorted((m for m in missions if m.get("state") == "RESULT_READY"), key=lambda m: (m.get("updated") or 0, m.get("id") or ""))
+    ready = sorted((m for m in missions if m.get("state") in REPORTABLE_STATES), key=lambda m: (m.get("updated") or 0, m.get("id") or ""))
     audit = audit_reports(missions, reports)
     if not ready:
         if audit['invalid']:
-            return ('Nu există rezultate în RESULT_READY, dar registrul conține înregistrări neverificabile: '
+            return ('Nu există rezultate sau incidente în stări raportabile, dar registrul conține înregistrări neverificabile: '
                     + ', '.join(audit['invalid']) + '. Nicio trimitere inițiată.')
-        return "Nu există rezultate în RESULT_READY în registrul consultat. Nicio trimitere inițiată."
+        return "Nu există rezultate sau incidente în stări raportabile în registrul consultat. Nicio trimitere inițiată."
     labels = {'NO_REPORT': 'fără raport asociat', 'STALE': 'versiune veche', 'AMBIGUOUS': 'asociere ambiguă',
               'RECEIPT_STATE_CONFLICT': 'confirmare în conflict cu starea locală', 'UNCONFIRMED': 'neconfirmat'}
     from collections import Counter
     counts = Counter(audit['cases'].values())
-    lines = [f"Am verificat local {len(ready)} rezultate gata de raportare, asociate cu {audit['groups']} ID-uri de raport.",
+    label = "rezultate gata de raportare" if all(m.get("state") == "RESULT_READY" for m in ready) else "rezultate sau incidente în stări raportabile"
+    lines = [f"Am verificat local {len(ready)} {label}, asociate cu {audit['groups']} ID-uri de raport.",
              'Rezumat: ' + '; '.join(f'{counts[k]} {labels[k]}' for k in labels if counts[k]) + '.']
     if audit['invalid']:
         lines.append('Înregistrări neverificabile (asocierea nu poate fi dedusă): ' + ', '.join(audit['invalid']) + '.')
@@ -64,13 +67,13 @@ def describe_reports(missions, reports):
         mid = m.get("id") or "?"
         matches = _matching_reports(m, reports)
         status = audit['cases'][mid]
-        lines.append(f"\n{mid} · {m.get('agent') or '?'}")
+        lines.append(f"\n{mid} · {m.get('agent') or '?'} · {m['state']}")
         if m.get("report_held"):
             lines.append("Amânat: orchestratorul nu îl retransmite automat.")
         if status == 'AMBIGUOUS':
             lines.append('Mai multe rapoarte revendică versiunea curentă. Necesită verificare; nu aleg automat unul.')
         if status == 'RECEIPT_STATE_CONFLICT':
-            lines.append('Există o confirmare înregistrată pentru această versiune, dar misiunea este încă RESULT_READY. Nu o declar predată.')
+            lines.append(f'Există o confirmare înregistrată pentru această versiune, dar misiunea este încă {m["state"]}. Nu o declar predată.')
         if not matches:
             lines.append("Nu am identificat dovezi pentru un raport asociat. Livrare neconfirmată.")
         else:
@@ -80,6 +83,8 @@ def describe_reports(missions, reports):
                     lines.append("Motiv înregistrat: " + str(r['deferred_reason'])[:500])
                 if not _version_matches(m, r):
                     lines.append("Apartenența la versiunea curentă nu este confirmată; nu folosi acest raport drept dovadă a livrării rezultatului actual.")
+                elif m['state'] != 'RESULT_READY':
+                    lines.append('Incident raportabil: verificare manuală a dovezilor. Nu se extinde eligibilitatea de livrare sau recuperare.')
                 elif status not in ('AMBIGUOUS', 'RECEIPT_STATE_CONFLICT'):
                     lines.append(str(r.get('next_action') or 'Verificare manuală necesară.'))
     lines.append("\nDiagnostic read-only. Nu am retransmis, confirmat sau relansat nimic. Folosește inspectorul raportului pentru reconciliere, fără dublarea livrării.")

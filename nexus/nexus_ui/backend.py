@@ -1822,14 +1822,16 @@ class BackendAdapter(QObject):
             raise ValueError('Bridge nu este pornit.')
         return self.bridge.request_history_scan(self.desk.mapping().get('COORDONATOR'))
 
-    def brain_report_inventory(self):
-        """Read-only inventory of current results and their original report records."""
-        from nexus_ui.report_diagnostic import report_index
+    def brain_report_inventory(self, *, include_terminal=False):
+        """Read-only inventory; the review/action path retains its RESULT_READY scope."""
+        from nexus_ui.report_diagnostic import REPORTABLE_STATES, report_index
+        states = REPORTABLE_STATES if include_terminal else ('RESULT_READY',)
+        placeholders = ','.join('?' for _ in states)
         with self.store._lock:
             # The inventory does not need the full prompt or response bodies.
             missions = [dict(m) for m in self.store.db.execute(
-                "SELECT id, agent, state, updated FROM missions WHERE state='RESULT_READY' "
-                "AND source NOT IN ('ui:local_chat','chat_ui') ORDER BY updated, id")]
+                f"SELECT id, agent, state, updated FROM missions WHERE state IN ({placeholders}) "
+                "AND source NOT IN ('ui:local_chat','chat_ui') ORDER BY updated, id", states)]
             for m in missions:
                 m['report_held'] = self.store.report_held(m)
             current = {m['id'] for m in missions}
@@ -1897,7 +1899,7 @@ class BackendAdapter(QObject):
 
     def brain_report_diagnostic(self) -> str:
         from nexus_ui.report_diagnostic import describe_reports
-        missions, reports = self.brain_report_inventory()
+        missions, reports = self.brain_report_inventory(include_terminal=True)
         answer = describe_reports(missions, reports)
         if missions:
             if not self.autopilot.enabled:

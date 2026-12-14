@@ -84,6 +84,34 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(report_index([], 'bad', set())[1][0]['report_id'],'pending_report_json')
         self.assertIn('neverificabile',describe_reports([],bad))
 
+    def test_incident_inventory_does_not_expand_delivery_review(self):
+        from nexus_ui.report_diagnostic import current_report_rows, first_delivery_candidate
+        ms = [dict(result('M'+str(i)), state=state, report_held=True)
+              for i, state in enumerate(('RESULT_READY','FAILED','BLOCKED','CANCELLED','UNCERTAIN'))]
+        rs = [report('R'+str(i), {m['id']:1}, phase='TRANSMISSION_INITIATED',
+                     next_action='DO NOT SHOW' if i else 'check') for i,m in enumerate(ms)]
+        before = copy.deepcopy((ms, rs))
+        self.assertEqual(audit_reports(ms, rs)['cases'], {m['id']:'UNCONFIRMED' for m in ms})
+        text = describe_reports(ms, rs)
+        for m in ms:
+            self.assertIn(m['id']+' · TEST · '+m['state'], text)
+        self.assertNotIn('DO NOT SHOW', text)
+        self.assertEqual([r['report_id'] for r in current_report_rows(ms,rs)], ['R0'])
+        for m in ms[1:]:
+            self.assertFalse(first_delivery_candidate(dict(id='R', text='fixture',
+                mission_ids=[m['id']], result_versions={m['id']:1}), {m['id']:m},
+                prior_evidence=False, pending=False, coordinator_url='fixture'))
+        self.assertEqual((ms, rs), before)
+
+    def test_incident_receipt_conflict_and_stale_version(self):
+        ms = [dict(result('a'), state='CANCELLED'), dict(result('b'), state='FAILED'),
+              dict(result('c'), state='UNCERTAIN'), dict(result('d'), state='BLOCKED')]
+        rs = [report('R1', {'a':1}, phase='RESPONSE_CONFIRMED'), report('R2', {'b':0}),
+              report('R3', {'c':1}), report('R4', {'c':1})]
+        self.assertEqual(audit_reports(ms, rs)['cases'], dict(a='RECEIPT_STATE_CONFLICT',
+                         b='STALE', c='AMBIGUOUS', d='NO_REPORT'))
+        self.assertIn('încă CANCELLED. Nu o declar predată.', describe_reports(ms, rs))
+
     def test_pending_read_only_and_projection(self):
         tree=ast.parse(Path('nexus_ui/backend.py').read_text(encoding='utf-8'))
         cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='BackendAdapter')
@@ -109,6 +137,21 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual({r['report_id'] for r in reports},{'R1','R2','BAD'})
         self.assertTrue(all(x.startswith('SELECT ') for x in stmts))
         self.assertNotIn('SELECT *', '\n'.join(stmts))
+        db.executemany('INSERT INTO missions VALUES (?,?,?,?,?,?,?)',[
+            ('M2','test','FAILED',3,'coordinator','secret body','secret body'),
+            ('M3','test','BLOCKED',4,'coordinator','secret body','secret body'),
+            ('M4','test','CANCELLED',5,'coordinator','secret body','secret body'),
+            ('M5','test','UNCERTAIN',6,'coordinator','secret body','secret body'),
+            ('L2','test','FAILED',7,'ui:local_chat','private','private'),
+            ('M6','test','RUNNING',8,'coordinator','secret body','secret body')])
+        db.execute('INSERT INTO settings VALUES (?,?)', ('deferred_report:R3',json.dumps(dict(id='R3',mission_ids=['M4']))))
+        stmts.clear()
+        missions, reports = env['brain_report_inventory'](be, include_terminal=True)
+        self.assertEqual([m['id'] for m in missions], ['M1','M2','M3','M4','M5'])
+        self.assertTrue(all(set(m)=={'id','agent','state','updated','report_held'} for m in missions))
+        self.assertIn('R3', {r['report_id'] for r in reports})
+        self.assertEqual([m['id'] for m in env['brain_report_inventory'](be)[0]], ['M1'])
+        self.assertTrue(all(x.startswith('SELECT ') for x in stmts))
         settings['coordinator_last_receipt']='not json'
         self.assertEqual(env['brain_continuity_status'](be)['phase'],'REGISTRY_REVIEW')
         settings.clear()

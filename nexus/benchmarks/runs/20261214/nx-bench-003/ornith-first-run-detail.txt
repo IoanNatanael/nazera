@@ -1,0 +1,275 @@
+PS C:\Users\ursut> Set-Clipboard -Value "TEST CLIPBOARD NEXUS"
+PS C:\Users\ursut> $r = Get-Content "$HOME\NX_BENCH_003_20261214_160507\report.json" -Raw | ConvertFrom-Json
+PS C:\Users\ursut>
+PS C:\Users\ursut> foreach ($m in $r.results) {
+>>     if ($m.model -eq "ornith:9b") {
+>>         Write-Host "`nORNITH - RUN $($m.repeat)" -ForegroundColor Cyan
+>>
+>>         foreach ($task in @("calibration", "batch")) {
+>>             Write-Host "`nTASK: $task" -ForegroundColor Yellow
+>>
+>>             $m.$task.trace |
+>>                 Where-Object { $_.result.error } |
+>>                 Select-Object tool, args, result |
+>>                 ConvertTo-Json -Depth 10
+>>         }
+>>     }
+>> }
+
+ORNITH - RUN 1
+
+TASK: calibration
+
+TASK: batch
+[
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "path":  "tests/regression.json",
+                     "content":  "[\n  {\"args\": [true, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    },
+    {
+        "tool":  "write_file",
+        "args":  {
+                     "content":  "[\n  {\"args\": [10, 100, 0, 5, 100, true], \"expected\": 0},\n  {\"args\": [0, 100, 0, 5, 100, false], \"expected\": 0},\n  {\"args\": [100, 100, 0, 0, 100, false], \"expected\": 0},\n  {\"args\": [10, 100, 0, 5, 100, false], \"expected\": 10},\n  {\"args\": [100, 50, 0, 5, 100, false], \"expected\": 50},\n  {\"args\": [100, 100, 30, 5, 100, false], \"expected\": 70},\n  {\"args\": [100, 100, 0, 5, 30, false], \"expected\": 30},\n  {\"args\": [100, 100, 0, 5, 100, -1, false], \"expected\": 0}\n]\n",
+                     "path":  "tests/regression.json"
+                 },
+        "result":  {
+                       "error":  "invalid case arguments"
+                   }
+    }
+]

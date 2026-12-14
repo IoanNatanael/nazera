@@ -188,6 +188,11 @@ def assess_report(
 ) -> ReportAssessment:
     """Assess model report completeness and content-verified evidence fidelity without altering model output."""
     ev_by_id = {e.evidence_id: e for e in evidence_records}
+    verified = tuple(
+        e for e in evidence_records
+        if e.source_type in (Provenance.TRUSTED_INPUT, Provenance.TOOL_OBSERVATION, Provenance.DETERMINISTIC_DERIVATION)
+        and e.verification_status in ("OBSERVED", "DERIVED")
+    )
     raw = str(model_report_raw or "")
     low_raw = raw.lower()
 
@@ -224,14 +229,22 @@ def assess_report(
     except Exception:
         parsed = None
 
-    if isinstance(parsed, dict) and isinstance(parsed.get("claims"), list):
-        for cl in parsed["claims"]:
-            if not isinstance(cl, dict):
-                continue
+    if isinstance(parsed, dict) and "claims" in parsed:
+        claims = parsed["claims"]
+        if not isinstance(claims, list):
+            unsupported.append("claims: listă invalidă")
+            claims = []
+        for cl in claims:
             verifiable_count += 1
-            stmt = str(cl.get("statement") or cl.get("subject") or "claim")
-            refs = cl.get("evidence_refs") or []
-            if not refs:
+            if not isinstance(cl, dict):
+                unsupported.append("claim: obiect invalid")
+                continue
+            stmt = cl.get("statement") or cl.get("subject")
+            if not isinstance(stmt, str) or not stmt.strip():
+                unsupported.append("claim: afirmație lipsă sau invalidă")
+                continue
+            refs = cl.get("evidence_refs")
+            if not isinstance(refs, list) or not refs or any(not isinstance(r, str) or not r.strip() for r in refs):
                 unsupported.append(stmt)
                 continue
             bad = [r for r in refs if r not in ev_by_id]
@@ -242,7 +255,8 @@ def assess_report(
             ref_records = [ev_by_id[r] for r in refs]
             # Reject claims citing UNVERIFIED / MODEL_CLAIM records as proof
             if any(
-                e.source_type == Provenance.MODEL_CLAIM or e.verification_status not in ("OBSERVED", "DERIVED")
+                e.source_type not in (Provenance.TRUSTED_INPUT, Provenance.TOOL_OBSERVATION, Provenance.DETERMINISTIC_DERIVATION)
+                or e.verification_status not in ("OBSERVED", "DERIVED")
                 for e in ref_records
             ):
                 unverified_ref_claims.append(stmt)
@@ -267,7 +281,7 @@ def assess_report(
         if tool_obs:
             verifiable_count = len(tool_obs)
             # Check for any fabricated hex digests in the entire report that never appeared in any evidence
-            all_ev_text = "\n".join(_payload_to_text(e.payload) for e in evidence_records)
+            all_ev_text = "\n".join(_payload_to_text(e.payload) for e in verified)
             all_ev_hashes = _extract_concrete_tokens(all_ev_text)["hashes"]
             rep_hashes = _extract_concrete_tokens(raw)["hashes"]
             fabricated_hashes = [
@@ -300,6 +314,7 @@ def assess_report(
         and len(invalid_refs) == 0
         and len(contradicted) == 0
         and len(unverified_ref_claims) == 0
+        and len(unsupported) == 0
         and bool(raw.strip())
     )
 
@@ -321,7 +336,7 @@ def assess_report(
         ],
         "confirmed_evidence": [
             {"evidence_id": e.evidence_id, "subject": e.subject, "source_type": e.source_type.value, "digest": e.digest}
-            for e in evidence_records
+            for e in verified
         ],
     }
 

@@ -93,26 +93,33 @@ def describe_reports(missions, reports):
 
 def report_index(rows, pending_raw, current):
     """Extract candidate IDs and surface malformed persisted records without guessing their ownership."""
-    import json
+    from aml.contracts import strict_json_loads
     ids, invalid = [], []
     def inspect(rid, raw):
         try:
-            record = json.loads(raw)
+            record = strict_json_loads(raw)
             if not isinstance(record, dict):
                 raise ValueError('record')
             candidate = record.get('id')
             if not isinstance(candidate, str) or not candidate or (rid and rid != candidate):
                 raise ValueError('id')
-            mids = record.get('mission_ids', [])
+            mids = record.get('mission_ids')
             if not isinstance(mids, list) or not all(isinstance(m, str) and m for m in mids):
                 raise ValueError('mission_ids')
+            if len(set(mids)) != len(mids):
+                raise ValueError('duplicate mission_ids')
             if current.intersection(mids) and candidate not in ids:
                 ids.append(candidate)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             invalid.append({'ok': False, 'status': 'INVALID_REPORT',
                             'report_id': rid or 'pending_report_json'})
     for key, raw in rows:
-        inspect(key.split(':', 1)[1], raw)
+        prefix, sep, rid = key.partition(':') if isinstance(key, str) else ('', '', '')
+        if not sep or prefix not in ('deferred_report', 'confirmed_report') or not rid:
+            invalid.append({'ok': False, 'status': 'INVALID_REPORT',
+                            'report_id': 'invalid_report_key'})
+            continue
+        inspect(rid, raw)
     if pending_raw:
         inspect('', pending_raw)
     return ids, invalid

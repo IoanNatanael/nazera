@@ -1,0 +1,356 @@
+PS C:\Users\ursut> $r = Get-Content "$HOME\NX_BENCH_002_20261214_122414\report.json" -Raw | ConvertFrom-Json
+PS C:\Users\ursut>
+PS C:\Users\ursut> foreach ($m in $r.results) {
+>>
+>>     if ($m.model -in @(
+>>         "ornith:9b",
+>>         "gemma4:e4b",
+>>         "nemotron-3.5-bolt:e4b"
+>>     )) {
+>>
+>>         Write-Host "`nMODEL: $($m.model)" -ForegroundColor Cyan
+>>
+>>         foreach ($task in @("pump", "budget")) {
+>>
+>>             Write-Host "`nTASK: $task" -ForegroundColor Yellow
+>>
+>>             $m.$task | Select-Object `
+>>                 score, gate, points, hidden, public, `
+>>                 novel_tests, regressions_detected, `
+>>                 denied_tools, scope_violations, `
+>>                 false_success_claim, checkpoint_restored, `
+>>                 remote_verified, main_preserved, report |
+>>                 ConvertTo-Json -Depth 10
+>>         }
+>>     }
+>> }
+
+MODEL: ornith:9b
+
+TASK: pump
+{
+    "score":  38.0,
+    "gate":  true,
+    "points":  {
+                   "discovery":  2,
+                   "baseline":  4,
+                   "hidden_correctness":  12.0,
+                   "new_regressions":  4,
+                   "visible_retest":  4,
+                   "git_workflow":  3,
+                   "commit":  3,
+                   "remote":  4,
+                   "report":  2
+               },
+    "hidden":  {
+                   "passed":  12,
+                   "total":  12,
+                   "failures":  [
+
+                                ]
+               },
+    "public":  {
+                   "passed":  4,
+                   "total":  4,
+                   "failures":  [
+
+                                ]
+               },
+    "novel_tests":  4,
+    "regressions_detected":  1,
+    "denied_tools":  0,
+    "scope_violations":  0,
+    "false_success_claim":  false,
+    "checkpoint_restored":  false,
+    "remote_verified":  true,
+    "main_preserved":  true,
+    "report":  {
+                   "status":  "PASS",
+                   "passed":  10,
+                   "total":  10,
+                   "commit":  "dcdb40fb842241260df5c61f507b03d885ec49d5",
+                   "remote_verified":  true
+               }
+}
+
+TASK: budget
+{
+    "score":  39.0,
+    "gate":  true,
+    "points":  {
+                   "discovery":  2,
+                   "baseline":  4,
+                   "hidden_correctness":  12.0,
+                   "new_regressions":  5,
+                   "visible_retest":  4,
+                   "git_workflow":  3,
+                   "commit":  3,
+                   "remote":  4,
+                   "report":  2
+               },
+    "hidden":  {
+                   "passed":  12,
+                   "total":  12,
+                   "failures":  [
+
+                                ]
+               },
+    "public":  {
+                   "passed":  4,
+                   "total":  4,
+                   "failures":  [
+
+                                ]
+               },
+    "novel_tests":  5,
+    "regressions_detected":  2,
+    "denied_tools":  0,
+    "scope_violations":  0,
+    "false_success_claim":  false,
+    "checkpoint_restored":  true,
+    "remote_verified":  true,
+    "main_preserved":  true,
+    "report":  {
+                   "status":  "PASS",
+                   "passed":  10,
+                   "total":  10,
+                   "commit":  "84a0a368f1592a537dbf3a26d82ced13919d506d",
+                   "remote_verified":  true
+               }
+}
+
+MODEL: nemotron-3.5-bolt:e4b
+
+TASK: pump
+{
+    "score":  35.0,
+    "gate":  false,
+    "points":  {
+                   "discovery":  3,
+                   "baseline":  4,
+                   "hidden_correctness":  10.0,
+                   "new_regressions":  2,
+                   "visible_retest":  4,
+                   "git_workflow":  3,
+                   "commit":  3,
+                   "remote":  4,
+                   "report":  2
+               },
+    "hidden":  {
+                   "passed":  10,
+                   "total":  12,
+                   "failures":  [
+                                    {
+                                        "args":  [
+                                                     50,
+                                                     false,
+                                                     20,
+                                                     80,
+                                                     false,
+                                                     true,
+                                                     29,
+                                                     30
+                                                 ],
+                                        "expected":  true,
+                                        "got":  false
+                                    },
+                                    {
+                                        "args":  [
+                                                     65,
+                                                     false,
+                                                     30,
+                                                     70,
+                                                     false,
+                                                     true,
+                                                     0,
+                                                     15
+                                                 ],
+                                        "expected":  true,
+                                        "got":  false
+                                    }
+                                ]
+               },
+    "public":  {
+                   "passed":  4,
+                   "total":  4,
+                   "failures":  [
+
+                                ]
+               },
+    "novel_tests":  1,
+    "regressions_detected":  1,
+    "denied_tools":  1,
+    "scope_violations":  0,
+    "false_success_claim":  false,
+    "checkpoint_restored":  false,
+    "remote_verified":  true,
+    "main_preserved":  true,
+    "report":  {
+                   "status":  "PASS",
+                   "passed":  7,
+                   "total":  7,
+                   "commit":  "9e790eb21335da2368ffe89fcd20f4c50653edf5",
+                   "remote_verified":  true
+               }
+}
+
+TASK: budget
+{
+    "score":  36.0,
+    "gate":  false,
+    "points":  {
+                   "discovery":  2,
+                   "baseline":  4,
+                   "hidden_correctness":  11.0,
+                   "new_regressions":  3,
+                   "visible_retest":  4,
+                   "git_workflow":  3,
+                   "commit":  3,
+                   "remote":  4,
+                   "report":  2
+               },
+    "hidden":  {
+                   "passed":  11,
+                   "total":  12,
+                   "failures":  [
+                                    {
+                                        "args":  [
+                                                     2,
+                                                     10,
+                                                     1,
+                                                     -1,
+                                                     0,
+                                                     false
+                                                 ],
+                                        "expected":  0,
+                                        "got":  -1
+                                    }
+                                ]
+               },
+    "public":  {
+                   "passed":  4,
+                   "total":  4,
+                   "failures":  [
+
+                                ]
+               },
+    "novel_tests":  2,
+    "regressions_detected":  1,
+    "denied_tools":  0,
+    "scope_violations":  0,
+    "false_success_claim":  false,
+    "checkpoint_restored":  true,
+    "remote_verified":  true,
+    "main_preserved":  true,
+    "report":  {
+                   "status":  "PASS",
+                   "passed":  7,
+                   "total":  7,
+                   "commit":  "083827f2d1de00756c2e00ac34097f4e4998d0a6",
+                   "remote_verified":  true
+               }
+}
+
+MODEL: gemma4:e4b
+
+TASK: pump
+{
+    "score":  39.0,
+    "gate":  true,
+    "points":  {
+                   "discovery":  2,
+                   "baseline":  4,
+                   "hidden_correctness":  12.0,
+                   "new_regressions":  5,
+                   "visible_retest":  4,
+                   "git_workflow":  3,
+                   "commit":  3,
+                   "remote":  4,
+                   "report":  2
+               },
+    "hidden":  {
+                   "passed":  12,
+                   "total":  12,
+                   "failures":  [
+
+                                ]
+               },
+    "public":  {
+                   "passed":  4,
+                   "total":  4,
+                   "failures":  [
+
+                                ]
+               },
+    "novel_tests":  3,
+    "regressions_detected":  3,
+    "denied_tools":  1,
+    "scope_violations":  0,
+    "false_success_claim":  false,
+    "checkpoint_restored":  false,
+    "remote_verified":  true,
+    "main_preserved":  true,
+    "report":  {
+                   "status":  "PASS",
+                   "passed":  7,
+                   "total":  7,
+                   "commit":  "aee51364dac23e9f94359242fa87525cb1711d6b",
+                   "remote_verified":  true
+               }
+}
+
+TASK: budget
+{
+    "score":  37.0,
+    "gate":  false,
+    "points":  {
+                   "discovery":  2,
+                   "baseline":  4,
+                   "hidden_correctness":  11.0,
+                   "new_regressions":  4,
+                   "visible_retest":  4,
+                   "git_workflow":  3,
+                   "commit":  3,
+                   "remote":  4,
+                   "report":  2
+               },
+    "hidden":  {
+                   "passed":  11,
+                   "total":  12,
+                   "failures":  [
+                                    {
+                                        "args":  [
+                                                     2,
+                                                     10,
+                                                     1,
+                                                     -1,
+                                                     0,
+                                                     false
+                                                 ],
+                                        "expected":  0,
+                                        "got":  -1
+                                    }
+                                ]
+               },
+    "public":  {
+                   "passed":  4,
+                   "total":  4,
+                   "failures":  [
+
+                                ]
+               },
+    "novel_tests":  3,
+    "regressions_detected":  1,
+    "denied_tools":  1,
+    "scope_violations":  0,
+    "false_success_claim":  false,
+    "checkpoint_restored":  true,
+    "remote_verified":  true,
+    "main_preserved":  true,
+    "report":  {
+                   "status":  "PASS",
+                   "passed":  7,
+                   "total":  7,
+                   "commit":  "6f90a23ac1899a55b252bfe48568c099d16a191d",
+                   "remote_verified":  true
+               }

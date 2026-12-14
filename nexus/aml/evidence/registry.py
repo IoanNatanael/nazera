@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any
 
 from aml.contracts import EvidenceRecord, Provenance, canonical_sha256
@@ -31,6 +32,8 @@ class EvidenceRegistry:
     ) -> EvidenceRecord:
         if source_type == Provenance.MODEL_CLAIM and verification_status == "OBSERVED":
             verification_status = "UNVERIFIED"
+        # Own a snapshot of nested payload data before hashing and recording.
+        payload = deepcopy(payload)
         eid = f"E-{len(self._records) + 1:04d}"
         body = {
             "schema_version": "1.0",
@@ -60,17 +63,17 @@ class EvidenceRegistry:
         self._by_id[eid] = rec
         if source_type in (Provenance.TOOL_OBSERVATION, Provenance.DETERMINISTIC_DERIVATION):
             self._version += 1
-        return rec
+        return deepcopy(rec)
 
     def get(self, evidence_id: str) -> EvidenceRecord | None:
-        return self._by_id.get(evidence_id)
+        return deepcopy(self._by_id.get(evidence_id))
 
     def all_records(self) -> tuple[EvidenceRecord, ...]:
-        return tuple(self._records)
+        return tuple(deepcopy(r) for r in self._records)
 
     def verified_records(self) -> tuple[EvidenceRecord, ...]:
         return tuple(
-            r
+            deepcopy(r)
             for r in self._records
             if r.source_type in (Provenance.TRUSTED_INPUT, Provenance.TOOL_OBSERVATION, Provenance.DETERMINISTIC_DERIVATION)
             and r.verification_status in ("OBSERVED", "DERIVED")
@@ -79,7 +82,7 @@ class EvidenceRegistry:
     def observation_records(self) -> tuple[EvidenceRecord, ...]:
         """Return ONLY verified observations produced by tools/derivations (excludes initial TRUSTED_INPUT mandate)."""
         return tuple(
-            r
+            deepcopy(r)
             for r in self._records
             if r.source_type in (Provenance.TOOL_OBSERVATION, Provenance.DETERMINISTIC_DERIVATION)
             and r.verification_status in ("OBSERVED", "DERIVED")
@@ -87,11 +90,15 @@ class EvidenceRegistry:
 
     def mandate_records(self) -> tuple[EvidenceRecord, ...]:
         """Return initial TRUSTED_INPUT task mandate records separately from tool observations."""
-        return tuple(r for r in self._records if r.source_type == Provenance.TRUSTED_INPUT)
+        return tuple(deepcopy(r) for r in self._records if r.source_type == Provenance.TRUSTED_INPUT)
 
     def verify_integrity(self, rec_dict: dict[str, Any]) -> bool:
-        """Detect any tampering with a serialized EvidenceRecord dict."""
-        integrity = rec_dict.get("integrity") or {}
+        """Check serialized record consistency, not origin or external authenticity."""
+        if not isinstance(rec_dict, dict):
+            return False
+        integrity = rec_dict.get("integrity")
+        if not isinstance(integrity, dict) or integrity.get("algorithm") != "SHA-256":
+            return False
         stored = integrity.get("digest")
         if not isinstance(stored, str) or len(stored) != 64:
             return False
@@ -106,7 +113,12 @@ class EvidenceRegistry:
             "payload": rec_dict.get("payload"),
             "verification_status": rec_dict.get("verification_status"),
         }
-        return canonical_sha256(body) == stored
+        if not body.keys() <= rec_dict.keys():
+            return False
+        try:
+            return canonical_sha256(body) == stored
+        except (TypeError, ValueError, RecursionError, OverflowError):
+            return False
 
     def to_dicts(self) -> tuple[dict[str, Any], ...]:
-        return tuple(r.to_dict() for r in self._records)
+        return tuple(deepcopy(r.to_dict()) for r in self._records)

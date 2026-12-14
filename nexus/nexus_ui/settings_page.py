@@ -39,6 +39,7 @@ from nexus_ui.ops_helpers import (
     sandbox_label_for,
 )
 from nexus_ui.team_page import TeamPage
+from nexus_ui.quota_display import quota_rows
 from nexus_ui.theme import (
     ACCENT_MINT,
     BG_SIDEBAR,
@@ -407,16 +408,23 @@ class SettingsPage(QWidget):
         p_models, l_models = self._make_scroll_page("Codex", "Model și nivel de raționament pentru misiunile Codex.")
         self.executor_tabs.addTab(p_models, "Codex")
         c_mod, f_mod = self._executor_card("Codex CLI")
-        quota_text = self._hint()
-        f_mod.addRow("Cotă Codex · ora locală", quota_text)
-        f_mod.addRow(self._hint("Monitorizare și în STANDBY. Cu Autopilot activ, NEXUS anunță Coordonatorul la epuizarea cotei și la revenire."))
+        quota_labels = []
+        for window, _, _ in quota_rows(None):
+            value = self._hint()
+            value.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 13px;")
+            value.setAccessibleName(f"Cotă Codex · {window}")
+            f_mod.addRow(f"Limită {window}", value)
+            quota_labels.append(value)
+        f_mod.addRow(self._hint("Monitorizare și în STANDBY. Timpul rămas este calculat din ultima cotă raportată; nu confirmă reînnoirea limitei."))
         def refresh_quota():
             ap = getattr(self.backend, 'autopilot', None)
-            quota_text.setText(ap.quota_label() if hasattr(ap, 'quota_label') else 'Cotă necunoscută')
+            for widget, (_, text, tip) in zip(quota_labels, quota_rows(getattr(ap, 'quota', None))):
+                widget.setText(text)
+                widget.setToolTip(tip)
         refresh_quota()
-        timer = QTimer(quota_text)
+        timer = QTimer(quota_labels[0])
         timer.timeout.connect(refresh_quota)
-        timer.start(5000)
+        timer.start(1000)
         self.codex_mission_model_combo = QComboBox()
         self.codex_mission_model_combo.setEditable(True)
         self.codex_mission_model_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)

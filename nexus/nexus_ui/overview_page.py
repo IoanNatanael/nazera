@@ -7,7 +7,7 @@ import re
 import webbrowser
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QApplication,
@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 from nexus_conversations import valid_url
 from nexus_ui.components import MissionInspectorWidget
 from nexus_ui.missions_page import NewMandateDialog
+from nexus_ui.quota_display import quota_rows
 from nexus_ui.ops_helpers import (
     dismiss_deferred_reply,
     archived_replies_for_review,
@@ -56,11 +57,17 @@ from nexus_ui.theme import (
 )
 
 BUCKET_STATES: dict[str, set[str]] = {
-    "active": {"PENDING_APPROVAL", "APPROVED", "DISPATCHED", "RUNNING", "QUEUED", "CREATED", "WAITING"},
-    "ready": {"RESULT_READY", "VALIDATING", "DELIVERED"},
+    "active": {"PENDING_APPROVAL", "APPROVED", "DISPATCHED", "RUNNING", "QUEUED", "CREATED", "WAITING", "AWAITING_DECISION", "VALIDATING"},
+    "ready": {"RESULT_READY", "DELIVERED"},
     "reported": {"REPORTED", "ACCEPTED", "COMPLETED"},
     "attention": {"BLOCKED", "FAILED", "REJECTED", "CANCELLED", "UNCERTAIN"},
 }
+
+
+def mission_bucket(state) -> str:
+    """Presentation only: unrecognized states need attention, not completion."""
+    value = state.upper() if isinstance(state, str) else ""
+    return next((key for key, states in BUCKET_STATES.items() if value in states), "attention")
 
 
 def _clean_title(text: str) -> str:
@@ -299,7 +306,7 @@ class OverviewPage(QWidget):
         hdr = QHBoxLayout()
         hdr.setSpacing(8)
         title = QLabel("Centru Operațional")
-        title.setStyleSheet("font-size: 18px; font-weight: 650;")
+        title.setStyleSheet("font-size: 22px; font-weight: 600;")
         hdr.addWidget(title)
         hdr.addStretch(1)
 
@@ -316,12 +323,12 @@ class OverviewPage(QWidget):
         left_lay.addLayout(hdr)
 
         self.triage_panel = QFrame()
+        self.triage_panel.setObjectName("OverviewAttention")
         self.triage_panel.setStyleSheet(
-            f"QFrame {{ background: #211D16; border: 1px solid rgba(227, 186, 118, 0.45); "
-            f"border-left: 3px solid {COLOR_WARN}; border-radius: 8px; }}"
+            f"QFrame#OverviewAttention {{ background: transparent; border: none; border-top: 1px solid {BORDER_SUBTLE}; }}"
         )
         tr_lay = QVBoxLayout(self.triage_panel)
-        tr_lay.setContentsMargins(10, 8, 10, 8)
+        tr_lay.setContentsMargins(0, 8, 0, 4)
         tr_lay.setSpacing(5)
 
         tr_hdr = QHBoxLayout()
@@ -355,10 +362,11 @@ class OverviewPage(QWidget):
             "active": KpiButton("active", "În lucru", COLOR_INFO),
             "ready": KpiButton("ready", "Rezultate gata", ACCENT_MINT),
             "reported": KpiButton("reported", "Raportate", TEXT_PRIMARY),
-            "attention": KpiButton("attention", "Atenție / Eșuate", COLOR_ERR),
+            "attention": KpiButton("attention", "Necesită atenție", COLOR_ERR),
         }
         for k, btn in self.kpis.items():
             btn.clicked.connect(lambda _chk, key=k: self._toggle_bucket(key))
+        self.kpis["attention"].setToolTip("Include erori, blocaje, anulări și stări necunoscute.")
         self._layout_kpis(cols=4)
         left_lay.addLayout(self.kpi_grid)
 
@@ -368,6 +376,17 @@ class OverviewPage(QWidget):
         self.now_btn.setStyleSheet(f"text-align: left; color: {ACCENT_MINT}; font-size: 12px; font-weight: 600; padding: 2px 2px;")
         self.now_btn.clicked.connect(self.open_diagnostic_requested.emit)
         left_lay.addWidget(self.now_btn)
+
+        self.quota_lbl = QLabel("")
+        self.quota_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        self.quota_lbl.setWordWrap(True)
+        self.quota_lbl.setAccessibleName("Limite Codex")
+        self.quota_lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; padding: 3px 2px;")
+        left_lay.addWidget(self.quota_lbl)
+        self._refresh_quota()
+        self._quota_timer = QTimer(self)
+        self._quota_timer.timeout.connect(self._refresh_quota)
+        self._quota_timer.start(1000)
 
         self.stats_lbl = QLabel("")
         self.stats_lbl.setWordWrap(True)
@@ -674,15 +693,17 @@ class OverviewPage(QWidget):
         super().showEvent(event)
         self.refresh()
 
+    def _refresh_quota(self) -> None:
+        ap = getattr(self.backend, 'autopilot', None)
+        rows = quota_rows(getattr(ap, 'quota', None))
+        self.quota_lbl.setText("Codex · " + "  |  ".join(f"{label}: {text}" for label, text, _ in rows))
+        self.quota_lbl.setToolTip("\n".join(f"{label}: {tip}" for label, _, tip in rows))
+
     def refresh(self) -> None:
         missions = self.backend.store.list_missions()
         counts = {k: 0 for k in BUCKET_STATES}
         for m in missions:
-            st = (m.get("state") or "").upper()
-            for b_key, st_set in BUCKET_STATES.items():
-                if st in st_set:
-                    counts[b_key] += 1
-                    break
+            counts[mission_bucket(m.get("state"))] += 1
 
         for k, btn in self.kpis.items():
             btn.set_count(counts[k])
@@ -745,7 +766,7 @@ class OverviewPage(QWidget):
         filtered = []
         for m in missions:
             st = (m.get("state") or "").upper()
-            if self._active_bucket and st not in BUCKET_STATES[self._active_bucket]:
+            if self._active_bucket and mission_bucket(m.get("state")) != self._active_bucket:
                 continue
             if self._state_filter != "Toate" and st != self._state_filter:
                 continue

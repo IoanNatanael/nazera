@@ -1,6 +1,7 @@
 """Read-only qualification review for human decision makers, not an executor router."""
 from collections import Counter
 from aml.provider_comparison import FORMATS, compare
+from aml.executor_fixture import FIXTURE_ID
 from aml.provider_qualification import candidate_inventory, estimate_capacity
 
 
@@ -41,7 +42,11 @@ def review(submissions, *, remaining=None, reserve=0, calls_per_mission=20,
                      'DATA_SCOPE_AND_PERMISSIONS_UNVERIFIED'])
         rows.append({'provider': label, 'static_state': state, 'score': score,
                      'local_presence': presence, 'duplicate_response': duplicate,
+                     'submission_sha256': row['input_sha256'] if row else None,
+                     'submission_format': FORMATS[label],
+                     'provenance_verified': False, 'independent_response_verified': False,
                      'gaps': gaps, 'operational_qualified': False})
-    return {'scope':'READ_ONLY_HUMAN_REVIEW', 'gemini_declared_capacity':capacity,
+    return {'schema_version':'1.1', 'fixture_id':FIXTURE_ID,
+            'scope':'READ_ONLY_HUMAN_REVIEW', 'gemini_declared_capacity':capacity,
             'quota_verified':False, 'runtime_verified':False, 'selected_executor':None,
             'automatic_selection':False, 'operational_qualified_count':0, 'candidates':rows}

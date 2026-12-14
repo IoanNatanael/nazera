@@ -1,0 +1,34 @@
+{
+  "provenance": "Transcribed from original uploaded ZIP answer files inspected in container; not byte-exact archive.",
+  "R1": {
+    "short": null,
+    "long": null,
+    "finish_reason": "length"
+  },
+  "R2": {
+    "SHORT": {
+      "tag": "K9V2",
+      "limit": 37,
+      "batches": 5,
+      "recurrence": 5,
+      "trace": -13,
+      "order": "ACBD",
+      "regression": "AD",
+      "action": "RECONCILE",
+      "critical_time": 13,
+      "probability": "1/3"
+    },
+    "LONG": {
+      "tag": "K9V2",
+      "limit": "37",
+      "batches": "5",
+      "recurrence": "5",
+      "trace": "-13",
+      "order": "ACBD",
+      "regression": "AD",
+      "action": "RECONCILE",
+      "critical_time": "13",
+      "probability": "1/3"
+    }
+  }
+}

@@ -352,6 +352,13 @@ class AMLRuntime:
                     final_output = raw_resp
                     break
 
+                # A rejected structured response is not a valid terminal result or action.
+                if val_res is not None and not val_res.ok:
+                    final_output = raw_resp
+                    workflow.transition(TerminalState.FAILED)
+                    telemetry.append(event_type=EventType.TERMINAL_STATE, component="AML-03", reason_code="STRUCTURED_VALIDATION_FAILED", model_call_index=model_calls)
+                    break
+
                 # Single-step task completes here
                 if task.max_steps == 1:
                     if val_res and val_res.ok and val_res.normalized is not None:
@@ -398,12 +405,17 @@ class AMLRuntime:
 
                     if active("AML-04"):
                         fin_dec = workflow.check_finalize(declared_outcome, observed_blocker=observed_blocker)
-                        if not fin_dec.allowed and step < effective_max_steps and model_calls < effective_max_model_calls:
-                            escalation_needed = True
+                        if not fin_dec.allowed:
                             telemetry.append(event_type=EventType.ACTION_DENIED, component="AML-04", reason_code=fin_dec.reason_code, model_call_index=model_calls)
-                            working_turns.append({"role": "assistant", "content": json.dumps({"tool": "done"}, ensure_ascii=False)})
-                            working_turns.append({"role": "user", "content": fin_dec.detail})
-                            continue
+                            if step < effective_max_steps and model_calls < effective_max_model_calls:
+                                escalation_needed = True
+                                working_turns.append({"role": "assistant", "content": json.dumps({"tool": "done"}, ensure_ascii=False)})
+                                working_turns.append({"role": "user", "content": fin_dec.detail})
+                                continue
+                            final_output = raw_resp
+                            workflow.transition(TerminalState.BUDGET_EXCEEDED)
+                            telemetry.append(event_type=EventType.TERMINAL_STATE, component="AML-04", reason_code="FINALIZATION_DENIED_BUDGET_EXHAUSTED", model_call_index=model_calls)
+                            break
 
                     # AML-08 Report Integrity assessment (bounded focused regeneration if budget permits)
                     if active("AML-08") and declared_outcome == "COMPLETED" and task.required_report_subjects:

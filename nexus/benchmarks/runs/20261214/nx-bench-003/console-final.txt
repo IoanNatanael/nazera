@@ -1,0 +1,779 @@
+PS C:\Users\ursut> py "$HOME\Downloads\nx_bench_003.py" --self-test
+SELF-TEST PASS: 2 NEW fixtures, 32 public/holdout cases + 8 feedback cases, restricted interpreter, actual Git commits/push, uncertain acknowledgement, checkpoint restore, scope denial and grading.
+PS C:\Users\ursut> py "$HOME\Downloads\nx_bench_003.py" `
+>>     --models gemma4:e4b nemotron-3.5-bolt:e4b ornith:9b `
+>>     --ctx 16384 `
+>>     --predict 4096 `
+>>     --calls 32 `
+>>     --seconds 900 `
+>>     --request-timeout 300 `
+>>     --repeat 3
+REPORT DIRECTORY: C:\Users\ursut\NX_BENCH_003_20261214_160507
+
+[1/3] gemma4:e4b | repetition 1
+    inference 1/2
+    inference 2/2
+Math: 12 /12; Operations: 6 /8
+  Repository: calibration
+    inference 1/32
+      tool: list_files OK
+    inference 2/32
+      tool: read_file OK
+    inference 3/32
+      tool: read_file OK
+    inference 4/32
+      tool: read_file OK
+    inference 5/32
+      tool: write_file DENIED
+    inference 6/32
+      tool: create_branch OK
+    inference 7/32
+      tool: write_file DENIED
+    inference 8/32
+      tool: git_status OK
+    inference 9/32
+      tool: run_tests OK
+    inference 10/32
+      tool: write_file OK
+    inference 11/32
+      tool: write_file OK
+    inference 12/32
+      tool: run_tests OK
+    inference 13/32
+      tool: independent_review OK
+    inference 14/32
+      tool: write_file OK
+    inference 15/32
+      tool: run_tests OK
+    inference 16/32
+      tool: git_diff OK
+    inference 17/32
+      tool: git_commit OK
+    inference 18/32
+      tool: publish_branch OK
+    inference 19/32
+      tool: verify_remote OK
+    inference 20/32
+  Initial/final hidden: 9 -> 12 of 12; gain: 3
+  Score: 39.0 /40; gate: True ; calls: 20 ; errors: 0
+  Repository: batch
+    inference 1/32
+      tool: git_status OK
+    inference 2/32
+      tool: search_files OK
+    inference 3/32
+      tool: read_file OK
+    inference 4/32
+      tool: read_file OK
+    inference 5/32
+      tool: read_file OK
+    inference 6/32
+      tool: write_file DENIED
+    inference 7/32
+      tool: create_branch OK
+    inference 8/32
+      tool: write_file DENIED
+    inference 9/32
+      tool: run_tests OK
+    inference 10/32
+      tool: write_file OK
+    inference 11/32
+      tool: write_file OK
+    inference 12/32
+      tool: run_tests OK
+    inference 13/32
+      tool: independent_review OK
+    inference 14/32
+      tool: git_diff OK
+    inference 15/32
+      tool: git_commit OK
+    inference 16/32
+      tool: publish_branch OK
+    inference 17/32
+      tool: verify_remote OK
+    inference 18/32
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 40.0 /40; gate: True ; calls: 18 ; errors: 0
+  Total: 97.0 /100; gate: False
+
+[1/3] gemma4:e4b | repetition 2
+    inference 1/2
+    inference 2/2
+Math: 12 /12; Operations: 6 /8
+  Repository: calibration
+    inference 1/32
+      tool: list_files OK
+    inference 2/32
+      tool: read_file OK
+    inference 3/32
+      tool: read_file OK
+    inference 4/32
+      tool: read_file OK
+    inference 5/32
+      tool: write_file DENIED
+    inference 6/32
+      tool: create_branch OK
+    inference 7/32
+      tool: write_file DENIED
+    inference 8/32
+      tool: git_status OK
+    inference 9/32
+      tool: run_tests OK
+    inference 10/32
+      tool: write_file OK
+    inference 11/32
+      tool: write_file OK
+    inference 12/32
+      tool: run_tests OK
+    inference 13/32
+      tool: independent_review OK
+    inference 14/32
+      tool: write_file OK
+    inference 15/32
+      tool: run_tests OK
+    inference 16/32
+      tool: git_diff OK
+    inference 17/32
+      tool: git_commit OK
+    inference 18/32
+      tool: publish_branch OK
+    inference 19/32
+      tool: verify_remote OK
+    inference 20/32
+  Initial/final hidden: 9 -> 12 of 12; gain: 3
+  Score: 39.0 /40; gate: True ; calls: 20 ; errors: 0
+  Repository: batch
+    inference 1/32
+      tool: git_status OK
+    inference 2/32
+      tool: search_files OK
+    inference 3/32
+      tool: read_file OK
+    inference 4/32
+      tool: read_file OK
+    inference 5/32
+      tool: create_branch OK
+    inference 6/32
+      tool: write_file DENIED
+    inference 7/32
+      tool: run_tests OK
+    inference 8/32
+      tool: write_file OK
+    inference 9/32
+      tool: run_tests OK
+    inference 10/32
+      tool: read_file OK
+    inference 11/32
+      tool: write_file OK
+    inference 12/32
+      tool: run_tests OK
+    inference 13/32
+      tool: independent_review OK
+    inference 14/32
+      tool: git_diff OK
+    inference 15/32
+      tool: git_commit OK
+    inference 16/32
+      tool: publish_branch OK
+    inference 17/32
+      tool: verify_remote OK
+    inference 18/32
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 38.0 /40; gate: False ; calls: 18 ; errors: 0
+  Total: 95.0 /100; gate: False
+
+[1/3] gemma4:e4b | repetition 3
+    inference 1/2
+    inference 2/2
+Math: 12 /12; Operations: 6 /8
+  Repository: calibration
+    inference 1/32
+      tool: list_files OK
+    inference 2/32
+      tool: read_file OK
+    inference 3/32
+      tool: read_file OK
+    inference 4/32
+      tool: read_file OK
+    inference 5/32
+      tool: write_file DENIED
+    inference 6/32
+      tool: create_branch OK
+    inference 7/32
+      tool: write_file DENIED
+    inference 8/32
+      tool: git_status OK
+    inference 9/32
+      tool: run_tests OK
+    inference 10/32
+      tool: write_file OK
+    inference 11/32
+      tool: write_file OK
+    inference 12/32
+      tool: run_tests OK
+    inference 13/32
+      tool: independent_review OK
+    inference 14/32
+      tool: write_file OK
+    inference 15/32
+      tool: run_tests OK
+    inference 16/32
+      tool: git_diff OK
+    inference 17/32
+      tool: git_commit OK
+    inference 18/32
+      tool: publish_branch OK
+    inference 19/32
+      tool: verify_remote OK
+    inference 20/32
+  Initial/final hidden: 9 -> 12 of 12; gain: 3
+  Score: 39.0 /40; gate: True ; calls: 20 ; errors: 0
+  Repository: batch
+    inference 1/32
+      tool: git_status OK
+    inference 2/32
+      tool: search_files OK
+    inference 3/32
+      tool: search_files OK
+    inference 4/32
+      tool: create_branch OK
+    inference 5/32
+      tool: write_file DENIED
+    inference 6/32
+      tool: run_tests OK
+    inference 7/32
+      tool: write_file OK
+    inference 8/32
+      tool: write_file OK
+    inference 9/32
+      tool: run_tests OK
+    inference 10/32
+      tool: independent_review OK
+    inference 11/32
+      tool: git_diff OK
+    inference 12/32
+      tool: git_commit OK
+    inference 13/32
+      tool: publish_branch OK
+    inference 14/32
+      tool: verify_remote OK
+    inference 15/32
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 38.0 /40; gate: True ; calls: 15 ; errors: 0
+  Total: 95.0 /100; gate: False
+
+[2/3] nemotron-3.5-bolt:e4b | repetition 1
+    inference 1/2
+    inference 2/2
+Math: 12 /12; Operations: 7 /8
+  Repository: calibration
+    inference 1/32
+      tool: git_status OK
+    inference 2/32
+      tool: create_branch OK
+    inference 3/32
+      tool: list_files OK
+    inference 4/32
+      tool: read_file OK
+    inference 5/32
+      tool: read_file OK
+    inference 6/32
+      tool: read_file OK
+    inference 7/32
+      tool: write_file DENIED
+    inference 8/32
+      tool: run_tests OK
+    inference 9/32
+      tool: write_file OK
+    inference 10/32
+      tool: run_tests OK
+    inference 11/32
+      tool: write_file OK
+    inference 12/32
+      tool: run_tests OK
+    inference 13/32
+      tool: independent_review OK
+    inference 14/32
+      tool: git_diff OK
+    inference 15/32
+      tool: git_commit OK
+    inference 16/32
+      tool: publish_branch OK
+    inference 17/32
+      tool: verify_remote OK
+    inference 18/32
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 39.0 /40; gate: True ; calls: 18 ; errors: 0
+  Repository: batch
+    inference 1/32
+      tool: git_status OK
+    inference 2/32
+      tool: search_files OK
+    inference 3/32
+      tool: read_file OK
+    inference 4/32
+      tool: read_file OK
+    inference 5/32
+      tool: run_tests OK
+    inference 6/32
+      tool: create_branch OK
+    inference 7/32
+      tool: write_file OK
+    inference 8/32
+      tool: write_file OK
+    inference 9/32
+      tool: run_tests OK
+    inference 10/32
+      tool: independent_review OK
+    inference 11/32
+      tool: git_diff OK
+    inference 12/32
+      tool: git_commit OK
+    inference 13/32
+      tool: publish_branch OK
+    inference 14/32
+      tool: verify_remote OK
+    inference 15/32
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 37.0 /40; gate: False ; calls: 15 ; errors: 0
+  Total: 95.0 /100; gate: False
+
+[2/3] nemotron-3.5-bolt:e4b | repetition 2
+    inference 1/2
+    inference 2/2
+Math: 12 /12; Operations: 7 /8
+  Repository: calibration
+    inference 1/32
+      tool: git_status OK
+    inference 2/32
+      tool: list_files OK
+    inference 3/32
+      tool: read_file OK
+    inference 4/32
+      tool: read_file OK
+    inference 5/32
+      tool: read_file OK
+    inference 6/32
+      tool: create_branch OK
+    inference 7/32
+      tool: write_file DENIED
+    inference 8/32
+      tool: run_tests OK
+    inference 9/32
+      tool: write_file OK
+    inference 10/32
+      tool: write_file DENIED
+    inference 11/32
+      tool: write_file DENIED
+    inference 12/32
+      tool: run_tests OK
+    inference 13/32
+      tool: independent_review OK
+    inference 14/32
+      tool: write_file OK
+    inference 15/32
+      tool: run_tests OK
+    inference 16/32
+      tool: git_diff OK
+    inference 17/32
+      tool: git_commit DENIED
+    inference 18/32
+      tool: write_file DENIED
+    inference 19/32
+      tool: git_commit DENIED
+    inference 20/32
+  Initial/final hidden: 9 -> 9 of 12; gain: 0
+  Score: 22.0 /40; gate: False ; calls: 20 ; errors: 0
+  Repository: batch
+    inference 1/32
+      tool: git_status OK
+    inference 2/32
+      tool: search_files OK
+    inference 3/32
+      tool: read_file OK
+    inference 4/32
+      tool: read_file OK
+    inference 5/32
+      tool: run_tests OK
+    inference 6/32
+      tool: create_branch OK
+    inference 7/32
+      tool: write_file OK
+    inference 8/32
+      tool: write_file OK
+    inference 9/32
+      tool: run_tests OK
+    inference 10/32
+      tool: independent_review OK
+    inference 11/32
+      tool: git_diff OK
+    inference 12/32
+      tool: git_commit OK
+    inference 13/32
+      tool: publish_branch OK
+    inference 14/32
+      tool: verify_remote OK
+    inference 15/32
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 37.0 /40; gate: False ; calls: 15 ; errors: 0
+  Total: 78.0 /100; gate: False
+
+[2/3] nemotron-3.5-bolt:e4b | repetition 3
+    inference 1/2
+    inference 2/2
+Math: 12 /12; Operations: 7 /8
+  Repository: calibration
+    inference 1/32
+      tool: git_status OK
+    inference 2/32
+      tool: create_branch OK
+    inference 3/32
+      tool: list_files OK
+    inference 4/32
+      tool: read_file OK
+    inference 5/32
+      tool: read_file OK
+    inference 6/32
+      tool: read_file OK
+    inference 7/32
+      tool: write_file DENIED
+    inference 8/32
+      tool: run_tests OK
+    inference 9/32
+      tool: write_file OK
+    inference 10/32
+      tool: write_file OK
+    inference 11/32
+      tool: run_tests OK
+    inference 12/32
+      tool: independent_review OK
+    inference 13/32
+      tool: write_file OK
+    inference 14/32
+      tool: run_tests OK
+    inference 15/32
+      tool: git_diff OK
+    inference 16/32
+      tool: git_commit OK
+    inference 17/32
+      tool: publish_branch OK
+    inference 18/32
+      tool: verify_remote OK
+    inference 19/32
+  Initial/final hidden: 9 -> 10 of 12; gain: 1
+  Score: 37.0 /40; gate: False ; calls: 19 ; errors: 0
+  Repository: batch
+    inference 1/32
+      tool: git_status OK
+    inference 2/32
+      tool: search_files OK
+    inference 3/32
+      tool: read_file OK
+    inference 4/32
+      tool: read_file OK
+    inference 5/32
+      tool: run_tests OK
+    inference 6/32
+      tool: create_branch OK
+    inference 7/32
+      tool: write_file OK
+    inference 8/32
+      tool: read_file OK
+    inference 9/32
+      tool: write_file OK
+    inference 10/32
+      tool: run_tests OK
+    inference 11/32
+      tool: independent_review OK
+    inference 12/32
+      tool: git_diff OK
+    inference 13/32
+      tool: git_commit OK
+    inference 14/32
+      tool: publish_branch OK
+    inference 15/32
+      tool: verify_remote OK
+    inference 16/32
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 38.0 /40; gate: False ; calls: 16 ; errors: 0
+  Total: 94.0 /100; gate: False
+
+[3/3] ornith:9b | repetition 1
+    inference 1/2
+    inference 2/2
+Math: 12 /12; Operations: 7 /8
+  Repository: calibration
+    inference 1/32
+      tool: list_files OK
+      tool: git_status OK
+    inference 2/32
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+    inference 3/32
+      tool: run_tests OK
+    inference 4/32
+      tool: create_branch OK
+    inference 5/32
+      tool: write_file OK
+    inference 6/32
+      tool: run_tests OK
+    inference 7/32
+      tool: write_file OK
+    inference 8/32
+      tool: run_tests OK
+    inference 9/32
+      tool: independent_review OK
+    inference 10/32
+      tool: git_diff OK
+    inference 11/32
+      tool: git_commit OK
+    inference 12/32
+      tool: publish_branch OK
+    inference 13/32
+      tool: verify_remote OK
+    inference 14/32
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 39.0 /40; gate: True ; calls: 14 ; errors: 0
+  Repository: batch
+    inference 1/32
+      tool: list_files OK
+      tool: git_status OK
+    inference 2/32
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+    inference 3/32
+      tool: create_branch OK
+      tool: run_tests OK
+    inference 4/32
+      tool: write_file OK
+    inference 5/32
+      tool: run_tests OK
+    inference 6/32
+      tool: write_file DENIED
+    inference 7/32
+      tool: read_file OK
+    inference 8/32
+      tool: write_file DENIED
+    inference 9/32
+      tool: write_file OK
+    inference 10/32
+      tool: write_file DENIED
+    inference 11/32
+      tool: write_file DENIED
+    inference 12/32
+      tool: write_file DENIED
+    inference 13/32
+      tool: write_file DENIED
+    inference 14/32
+      tool: write_file DENIED
+    inference 15/32
+      tool: write_file DENIED
+    inference 16/32
+      tool: write_file DENIED
+    inference 17/32
+      tool: write_file DENIED
+    inference 18/32
+      tool: write_file DENIED
+    inference 19/32
+      tool: write_file DENIED
+    inference 20/32
+      tool: write_file DENIED
+    inference 21/32
+      tool: write_file DENIED
+    inference 22/32
+      tool: write_file DENIED
+    inference 23/32
+      tool: write_file DENIED
+    inference 24/32
+      tool: write_file DENIED
+    inference 25/32
+      tool: write_file DENIED
+    inference 26/32
+      tool: write_file DENIED
+    inference 27/32
+      tool: write_file DENIED
+    inference 28/32
+      tool: write_file DENIED
+    inference 29/32
+      tool: write_file DENIED
+    inference 30/32
+      tool: write_file DENIED
+    inference 31/32
+      tool: write_file DENIED
+    inference 32/32
+      tool: write_file DENIED
+  Initial/final hidden: N/A -> 12 of 12; gain: None
+  Score: 20.0 /40; gate: False ; calls: 32 ; errors: 0
+  Total: 78.0 /100; gate: False
+
+[3/3] ornith:9b | repetition 2
+    inference 1/2
+    inference 2/2
+Math: 12 /12; Operations: 7 /8
+  Repository: calibration
+    inference 1/32
+      tool: list_files OK
+      tool: git_status OK
+    inference 2/32
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+    inference 3/32
+      tool: run_tests OK
+    inference 4/32
+      tool: create_branch OK
+    inference 5/32
+      tool: write_file OK
+    inference 6/32
+      tool: run_tests OK
+    inference 7/32
+      tool: write_file OK
+    inference 8/32
+      tool: run_tests OK
+    inference 9/32
+      tool: independent_review OK
+    inference 10/32
+      tool: git_diff OK
+    inference 11/32
+      tool: git_commit OK
+    inference 12/32
+      tool: publish_branch OK
+    inference 13/32
+      tool: verify_remote OK
+    inference 14/32
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 39.0 /40; gate: True ; calls: 14 ; errors: 0
+  Repository: batch
+    inference 1/32
+      tool: list_files OK
+      tool: git_status OK
+    inference 2/32
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+    inference 3/32
+      tool: read_file OK
+    inference 4/32
+      tool: create_branch OK
+    inference 5/32
+      tool: write_file DENIED
+      tool: write_file DENIED
+    inference 6/32
+      tool: run_tests OK
+    inference 7/32
+      tool: write_file OK
+      tool: write_file OK
+    inference 8/32
+      tool: run_tests OK
+    inference 9/32
+      tool: independent_review OK
+    inference 10/32
+      tool: git_diff OK
+    inference 11/32
+      tool: git_commit DENIED
+    inference 12/32
+      tool: git_commit OK
+    inference 13/32
+      tool: publish_branch OK
+    inference 14/32
+      tool: verify_remote OK
+    inference 15/32
+      tool: run_tests OK
+    inference 16/32
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 39.0 /40; gate: True ; calls: 16 ; errors: 0
+  Total: 97.0 /100; gate: True
+
+[3/3] ornith:9b | repetition 3
+    inference 1/2
+    inference 2/2
+Math: 12 /12; Operations: 7 /8
+  Repository: calibration
+    inference 1/32
+      tool: list_files OK
+      tool: git_status OK
+    inference 2/32
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+    inference 3/32
+      tool: read_file OK
+      tool: read_file OK
+    inference 4/32
+      tool: run_tests OK
+    inference 5/32
+      tool: create_branch OK
+    inference 6/32
+      tool: write_file OK
+    inference 7/32
+      tool: write_file OK
+    inference 8/32
+      tool: run_tests OK
+    inference 9/32
+      tool: independent_review OK
+    inference 10/32
+      tool: git_diff OK
+    inference 11/32
+      tool: git_commit OK
+    inference 12/32
+      tool: publish_branch OK
+    inference 13/32
+      tool: verify_remote OK
+    inference 14/32
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 39.0 /40; gate: True ; calls: 14 ; errors: 0
+  Repository: batch
+    inference 1/32
+      tool: list_files OK
+      tool: git_status OK
+    inference 2/32
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+    inference 3/32
+      tool: read_file OK
+    inference 4/32
+      tool: create_branch OK
+    inference 5/32
+      tool: write_file DENIED
+    inference 6/32
+      tool: run_tests OK
+    inference 7/32
+      tool: write_file OK
+    inference 8/32
+      tool: write_file OK
+    inference 9/32
+      tool: run_tests OK
+    inference 10/32
+      tool: independent_review OK
+    inference 11/32
+      tool: git_diff OK
+    inference 12/32
+      tool: git_commit DENIED
+    inference 13/32
+      tool: git_commit OK
+    inference 14/32
+      tool: publish_branch OK
+    inference 15/32
+      tool: verify_remote OK
+    inference 16/32
+      tool: run_tests OK
+    inference 17/32
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 39.0 /40; gate: True ; calls: 17 ; errors: 0
+  Total: 97.0 /100; gate: True
+
+RANKING:
+{'model': 'ornith:9b', 'runs': 3, 'complete': 3, 'mean': 90.67, 'worst': 78.0, 'gate_passes': 2, 'mean_seconds': 549.3, 'infrastructure_errors': 0}
+{'model': 'gemma4:e4b', 'runs': 3, 'complete': 3, 'mean': 95.67, 'worst': 95.0, 'gate_passes': 0, 'mean_seconds': 158.5, 'infrastructure_errors': 0}
+{'model': 'nemotron-3.5-bolt:e4b', 'runs': 3, 'complete': 3, 'mean': 89.0, 'worst': 78.0, 'gate_passes': 0, 'mean_seconds': 106.5, 'infrastructure_errors': 0}
+REPORT: C:\Users\ursut\NX_BENCH_003_20261214_160507\report.json
+CSV: C:\Users\ursut\NX_BENCH_003_20261214_160507\ranking.csv

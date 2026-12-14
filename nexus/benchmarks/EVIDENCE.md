@@ -93,3 +93,17 @@ Canonical sanitized publication: [NX-ORCH-001](https://github.com/IoanNatanael/n
 | RUN_20261214_212132_757172.zip | 47129 | ef06e9b458f9b26d30202861c9df171bd5b95d754a120d8e106094338f7eb903 |
 
 Additional aggregate timing from the private package `summary.csv` (not a new run): Orchestrator Native 200.68 s inference / 205.49 s model wall; Assisted 201.20 / 205.97 s; both 5397 generated tokens. Alternate Native 71.91 / 73.99 s; Assisted 72.52 / 74.34 s; both 1946 tokens. These totals do not establish end-to-end NEXUS runtime performance. No changes to the official evaluator or original scores.
+
+## NX-ORCH-002 — pinned AML retest (2026-12-14)
+
+[Sanitized report](runs/20261214/nx-orch-002/REPORT.md) and [aggregate comparison](runs/20261214/nx-orch-002/summary.csv). AML source commit `007646317d8253377356b56943b0793834da0057`. Operator-authorized documentation publication only. The raw local package was inspected; all four ZIP CRC checks passed, the main inner archive matched the supplied SHA-256 sidecar, and 153 manifest-entry hashes passed across the three nested archives (overlapping files included). Comparison data records 68/68 paired output matches; not independently recomputed against the full earlier raw archive. No raw fixtures or machine-local paths uploaded.
+
+| Local evidence filename | Bytes | SHA-256 |
+|---|---:|---|
+| NX-ORCH-002-RETEST-PATCH.zip | — | 475e8980d1cd3e971d11e72647db0f96e03ffc8e7cb22c08564d0df14aaaba15 |
+| results.zip | — | ebdbe6ed09c7fd7496e4f2a163b120c31449e6ad380f5ca14d802a3cf5cb8065 |
+| NX-ORCH-002-R1-AML-RESULTS.zip | 224115 | 4996f1535022b098274ed7045d334b754e1c7b85d25f6d793499ba07eb184c6b |
+| RUN_20261214_225955_085606.zip | 4475 | afd55043c34e9457add556c56250aef3a6866eb0d08a5dfad9113dc64b5e25ca |
+| RUN_20261214_230015_433684.zip | 220147 | 81bdaea261f81f66d6e816ce1e0d23a93425cf8b3b60a3df49f1dbd8b21f5e49 |
+
+These are identifiers of local evidence, not Git-hosted archives. Preserve the private packages; retain historical scores and the distinction between rubric, protocol and usable pass.

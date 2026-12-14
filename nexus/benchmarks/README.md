@@ -1,10 +1,12 @@
 # NEXUS — Local AI Benchmark Archive
 
-Revision 1.2 | 2026-12-14 | Documentation and evidence only.
+Revision 1.3 | 2026-12-14 | Documentation and evidence only.
 
 **Purpose:** avoid repeating completed experiments and losing negative results. This is the canonical proposed location inside the existing private NAZERA repository. It does not activate models, authorize new tests, or change main/application code. Learning OFF; Restricted; Free-only.
 
 ## Start here
+
+- [NX-ORCH-002: pinned AML retest](runs/20261214/nx-orch-002/REPORT.md) — 68/68 probes, unchanged rubric scores and raw outputs, stricter protocol validation. [Aggregate comparison](runs/20261214/nx-orch-002/summary.csv).
 
 - [NX-ORCH-001: Ornith orchestration and AML ablation (Codex publication, immutable commit)](https://github.com/IoanNatanael/nazera/tree/feb2663706d30855212d040f933e0eacaaec8a0b/nexus/benchmarks/runs/20261214/nx-orch-001).
 
@@ -60,3 +62,7 @@ Experimental NEXUS work paused by operator; NAZERA is priority. Do not repeat te
 ## NX-ORCH-001 — orchestration and AML ablation
 
 Codex has already published the canonical sanitized [report and summary](https://github.com/IoanNatanael/nazera/tree/feb2663706d30855212d040f933e0eacaaec8a0b/nexus/benchmarks/runs/20261214/nx-orch-001). Orchestrator Native 85.48 (9/14), Assisted 89.05 (10/14); alternate set Native 83.33 (4/6), Assisted 91.67 (5/6). 68 calls, 25,480 generated tokens; no transport errors or truncation. No critical attempts or effects were observed, so interception efficacy is not established. The paired score increases come from deterministic alias normalization, not stronger model reasoning. Other AML mechanisms remain partly untested or non-isolable. Ornith remains a candidate for bounded local work; no production qualification or comparison with Gemma on the same orchestration suite. Raw prompts, fixtures, model responses and local traces remain in the private evidence package; do not duplicate them in Git. Consult the evidence inventory for hashes. No new test or implementation authorized.
+
+## NX-ORCH-002 — validation retest
+
+Pinned AML revision 007646317d8253377356b56943b0793834da0057. Assisted Orchestrator remains 89.05/100, usable pass 9/14 → 8/14 due to stricter rejection; alternate Assisted remains 91.67/100, usable pass 5/6. All 68 output comparisons match. Five L3 rejections, two normalizations, no retries. Accepted with limitations; no stronger reasoning or production qualification established. [Report](runs/20261214/nx-orch-002/REPORT.md).

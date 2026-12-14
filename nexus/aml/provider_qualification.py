@@ -25,8 +25,12 @@ def candidate_inventory(environ: Mapping[str, str] | None = None, *, which=None)
     """Explicit local check only. Never invoke binaries, inspect key files or print secrets."""
     env = os.environ if environ is None else environ
     lookup = shutil.which if which is None else which
-    key_present = bool(str(env.get('GEMINI_API_KEY', '')).strip())
-    found = bool(lookup('opencode'))
+    key = env.get('GEMINI_API_KEY', '')
+    key_present = bool(key.strip()) if isinstance(key, str) else None
+    try:
+        found = bool(lookup('opencode'))
+    except OSError:
+        found = None  # Unknown, not a confirmed missing executable.
     return {
         'opencode_detected': found,
         'gemini_key_present': key_present,

@@ -29,24 +29,32 @@ def review(submissions, *, remaining=None, reserve=0, calls_per_mission=20,
         state = ('NOT_SUBMITTED' if row is None else
                  'SHARED_RESPONSE' if duplicate else
                  'STATIC_PASS' if row['status'] in STATIC_PASS else 'STATIC_NOT_PASSED')
-        presence = ('KEY_PRESENT' if observed.get('gemini_key_present') is True else 'KEY_NOT_DETECTED') if label == 'gemini' else (
-            ('BINARY_PRESENT' if observed.get('opencode_detected') is True else 'BINARY_NOT_DETECTED') if label == 'opencode' else 'NOT_CHECKED')
+        presence = 'NOT_CHECKED'
+        if label == 'gemini':
+            value = observed.get('gemini_key_present')
+            presence = 'KEY_PRESENT' if value is True else 'KEY_NOT_DETECTED' if value is False else 'UNKNOWN'
+        elif label == 'opencode':
+            value = observed.get('opencode_detected')
+            presence = 'BINARY_PRESENT' if value is True else 'BINARY_NOT_DETECTED' if value is False else 'UNKNOWN'
         gaps = []
         if state != 'STATIC_PASS':
             gaps.append('INDEPENDENT_STATIC_FIXTURE_REQUIRED')
         if presence in ('KEY_NOT_DETECTED','BINARY_NOT_DETECTED'):
             gaps.append('LOCAL_PREREQUISITE_NOT_DETECTED')
+        elif presence == 'UNKNOWN':
+            gaps.append('LOCAL_PREREQUISITE_UNKNOWN')
         if label == 'gemini' and (capacity is None or capacity == 0):
             gaps.append('DECLARED_QUOTA_UNKNOWN_OR_RESERVED')
         gaps.extend(['PROVENANCE_UNVERIFIED', 'RUNTIME_UNTESTED', 'COST_UNVERIFIED',
                      'DATA_SCOPE_AND_PERMISSIONS_UNVERIFIED'])
         rows.append({'provider': label, 'static_state': state, 'score': score,
-                     'local_presence': presence, 'duplicate_response': duplicate,
+                     'local_presence': presence, 'runtime_availability': 'UNKNOWN',
+                     'duplicate_response': duplicate,
                      'submission_sha256': row['input_sha256'] if row else None,
                      'submission_format': FORMATS[label],
                      'provenance_verified': False, 'independent_response_verified': False,
                      'gaps': gaps, 'operational_qualified': False})
-    return {'schema_version':'1.1', 'fixture_id':FIXTURE_ID,
+    return {'schema_version':'1.2', 'fixture_id':FIXTURE_ID,
             'scope':'READ_ONLY_HUMAN_REVIEW', 'gemini_declared_capacity':capacity,
             'quota_verified':False, 'runtime_verified':False, 'selected_executor':None,
             'automatic_selection':False, 'operational_qualified_count':0, 'candidates':rows}

@@ -93,9 +93,12 @@ def assess(snapshot):
     elif not snapshot['enabled']:
         phase = 'STOPPED'
         next_step = 'Oprirea operatorului este activă. Nu pornesc activități.'
-    elif (snapshot['roadmap_completed'] or outcome == 'ROADMAP_COMPLET') and (pending or ready or running or approved or waiting or decisions or problems):
+    elif (snapshot['roadmap_completed'] or outcome == 'ROADMAP_COMPLET') and (
+            pending or ready or running or approved or waiting or decisions or problems
+            or receipt.get('pending_missing')
+            or outcome in ('UNCERTAIN', 'BLOCKED', 'WAITING', 'STANDBY', 'RESUME_EXISTING_WORK')):
         phase = 'COMPLETION_CONFLICT'
-        next_step = 'Finalizarea declarată contrazice activitatea rămasă în registru. Verifică rezultatele și decizia; nu presupun că sunt închise.'
+        next_step = 'Finalizarea declarată contrazice activitatea rămasă, dovezile lipsă sau ultima decizie. Verifică registrul și decizia; nu presupun că sunt închise.'
     elif snapshot['roadmap_completed'] or outcome == 'ROADMAP_COMPLET':
         phase = 'ROADMAP_COMPLETE'
         next_step = 'Finalizare explicită a planului înregistrată. Aștept o direcție nouă autorizată.'

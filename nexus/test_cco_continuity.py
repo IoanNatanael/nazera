@@ -38,6 +38,19 @@ class ContinuityTests(unittest.TestCase):
             self.assertEqual(x['phase'], 'ROADMAP_COMPLETE')
             self.assertFalse(x['draft'])
 
+    def test_completion_cannot_mask_missing_missions_or_conflicting_decision(self):
+        receipts = [dict(outcome='ROADMAP_COMPLET', pending_missing=['M-fixture'])]
+        receipts += [dict(outcome=value) for value in (
+            'UNCERTAIN', 'BLOCKED', 'WAITING', 'STANDBY', 'RESUME_EXISTING_WORK')]
+        for receipt in receipts:
+            with self.subTest(receipt=receipt):
+                snapshot = fixture(roadmap_completed=True, receipt=receipt)
+                original = copy.deepcopy(snapshot)
+                result = assess(snapshot)
+                self.assertEqual(result['phase'], 'COMPLETION_CONFLICT')
+                self.assertFalse(result['draft'])
+                self.assertEqual(snapshot, original)
+
     def test_pending_delivery_is_not_confirmation(self):
         x = assess(fixture(pending={'id':'REP-fixture','phase':'TRANSMISSION_INITIATED'}))
         self.assertEqual(x['phase'],'CHANNEL_PENDING')

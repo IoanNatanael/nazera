@@ -62,6 +62,7 @@ def assess(snapshot):
     waiting = count(WAIT_APPROVAL)
     decisions = count(WAIT_DECISION)
     rejected = counts.get('REJECTED', 0)
+    cancelled = counts.get('CANCELLED', 0)
     approved = counts.get('APPROVED', 0)
     ready = counts.get('RESULT_READY', 0)
     problems = count(BLOCKED)
@@ -71,7 +72,7 @@ def assess(snapshot):
     pending = snapshot['pending']
     live = snapshot['coordinator_state']
     lines = [f"Autopilot: {'activ' if snapshot['enabled'] else 'oprit'} · Coordonator: {live}.",
-             f"În execuție: {running}; aprobate: {approved}; în așteptarea aprobării: {waiting}; în așteptarea unei decizii: {decisions}; rezultate gata: {ready}; blocaje/eșecuri/incertitudini: {problems}; respinse: {rejected}."]
+             f"În execuție: {running}; aprobate: {approved}; în așteptarea aprobării: {waiting}; în așteptarea unei decizii: {decisions}; rezultate gata: {ready}; blocaje/eșecuri/incertitudini: {problems}; anulate de reconciliat: {cancelled}; respinse: {rejected}."]
     if snapshot.get('channel_reason'):
         lines.append('Conexiune: ' + snapshot['channel_reason'])
     if unknown:
@@ -94,7 +95,7 @@ def assess(snapshot):
         phase = 'STOPPED'
         next_step = 'Oprirea operatorului este activă. Nu pornesc activități.'
     elif (snapshot['roadmap_completed'] or outcome == 'ROADMAP_COMPLET') and (
-            pending or ready or running or approved or waiting or decisions or problems
+            pending or ready or running or approved or waiting or decisions or problems or cancelled
             or receipt.get('pending_missing')
             or outcome in ('UNCERTAIN', 'BLOCKED', 'WAITING', 'STANDBY', 'RESUME_EXISTING_WORK')):
         phase = 'COMPLETION_CONFLICT'
@@ -105,6 +106,9 @@ def assess(snapshot):
     elif pending:
         phase = 'CHANNEL_PENDING'
         next_step = 'Urmărește livrarea sau reconcilierea turei existente; nu crea un raport duplicat.'
+    elif cancelled:
+        phase = 'RECONCILE'
+        next_step = 'Verifică raportarea misiunilor anulate. Anularea nu autorizează reluarea execuției.'
     elif ready or problems:
         phase = 'RECONCILE'
         next_step = 'Inspectează individual rezultatele și incidentele. Un raport neconfirmat nu este o misiune de relansat.'

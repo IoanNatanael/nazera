@@ -51,6 +51,24 @@ class ContinuityTests(unittest.TestCase):
                 self.assertFalse(result['draft'])
                 self.assertEqual(snapshot, original)
 
+    def test_cancelled_mission_requires_reconciliation_without_restart(self):
+        for counts in ({'CANCELLED':1}, {'CANCELLED':1, 'RUNNING':1}):
+            snapshot = fixture(counts=counts)
+            original = copy.deepcopy(snapshot)
+            result = assess(snapshot)
+            self.assertEqual(result['phase'], 'RECONCILE')
+            self.assertIn('anulate de reconciliat: 1', result['text'])
+            self.assertIn('Anularea nu autorizează reluarea', result['text'])
+            self.assertFalse(result['draft'])
+            self.assertEqual(snapshot, original)
+        for updates in (dict(roadmap_completed=True), dict(receipt={'outcome':'ROADMAP_COMPLET'})):
+            result = assess(fixture(counts={'CANCELLED':1}, **updates))
+            self.assertEqual(result['phase'], 'COMPLETION_CONFLICT')
+            self.assertFalse(result['draft'])
+        result = assess(fixture(counts={'CANCELLED':1}, enabled=False))
+        self.assertEqual(result['phase'], 'STOPPED')
+        self.assertFalse(result['draft'])
+
     def test_pending_delivery_is_not_confirmation(self):
         x = assess(fixture(pending={'id':'REP-fixture','phase':'TRANSMISSION_INITIATED'}))
         self.assertEqual(x['phase'],'CHANNEL_PENDING')

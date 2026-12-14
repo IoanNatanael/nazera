@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from nexus_governance import MISSION_STATES
-from nexus_ui.quota_display import quota_rows
+from nexus_ui.quota_display import quota_details, quota_rows
 
 
 NOW = 1800000000
@@ -17,25 +17,35 @@ class QuotaDisplayTests(unittest.TestCase):
         return {'at': NOW - 5, 'windows': {'300': [78, NOW + 44*60],
                 '10080': [28, NOW + 4*86400 + 18*3600 + 2*60]}, 'limited': False}
 
-    def test_two_countdowns_and_exact_time_tooltip(self):
+    def test_two_countdowns_without_absolute_dates(self):
         q = self.snapshot()
         before = copy.deepcopy(q)
         short, week = quota_rows(q, now=NOW)
-        self.assertEqual(short[:2], ('5 ore', '78% rămas · Se resetează în 44 min'))
-        self.assertEqual(week[:2], ('7 zile', '28% rămas · Se resetează în 4 z 18 h 2 min'))
-        self.assertIn('Resetare estimată · ', short[2])
+        self.assertEqual(short[:2], ('5h', '78% rămas · Se resetează în 44min'))
+        self.assertEqual(week[:2], ('Săptămânală', '28% rămas · Se resetează în 4z 19h'))
+        self.assertIn('rotunjit în sus', short[2])
         self.assertEqual(q, before)
+
+    def test_requested_compact_examples_and_distinct_unknown(self):
+        q = self.snapshot()
+        q['windows'] = {'300': [78, NOW+3600], '10080': [28, NOW+2*86400+3*3600]}
+        short, week = quota_details(q, now=NOW)
+        self.assertEqual((short.remaining, short.message), (78, 'Se resetează în 1h'))
+        self.assertEqual((week.remaining, week.message), (28, 'Se resetează în 2z 3h'))
+        self.assertIsNone(quota_details(None, now=NOW)[0].remaining)
+        q['windows']['300'] = [0, NOW+60]
+        self.assertEqual(quota_details(q, now=NOW)[0].remaining, 0)
 
     def test_countdown_uses_current_time_not_last_measurement(self):
         q = self.snapshot()
-        self.assertIn('43 min', quota_rows(q, now=NOW+60)[0][1])
+        self.assertIn('43min', quota_rows(q, now=NOW+60)[0][1])
         with patch('nexus_ui.quota_display.time.time', return_value=NOW+120):
-            self.assertIn('42 min', quota_rows(q)[0][1])
+            self.assertIn('42min', quota_rows(q)[0][1])
 
     def test_zero_percent_and_round_up_last_second(self):
         q = self.snapshot()
         q['windows']['300'] = [0, NOW+1]
-        self.assertEqual(quota_rows(q, now=NOW)[0][1], '0% rămas · Se resetează în 1 min')
+        self.assertEqual(quota_rows(q, now=NOW)[0][1], '0% rămas · Se resetează în 1min')
         self.assertEqual(quota_rows(q, now=NOW+1)[0][1], 'Așteaptă actualizarea cotei')
         self.assertEqual(quota_rows(q, now=NOW+2)[0][1], 'Așteaptă actualizarea cotei')
 
@@ -101,8 +111,8 @@ class OverviewPresentationTests(unittest.TestCase):
 
     def test_shared_cached_quota_and_scoped_attention_style(self):
         for source in (self.source, self.settings):
-            self.assertIn('from nexus_ui.quota_display import quota_rows', source)
-            self.assertIn("quota_rows(getattr(ap, 'quota', None))", source)
+            self.assertIn('from nexus_ui.quota_display import quota_details', source)
+            self.assertIn("quota_details(getattr(ap, 'quota', None))", source)
         self.assertIn('QFrame#OverviewAttention', self.source)
         self.assertIn('self._quota_timer.start(1000)', self.source)
         self.assertIn('timer.start(1000)', self.settings)

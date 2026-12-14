@@ -44,21 +44,19 @@ class AccessibilityContracts(unittest.TestCase):
         self.assertIn('self.left_wrap.installEventFilter(self)', self.overview)
 
     def test_cached_quota_repaints_only_on_change(self):
-        rows = (('5 ore', '78% rămas', 'tooltip'), ('7 zile', '28% rămas', 'tooltip'))
-        update = method(self.overview, '_refresh_quota', 'OverviewPage', {'quota_rows': lambda _: rows})
-        label = Mock()
-        label.text.return_value = 'Codex · 5 ore: 78% rămas  |  7 zile: 28% rămas'
-        label.toolTip.return_value = '5 ore: tooltip\n7 zile: tooltip'
-        page = SimpleNamespace(backend=SimpleNamespace(autopilot=None), quota_lbl=label)
+        rows = object()
+        update = method(self.overview, '_refresh_quota', 'OverviewPage', {'quota_details': lambda _: rows})
+        panel = Mock()
+        page = SimpleNamespace(backend=SimpleNamespace(autopilot=None), quota_panel=panel)
         update(page)
-        label.setText.assert_not_called()
-        label.setToolTip.assert_not_called()
-        label.text.return_value = ''
-        update(page)
-        label.setText.assert_called_once_with('Codex · 5 ore: 78% rămas  |  7 zile: 28% rămas')
-        label.setToolTip.assert_not_called()
-        self.assertIn('if widget.text() != text:', self.settings)
-        self.assertIn('if widget.toolTip() != tip:', self.settings)
+        panel.set_rows.assert_called_once_with(rows)
+        widget = (UI / 'quota_widget.py').read_text(encoding='utf-8')
+        update_panel = method(widget, 'set_rows', 'QuotaPanel')
+        view = SimpleNamespace(_last=rows, _widgets=[(Mock(), Mock(), Mock(), Mock())])
+        update_panel(view, rows)
+        for control in view._widgets[0]:
+            self.assertEqual(control.mock_calls, [])
+        self.assertIn('quota_panel.set_rows(quota_details', self.settings)
 
     def test_keyboard_focus_indicators_and_named_controls(self):
         for snippet in ('SettingsCategoryList:focus', 'PrimaryBtn:focus',
@@ -98,6 +96,26 @@ class QtWidgetSmoke(unittest.TestCase):
             self.assertFalse(section.grab().isNull())
         finally:
             section.close()
+
+    def test_quota_panel_renders_compact_examples(self):
+        from nexus_ui.quota_display import quota_details
+        from nexus_ui.quota_widget import QuotaPanel
+        now = 1800000000
+        panel = QuotaPanel()
+        try:
+            rows = quota_details({'at': now, 'windows': {'300': [78, now+3600],
+                                 '10080': [28, now+2*86400+3*3600]}}, now=now)
+            panel.set_rows(rows)
+            panel.resize(520, 160)
+            panel.show()
+            self.app.processEvents()
+            self.assertEqual(panel._widgets[0][1].text(), '78%')
+            self.assertEqual(panel._widgets[1][3].text(), 'Se resetează în 2z 3h')
+            self.assertFalse(panel.grab().isNull())
+            panel.set_rows(quota_details(None, now=now))
+            self.assertTrue(panel._widgets[0][2].isHidden())
+        finally:
+            panel.close()
 
     def test_kpi_is_accessible_and_rendered_without_backend(self):
         from nexus_ui.overview_page import KpiButton

@@ -52,6 +52,7 @@ from nexus_orchestrator import (
     run_codex_mission,
 )
 from nexus_redaction import redact_obj as _redact_obj, redact_secrets
+from nexus_ui.quota_display import quota_rows
 
 BROWSER_MODES = (
     "Brave izolat (RAM redus)",
@@ -2353,7 +2354,7 @@ class BackendAdapter(QObject):
                     "state": st,
                     "connected": bool(cx_exe),
                     "url": "",
-                    "model": "Codex CLI · " + self.autopilot.quota_label(),
+                    "model": "Codex CLI · " + " | ".join(f"{label}: {text}" for label, text, _ in quota_rows(self.autopilot.quota, now=now)),
                     "mission_id": m0.get("id", "") if m0 else "",
                     "activity": f"{st} · {m0.get('id')}" if m0 else "STANDBY",
                     "duration_s": 0.0,

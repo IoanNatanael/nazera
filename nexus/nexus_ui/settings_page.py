@@ -116,6 +116,7 @@ class SettingsPage(QWidget):
             "nexus_dialog_mode": (self.dialog_mode_combo, lambda w: w.currentData()),
             "auto_sync_coordinator": (self.coord_sync_chk, lambda w: "1" if w.isChecked() else "0"),
             "ollama_model": (self.orch_model_btn, lambda w: w.text().strip()),
+            "brain_manual_runtime": (self.brain_runtime_combo, lambda w: w.currentData()),
             "ollama_fallback": (self.reserve_combo, lambda w: self._reserve_value("ollama_fallback")),
             "secondary_provider": (self.reserve_combo, lambda w: self._reserve_value("secondary_provider")),
             "local_fallback_night_off": (self.reserve_combo, lambda w: self._reserve_value("local_fallback_night_off")),
@@ -332,6 +333,17 @@ class SettingsPage(QWidget):
         form.addRow("Inițiativa NEXUS", self.dialog_mode_combo)
         self.orch_model_btn = self._model_picker(self.backend.orchestrator_model(), "Alege modelul local al NEXUS")
         form.addRow("Model Ollama", self.orch_model_btn)
+        self.brain_runtime_combo = QComboBox()
+        self.brain_runtime_combo.addItem("Configurația existentă", "legacy")
+        self.brain_runtime_combo.addItem("Ornith 9B · llama.cpp (experimental)", "llama.cpp")
+        runtime = self.backend.store.get_setting("brain_manual_runtime", "legacy")
+        idx = self.brain_runtime_combo.findData(runtime)
+        if idx < 0:
+            self.brain_runtime_combo.addItem("Configurație nevalidă · alege un runtime", runtime)
+            idx = self.brain_runtime_combo.count() - 1
+        self.brain_runtime_combo.setCurrentIndex(idx)
+        self.brain_runtime_combo.setToolTip("Doar analiza AML manuală, fără acțiuni. Necesită politica de inferență locală permisă și serverul Ornith pornit. Nu schimbă executanții sau consultările automate.")
+        form.addRow("Analiză AML manuală", self.brain_runtime_combo)
         self.coord_sync_chk = QCheckBox("Sincronizare automată")
         self.coord_sync_chk.setToolTip("Permite sincronizarea cu Coordonatorul și consultările automate când Autopilot este activ.")
         self.coord_sync_chk.setChecked(self.backend.store.get_setting("auto_sync_coordinator", "1") != "0")

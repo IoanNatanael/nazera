@@ -1942,7 +1942,18 @@ class BackendAdapter(QObject):
                     append_turn(self.store, 'operator', redact_secrets(question), target)
                 provider = self.primary_provider()
                 switch_reason = ''
-                if provider == 'codex' and not automatic:
+                manual_runtime = self.store.get_setting('brain_manual_runtime', 'legacy') if not automatic else 'legacy'
+                if manual_runtime not in ('legacy', 'llama.cpp'):
+                    raise ValueError('Runtime Brain manual necunoscut. Verifică setările.')
+                if manual_runtime == 'llama.cpp':
+                    # Qualification route only: existing local policy still applies.
+                    if not self.local_fallback_allowed():
+                        raise PermissionError('Analiza Ornith nu este permisă de politica locală curentă.')
+                    provider = 'llama.cpp'
+                    switch_reason = 'llama.cpp · analiză manuală experimentală'
+                    rec = self.aml.analyze_operations(evidence, redact_secrets(question),
+                                                      history=history, local_runtime='llama.cpp')
+                elif provider == 'codex' and not automatic:
                     if not self.local_fallback_allowed() and len(matches) == 1:
                         from nexus_ui.ops_helpers import build_mission_diagnostic_bundle
                         bundle = build_mission_diagnostic_bundle(self, matches[0])
@@ -1979,7 +1990,12 @@ class BackendAdapter(QObject):
                         raise PermissionError('AML cloud neautorizat și fallback local dezactivat.')
                     provider = 'ollama'
                     rec = self.aml.analyze_operations(evidence, redact_secrets(question), history=history)
-                decision = apply_local_action(self.store, rec, evidence, evidence_snapshot(self.diagnostic_snapshot(), rec.get('target', ''), limit=250))
+                if provider == 'llama.cpp':
+                    # The new route is advisory only until live qualification.
+                    decision = {'kind': 'ADVISORY_ONLY', 'target': rec['target'],
+                                'message': 'Recomandare experimentală. Nicio acțiune operațională aplicată.'}
+                else:
+                    decision = apply_local_action(self.store, rec, evidence, evidence_snapshot(self.diagnostic_snapshot(), rec.get('target', ''), limit=250))
                 append_turn(self.store, 'aml', redact_secrets(rec['summary']), rec['target'])
                 if (not automatic) or decision.get('kind') not in ('OBSERVE', 'WAIT'):
                     append_turn(self.store, 'system', decision['message'], decision['target'])
@@ -1988,8 +2004,9 @@ class BackendAdapter(QObject):
                                'Recomandare: '+rec['choice']+' / '+decision['kind'])
                 result = {'ok': True, 'recommendation': rec, 'local_decision': decision,
                           'provider': provider, 'switch_reason': switch_reason,
-                           'automatic': bool(automatic), 'operator_text_used': provider == 'ollama',
-                          'model': self.store.get_setting('codex_chat_model', 'gpt-6-sol') if provider == 'codex' else self.orchestrator_model()}
+                           'automatic': bool(automatic), 'operator_text_used': provider in ('ollama', 'llama.cpp'),
+                          'model': ('ornith:9b' if provider == 'llama.cpp' else
+                                    self.store.get_setting('codex_chat_model', 'gpt-6-sol') if provider == 'codex' else self.orchestrator_model())}
             except Exception as exc:
                 result = {'ok': False, 'error': redact_secrets(str(exc))[:300]}
             finally:

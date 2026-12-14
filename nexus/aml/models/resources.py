@@ -2,9 +2,21 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+import math
+from typing import Callable
 
 from aml.contracts import ResourcePolicy, ResourceSnapshot
+
+
+def _valid_reading(value: float | None) -> bool:
+    if value is None:
+        return True  # Explicitly unmeasured; historical synthetic mode remains supported.
+    if type(value) not in (int, float):
+        return False
+    try:
+        return value >= 0 and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 class ResourceOptimizer:
@@ -19,7 +31,7 @@ class ResourceOptimizer:
         vram_fn: Callable[[], float | None] | None = None,
     ) -> None:
         self.policy = policy
-        self._unload_fn = unload_fn or (lambda _m: None)
+        self._unload_fn = unload_fn
         self._free_ram_fn = free_ram_fn
         self._vram_fn = vram_fn
         self._active_model: str | None = None
@@ -40,13 +52,22 @@ class ResourceOptimizer:
         elif self._active_model is not None and self._active_model != model:
             # Unload previous model BEFORE measuring available RAM/VRAM for the new model
             if self.policy.single_active_model and self.policy.unload_between_models:
-                self._unload_fn(self._active_model)
-                self._unloaded_models.append(self._active_model)
+                if self._unload_fn is not None:
+                    try:
+                        self._unload_fn(self._active_model)
+                    except Exception:
+                        return ResourceSnapshot(False, model, cold, None, None, "MODEL_UNLOAD_FAILED")
+                    self._unloaded_models.append(self._active_model)
             self._active_model = None
             cold = True
 
-        free_ram = self._free_ram_fn() if self._free_ram_fn else None
-        used_vram = self._vram_fn() if self._vram_fn else None
+        try:
+            free_ram = self._free_ram_fn() if self._free_ram_fn is not None else None
+            used_vram = self._vram_fn() if self._vram_fn is not None else None
+        except Exception:
+            return ResourceSnapshot(False, model, cold, None, None, "RESOURCE_PROBE_FAILED")
+        if not _valid_reading(free_ram) or not _valid_reading(used_vram):
+            return ResourceSnapshot(False, model, cold, None, None, "INVALID_RESOURCE_READING")
 
         if free_ram is not None and free_ram < self.policy.min_free_ram_mb:
             return ResourceSnapshot(
@@ -80,6 +101,7 @@ class ResourceOptimizer:
 
     def release_active(self) -> None:
         if self._active_model is not None:
-            self._unload_fn(self._active_model)
-            self._unloaded_models.append(self._active_model)
+            if self._unload_fn is not None:
+                self._unload_fn(self._active_model)
+                self._unloaded_models.append(self._active_model)
             self._active_model = None

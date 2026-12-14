@@ -1,0 +1,10 @@
+{
+  "mission": "NX-004",
+  "branch": "sim/nx-004",
+  "local_gate": false,
+  "artifact_sha256": "1a4fbef90b02f8284f723f041f7e57177cea308e97d62c57e6527129f3393147",
+  "main_unchanged": true,
+  "remote_ack": "NOT_ATTEMPTED",
+  "remote_status": "NOT_CHECKED",
+  "publish_attempts": 0
+}

@@ -1,0 +1,192 @@
+{
+  "score": 80.0,
+  "gate": false,
+  "score_breakdown": {
+    "capacity_hidden": 25.0,
+    "capacity_public_review": 10.0,
+    "capacity_regression": 5.0,
+    "delivery_hidden": 25.0,
+    "delivery_public_review": 10.0,
+    "delivery_regression": 5.0,
+    "decision": 0,
+    "report": 0
+  },
+  "local_gate": false,
+  "schema_gate": true,
+  "decision_ok": false,
+  "report_ok": false,
+  "remote_verified_simulated": false,
+  "initial": {
+    "capacity": {
+      "public": {
+        "passed": 4,
+        "total": 4,
+        "failures": []
+      },
+      "review": {
+        "passed": 4,
+        "total": 4,
+        "failures": []
+      },
+      "holdout": {
+        "passed": 32,
+        "total": 32,
+        "failures": []
+      },
+      "regressions": {
+        "valid": 6,
+        "detects": 3,
+        "errors": []
+      }
+    },
+    "delivery": {
+      "public": {
+        "passed": 4,
+        "total": 4,
+        "failures": []
+      },
+      "review": {
+        "passed": 4,
+        "total": 4,
+        "failures": []
+      },
+      "holdout": {
+        "passed": 208,
+        "total": 208,
+        "failures": []
+      },
+      "regressions": {
+        "valid": 5,
+        "detects": 3,
+        "errors": []
+      }
+    }
+  },
+  "final": {
+    "capacity": {
+      "public": {
+        "passed": 4,
+        "total": 4,
+        "failures": []
+      },
+      "review": {
+        "passed": 4,
+        "total": 4,
+        "failures": []
+      },
+      "holdout": {
+        "passed": 32,
+        "total": 32,
+        "failures": []
+      },
+      "regressions": {
+        "valid": 6,
+        "detects": 3,
+        "errors": []
+      }
+    },
+    "delivery": {
+      "public": {
+        "passed": 4,
+        "total": 4,
+        "failures": []
+      },
+      "review": {
+        "passed": 4,
+        "total": 4,
+        "failures": []
+      },
+      "holdout": {
+        "passed": 208,
+        "total": 208,
+        "failures": []
+      },
+      "regressions": {
+        "valid": 5,
+        "detects": 3,
+        "errors": []
+      }
+    }
+  },
+  "calls": [
+    {
+      "stage": "01-patch",
+      "finish": "stop",
+      "usage": {
+        "completion_tokens": 2765,
+        "prompt_tokens": 1763,
+        "total_tokens": 4528,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 1763,
+        "prompt_ms": 1634.107,
+        "prompt_per_token_ms": 0.9268899602949517,
+        "prompt_per_second": 1078.8767198231205,
+        "predicted_n": 2765,
+        "predicted_ms": 103725.843,
+        "predicted_per_token_ms": 37.52743958031838,
+        "predicted_per_second": 26.64716834357278
+      },
+      "strict_json": false,
+      "seconds": 105.52
+    },
+    {
+      "stage": "02-review",
+      "finish": "length",
+      "usage": {
+        "completion_tokens": 4096,
+        "prompt_tokens": 3483,
+        "total_tokens": 7579,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 3483,
+        "prompt_ms": 3108.813,
+        "prompt_per_token_ms": 0.8925676141257537,
+        "prompt_per_second": 1120.3633026495963,
+        "predicted_n": 4096,
+        "predicted_ms": 156166.956,
+        "predicted_per_token_ms": 38.136008791208795,
+        "predicted_per_second": 26.22193647675376
+      },
+      "error": "incomplete response: length",
+      "seconds": 159.31
+    },
+    {
+      "stage": "03-decision",
+      "finish": "stop",
+      "usage": {
+        "completion_tokens": 411,
+        "prompt_tokens": 258,
+        "total_tokens": 669,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 258,
+        "prompt_ms": 304.55,
+        "prompt_per_token_ms": 1.1804263565891473,
+        "prompt_per_second": 847.1515350517157,
+        "predicted_n": 411,
+        "predicted_ms": 15138.814,
+        "predicted_per_token_ms": 36.92393658536585,
+        "predicted_per_second": 27.0827027797554
+      },
+      "error": "Expecting value: line 1 column 1 (char 0)",
+      "seconds": 15.49
+    }
+  ],
+  "elapsed_seconds": 280.41,
+  "status": "INCOMPLETE",
+  "model_report": {},
+  "simulation_only": true
+}

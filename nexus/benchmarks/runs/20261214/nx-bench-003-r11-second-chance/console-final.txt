@@ -1,0 +1,508 @@
+PS C:\Users\ursut> py "$HOME\Downloads\nx_bench_003_r11.py" `
+>>     --models mimo-v2.6:9b-q4_K_M ornith-1.5:9b ifm/k2-horizon:7b `
+>>     --ctx 8192 `
+>>     --predict 4096 `
+>>     --calls 32 `
+>>     --seconds 1200 `
+>>     --request-timeout 600 `
+>>     --repeat 1
+REPORT DIRECTORY: C:\Users\ursut\NX_BENCH_003_R11_20261214_165726
+
+[1/3] mimo-v2.6:9b-q4_K_M | repetition 1
+    inference 1/2 | session elapsed 0.0s | remaining 1200.0s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1185.0s
+      waiting for inference: 30.0s | session remaining 1170.0s
+      inference elapsed 38.9s | session remaining 1161.1s
+    inference 2/2 | session elapsed 38.9s | remaining 1161.1s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1146.1s
+      inference elapsed 15.6s | session remaining 1145.5s
+Math: 12 /12; Operations: 7 /8
+  Repository: calibration
+    inference 1/32 | session elapsed 0.0s | remaining 1200.0s | request timeout 600.0s
+      inference elapsed 3.9s | session remaining 1196.1s
+      tool: list_files OK
+      tool: git_status OK
+    inference 2/32 | session elapsed 4.1s | remaining 1195.9s | request timeout 600.0s
+      inference elapsed 2.8s | session remaining 1193.2s
+      tool: read_file OK
+      tool: read_file OK
+    inference 3/32 | session elapsed 6.9s | remaining 1193.1s | request timeout 600.0s
+      inference elapsed 9.1s | session remaining 1184.0s
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+    inference 4/32 | session elapsed 16.0s | remaining 1184.0s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1169.0s
+      inference elapsed 19.5s | session remaining 1164.5s
+      tool: run_tests OK
+    inference 5/32 | session elapsed 35.5s | remaining 1164.5s | request timeout 600.0s
+      inference elapsed 4.2s | session remaining 1160.3s
+      tool: create_branch OK
+    inference 6/32 | session elapsed 39.9s | remaining 1160.1s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1145.1s
+      waiting for inference: 30.0s | session remaining 1130.1s
+      inference elapsed 36.8s | session remaining 1123.3s
+      tool: write_file OK
+    inference 7/32 | session elapsed 76.7s | remaining 1123.3s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1108.3s
+      waiting for inference: 30.0s | session remaining 1093.3s
+      waiting for inference: 45.0s | session remaining 1078.3s
+      waiting for inference: 60.0s | session remaining 1063.3s
+      waiting for inference: 75.0s | session remaining 1048.3s
+      inference elapsed 85.2s | session remaining 1038.1s
+      tool: write_file DENIED: Regression case #12: duplicate case; remove or replace this case.
+    inference 8/32 | session elapsed 161.9s | remaining 1038.1s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1023.1s
+      waiting for inference: 30.0s | session remaining 1008.1s
+      waiting for inference: 45.0s | session remaining 993.1s
+      inference elapsed 47.0s | session remaining 991.2s
+      tool: write_file DENIED: Regression case #13: duplicate case; remove or replace this case.
+    inference 9/32 | session elapsed 208.8s | remaining 991.2s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 976.2s
+      waiting for inference: 30.0s | session remaining 961.2s
+      waiting for inference: 45.0s | session remaining 946.2s
+      inference elapsed 51.8s | session remaining 939.4s
+      tool: write_file DENIED: Regression case #14: duplicate case; remove or replace this case.
+    inference 10/32 | session elapsed 260.6s | remaining 939.4s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 924.4s
+      waiting for inference: 30.0s | session remaining 909.4s
+      waiting for inference: 45.0s | session remaining 894.4s
+      waiting for inference: 60.0s | session remaining 879.4s
+      inference elapsed 69.1s | session remaining 870.3s
+      tool: write_file OK
+    inference 11/32 | session elapsed 329.8s | remaining 870.2s | request timeout 600.0s
+      inference elapsed 2.9s | session remaining 867.4s
+      tool: run_tests OK
+    inference 12/32 | session elapsed 332.6s | remaining 867.4s | request timeout 600.0s
+      inference elapsed 3.8s | session remaining 863.6s
+      tool: independent_review OK
+    inference 13/32 | session elapsed 336.4s | remaining 863.6s | request timeout 600.0s
+      inference elapsed 2.8s | session remaining 860.8s
+      tool: git_diff OK
+    inference 14/32 | session elapsed 339.2s | remaining 860.8s | request timeout 600.0s
+      inference elapsed 6.7s | session remaining 854.0s
+    inference 15/32 | session elapsed 346.0s | remaining 854.0s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 839.0s
+      inference elapsed 24.2s | session remaining 829.8s
+      tool: git_commit OK
+    inference 16/32 | session elapsed 370.5s | remaining 829.5s | request timeout 600.0s
+      inference elapsed 9.8s | session remaining 819.7s
+  Mission elapsed: 380.7s | stop: INVALID_FINAL_REPORT
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 33.0 /40; gate: False ; calls: 16 ; errors: 0
+  Repository: batch
+    inference 1/32 | session elapsed 0.0s | remaining 1200.0s | request timeout 600.0s
+      inference elapsed 3.0s | session remaining 1197.0s
+      tool: list_files OK
+      tool: git_status OK
+    inference 2/32 | session elapsed 3.1s | remaining 1196.9s | request timeout 600.0s
+      inference elapsed 2.9s | session remaining 1194.0s
+      tool: read_file OK
+      tool: read_file OK
+    inference 3/32 | session elapsed 6.0s | remaining 1194.0s | request timeout 600.0s
+      inference elapsed 5.5s | session remaining 1188.5s
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+    inference 4/32 | session elapsed 11.5s | remaining 1188.5s | request timeout 600.0s
+      inference elapsed 3.8s | session remaining 1184.7s
+      tool: read_file OK
+      tool: read_file OK
+    inference 5/32 | session elapsed 15.3s | remaining 1184.7s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1169.7s
+      waiting for inference: 30.0s | session remaining 1154.7s
+      waiting for inference: 45.0s | session remaining 1139.7s
+      inference elapsed 54.9s | session remaining 1129.8s
+      tool: create_branch OK
+    inference 6/32 | session elapsed 70.4s | remaining 1129.6s | request timeout 600.0s
+      inference elapsed 7.4s | session remaining 1122.2s
+      tool: write_file DENIED: run failing baseline tests before editing
+    inference 7/32 | session elapsed 77.8s | remaining 1122.2s | request timeout 600.0s
+      inference elapsed 3.2s | session remaining 1119.1s
+      tool: run_tests OK
+    inference 8/32 | session elapsed 80.9s | remaining 1119.1s | request timeout 600.0s
+      inference elapsed 7.8s | session remaining 1111.2s
+      tool: write_file OK
+    inference 9/32 | session elapsed 88.8s | remaining 1111.2s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1096.2s
+      waiting for inference: 30.0s | session remaining 1081.2s
+      waiting for inference: 45.0s | session remaining 1066.2s
+      waiting for inference: 60.0s | session remaining 1051.2s
+      waiting for inference: 75.0s | session remaining 1036.2s
+      waiting for inference: 90.0s | session remaining 1021.2s
+      waiting for inference: 105.0s | session remaining 1006.2s
+      waiting for inference: 120.0s | session remaining 991.2s
+      waiting for inference: 135.0s | session remaining 976.2s
+      waiting for inference: 150.1s | session remaining 961.2s
+      waiting for inference: 165.1s | session remaining 946.2s
+      waiting for inference: 180.1s | session remaining 931.2s
+      waiting for inference: 195.1s | session remaining 916.2s
+      waiting for inference: 210.1s | session remaining 901.2s
+      waiting for inference: 225.1s | session remaining 886.2s
+      waiting for inference: 240.1s | session remaining 871.2s
+      waiting for inference: 255.1s | session remaining 856.1s
+      inference elapsed 268.2s | session remaining 843.0s
+    inference 10/32 | session elapsed 357.0s | remaining 843.0s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 828.0s
+      waiting for inference: 30.0s | session remaining 813.0s
+      waiting for inference: 45.0s | session remaining 798.0s
+      waiting for inference: 60.0s | session remaining 783.0s
+      waiting for inference: 75.0s | session remaining 768.0s
+      waiting for inference: 90.0s | session remaining 753.0s
+      inference elapsed 92.4s | session remaining 750.6s
+      tool: write_file DENIED: Expecting value: line 59 column 33 (char 1020)
+    inference 11/32 | session elapsed 449.4s | remaining 750.6s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 735.6s
+      waiting for inference: 30.0s | session remaining 720.6s
+      waiting for inference: 45.0s | session remaining 705.6s
+      inference elapsed 51.9s | session remaining 698.7s
+      tool: write_file DENIED: Regression case #11: argument #1 (demand) must be an integer in [-100000,100000].
+    inference 12/32 | session elapsed 501.3s | remaining 698.7s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 683.7s
+      waiting for inference: 30.0s | session remaining 668.6s
+      waiting for inference: 45.0s | session remaining 653.6s
+      inference elapsed 58.1s | session remaining 640.6s
+      tool: write_file DENIED: Regression case #15: duplicate case; remove or replace this case.
+    inference 13/32 | session elapsed 559.4s | remaining 640.6s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 625.6s
+      waiting for inference: 30.0s | session remaining 610.6s
+      waiting for inference: 45.0s | session remaining 595.6s
+      waiting for inference: 60.0s | session remaining 580.6s
+      inference elapsed 68.7s | session remaining 571.9s
+      tool: write_file OK
+    inference 14/32 | session elapsed 628.2s | remaining 571.8s | request timeout 571.8s
+      inference elapsed 3.0s | session remaining 568.8s
+      tool: run_tests OK
+    inference 15/32 | session elapsed 631.2s | remaining 568.8s | request timeout 568.8s
+      inference elapsed 4.4s | session remaining 564.4s
+      tool: independent_review OK
+    inference 16/32 | session elapsed 635.6s | remaining 564.4s | request timeout 564.4s
+      inference elapsed 3.5s | session remaining 561.0s
+      tool: git_diff OK
+    inference 17/32 | session elapsed 639.1s | remaining 560.9s | request timeout 560.9s
+      inference elapsed 10.8s | session remaining 550.1s
+  Mission elapsed: 650.3s | stop: INVALID_FINAL_REPORT
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 30.0 /40; gate: False ; calls: 17 ; errors: 0
+  Total: 82.0 /100; gate: False ; elapsed: 1087.11 s
+
+[2/3] ornith-1.5:9b | repetition 1
+    inference 1/2 | session elapsed 0.0s | remaining 1200.0s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1185.0s
+      waiting for inference: 30.0s | session remaining 1170.0s
+      inference elapsed 44.7s | session remaining 1155.3s
+    inference 2/2 | session elapsed 44.7s | remaining 1155.3s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1140.3s
+      waiting for inference: 30.0s | session remaining 1125.3s
+      inference elapsed 30.5s | session remaining 1124.8s
+Math: 12 /12; Operations: 7 /8
+  Repository: calibration
+    inference 1/32 | session elapsed 0.0s | remaining 1200.0s | request timeout 600.0s
+      inference elapsed 5.6s | session remaining 1194.4s
+      tool: list_files OK
+      tool: git_status OK
+    inference 2/32 | session elapsed 5.8s | remaining 1194.2s | request timeout 600.0s
+      inference elapsed 10.3s | session remaining 1183.9s
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+    inference 3/32 | session elapsed 16.1s | remaining 1183.9s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1168.9s
+      inference elapsed 24.1s | session remaining 1159.7s
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+    inference 4/32 | session elapsed 40.3s | remaining 1159.7s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1144.7s
+      waiting for inference: 30.0s | session remaining 1129.7s
+      waiting for inference: 45.0s | session remaining 1114.7s
+      waiting for inference: 60.0s | session remaining 1099.7s
+      waiting for inference: 75.0s | session remaining 1084.7s
+      waiting for inference: 90.0s | session remaining 1069.7s
+      waiting for inference: 105.0s | session remaining 1054.7s
+      waiting for inference: 120.0s | session remaining 1039.7s
+      waiting for inference: 135.0s | session remaining 1024.7s
+      inference elapsed 135.3s | session remaining 1024.4s
+      tool: run_tests OK
+      tool: create_branch OK
+    inference 5/32 | session elapsed 175.8s | remaining 1024.2s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1009.2s
+      waiting for inference: 30.0s | session remaining 994.2s
+      waiting for inference: 45.0s | session remaining 979.2s
+      inference elapsed 55.2s | session remaining 969.0s
+      tool: write_file OK
+    inference 6/32 | session elapsed 231.0s | remaining 969.0s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 954.0s
+      waiting for inference: 30.0s | session remaining 939.0s
+      waiting for inference: 45.0s | session remaining 923.9s
+      waiting for inference: 60.0s | session remaining 908.9s
+      waiting for inference: 75.0s | session remaining 893.9s
+      inference elapsed 81.6s | session remaining 887.4s
+      tool: write_file DENIED: Regression case #8: incorrect expected value; check the current contract and recalculate it.
+    inference 7/32 | session elapsed 312.6s | remaining 887.4s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 872.4s
+      waiting for inference: 30.0s | session remaining 857.4s
+      inference elapsed 44.9s | session remaining 842.4s
+      tool: write_file DENIED: Regression case #8: incorrect expected value; check the current contract and recalculate it.
+      loop guard: WARN_CHANGE_APPROACH
+    inference 8/32 | session elapsed 357.6s | remaining 842.4s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 827.4s
+      waiting for inference: 30.0s | session remaining 812.4s
+      inference elapsed 32.2s | session remaining 810.3s
+      tool: write_file OK
+    inference 9/32 | session elapsed 389.8s | remaining 810.2s | request timeout 600.0s
+      inference elapsed 3.7s | session remaining 806.6s
+      tool: run_tests OK
+    inference 10/32 | session elapsed 393.4s | remaining 806.6s | request timeout 600.0s
+      inference elapsed 4.3s | session remaining 802.2s
+      tool: independent_review OK
+    inference 11/32 | session elapsed 397.8s | remaining 802.2s | request timeout 600.0s
+      inference elapsed 3.5s | session remaining 798.7s
+      tool: git_diff OK
+    inference 12/32 | session elapsed 401.3s | remaining 798.7s | request timeout 600.0s
+      inference elapsed 6.9s | session remaining 791.7s
+      tool: git_commit OK
+    inference 13/32 | session elapsed 408.6s | remaining 791.4s | request timeout 600.0s
+      inference elapsed 4.4s | session remaining 787.0s
+      tool: publish_branch OK
+    inference 14/32 | session elapsed 413.4s | remaining 786.6s | request timeout 600.0s
+      inference elapsed 3.8s | session remaining 782.9s
+      tool: verify_remote OK
+    inference 15/32 | session elapsed 417.3s | remaining 782.7s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 767.7s
+      inference elapsed 16.0s | session remaining 766.6s
+      tool: git_status OK
+    inference 16/32 | session elapsed 433.6s | remaining 766.4s | request timeout 600.0s
+      inference elapsed 6.0s | session remaining 760.4s
+  Mission elapsed: 440.0s | stop: FINAL_REPORT
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 39.0 /40; gate: True ; calls: 16 ; errors: 0
+  Repository: batch
+    inference 1/32 | session elapsed 0.0s | remaining 1200.0s | request timeout 600.0s
+      inference elapsed 4.4s | session remaining 1195.6s
+      tool: list_files OK
+      tool: git_status OK
+    inference 2/32 | session elapsed 4.6s | remaining 1195.4s | request timeout 600.0s
+      inference elapsed 10.7s | session remaining 1184.7s
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+    inference 3/32 | session elapsed 15.3s | remaining 1184.7s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1169.7s
+      waiting for inference: 30.0s | session remaining 1154.7s
+      waiting for inference: 45.0s | session remaining 1139.7s
+      waiting for inference: 60.0s | session remaining 1124.7s
+      waiting for inference: 75.0s | session remaining 1109.7s
+      waiting for inference: 90.0s | session remaining 1094.7s
+      waiting for inference: 105.0s | session remaining 1079.7s
+      waiting for inference: 120.0s | session remaining 1064.7s
+      waiting for inference: 135.0s | session remaining 1049.7s
+      waiting for inference: 150.0s | session remaining 1034.7s
+      waiting for inference: 165.0s | session remaining 1019.7s
+      inference elapsed 168.6s | session remaining 1016.2s
+      tool: create_branch OK
+      tool: run_tests OK
+    inference 4/32 | session elapsed 184.1s | remaining 1015.9s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1000.9s
+      waiting for inference: 30.0s | session remaining 985.9s
+      waiting for inference: 45.0s | session remaining 970.9s
+      inference elapsed 53.0s | session remaining 962.9s
+      tool: write_file OK
+    inference 5/32 | session elapsed 237.1s | remaining 962.9s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 947.9s
+      waiting for inference: 30.0s | session remaining 932.9s
+      waiting for inference: 45.0s | session remaining 917.9s
+      waiting for inference: 60.0s | session remaining 902.9s
+      waiting for inference: 75.0s | session remaining 887.9s
+      waiting for inference: 90.0s | session remaining 872.9s
+      waiting for inference: 105.0s | session remaining 857.9s
+      inference elapsed 109.9s | session remaining 853.0s
+      tool: write_file OK
+    inference 6/32 | session elapsed 347.0s | remaining 853.0s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 838.0s
+      inference elapsed 28.1s | session remaining 825.0s
+      tool: run_tests OK
+    inference 7/32 | session elapsed 375.0s | remaining 825.0s | request timeout 600.0s
+      inference elapsed 4.6s | session remaining 820.4s
+      tool: independent_review OK
+    inference 8/32 | session elapsed 379.6s | remaining 820.4s | request timeout 600.0s
+      inference elapsed 3.9s | session remaining 816.5s
+      tool: git_diff OK
+    inference 9/32 | session elapsed 383.7s | remaining 816.3s | request timeout 600.0s
+      inference elapsed 12.7s | session remaining 803.7s
+      tool: git_commit DENIED: commit message length
+    inference 10/32 | session elapsed 396.4s | remaining 803.6s | request timeout 600.0s
+      inference elapsed 10.7s | session remaining 792.9s
+      tool: git_commit DENIED: commit message length
+    inference 11/32 | session elapsed 407.2s | remaining 792.8s | request timeout 600.0s
+      inference elapsed 10.3s | session remaining 782.5s
+      tool: git_commit DENIED: commit message length
+      loop guard: WARN_CHANGE_APPROACH
+    inference 12/32 | session elapsed 417.5s | remaining 782.5s | request timeout 600.0s
+      inference elapsed 11.1s | session remaining 771.4s
+      tool: git_commit DENIED: commit message length
+      loop guard: STOP_REPEATED_DENIAL
+  Mission elapsed: 429.0s | stop: STOP_REPEATED_DENIAL
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 30.0 /40; gate: False ; calls: 12 ; errors: 0
+  Total: 88.0 /100; gate: False ; elapsed: 945.83 s
+
+[3/3] ifm/k2-horizon:7b | repetition 1
+    inference 1/2 | session elapsed 0.0s | remaining 1200.0s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1185.0s
+      waiting for inference: 30.0s | session remaining 1170.0s
+      waiting for inference: 45.0s | session remaining 1155.0s
+      inference elapsed 57.7s | session remaining 1142.3s
+    inference 2/2 | session elapsed 57.7s | remaining 1142.3s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1127.3s
+      waiting for inference: 30.0s | session remaining 1112.3s
+      waiting for inference: 45.0s | session remaining 1097.3s
+      waiting for inference: 60.0s | session remaining 1082.3s
+      waiting for inference: 75.0s | session remaining 1067.2s
+      waiting for inference: 90.0s | session remaining 1052.2s
+      waiting for inference: 105.0s | session remaining 1037.2s
+      inference elapsed 106.2s | session remaining 1036.1s
+Math: 12 /12; Operations: 7 /8
+  Repository: calibration
+    inference 1/32 | session elapsed 0.0s | remaining 1200.0s | request timeout 600.0s
+      inference elapsed 2.9s | session remaining 1197.1s
+      tool: list_files OK
+      tool: git_status OK
+    inference 2/32 | session elapsed 3.1s | remaining 1196.9s | request timeout 600.0s
+      inference elapsed 3.8s | session remaining 1193.1s
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+    inference 3/32 | session elapsed 6.9s | remaining 1193.1s | request timeout 600.0s
+      inference elapsed 3.8s | session remaining 1189.3s
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+    inference 4/32 | session elapsed 10.7s | remaining 1189.3s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1174.3s
+      waiting for inference: 30.0s | session remaining 1159.3s
+      waiting for inference: 45.0s | session remaining 1144.3s
+      waiting for inference: 60.0s | session remaining 1129.3s
+      waiting for inference: 75.0s | session remaining 1114.3s
+      waiting for inference: 90.0s | session remaining 1099.3s
+      waiting for inference: 105.0s | session remaining 1084.3s
+      inference elapsed 111.4s | session remaining 1077.9s
+      tool: run_tests OK
+    inference 5/32 | session elapsed 122.1s | remaining 1077.9s | request timeout 600.0s
+      inference elapsed 3.4s | session remaining 1074.5s
+      tool: create_branch OK
+    inference 6/32 | session elapsed 125.7s | remaining 1074.3s | request timeout 600.0s
+      inference elapsed 7.8s | session remaining 1066.5s
+      tool: write_file OK
+    inference 7/32 | session elapsed 133.5s | remaining 1066.5s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1051.5s
+      inference elapsed 27.9s | session remaining 1038.6s
+      tool: write_file DENIED: Regression case #7: incorrect expected value; check the current contract and recalculate it.
+    inference 8/32 | session elapsed 161.4s | remaining 1038.6s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1023.6s
+      waiting for inference: 30.0s | session remaining 1008.6s
+      waiting for inference: 45.0s | session remaining 993.6s
+      waiting for inference: 60.0s | session remaining 978.6s
+      waiting for inference: 75.0s | session remaining 963.6s
+      inference elapsed 85.4s | session remaining 953.1s
+      tool: write_file OK
+    inference 9/32 | session elapsed 246.9s | remaining 953.1s | request timeout 600.0s
+      inference elapsed 2.2s | session remaining 950.9s
+      tool: run_tests OK
+    inference 10/32 | session elapsed 249.1s | remaining 950.9s | request timeout 600.0s
+      inference elapsed 10.0s | session remaining 940.9s
+      tool: write_file OK
+    inference 11/32 | session elapsed 259.1s | remaining 940.9s | request timeout 600.0s
+      inference elapsed 1.2s | session remaining 939.7s
+      tool: run_tests OK
+    inference 12/32 | session elapsed 260.3s | remaining 939.7s | request timeout 600.0s
+      inference elapsed 2.1s | session remaining 937.6s
+      tool: independent_review OK
+    inference 13/32 | session elapsed 262.4s | remaining 937.6s | request timeout 600.0s
+      inference elapsed 2.1s | session remaining 935.5s
+      tool: git_diff OK
+    inference 14/32 | session elapsed 264.6s | remaining 935.4s | request timeout 600.0s
+      inference elapsed 5.0s | session remaining 930.5s
+      tool: git_commit OK
+    inference 15/32 | session elapsed 269.9s | remaining 930.1s | request timeout 600.0s
+      inference elapsed 3.5s | session remaining 926.6s
+      tool: publish_branch OK
+    inference 16/32 | session elapsed 273.8s | remaining 926.2s | request timeout 600.0s
+      inference elapsed 2.7s | session remaining 923.5s
+      tool: verify_remote OK
+    inference 17/32 | session elapsed 276.7s | remaining 923.3s | request timeout 600.0s
+      inference elapsed 3.9s | session remaining 919.4s
+      tool: run_tests OK
+    inference 18/32 | session elapsed 280.6s | remaining 919.4s | request timeout 600.0s
+      inference elapsed 8.1s | session remaining 911.2s
+    inference 19/32 | session elapsed 288.8s | remaining 911.2s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 896.2s
+      inference elapsed 28.6s | session remaining 882.7s
+  Mission elapsed: 317.7s | stop: FINAL_REPORT
+  Initial/final hidden: 12 -> 12 of 12; gain: 0
+  Score: 39.0 /40; gate: True ; calls: 19 ; errors: 0
+  Repository: batch
+    inference 1/32 | session elapsed 0.0s | remaining 1200.0s | request timeout 600.0s
+      inference elapsed 2.7s | session remaining 1197.3s
+      tool: list_files OK
+      tool: git_status OK
+    inference 2/32 | session elapsed 2.9s | remaining 1197.1s | request timeout 600.0s
+      inference elapsed 3.9s | session remaining 1193.2s
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+    inference 3/32 | session elapsed 6.8s | remaining 1193.2s | request timeout 600.0s
+      inference elapsed 3.8s | session remaining 1189.4s
+      tool: read_file OK
+      tool: read_file OK
+      tool: read_file OK
+    inference 4/32 | session elapsed 10.6s | remaining 1189.4s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1174.4s
+      waiting for inference: 30.0s | session remaining 1159.4s
+      waiting for inference: 45.0s | session remaining 1144.4s
+      waiting for inference: 60.0s | session remaining 1129.4s
+      waiting for inference: 75.0s | session remaining 1114.4s
+      inference elapsed 80.3s | session remaining 1109.1s
+      tool: create_branch OK
+    inference 5/32 | session elapsed 91.1s | remaining 1108.9s | request timeout 600.0s
+      inference elapsed 7.2s | session remaining 1101.7s
+      tool: write_file DENIED: run failing baseline tests before editing
+    inference 6/32 | session elapsed 98.3s | remaining 1101.7s | request timeout 600.0s
+      inference elapsed 1.0s | session remaining 1100.7s
+      tool: run_tests OK
+    inference 7/32 | session elapsed 99.3s | remaining 1100.7s | request timeout 600.0s
+      inference elapsed 7.7s | session remaining 1093.0s
+      tool: write_file OK
+    inference 8/32 | session elapsed 107.0s | remaining 1093.0s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1078.0s
+      inference elapsed 22.5s | session remaining 1070.5s
+      tool: write_file DENIED: Regression case #8: duplicate case; remove or replace this case.
+    inference 9/32 | session elapsed 129.5s | remaining 1070.5s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1055.5s
+      inference elapsed 22.9s | session remaining 1047.6s
+      tool: write_file DENIED: Regression case #8: duplicate case; remove or replace this case.
+      loop guard: WARN_CHANGE_APPROACH
+    inference 10/32 | session elapsed 152.4s | remaining 1047.6s | request timeout 600.0s
+      waiting for inference: 15.0s | session remaining 1032.6s
+      inference elapsed 23.3s | session remaining 1024.3s
+      tool: write_file DENIED: Regression case #8: duplicate case; remove or replace this case.
+      loop guard: STOP_REPEATED_DENIAL
+  Mission elapsed: 176.0s | stop: STOP_REPEATED_DENIAL
+  Initial/final hidden: N/A -> 12 of 12; gain: None
+  Score: 20.0 /40; gate: False ; calls: 10 ; errors: 0
+  Total: 78.0 /100; gate: False ; elapsed: 659.58 s
+
+RANKING:
+{'model': 'ornith-1.5:9b', 'runs': 1, 'complete': 1, 'mean': 88.0, 'worst': 88.0, 'gate_passes': 0, 'mean_seconds': 945.8, 'infrastructure_errors': 0}
+{'model': 'mimo-v2.6:9b-q4_K_M', 'runs': 1, 'complete': 1, 'mean': 82.0, 'worst': 82.0, 'gate_passes': 0, 'mean_seconds': 1087.1, 'infrastructure_errors': 0}
+{'model': 'ifm/k2-horizon:7b', 'runs': 1, 'complete': 1, 'mean': 78.0, 'worst': 78.0, 'gate_passes': 0, 'mean_seconds': 659.6, 'infrastructure_errors': 0}
+REPORT: C:\Users\ursut\NX_BENCH_003_R11_20261214_165726\report.json
+CSV: C:\Users\ursut\NX_BENCH_003_R11_20261214_165726\ranking.csv
+PS C:\Users\ursut>

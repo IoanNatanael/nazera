@@ -42,7 +42,6 @@ from nexus_ui.team_page import TeamPage
 from nexus_ui.theme import (
     ACCENT_MINT,
     BG_SIDEBAR,
-    BG_SURFACE,
     BORDER_SUBTLE,
     TEXT_MUTED,
     TEXT_PRIMARY,
@@ -76,6 +75,7 @@ class SettingsPage(QWidget):
         root.addWidget(splitter)
 
         self.cat_list = QListWidget()
+        self.cat_list.setAccessibleName("Categorii setări")
         self.cat_list.setMaximumWidth(230)
         self.cat_list.setMinimumWidth(170)
         for c in self.CATEGORIES:
@@ -170,10 +170,10 @@ class SettingsPage(QWidget):
         wrap.setMaximumWidth(width)
         lay = QVBoxLayout(wrap)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(12)
+        lay.setSpacing(16)
 
         hdr = QLabel(title)
-        hdr.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 18px; font-weight: 650;")
+        hdr.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 22px; font-weight: 600;")
         if title:
             lay.addWidget(hdr)
         if subtitle:
@@ -188,29 +188,14 @@ class SettingsPage(QWidget):
         return scroll, lay
 
     def _make_group_card(self, title: str) -> tuple[QFrame, QFormLayout]:
-        card = QFrame()
-        card.setStyleSheet(
-            f"QFrame {{ background: {BG_SURFACE}; border: 1px solid {BORDER_SUBTLE}; border-radius: 10px; }}"
-        )
-        vl = QVBoxLayout(card)
-        vl.setContentsMargins(14, 12, 14, 12)
-        vl.setSpacing(10)
-
-        lbl = QLabel(title)
-        lbl.setStyleSheet(f"color: {ACCENT_MINT}; font-size: 12.5px; font-weight: 700; background: transparent; border: none;")
-        vl.addWidget(lbl)
-
-        form = QFormLayout()
-        form.setSpacing(9)
-        vl.addLayout(form)
-        return card, form
+        return self._executor_card(title)
 
     @staticmethod
     def _executor_card(title: str) -> tuple[QFrame, QFormLayout]:
         card = QFrame()
-        card.setObjectName("ExecutorCard")
+        card.setObjectName("SettingsSection")
         card.setStyleSheet(
-            f"QFrame#ExecutorCard {{ background: {BG_SURFACE}; border: 1px solid {BORDER_SUBTLE}; border-radius: 10px; }}"
+            f"QFrame#SettingsSection {{ background: transparent; border: none; border-top: 1px solid {BORDER_SUBTLE}; }}"
             "QCheckBox { background: transparent; }"
             f"QComboBox, QLineEdit, QSpinBox, QPushButton#ModelPicker {{ background: {BG_SIDEBAR};"
             f"border: 1px solid {BORDER_SUBTLE}; border-radius: 6px; padding: 5px 8px; min-height: 19px; }}"
@@ -218,17 +203,16 @@ class SettingsPage(QWidget):
             "QPushButton#ModelPicker { text-align: left; }"
         )
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(12)
+        layout.setContentsMargins(0, 14, 0, 6)
+        layout.setSpacing(10)
         label = QLabel(title)
-        label.setStyleSheet(f"color: {ACCENT_MINT}; font-size: 15px; font-weight: 600;")
+        label.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: 600;")
         layout.addWidget(label)
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.setSpacing(10)
         layout.addLayout(form)
-        layout.addStretch(1)
         return card, form
 
     @staticmethod
@@ -310,6 +294,9 @@ class SettingsPage(QWidget):
         # The model advising NEXUS and the executors running approved work are independent.
         self.executor_tabs = QTabWidget()
         self.executor_tabs.setDocumentMode(True)
+        self.executor_tabs.setAccessibleName("Configurare executanți și modele")
+        self.executor_tabs.tabBar().setExpanding(False)
+        self.executor_tabs.setUsesScrollButtons(True)
         p_exec, l_exec = self._make_scroll_page(
             "Creier & Executanți",
             "NEXUS propune pașii următori. Coordonatorul decide misiunile, iar NEXUS le distribuie echipei.",
@@ -405,9 +392,9 @@ class SettingsPage(QWidget):
         nemo_rt = self.backend.nemotron_runtime_status() if hasattr(self.backend, "nemotron_runtime_status") else {}
         status_card = QFrame()
         status_card.setObjectName("ExecutorStatus")
-        status_card.setStyleSheet(f"QFrame#ExecutorStatus {{ background: {BG_SIDEBAR}; border-radius: 8px; }}")
+        status_card.setStyleSheet(f"QFrame#ExecutorStatus {{ background: transparent; border-top: 1px solid {BORDER_SUBTLE}; }}")
         sl = QHBoxLayout(status_card)
-        sl.setContentsMargins(12, 8, 12, 8)
+        sl.setContentsMargins(0, 8, 0, 8)
         nemo_state = "conectat" if nemo_rt.get("connected") else ("configurat" if nemo_rt.get("configured") else "neconfigurat")
         self.exec_status_lbl = self._hint(f"Codex CLI {'detectat' if codex_exe else 'nedetectat'}   ·   Nemotron {nemo_state}")
         sl.addWidget(self.exec_status_lbl, 1)
@@ -417,8 +404,8 @@ class SettingsPage(QWidget):
         sl.addWidget(btn_reset_cx)
         l_exec.addWidget(status_card)
 
-        p_models, l_models = self._make_scroll_page("Modele pentru misiuni și conversații")
-        self.executor_tabs.addTab(p_models, "Codex și Ollama")
+        p_models, l_models = self._make_scroll_page("Codex", "Model și nivel de raționament pentru misiunile Codex.")
+        self.executor_tabs.addTab(p_models, "Codex")
         c_mod, f_mod = self._executor_card("Codex CLI")
         quota_text = self._hint()
         f_mod.addRow("Cotă Codex · ora locală", quota_text)
@@ -448,14 +435,23 @@ class SettingsPage(QWidget):
         f_mod.addRow(self._hint(f"Executabil Codex CLI · {codex_exe or 'Nedetectat'}"))
         l_models.addWidget(c_mod)
 
-        chat_card, chat_form = self._executor_card("Ollama")
+        p_local, l_local = self._make_scroll_page("AI Local", "Modelele locale și rolurile lor. Starea de calificare nu este o confirmare a disponibilității curente.")
+        self.executor_tabs.addTab(p_local, "AI Local")
+        local_info, local_form = self._executor_card("llama.cpp")
+        local_form.addRow("Ornith 9B · GPU", self._hint("Candidat local principal. Analiza AML manuală este experimentală; Agentul operațional nu este calificat."))
+        local_form.addRow("Gemma E4B · CPU", self._hint("Candidat alternativ. Nu este activat automat; calificarea simultană pe Windows rămâne deschisă."))
+        l_local.addWidget(local_info)
+        chat_card, chat_form = self._executor_card("Ollama · compatibilitate")
         self.chat_model_btn = self._model_picker(self.backend.chat_model(), "Alege modelul de chat local")
         chat_form.addRow("Chat local", self.chat_model_btn)
         chat_form.addRow(self._hint("Alegi modelul folosit de NEXUS pentru coordonare în fila Configurare."))
-        l_models.addWidget(chat_card)
+        l_local.addWidget(chat_card)
 
-        p_nemo, l_nemo = self._make_scroll_page("Nemotron", "Profil NVIDIA prin Codex CLI. Verifică aprobările înainte de a delega.")
-        self.executor_tabs.addTab(p_nemo, "Nemotron")
+        p_candidates, l_candidates = self._make_scroll_page(
+            "OpenCode & API", "Candidați și furnizori externi. Verificarea disponibilității nu acordă aprobări.")
+        self.executor_tabs.addTab(p_candidates, "Alternative")
+        self.executor_tabs.setTabToolTip(3, "OpenCode, Gemini și NVIDIA · calificare și aprobări")
+        self._alternatives_scroll = p_candidates
         c_nemo, f_nemo = self._executor_card("Execuție prin NVIDIA")
         self.nemotron_model_edit = QLineEdit(self.backend.store.get_setting("nemotron_model", DEFAULT_NEMOTRON_MODEL))
         self.nemotron_model_edit.setMaxLength(160)
@@ -473,7 +469,6 @@ class SettingsPage(QWidget):
         self.nemotron_timeout_spin.setValue(self._bounded_setting_int("nemotron_timeout_seconds", 3600, 60, 28800))
         f_nemo.addRow("Durată maximă", self.nemotron_timeout_spin)
 
-        l_nemo.addWidget(c_nemo)
         approval_card, approval = self._executor_card("Aprobări pentru Nemotron")
         self.nemotron_data_transfer_chk = QCheckBox("Autorizez transferul la NVIDIA")
         self.nemotron_data_transfer_chk.setChecked(self.backend.store.get_setting("nemotron_data_transfer_approved", "0") == "1")
@@ -484,10 +479,7 @@ class SettingsPage(QWidget):
         self.nemotron_free_only_chk.setChecked(self.backend.store.get_setting("nemotron_free_only_confirmed", "0") == "1")
         approval.addRow(self.nemotron_free_only_chk)
         approval.addRow(self._hint("Confirmă politica de cost pentru contul NVIDIA configurat. Nemotron necesită ambele aprobări."))
-        l_nemo.addWidget(approval_card)
-        p_candidates, l_candidates = self._make_scroll_page(
-            "Executanți alternativi", "Laborator local · candidați necalificați. Nu schimbă executantul activ.")
-        self.executor_tabs.addTab(p_candidates, "Alternative")
+        l_candidates.addWidget(self._hint("OpenCode & Gemini · laborator local, fără schimbarea executantului activ."))
         from aml.provider_qualification import candidate_inventory, estimate_capacity, GEMINI_MODELS
         candidate_status = QLabel("Apasă Verifică local pentru a detecta OpenCode și cheia Gemini din mediu.")
         candidate_status.setWordWrap(True)
@@ -512,9 +504,13 @@ class SettingsPage(QWidget):
             budget_label = budget_labels.get(budget_state["status"], "necunoscut")
             budget_remaining = budget_state.get("remaining_local")
             budget_summary = (f" · {budget_remaining} apeluri locale rămase în lot" if budget_remaining is not None else "")
+            opencode = inventory.get("opencode_detected")
+            gemini = inventory.get("gemini_key_present")
+            opencode_label = "detectat" if opencode is True else "nedetectat" if opencode is False else "necunoscut"
+            gemini_label = "prezentă" if gemini is True else "absentă" if gemini is False else "necunoscută"
             candidate_status.setText(
-                f"OpenCode: {'detectat' if inventory['opencode_detected'] else 'nedetectat'} · "
-                f"Cheie Gemini în mediu: {'prezentă' if inventory['gemini_key_present'] else 'absentă'}\n"
+                f"OpenCode: {opencode_label} · "
+                f"Cheie Gemini în mediu: {gemini_label}\n"
                 "Acces API, tarif și calificare: neverificate. Rutarea operațională rămâne neschimbată.\n"
                 f"Buget local de probe: {budget_label}{budget_summary}. Nu reprezintă cota Google.")
         check_candidates = QPushButton("Verifică local")
@@ -560,6 +556,8 @@ class SettingsPage(QWidget):
         l_candidates.addWidget(estimate)
         update_estimate()
         l_candidates.addWidget(self._hint("Probe sintetice și autorizarea bugetului: nexus_provider_probe.py. Consultă NX_E4_README.txt."))
+        l_candidates.addWidget(c_nemo)
+        l_candidates.addWidget(approval_card)
         self.stack.addWidget(self.executor_tabs)
 
         # 1: Echipa AI & Browser
@@ -574,11 +572,12 @@ class SettingsPage(QWidget):
         tc_lay.setSpacing(10)
 
         b_card = QFrame()
+        b_card.setObjectName("BrowserSettingsRow")
         b_card.setStyleSheet(
-            f"QFrame {{ background: {BG_SURFACE}; border: 1px solid {BORDER_SUBTLE}; border-radius: 9px; }}"
+            f"QFrame#BrowserSettingsRow {{ background: transparent; border-bottom: 1px solid {BORDER_SUBTLE}; }}"
         )
         bh = QHBoxLayout(b_card)
-        bh.setContentsMargins(12, 8, 12, 8)
+        bh.setContentsMargins(0, 8, 0, 8)
         bh.setSpacing(10)
         b_lbl = QLabel("Mod browser:")
         b_lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 600; background: transparent; border: none;")
@@ -762,8 +761,9 @@ class SettingsPage(QWidget):
         nemo_model = self.nemotron_model_edit.text().strip()
         if not nemo_model or len(nemo_model) > 160 or not re.fullmatch(r"[A-Za-z0-9._/-]+", nemo_model):
             self.open_executors_section()
-            self.executor_tabs.setCurrentIndex(2)
+            self.executor_tabs.setCurrentIndex(3)
             self.nemotron_model_edit.setFocus()
+            self._alternatives_scroll.ensureWidgetVisible(self.nemotron_model_edit)
             self.save_lbl.setText("Identificatorul modelului Nemotron este invalid.")
             return
         codex_model = self.codex_mission_model_combo.currentText().strip()

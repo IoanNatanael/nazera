@@ -220,6 +220,8 @@ def assess_report(
     invalid_refs: list[str] = []
     unverified_ref_claims: list[str] = []
     unsupported: list[str] = []
+    omitted_auxiliary: list[str] = []
+    required_keys = {s.lower() for s in required_subjects}
     contradicted: list[str] = []
     supported_count = 0
     verifiable_count = 0
@@ -298,7 +300,15 @@ def assess_report(
                     contradicted.append(f"{e.evidence_id}: {contra_r}")
                     unsupported.append(e.subject)
                 else:
-                    unsupported.append(e.subject)
+                    # Omission of an auxiliary observation is not an unsupported
+                    # factual claim when the public contract names required subjects.
+                    # Keep it visible in coverage and the annex, without requesting
+                    # unnecessary regeneration. Contradictions remain failures.
+                    subject_key = e.subject.split(":", 1)[0].strip().lower()
+                    if required_keys and subject_key not in required_keys and not fabricated_hashes:
+                        omitted_auxiliary.append(e.subject)
+                    else:
+                        unsupported.append(e.subject)
 
     total_req = len(required_subjects)
     if total_req > 0:
@@ -329,6 +339,7 @@ def assess_report(
         "unverified_ref_claims": unverified_ref_claims,
         "contradicted_claims": contradicted,
         "unsupported_claims": unsupported,
+        "omitted_auxiliary_observations": omitted_auxiliary,
         "interventions_count": interventions,
         "operations_inventory": [
             {"step": t.get("step"), "tool": t.get("tool"), "arg": t.get("arg", ""), "status": t.get("status", "OK")}

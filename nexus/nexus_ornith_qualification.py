@@ -4,7 +4,7 @@ import json
 from aml.operational import analyze, evidence_snapshot
 from aml.executor_fixture import grade
 import nexus_llama as llama
-from nexus_ornith_fixture import fixture_messages, fixture_schema, OUTPUT_TOKENS, REQUEST_TIMEOUT
+from nexus_ornith_fixture import fixture_messages, fixture_schema
 
 
 def qualify_pair():
@@ -16,8 +16,7 @@ def qualify_pair():
     receipt = {}
 
     def infer(model, messages, schema):
-        return llama._request_json(model, messages, schema, max_tokens=llama.MAX_OUTPUT_TOKENS,
-                                  timeout=120, max_chars=8000, evidence=receipt)
+        return llama._request_json(model, messages, schema, role='brain', evidence=receipt)
 
     try:
         recommendation = analyze(evidence_snapshot({}),
@@ -33,8 +32,7 @@ def qualify_pair():
     receipt = {}
     try:
         raw = llama._request_json(llama.ORNITH_MODEL, fixture_messages(), fixture_schema(),
-                                  max_tokens=OUTPUT_TOKENS, timeout=REQUEST_TIMEOUT,
-                                  max_chars=16000, evidence=receipt)
+                                  role='agent_fixture', evidence=receipt)
         checked = grade(raw.encode('utf-8'))
         agent.update(status='PASS' if checked['status'] == 'FIXTURE_STATIC_PASS' else 'FAIL',
                      qualification=checked, transport=receipt)

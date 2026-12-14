@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,34 @@ PROFILE_FILE_MAP: dict[str, str] = {
     "ministral-3:3b": "ministral_3b.v1.json",
     "qwen3.5:4b": "qwen_4b.v1.json",
 }
+
+
+@dataclass(frozen=True)
+class OrnithRoleProfile:
+    """Versioned experimental transport limits, not an authority or AML ablation."""
+    version: str
+    role: str
+    model: str
+    max_output_tokens: int
+    request_timeout_s: int
+    max_output_chars: int
+    max_input_bytes: int = 40000
+
+    @property
+    def profile_hash(self) -> str:
+        return canonical_sha256(asdict(self))
+
+
+ORNITH_BRAIN = OrnithRoleProfile("1.0", "brain", "ornith:9b", 768, 120, 8000)
+ORNITH_AGENT_FIXTURE = OrnithRoleProfile("1.0", "agent_fixture", "ornith:9b", 2048, 180, 16000)
+
+
+def resolve_ornith_role(role: str) -> OrnithRoleProfile:
+    if role == "brain":
+        return ORNITH_BRAIN
+    if role == "agent_fixture":
+        return ORNITH_AGENT_FIXTURE
+    raise ValueError("Unknown experimental Ornith role.")
 
 
 class ProfileManager:

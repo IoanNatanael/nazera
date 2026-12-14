@@ -2,29 +2,33 @@
 import hashlib
 import time
 from aml.contracts import strict_json_loads
+from aml.models.profiles import ORNITH_BRAIN, resolve_ornith_role
 from nexus_ollama import LOCAL_INFERENCE_LOCK, _post_json
 
 LLAMA_URL = 'http://127.0.0.1:8080'
-ORNITH_MODEL = 'ornith:9b'
-MAX_OUTPUT_TOKENS = 768
+ORNITH_MODEL = ORNITH_BRAIN.model
+MAX_OUTPUT_TOKENS = ORNITH_BRAIN.max_output_tokens
 
 
 def operational_advice(model, messages, schema):
     """One bounded Brain call; no tools or fallback."""
-    return _request_json(model, messages, schema, max_tokens=MAX_OUTPUT_TOKENS,
-                         timeout=120, max_chars=8000)
+    return _request_json(model, messages, schema, role='brain')
 
 
-def _request_json(model, messages, schema, *, max_tokens, timeout, max_chars, evidence=None):
-    """Shared internal transport; caller fixes the role's budget and schema."""
-    if model != ORNITH_MODEL:
+def _request_json(model, messages, schema, *, role, evidence=None):
+    """Shared internal transport; limits are resolved from a frozen role."""
+    profile = resolve_ornith_role(role)
+    max_tokens = profile.max_output_tokens
+    timeout = profile.request_timeout_s
+    max_chars = profile.max_output_chars
+    if model != profile.model:
         raise ValueError('Model llama.cpp neaprobat pentru acest profil.')
     if (not isinstance(messages, list) or not messages or
             not all(isinstance(m, dict) and set(m) == {'role', 'content'}
                     and m['role'] in ('system', 'user', 'assistant')
                     and isinstance(m['content'], str) for m in messages)):
         raise ValueError('Mesaje text invalide.')
-    if sum(len(m['content'].encode('utf-8')) for m in messages) > 40000:
+    if sum(len(m['content'].encode('utf-8')) for m in messages) > profile.max_input_bytes:
         raise ValueError('Context prea mare pentru profilul local de diagnostic.')
     if not isinstance(schema, dict) or schema.get('type') != 'object':
         raise ValueError('Schema de diagnostic invalidă.')
@@ -58,7 +62,9 @@ def _request_json(model, messages, schema, *, max_tokens, timeout, max_chars, ev
         if type(reported) is int and reported > max_tokens:
             raise RuntimeError('Serverul a raportat depășirea bugetului de generare.')
         if evidence is not None:
-            evidence.update(model_reported=result['model'], finish_reason='stop',
+            evidence.update(role=profile.role, profile_version=profile.version,
+                            profile_hash=profile.profile_hash,
+                            model_reported=result['model'], finish_reason='stop',
                             requested_max_tokens=max_tokens, request_timeout_s=timeout,
                             elapsed_s=round(elapsed, 6),
                             completion_tokens_reported=(reported if type(reported) is int and reported >= 0 else None),

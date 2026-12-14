@@ -7,9 +7,10 @@ import argparse
 import json
 from aml.executor_fixture import BASELINE, BASELINE_SHA256, FIXTURE_ID, grade
 from nexus_llama import ORNITH_MODEL, _request_json
+from aml.models.profiles import ORNITH_AGENT_FIXTURE
 
-OUTPUT_TOKENS = 2048
-REQUEST_TIMEOUT = 180
+OUTPUT_TOKENS = ORNITH_AGENT_FIXTURE.max_output_tokens
+REQUEST_TIMEOUT = ORNITH_AGENT_FIXTURE.request_timeout_s
 
 
 def fixture_messages():
@@ -45,7 +46,7 @@ def fixture_schema():
 def qualify_fixture():
     """One explicit local request; the existing static evaluator grades it."""
     text = _request_json(ORNITH_MODEL, fixture_messages(), fixture_schema(),
-                         max_tokens=OUTPUT_TOKENS, timeout=REQUEST_TIMEOUT, max_chars=16000)
+                         role='agent_fixture')
     result = grade(text.encode('utf-8'))
     return {'role': 'agent_fixture', 'model_requested': ORNITH_MODEL,
             'runtime': 'llama.cpp', 'qualification': result,

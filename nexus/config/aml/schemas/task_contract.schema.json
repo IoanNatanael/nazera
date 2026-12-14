@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AML Public Task Contract v1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "allowed_tools": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "declared_workflow": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "declared_preconditions": {
+      "type": "object"
+    },
+    "precondition_rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["precondition", "on_tool", "contains"],
+        "properties": {
+          "precondition": { "type": "string", "minLength": 1 },
+          "on_tool": { "type": "string", "minLength": 1 },
+          "contains": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "required_report_subjects": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}

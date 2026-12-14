@@ -1,0 +1,179 @@
+{
+  "increment": "CCO-01–08 + NX-E1 + NX-E2 offline executor fixture",
+  "baseline": "nexus-v0.1(20261214-003655).zip",
+  "baseline_sha256": "f5e63e89dca616dce0817af2017d23ba5f77c4b5a857f6ec7f2a174625528b8c",
+  "previous_patch": "NEXUS_v0.12.0_NX-E1_Provider_Qualification_CUMULATIVE_PATCH.zip",
+  "previous_patch_sha256": "e1de3e0a82601f55c7b3d6b0ac5644f5c0f02f43f91aaffdd09a64e9ece8f749",
+  "previous_entries_preserved": 25,
+  "files": {
+    "aml/continuity_status.py": {
+      "sha256": "a70c0cb5b941e294c3da4b52d499e05c2b9dbea0ee05b7e01ad7ca709379e7b6",
+      "bytes": 7988,
+      "unchanged_from_NX_E1": true
+    },
+    "nexus_ui/backend.py": {
+      "sha256": "e15349f6b74906ad5c877a6f5921ebce67708324aae64181d83ffc7c556b6b6f",
+      "bytes": 176831,
+      "unchanged_from_NX_E1": true
+    },
+    "nexus_ui/brain_stream.py": {
+      "sha256": "b9b9eb4f827499b2c1e0aeacdf22dc5f8be76dc6c652da8b8ab8bdbd36574a9c",
+      "bytes": 100987,
+      "unchanged_from_NX_E1": true
+    },
+    "nexus_ui/report_diagnostic.py": {
+      "sha256": "2c9c7449ea402b12e27dad83a373dee1b4a7c98d656b789708eea17335e7d644",
+      "bytes": 17748,
+      "unchanged_from_NX_E1": true
+    },
+    "nexus_ui/report_review.py": {
+      "sha256": "1e140a755e43f57fe31e4e1426ac8341834dae206ab7fa85aea8ebafa0fbcf12",
+      "bytes": 15443,
+      "unchanged_from_NX_E1": true
+    },
+    "test_cco_continuity.py": {
+      "sha256": "f439fb7343efaecdaab1182e4df43f8e2af009ebff0508c664436ed6f7402958",
+      "bytes": 6387,
+      "unchanged_from_NX_E1": true
+    },
+    "test_cco_evidence.py": {
+      "sha256": "cf3e6b4ee9428123389025af821b7e12276a1106b72e98a04bfa89307da89d5f",
+      "bytes": 6894,
+      "unchanged_from_NX_E1": true
+    },
+    "test_cco_review.py": {
+      "sha256": "eb84ba9a39f2e3479c834179f0f9c959b98fddde671514310ac97d6ae19cc82b",
+      "bytes": 5472,
+      "unchanged_from_NX_E1": true
+    },
+    "test_cco_outcomes.py": {
+      "sha256": "c5911a7de6e628b7038dfb6d99b0f7a85232ac3cdb6cad16fd1867ffa97e1fdf",
+      "bytes": 2552,
+      "unchanged_from_NX_E1": true
+    },
+    "nexus_ui/ops_helpers.py": {
+      "sha256": "b6235916d0c57b29bf7be7276aae1ea1bce604492c6ab137fff0e2a65edd0e44",
+      "bytes": 21605,
+      "unchanged_from_NX_E1": true
+    },
+    "nexus_ui/overview_page.py": {
+      "sha256": "13f830eb1c9f6fc544ef70fef90f1139e2fffd203934362a5211495f66599441",
+      "bytes": 35827,
+      "unchanged_from_NX_E1": true
+    },
+    "test_cco_deferred_integrity.py": {
+      "sha256": "a16f1f133e350349072fd6e37c8ee9ba8843b8467e9772d6a78333c9b0ccd036",
+      "bytes": 4810,
+      "unchanged_from_NX_E1": true
+    },
+    "test_cco_archive_reopen.py": {
+      "sha256": "0b2732f1700fff2ce763d27b50104f9e354dcc43a542c88485dd2d64d81cf44a",
+      "bytes": 3623,
+      "unchanged_from_NX_E1": true
+    },
+    "test_cco_local_inspection.py": {
+      "sha256": "388a7a906e7cb0e85ead032167ff448a9d0e1219cca7ce65c0b2f486ad3f9f8c",
+      "bytes": 5343,
+      "unchanged_from_NX_E1": true
+    },
+    "test_cco_local_recovery.py": {
+      "sha256": "3b2aa299c0e33ee93f0c13848c968214732756d2885aaa7aad9ef4012f4310e0",
+      "bytes": 5129,
+      "unchanged_from_NX_E1": true
+    },
+    "aml/provider_qualification.py": {
+      "sha256": "df951dae677c7c11162bf3507eced686116d4c771c91e29de39318a974e8eb62",
+      "bytes": 1589,
+      "unchanged_from_NX_E1": true
+    },
+    "nexus_provider_probe.py": {
+      "sha256": "f4f0b6be93f3af4a9078f6ba7b4c0a51c2affc59c447413b47dca9f4868054cf",
+      "bytes": 4887,
+      "unchanged_from_NX_E1": true
+    },
+    "nexus_ui/settings_page.py": {
+      "sha256": "2e595e7c57a0f74a7c28e6ba6437030fcb54975c26c87e13e00288d65fc4574e",
+      "bytes": 40477,
+      "unchanged_from_NX_E1": true
+    },
+    "test_provider_qualification.py": {
+      "sha256": "a1bebf814d31532429b254e94e1b0f1902a5d142e869781dfd2524e701d1b4e4",
+      "bytes": 4168,
+      "unchanged_from_NX_E1": true
+    },
+    "NX_E1_README.txt": {
+      "sha256": "4089b4efe3f5c4aa1b7fc28b90eccf7c75c88166dcdc2f8a71ddf5d76f175afc",
+      "bytes": 2891,
+      "unchanged_from_NX_E1": true
+    },
+    "CCO_MANIFEST.json": {
+      "sha256": "8638b58fc8ebe8487fc44fde06ede2c67728d75df4ff7e181a2a97b3e4d4fca4",
+      "bytes": 10553,
+      "unchanged_from_NX_E1": true
+    },
+    "CCO_README.txt": {
+      "sha256": "6c84cf3852e72dbfede2df7ff203a3a3ad4af026139d99ff6a98e5fc92e8538a",
+      "bytes": 1116,
+      "unchanged_from_NX_E1": true
+    },
+    "CCO_TESTS.txt": {
+      "sha256": "1c51ad0ef09d82977b78a44f347ee566ff9dbc8b17dc4247babe3e8c74f11add",
+      "bytes": 16205,
+      "unchanged_from_NX_E1": true
+    },
+    "NX_E1_MANIFEST.json": {
+      "sha256": "9c4684822273fb25e3702dc65737cb45fa1c7ee3405f7aad496540d76eb465f3",
+      "bytes": 6169,
+      "unchanged_from_NX_E1": true
+    },
+    "NX_E1_TESTS.txt": {
+      "sha256": "1c635f2ca0ddd80809e2bbf32ea55ced0551961184595cf746b158f920e07133",
+      "bytes": 1513,
+      "unchanged_from_NX_E1": true
+    },
+    "aml/executor_fixture.py": {
+      "sha256": "da109f17b97a66a9754302381442477c60eba0ad8746bd9b28ecb4933d6e6420",
+      "bytes": 5376,
+      "unchanged_from_NX_E1": false
+    },
+    "nexus_executor_fixture.py": {
+      "sha256": "abc9cfcb6084ef0009b16f8556d8371612a3c305f48d6172e7dab8d5c441773f",
+      "bytes": 878,
+      "unchanged_from_NX_E1": false
+    },
+    "test_executor_fixture.py": {
+      "sha256": "1d4acca653466bd5649a1eff88585a9da65e20eef83ff8c5ba4fe60e328145d5",
+      "bytes": 3969,
+      "unchanged_from_NX_E1": false
+    },
+    "qualification/nx_e2/input/sample.py": {
+      "sha256": "b687349741375cae1df7530fb56cf52017c86148b15058dd1db1bd86fc052002",
+      "bytes": 99,
+      "unchanged_from_NX_E1": false
+    },
+    "qualification/nx_e2/input/TASK.txt": {
+      "sha256": "8fd9be870b50545c2b3f5baf9b3abc48ed04d3f0854cc26d6debe5e916424807",
+      "bytes": 1372,
+      "unchanged_from_NX_E1": false
+    },
+    "NX_E2_README.txt": {
+      "sha256": "adc5442aadb3d36457b063fc5c72d02ada10c6a07ef955000f0a6ee0dc0a14d4",
+      "bytes": 2683,
+      "unchanged_from_NX_E1": false
+    },
+    "NX_E2_TESTS.txt": {
+      "sha256": "a363a0493290043b12911429fa5f985cd82bf47c38e7cbdb51fd1fd111ecebca",
+      "bytes": 1659,
+      "unchanged_from_NX_E1": false
+    }
+  },
+  "tests": {
+    "new_pass": 14,
+    "selected_total_pass": 90,
+    "qt_windows": "NOT_RUN",
+    "real_provider": "NOT_RUN"
+  },
+  "operational_routing_changed": false,
+  "external_calls_made": 0,
+  "opencode_launched": false
+}

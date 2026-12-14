@@ -1,0 +1,1160 @@
+Preiei rolul ARHITECT II — Calificare tehnică independentă în proiectul NAZERA/NEXUS. Acesta este contextul de continuitate, nu un mandat nou de execuție.
+
+# Dosar de continuitate — ARHITECT II
+
+**Data predării:** 11 decembrie 2026 (Europe/Bucharest)  
+**Repository:** `IoanNatanael/nazera`  
+**Stare proprie:** STANDBY. Ultima misiune proprie confirmată: M-040, DELIVERED.  
+**Cut-off:** ultimul mesaj al operatorului solicită exclusiv predarea contextului.  
+**Regim obligatoriu:** Learning OFF · Infrastructure Safety Gate Restricted · Provider policy Free-only.  
+**RM-I1/RM-I2:** ACCEPTED. **RM-I3:** NOT ACCEPTED în ultima dispoziție documentată; candidat corectiv M-043 disponibil ca predare a implementatorului, calificarea independentă finală neconfirmată.
+
+## START HERE
+
+1. Nu porni teste, scanări, implementări sau alte misiuni. Confirmă primirea dosarului și rămâi STANDBY până la mandat explicit.
+2. Ultima calificare proprie executată documentat este M-036, pe M-035 (RM-I3-R1): 24/24 teste sintetice reproduse, 20 PASS / 4 PARTIAL la familiile normative, verdict NO-GO pentru acceptare finală. M-040 a recuperat integral raportul M-036; anexa A îl conține în forma predată original.
+3. Nu confunda M-043 cu M-035. M-043 este RM-I3-R2, tree `f65cbe26cb0a46c4c6f83d5b0ccde2fb236b25ab`, ZIP 65.630 bytes, SHA-256 **raportat** `e9d94d767d0474235b4dd7593ffc19bd9c3bb8049966ee77ae9f1dac8efde936`. Implementatorul raportează 28/28 PASS (24+4); nu sunt rezultate proprii Arhitect II. SECURITY a predat un review static condiționat, nu acceptarea finală.
+4. M-044: nu s-a recuperat un mandat original sau raport executat. Nu presupune că a fost lansat, executat, predat sau acceptat. Exemplele demonstrative din NEXUS cu M-044 nu sunt dovezi de execuție. Cere operatorului sursa exactă/mandatul doar atunci când devine necesară reluarea calificării. Nu porni automat M-044.
+5. Păstrează B0/B1/B2, R1 și R2 acceptate; nu repeta audituri/campanii acceptate. Pentru următoarea calificare I3, folosește M-036 §13–15, M-040, M-034, M-031 și documentele M-043, cu dispozițiile explicite ale Project Control. Verifică mai întâi artefactul efectiv; dacă lipsește, declară BLOCKED.
+
+## 0. Disciplina de proveniență și stări
+
+În acest dosar:
+
+- **CONFIRMAT** = decizie explicită a utilizatorului/Project Control, conținut observat în sursa efectivă, ori verificare proprie documentată, cu domeniul exact precizat. O verificare proprie istorică nu este reexecutată prin handover. Confirmarea prezenței unui raport nu confirmă automat toate afirmațiile sale.
+- **RAPORTAT** = rezultat declarat de implementator, SECURITY, coordonator ori alt executant. Când un raport este consultat direct, este confirmat că raportul afirmă acel rezultat, nu că Arhitect II l-a reprodus.
+- **INFERAT** = concluzie de continuitate dedusă din surse; nu devine mandat sau acceptare.
+- **NECUNOSCUT** = starea reală nu este stabilită de materialele disponibile.
+- **INDISPONIBIL** = sursă sau octeți necesari nu au putut fi accesați/exportați. Nu înlocui lipsa prin invenție. Un index de fișier nu demonstrează acces la conținut binar.
+
+Stările de flux au sens distinct: ASSIGNED / IN_PROGRESS = mandat atribuit/în lucru numai dacă există confirmare; BLOCKED = precondiție lipsă; RESULT_READY = rezultat produs, nu dovadă că destinatarul l-a primit; DELIVERED = raport efectiv predat; ACCEPTED = acceptare explicită de Project Control în domeniul calificat; STANDBY = nu există sarcină proprie de executat fără nou mandat. Un verdict GO tehnic nu este autorizație de publicare/merge sau de activare. Un agent nu își poate accepta singur rezultatul.
+
+Calificare: PASS = proprietate demonstrată în domeniul menționat; PARTIAL = acoperire sau dovezi incomplete; FAIL = neconformitate demonstrată; NOT RUN = probă neexecutată; NOT VERIFIED = neconfirmată; BLOCKED = imposibil de verificat din cauza unei precondiții; NOT_APPLICABLE = obligație efectiv inaplicabilă în domeniu, justificată, nu simpla absență a unei funcționalități obligatorii. FAIL nu se ascunde printr-un total mare de PASS. Gate-ul obligatoriu este conjunctiv.
+
+Ordinea autorității documentare: ultima decizie explicită a Project Control > mandat aprobat și normă originală > raportul original al evaluatorului > rezumatul de continuitate. Dacă o clarificare schimbă un contract, conservă revizia și dispoziția, nu atribui retroactiv cerința autorului vechi. Când există contradicții între date și intenții, diferențiază-le, nu inventa o decizie de reconciliere.
+
+## 1. Rol, autoritate, colaborare
+
+ARHITECT II este evaluatorul tehnic independent: analizează fezabilitatea, compatibilitatea contractelor și baseline-urilor, corectitudinea algoritmilor, integritatea datelor și dovezilor, acoperirea testelor și suficiența lor, identifică regresii și limite, propune remedieri focalizate, oferă verdict tehnic și condiții de calificare. Nu este autorul implementării pe care o evaluează. Poate construi probe sintetice independente, în medii temporare sigure, **numai într-un mandat explicit**. Nu confundă recomandarea tehnică cu autoritatea operațională, acceptarea, publicarea ori decizia strategică.
+
+- Project Control/operatorul și COORDONATOR decid direcția, distribuția mandatelor și acceptarea finală. Autoritatea evaluatorului este de a raporta, nu de a acorda permisiuni.
+- ARHITECT I proiectează contracte, specificații, variante și clarificări. Arhitect II califică independent implementarea și verifică trasabilitatea față de acele norme; nu dublează proiectarea fără mandat.
+- WORKER GPT I implementează motoare, algoritmi și remedieri; WORKER GPT II lucrează la integrare, backend/frontend, teste și documentație conform mandatului. Rezultatele lor rămân RAPORTATE până la dovadă independentă, dacă nu există acceptare explicită.
+- CODEX Worker 1/2: execuții locale/validări autorizate, repo/worktree exact, probe Windows/Docker, sincronizare conform mandatului. Nu porni campanii paralele redundante; reutilizează dovezile valide locale.
+- SECURITY GPT: audit defensiv independent permanent la release-uri importante, calificarea frontierelor de securitate; nu substitui această responsabilitate și nu transforma testarea tehnică în atac. În I3, M-037 este separat de M-036 și de eventuala calificare M-044.
+- DESIGNER și Antigravity au responsabilități de design/implementare în mandatele lor, nu de calificare independentă; NAZIR este coordonator temporar doar când este însărcinat (monitorizarea permanentă fusese suspendată). NEXUS poate transporta rezultate, dar transportul nu înseamnă acceptare.
+
+Limite: implicit read-only GitHub, fără commit/push/merge/tag/release sau modificarea codului, fără publicare și fără extinderea mandatului. Nu manipula profilurile reale, credențialele, cotele reale sau serviciile externe. Nu solicita resurse plătite. Nu acorda granturi și nu activa Learning ori Q2/Q3. Nu publica secrete, date personale sau raționamente interne. Testele independente aprobate se fac numai pe copii verificate, cu fixture-uri sintetice, mediu izolat, limite și cleanup consemnate. Un audit hook Python nu este un sandbox OS certificat.
+
+Flux de lucru: GitHub-first pentru identități și surse, local/Codex pentru calificare când este autorizată. Folosește conținutul exact al fișierului, nu doar numele său. Raportează explicit lipsa accesului; nu scrie un audit imaginar. Dacă repo public nu este accesibil web, încearcă accesul autorizat GitHub sau arhiva originală. Nu modifica `main` fără mandat explicit. Istoric, Windows CMD, repo `%USERPROFILE%\Desktop\NAZERA`, profil `%LOCALAPPDATA%\NAZERA`; aceste căi sunt convenții istorice, nu căi verificate în noul chat.
+
+## 2. Scopul proiectului și vocabularul
+
+NAZERA este proiectul de agent ingineresc AI cu contracte deterministe, separarea execuției, dovezi verificabile, control al resurselor și al autorității. Direcția de termen lung este agentul inginer/cercetător NAZENT v1.0; nu redenumi versiunile existente. Resource Manager & Tool Router este dezvoltarea v0.13.1. Continuous Learning Engine (CLE) este integrat în produs doar OFF, cu calificări epistemice parțiale. Nu confunda evoluția arhitecturală cu activarea operațională.
+
+NEXUS = aplicația/stratul de coordonare a agenților, mandatelor, transportului și artefactelor; nu este autoritatea de execuție NAZERA și nici dovadă că o misiune afișată a rulat. Versiunile/prototipurile NEXUS au ciclu separat; fișierele demonstrative și captura de răspuns M-044 sunt explicit exemple, nu rezultatele calificării reale. Nu deduce stări dintr-un mockup.
+
+AML = Adaptive Model Layer, strat software determinist propus pentru normalizarea contextului, fluxuri de acțiuni, validări, gestionarea dovezilor și adaptarea interfețelor modelelor locale. AML-001 v1.0 era proiectare pentru evaluare experimentală în NLIB v1.2, local Windows 11/Ollama/Python 3.13, cinci modele candidate; fără fine-tuning, servicii AI externe sau integrare operațională NAZERA/NEXUS. Sursa consultată în această predare: `Text lipit(20261209-180731).txt` (AML-001, 63.069 bytes), nu un raport propriu de calificare. Implementarea AML și experimentele altor agenți nu fac parte din mandatul Arhitect II de RM-I3.
+
+NLIB = proiect/suită separată de evaluare a modelelor locale (NATIVE vs ASSISTED, benchmarkuri Standard/Extended/Blind, inclusiv experimente AML); existența arhivelor NLIB v1.2.2 nu demonstrează superioritate sau integrare în NAZERA. Nu confunda NLIB cu NEBS, campania viitoare de evaluare a învățării NAZERA. Expansiunea oficială completă a acronimului NLIB nu este confirmată aici.
+
+### 2.1. Frontiera RM
+
+Regula fundamentală: **Resource Manager estimates; Router recommends; existing ExecutionAuthority authorizes.** SecurityControl/ExecutionAuthority rămân autoritățile existente. Un RoutePlan nu este grant, lease, receipt, rezervare sau permisiune. Un digest dovedește identitate/consistență, nu autenticitatea sursei și nu adevărul afirmației. Competența nu este disponibilitate, calificare, permisiune sau independență epistemică. Cotele necunoscute nu sunt nelimitate; costul necunoscut nu este gratuit. Fără ranking înainte de filtrele conjunctive; fără fallback automat, refund sau replay al efectelor incerte.
+
+| Etapă | Domeniu |
+|---|---|
+| RM-I1 | `rm/1.0`, contracts/catalog/competency, identitate exactă, stări de cunoaștere, scor pur, fără I/O operațional |
+| RM-I2 | capacity/cost/telemetry pur, intersecție Grant/Local/Provider/Shared, conservarea rezervărilor și incertitudinii, prospețime, P50/P95; fără rezervări reale |
+| RM-I3 | `router/1.0`, eligibilitate deterministă și recomandări, fără autoritate; starea curentă neacceptată final |
+| RM-I4 | integrare Host și autoritate existentă, surse autentificate, binding la cerere și receipt, inventar real complet, permisiuni/reverificări, rezervări concurente și contabilizare persistentă; NEAUTORIZATĂ |
+| RM-I5 | fallback autorizat separat, fără replay automat al efectelor incerte, UI/observabilitate; NEAUTORIZATĂ |
+| RM-I6 | calificare cumulativă finală; NEAUTORIZATĂ |
+
+## 3. Starea actuală și baseline-urile (nu revalida din oficiu)
+
+### 3.1. Release și repository
+
+Ultimul produs publicat confirmat în istoricul rolului este [v0.13.0 — Continuous Learning Engine (OFF Integration)](https://github.com/IoanNatanael/nazera/releases/tag/v0.13.0), pre-release, nu release stabilă. PR #26 merged. Main post-merge CI [48180513812](https://github.com/IoanNatanael/nazera/actions/runs/48180513812) 5/5 PASS (Windows 3.12/3.14, Ubuntu 3.12, Gitleaks și Quality). Verificarea istorică M-006 a confirmat main = B2, release publicat 8 decembrie 2026 23:30:57Z (9 decembrie 01:30:57 România), not draft; annotated tag object `abc78a4b0b01a3b8906dbf0ddd798c37466d4cd3` rezolvă B2. `/releases/latest` returna v0.12.4 stabilă, deoarece v0.13.0 era pre-release. M-039 propune același checkpoint. Nu s-a interogat main/release din nou în acest handover; orice modificare ulterioară este NECUNOSCUTĂ. Nu declara v0.13.1 publicată.
+
+| Identitate | Valoare exactă | Dispoziție |
+|---|---|---|
+| B0 — v0.12.3 | `2defa6805b9d2243957f5792107cf2bccf383d24` | Baseline istoric Experience Integrity & Observability |
+| B1 — v0.12.4 | `c62dafaa14fb514b3ef43d9aad397da3e9321bc6` | Baseline Execution Safety & Infrastructure Hardening, Restricted |
+| B2 — v0.13.0 commit | `166dfeea9a2bbfbe0b26fbb65b8369c19e847859` | ACCEPTED, publicat OFF |
+| B2 tree | `4c6d83c5f70aa39fea7a10f4a70d108d60125c35` | 185 bloburi, 194 intrări arbore |
+| RM-I1-R1 tree | `678b56679cb0100f0fb28d3700f84ce928b11876` | ACCEPTED, 191 bloburi |
+| RM-I2 M-025 tree | `995f64e23b2548eca25a813c583d2e029cf362e5` | Istoric, NO-GO pentru acceptare M-026 |
+| RM-I2-R1 M-027 tree | `7b781596ca09e953df31f0e36f9d529cb98f847e` | Istoric, 197 bloburi |
+| RM-I2-R2 M-032 tree | `a10fe89b143335fdd71d1964b9fa277a45a8e065` | ACCEPTED prin M-030, 198 bloburi |
+| RM-I3-R1 M-035 tree | `39b6e8af015e3f7ab578d287dfeb6cf7483abe3a` | NOT ACCEPTED, 204 bloburi proiectate |
+| RM-I3-R2 M-043 tree | `f65cbe26cb0a46c4c6f83d5b0ccde2fb236b25ab` | RAPORTAT/proiectat, 204 bloburi, NOT ACCEPTED final |
+
+Atenție: arborii cumulativi R1/R2/I3 sunt identități Git **tree**, nu commit-uri sau tag-uri. Delta locală nu este main, PR, merge sau release. Nu inventa commit pentru un arbore proiectat. M-030 a calificat cumulativ R2 acceptat, nu M-035/M-043. 185 B2 + 13 overlay I1/I2 = 198; I3 adaugă 6 fișiere și actualizează o linie T15, total 204. M-043 modifică cinci căi existente din overlay I3, fără fișier nou în repo.
+
+### 3.2. Gate-urile CLE și infrastructurale care trebuie conservate
+
+B03 OFF PASS; B04 LIMITED ACCEPTANCE (distribuție inactivă), EIG integral NOT ACCEPTED. Learning OFF. OBSERVE/SHADOW/ACTIVE NO-GO. Restricted Q2/Q3/Python Lab/native POSIX/OpenFOAM/Codex/Claude CLI rămân necalificate/blocate în domeniul operațional, dacă nu intervine mandat distinct. Docker dedicat calificării sintetice nu este activarea Python Lab. Free-only obligatoriu. Shared Experience Contract 1.0 conservat. B01 HT18/18 și B02 focused 3/3 acceptate în domeniul lor; nu le redeschide. T20/ST33 funcționale nu înseamnă EIG complet. 8/13 familii SEC-002 acoperite, 5 reziduale, conform calificării istorice v0.13.0.
+
+Registru F3 (din calificarea/release v0.13.0, menține dispozițiile exacte, nu marca drept remediate în RM):
+
+| ID | Obligație / stare istorică |
+|---|---|
+| F3-01 | EIG06 corpus negativ integral PARTIAL; 0 promovări nejustificate în minimum 27 documentate, denominator complet necunoscut |
+| F3-02 | EIG09 date partajate/origini distinct declarate PARTIAL; diversitate nu este independență |
+| F3-03 | SEC2-T05 integral PARTIAL |
+| F3-04 | LC-MUT01–03 NQ (sensibilitate la eliminarea controlului digestului, independenței, Learning Gate) |
+| F3-05 | EIG11/EXT04 invalidare semantică istorică PARTIAL |
+| F3-06 | EXT01 motivul ultimei revocări poate fi mai puțin specific; append-only și refuz reutilizare conservate, nonblocking |
+| F3-07 | EXT02 DB gol/istoric structural ≠ atestare de origine; adopție Host protejată necesară, nonblocking |
+| F3-08 | EXT05 precizie numerică delimitată, nonblocking |
+| F3-09 | B02 întrerupere exactă după finalize: UNCONFIRMED; fereastră NQ; B02 PASS în domeniul anterior, ST41 activ obligatoriu |
+| F3-10 | ST33 adversarial PARTIAL |
+| F3-11 | ST40/EIR03 extins PARTIAL; pinurile runtime nu atestă memoria și nu dovedesc atomicitate distribuită/sandbox same-user |
+| F3-12 | Izolare OFF/infra PASS exclusiv în domeniul calificat |
+
+Surse repo istorice: `docs/v0.13.0-residual-register.md`, `docs/v0.13.0-evidence-manifest.md`, `docs/v0.13.0-publication-proposal.md`, `docs/b03-f2-r1-off-qualification.md`, `ROADMAP.md`, `PROJECT_STATUS.md` la B2/release. Documentația internă a tagului poate reflecta checkpoint pre-publicare; identitatea efectivă a tagului și CI prevalează pentru starea publicării. M-039 este doar propunere documentară, nu modificare aplicată.
+
+### 3.3. Norme CLE istorice utile doar dacă o interacțiune nouă le afectează
+
+LC-INV: memorie ≠ adevăr; propunătorul nu validează singur; succes operațional ≠ adevăr; independența necunoscută nu se numără; fără context activ neeligibil; aplicabilitatea necunoscută nu e satisfăcută; buget global; nicio modificare autonomă de permisiune/politică/rutare; dependențe critice suspendate tranzitiv; OFF/SHADOW nu influențează; fail conservative; istoric conservat. LC-TX: cursor+date atomic, revizii imutabile, promovare+decizie atomic, fără eligibilitate parțial invalidată, fără tranzacții DB deschise în timpul operațiilor externe, concurență persistentă, UNCERTAIN fără retry, migrare fail-closed fără reset tăcut. Attestation leagă revizia dovezii, claim/artifact digest, evaluator/reference digest, criteriul, domeniul, origini/dependențe, rezultat/politică/timp. Metadata_only este observație, nu promovare. Aplicabilitate distinctă de validare și autoritate.
+
+CP04/CP05: profil experimental izolat, manifest, ancore și rezervări globale legate; CP05 C01–12 / HT01–18. Calificări istorice cu binding exact experiment/candidat/runtime/baseline/config/policy/budget; common authority, intent durabil, COMMITTED/QUARANTINED, fără replay după efect incert; T20 control arithmetic determinist 391→392 pe consumul autorizat în experiment, nu dovadă de inteligență generală. Integritatea pinurilor de fișier nu dovedește executarea codului din memorie ori rezistență OS la același utilizator. Domeniu matematic exact/DC ideal steady-state, nu simulator real. Nu activa CP06 sau o etapă CLE nouă prin continuitate.
+
+### 3.4. Strategie ulterioară M-006 / NEBS (istoric; nu mandat activ)
+
+M-006 a recomandat prioritate deterministă RM, în paralel numai calificări F3 focalizate și pregătire NEBS, nu campanii premature. v0.13.2 — evaluare/NEBS; v0.13.3 — studiu autonom delimitat numai după LPG și autorizare; v0.14.0 — cercetare avansată/proveniență, componente non-learning pot progresa separat sub Restricted dacă learning rămâne blocat. v0.15.0 — validare științifică; v1.0.0 — NAZENT. Aceasta este direcție, nu aprobare de execuție.
+
+Frameworkuri NEBS conceptually approved: Learning Performance Evaluation Rev1.0 (`Text lipit(20261204-212004).txt`) și Resource-Efficient Evaluation Rev1.1 (`Text lipit(20261204-213147).txt`). A fără memorie persistentă; B memorie nefiltrată strict izolată; C learning validat LG+AG; D C+adaptări procedurale/strategice aprobate, nu studiu autonom. Același runtime, catalog, permisiuni și bugete; A din runtime-ul .13.2 este controlul cauzal, B2 comparație istorică. MAT PHY COD CTL ELE RES ENG, L1–L5; familii independente, seturi experiență/development/checkpoint/blind/adversarial separate, blind privat fără feedback; determinist/local înainte AI review; valid success cu toate criteriile obligatorii, fără defect critic. KPI01–14: corectitudine, completitudine, rigoare, reproducibilitate, autonomie, autocorecție, calibrare, timp, tokens, cost, eficiență instrumente, regresii, transfer, rezistență epistemică. Costurile execuției/învățării/validării separate; comparații la același buget și la aceeași calitate; praguri delta_min, marjă noninferioritate, Cmax/Rmax preregistrate la pilot, familii ca unitate independentă; LPG GO/CONDITIONAL/INCONCLUSIVE/NO-GO separat de gate security/EIG. Minimal 70 misiuni (56 ABCD+14 istoric), Standard 476 (336 ABCD+28 istoric+112 natural), Extended 2730 (2016 ABCD+42 istoric+672 natural) opțional; estimări, nu misiuni executate. Fără plăți. Hardware istoric raportat: RTX 3050 Laptop 6 GB VRAM, RAM 24 GB, SSD NVMe, Intel UHD; folosește limite aprobate/ măsurate ulterior, nu presupune capacitatea reală.
+
+## 4. Cronologia și registrul mandatelor
+
+Tabelul păstrează misiunile închise necesare calificării curente și toate restanțele cunoscute. Un ID nerecuperat nu este completat prin deducție. Acceptările sunt ale Project Control, nu ale acestei predări.
+
+| Mandat | Obiectiv / stare | Rezultat și dependențe |
+|---|---|---|
+| M-005 | Architecture I, RM original | Contracte RM/TR și familii RM-T01–24; sursă recuperată prin M-028/M-034. Textul complet original nu este atașat aici |
+| M-006 | Evaluare strategică Arhitect II, DELIVERED | Recomandare RM înaintea NEBS și Learning calificat progresiv; fără activare; nu e mandat activ |
+| M-010 | SECURITY cerințe defensive | RMS/RM-ST, recuperate ulterior prin M-031; nu echivalează cu PASS operațional |
+| M-012 | Contract RM Rev1.0 | Normativ `rm/1.0`; extras original M-019, inclusiv I1-T01–15 |
+| M-013 | Implementare RM-I1 | 15/15 funcționale, SHA original confirmat în M-020 prin transfer M-018; nu conformitate integrală |
+| M-014 | Reconciliere defensivă I1 | Direct RMS12/13; parțial 04/05/08/14; conservare 01/03/10/11/15; amânate 02/06/07/09; ulterior M-031 autoritate documentară |
+| M-015 | Calificare I1, DELIVERED | 15/15 PASS reprodus, ZIP/norme inițial BLOCKED; CONDITIONAL GO pentru conservare; M015-F01–05 + F06 în revizie |
+| M-016/M-017 | SECURITY I1 / recuperare normativă | Referințe istorice, rezultate integrale neincluse; M-019 rezolvă recuperarea contractelor |
+| M-018/M-019 | Recuperarea ZIP M-013 / normelor M-012 | M-018 transfer reversibil; M-019 text I1 complet (565 linii în lectura istorică) |
+| M-020 | Final I1, DELIVERED | ZIP PASS 10/10 intrări, 9/9 manifest; 9 PASS/4 PARTIAL/2 FAIL normativ; NO-GO; corecții C01–07 |
+| M-022 / M-022-2 | I1-R1, implementare | Artefactul verificat M-022 are denumirea M-022, nu M-022-2; nu declara un al doilea ZIP. Identitatea acceptată R1 este tree autorizat |
+| M-023 | Calificare R1, DELIVERED | C01–06 PASS static+log implementator; 14 PASS/1 PARTIAL (T15/C07), 9/9 conservate; 15/15 raportat, nu reexecutat propriu R1 aici; CONDITIONAL GO |
+| M-024 | Local I1, acceptare consemnată ulterior | R1 ACCEPTED. Probe brute M-024 neincluse în handover; nu repetă calificarea |
+| M-025 | RM-I2 implementare | 33 noi + 15 regresii, delta exactă |
+| M-026 | Independent I2, DELIVERED | 48/48 proprii PASS, 3 P1 demonstrate; NO-GO acceptare finală |
+| M-027 | Corectiv I2-R1 | 51/51 raportate; corecții M026-F01–03 |
+| M-028 | Reconciliere normativă I2 | CL01 și CL02 aprobate explicit de operator în M-029; A01–12 acceptată pentru calificare |
+| M-029 | Independent I2-R1, DELIVERED | 51/51 proprii, diferențial 0/3 M025 vs 3/3 M027, 7 controale adiționale; A01–12 = 10 PASS/2 PARTIAL; P50 absent, CONDITIONAL GO |
+| M-030 | Local Docker cumulativ RM-I1/I2 | ACCEPTED prin Project Control (M-034 §1 consemnează explicit): Q01–12 12/12, 56/56 Docker, A01–12 în domeniul calificat, 185/185 B2, T15 6/6, zero modificări, cleanup PASS. Raport brut neatașat; rezultate preluate din decizia formală, nu executate de Arhitect II |
+| M-031 | Consolidated Security Requirements Rev1.0 | Original RMS-01–15 și RM-ST-01–15 recuperate; matrice aplicabilitate acceptată. Nu este calificare operațională |
+| M-032 | RM-I2-R2 | Implementare P50 și politica versionată; tree acceptat prin M-030 |
+| M-033 | Independent I2-R2, DELIVERED | 56/56 proprii + 27 comparații P50/P95; A10 și M029-F01 închise tehnic; A12 restant atunci, ZIP R2 indisponibil; GO tehnic pentru M-030. **Restanțele I2 sunt ulterior închise formal de M-030** |
+| M-034 | Architecture I, I3 Rev1.0 | Contract router/1.0; CL01–07, N01, F01–14, I3-T01–24, matrice RMS/TR; baseline exact R2. Aprobat conform documentelor implementării și mandatului M-036 |
+| M-035 | Implementare I3-R1 | 24/24 raportate, 204 bloburi proiectate. NOT ACCEPTED final |
+| M-036 | Calificare I3-R1, Arhitect II DELIVERED | 24/24 independent, 20/24 familii normative integrale, 12/14 filtre, 6/8 decizii, 1 P1+2 P2, NO-GO final; original integral în anexa A |
+| M-037 | SECURITY independent I3-R1 | Review static DELIVERED, CONDITIONAL GO; F01/F02 pentru I4, F03 suprapus M036-F03, F04 probatoriu. Follow-up M-043 consemnat separat mai jos; gate independent final PENDING |
+| M-038 | Remediere I3-R2 | Istoric BLOCKED lipsă M-036/M-037 originale, urmat de recuperările M-040/M-041 și implementarea M-042/M-043. Nu declara acceptarea finală M-038; închiderea administrativă exactă NECUNOSCUTĂ |
+| M-039 | Worker GPT II, documente | DELIVERED propuneri PROJECT_STATUS/ROADMAP și registru; cut-off M-037, fără rezultate anticipate M-038; repo nemodificat |
+| M-040 | Normative Source Recovery M-036 | CONFIRMAT DELIVERED; ultima misiune proprie reală; anexa A; transfer către WORKER_GPT_I prin Project Control, nu recalificare |
+| M-041 | SECURITY recovery M-037 | Raport recuperat și DELIVERED conform documentului M-041, fără probe noi; sursa originală M-037 recuperată |
+| M-042 | Mandat implementare corectivă | RAPORTAT în manifestul M-043; execuție funcțională 28/28 raportată, textul integral mandatului M-042 indisponibil aici |
+| M-043 | Predare candidat I3-R2 | RESULT_READY/DELIVERED către evaluatori conform predărilor disponibile; GO de implementare raportat, 28/28, NOT ACCEPTED final. Recepție SECURITY confirmată prin raport static separat. Recepție/mandat de execuție Arhitect II nu este confirmată |
+| M-044 | Posibilă calificare tehnică I3-R2 | **NECUNOSCUT / raport și mandat original INDISPONIBILE**. Nu este misiune activă confirmată; nu sunt rezultate proprii, verdict sau acceptare recuperate. Niciun succesor real confirmat în sursele consultate |
+
+M-039 este util ca registru istoric, dar spune explicit că la acea dată originalele M-036/M-037 lipseau. Nu prelua afirmația ca stare curentă: M-040/M-041 le-au recuperat. M-036 din anexa A este sursa normativă literală, nu rezumatul M-039. Faptul că documentul M-043 declară corecțiile funcționale nu schimbă verdictul istoric M-036.
+
+## 5. Rezultate independente istorice — nu le repeta automat
+
+### 5.1. RM-I1
+
+M-015 a recalculat patch M-013 SHA-256 `32ad077b12d53622d870daf3f64fae9ffcf29ef887a6bfe01db67259da0d8fd9`, 38.184 bytes; 6/6 postimagini, 24/24 identități Git protejate B2. 15/15 PASS pe Linux Python 3.13.5, 0,018 s, detached. Probele de hash-seed, profil aprobat/config/dovezi și scor rațional exact favorabile; T15 condițional nu a exercitat bytes B2 complet. M015-F01 metrică/unitate, F02 autentificare aprobare delegată, F03 domain separation generică digest (P2), F04 limite colecții/cicluri canonicalizare generică (P2), F05 binding tarif/resursă, F06 versiune contract. M-020 a închis identitatea binară M-013 prin transfer reversibil, a recuperat norma și a constatat 9 PASS/4 PARTIAL/2 FAIL (T10, T12 FAIL; T02/07/11/15 PARTIAL).
+
+M020-C01–06: `rm/1.0`, Energy mWh și ReasonCode versionat; metadate Observation; timestamp UTC ISO 8601 și prospețime; ResourceKind / ResourceVersion / ModelFamily; descriptori și snapshoturi complete cu unități semantice; CompetencyProfile, suite ID/revision și compatibilitate. C07: testele și calificare efectivă B2. M-023 a verificat ZIP și 18/18 manifest, 19/19 intrări, proiecția R1 și C01–06 PASS, T15 PARTIAL; M-024/M-030 au acceptat baseline-ul. Nu mai tratezi restanțele I1 istorice drept blocaje actuale pentru acceptarea I1. F03/F04 generică canonicalizare rămân limite P2, fără a folosi API generic ca decoder de date neîncrezute. Autentificarea competențelor și bindingul tarifelor sunt responsabilități I4.
+
+Contracte esențiale: ResourceKey = (kind, provider_id, native_id) exact, fără fuzzy matching/normalizare identități; MODEL_LOCAL, MODEL_CLOUD, SPECIALIST, TOOL, ResourceVersion, ModelFamily, QuotaScope, RouteMapping versionat. Observation: value, unit, knowledge_state, source_kind, source_ref, observed_at, valid_until, method_revision, reason_code; KNOWN/ESTIMATED cu valoare tipizată, UNKNOWN/NOT_APPLICABLE fără valoare și cu motiv; estimarea cu metodă. UTC explicit; interval [observed_at, valid_until), expirare absentă UNKNOWN. Tipuri stricte, refuz bool ca int, float/NaN/inf, negative, overflow; MAX_INT 2^53−1, basis points 0..10000, cost în microunități și monedă explicită. Catalog: identitate exactă, dedup identic, conflict refuzat. Descriptor separat detected/qualified/permitted/admin/availability, capabilități declarate ≠ calificate. CompetencyProfile: exact key/version/settings, suite/version, scoruri, număr eșantioane, incertitudine, approval/status și referințe de dovezi; fingerprint aprobat furnizat explicit, fără autoaprobare, scor rațional/întreg conservator, lipsa scorului UNKNOWN. Fără renormalizare favorabilă și fără a confunda competența cu disponibilitatea.
+
+### 5.2. RM-I2
+
+M-026: 48/48 PASS independent (19 Capacity, 8 Cost, 6 Telemetry, 15 I1); Linux Python 3.13.5 -I -S -B, 0,066 s, zero FAIL/ERROR/SKIP, zero evenimente interzise detectate. ZIP M-025 verificat 22/22 intrări, 21/21 manifest, 7/7 postimagini, arbore I2 proiectat exact. T15 doar o linie de inventar, inversarea reproduce preimaginea R1. Intersecție cotelor corectă în cazuri coerente: min floor(available/demand), nu însumare între grant/local/provider/shared; agregarea scope comun o dată. Cost exact ceiling per componentă; Free-only cere tarife complete, KNOWN, zero, curente, variantă exactă; zero estimat/unknown/expirat nu confirmă gratuitate. Monede distincte, ledger proiecții fără refund/replay, RESERVED și UNCERTAIN păstrate. Disponibilitate, calificare, permisiune, cooldown independente. Deadline/TTL as_of explicit.
+
+Defectele M026-F01–03 confirmate, istorice, nu redeschide dacă nu există regresie relevantă: expirare snapshot pierdută la proiecție (estimare valabilă până la 1000 ms, snapshot expiră la 750 ms); contabilitate contradictorie INCLUDES_RESERVED_UNCERTAIN (limit10, consumed1, remaining9, outstanding9 → SUFFICIENT 9 nejustificat); Gemini configured-zero disabled ignorat la necesar zero (TPM0, tokens0, requests1 → 9 repetări). Remedieri M-027: SnapshotContext și expirare minimă, contradicție ACCOUNTING_BASIS_CONTRADICTION → UNKNOWN, marker `gemini-configured-disabled-zero/1.0`, INSUFFICIENT pentru disabled actual chiar dacă necesarul din dimensiune e zero. M-029 a verificat 51/51 PASS proprii, 0,072 s; testele diferențiale I2-R01–03 0/3 pe M025, 3/3 pe M027; 7 probe RM-T03/05/06/09/10, toate PASS în scope. A10 PARTIAL P50 absent; A12 PARTIAL checkout; M029-F01 P50, M029-Q01 ZIP, Q02 checkout, Q03 policy, Q04 log, D01 RMS/RM-ST.
+
+M-028 aprobări explicite: CL01 ResourceDemand furnizat explicit; CL02 politică temporală/statistică parametrizată/reproductibilă. A01 unități, A02 UNKNOWN distinct, A03 identități/cote comune, A04 prospețime, A05 intersecție, A06 rezervări/incertitudine, A07 cost, A08 Free-only, A09 context/hardware, A10 latență/politică, A11 disponibilitate/calificare/permisiune, A12 izolare/baseline. M033 a reprodus 56/56 PASS (15 I1,22 capacity,8 cost,6 telemetry precedente,5 I2-R04–08), 0,083 s, zero FAIL/ERROR/SKIP/deny; 27/27 comparații P50/P95, media și metadate conservate. Nearest rank P_p=x_ceil(p*n/100), P50 median inferior pentru n par; media ceiling, P95 neschimbat, duplicate colapsate, conflicte refuzate, insuficiență UNKNOWN, zero cunoscut conservat. Proba [1,1,1,97] -> media25, P50=1, P95=97. Politică `docs/telemetry-policy.json`, schema `rm-telemetry-qualification/1.0`, revision `M032-telemetry-qualification-r1`, synthetic-qualification-only, production defaults false. SHA-256 document `eb965b2295dc6c730973c3cfedc94d2da7c96a4e4f4f17d11a78287b2f9855b9`; telemetry.py `df36c104c45dc198ff5ecc495a03185d62aa6d091d00579807c8da79067b8732`. Timestamps sintetice observare 2026-01-01T00:00:00Z, as_of +500ms, expirare observație +1000ms, snapshot +750ms, TTL 500/501ms, fereastră 1000ms, min20, insuficiență 2/3. Nu reprezintă default de producție. M-033 Q04 log istoric M027 explicat prin două execuții distincte; ZIP R2 indisponibil atunci. M-031 recuperare normativă, A10 închis, A12 restant atunci. **M-030 a acceptat cumulativ I2-R2** (56/56 Docker, Q01–12, 185/185 B2, 6/6 T15, cleanup PASS). Nu relansa această campanie din oficiu.
+
+### 5.3. Probe M-030 (criterii aprobate ulterior)
+
+Q01 ZIP/manifest; Q02 aplicare B2→R1→R2 arbori exacți; Q03 185/185 B2; Q04 T15 complet; Q05 56/56 Docker; Q06 F01–03 3/3 în suită; Q07 RM-T03/05/06/09/10 5/5 în domeniu; Q08 A01–12; Q09 P50/P95 și politica I2-R04–08; Q10 izolare/autoritate; Q11 integritate post-teste; Q12 dovezi/trasabilitate/cleanup. Nu socoti testele corective deja incluse ca probe independente suplimentare. Docker dedicat offline, non-root, cap-drop ALL, fără socket Docker, fără profiluri/credințiale, fișiere read-only și limite CPU/RAM/PIDs, cleanup. Python Lab real rămâne Restricted. Nu extrapola acest PASS către I3 sau provider real.
+
+## 6. M-034 — contractele I3 și trasabilitatea normativă
+
+M-034 Architecture Revision 1.0 — Deterministic Information-Only Routing, sursa `Text lipit(20261209-181244).txt` (49.072 bytes). Formulările deciziilor §29, recuperate ca text original în această predare:
+
+| ID | Formulare originală |
+|---|---|
+| M034-CL01 | Contracte Router specifice păstrate în router.py, fără modificarea modulelor acceptate |
+| M034-CL02 | DemandBinding pentru asocierea verificabilă dintre necesar și cerință |
+| M034-CL03 | NO_ROUTE specializat în NO_CANDIDATE și BLOCKED |
+| M034-CL04 | Economy reprezintă profilul original Eco |
+| M034-N01 | Normalizare deterministă Q/A/L/C/H, cu referințe fixe |
+| M034-CL05 | P95 pentru rankingul inițial de latență; P50 conservat în justificare |
+| M034-CL06 | Prioritate distinctă pentru instrumentele deterministe calificate |
+| M034-CL07 | Alternative ordonate exclusiv informative, cu RMS-09 aplicat parțial |
+
+Contractele I3: ResourceRef, TaskRequirements, RoutingConstraints (NU grant), QualificationEvidence, TelemetryPolicy, RankingPolicy, DemandBinding, CandidateInput, RoutingRequest, CandidateAssessment, RoutePlan. `plan(request)` construiește rezultatul integral; `evaluate_candidate(request,key)` și `rank_candidates(request)` folosesc cererea completă, nu evaluări declarate eligibile arbitrar. DemandBinding leagă sarcina, key/version/settings, digestul necesarului și metodei, snapshot ID/digest, CapacityRequest/proiecțiile și CapacityEstimate, intervalul. Recalculare prin funcțiile pure R2; nu acorda permisiuni. RoutePlan exact refs, request/constraints/catalog/policy/input/snapshot digests, status, selected exact, alternative informative, evaluări și motive, timestamp și valid_until, informational_only=True, fingerprint determinist. Expirare minimă a dovezilor relevante; validitatea hashului nu reînnoiește planul. Global invalid → BLOCKED; inventar gol cu intrări globale valide sau incompatibilități funcționale determinate → NO_CANDIDATE; candidat eligibil → SELECTED. Nu transforma UNKNOWN obligatoriu în eligibilitate. CandidateAssessment nu este credential.
+
+Filtre F01–14 și motive de conservare (sinteză bazată pe M-034/M-036 și documentul contractual M-043):
+
+| F | Condiție |
+|---|---|
+| 01 | Identitate exactă resursă/config/revizii/catalog/mapping |
+| 02 | Stare administrativă ENABLED |
+| 03 | Calificare pozitivă actuală și capabilități/output calificat |
+| 04 | Restricted, allowlist exactă |
+| 05 | Constrângeri misiune, permisiune explicită curentă |
+| 06 | Date/risc/destinație exactă și permisă |
+| 07 | Capabilități obligatorii |
+| 08 | Modalități input/output și context/output; NA doar justificat |
+| 09 | Disponibilitate, detectare, cooldown, prospețime |
+| 10 | Capacity/DemandBinding coerent, repetări finite pozitive, observații actuale |
+| 11 | Free-only confirmat exact prin R2; Max nu îl relaxează |
+| 12 | Deadline global și estimare conservatoare cu slack pozitiv |
+| 13 | Competență aprobată, suite/config, eșantioane, praguri obligatorii; opțional UNKNOWN distinct de NA |
+| 14 | Excludere resurse/familii, diversitate informativă distinctă de independență |
+
+Toate filtrele trebuie satisfăcute sau NA justificat; fără scor competitiv pentru candidat neeligibil. Politicile Q/A/L/C/H în basis points:
+
+| Profil | Q | A | L | C | H |
+|---|---:|---:|---:|---:|---:|
+| Economy | 3500 | 1000 | 1500 | 3000 | 1000 |
+| Balanced | 5000 | 1500 | 1500 | 1000 | 1000 |
+| Max | 7500 | 1000 | 1000 | 0 | 500 |
+
+Q=floor(suma ponderată/10000) numai scoruri compatibile și aprobate; lipsă opțională zero contribuție, fără renormalizare; tool Q NA fără scor inventat; A=10000 pentru eligibil, C=10000 pentru gratuitate confirmată; L=max(0,floor(10000*(L_ref−P95)/L_ref)), H=min(10000,floor(10000*repetări/N_ref)); referințe fixe pozitive, nu normalizare între candidați. Scor raw=sum(w_i*x_i) ∈ [0,100000000]. Ordine: clasa EXACT_DETERMINISTIC calificată și potrivită complet sarcinii; scor raw desc; Q desc; ResourceKey canonic asc. Tie determinist și permutări același digest; ponderi fixe fără învățare. Deadline: max(P95*operațiuni, durată totală declarată) comparat cu timpul rămas; necesar slack pozitiv; nu promite terminarea reală.
+
+Trasabilitate RM-T11–16: ranking determinist (T17–22), Eco/Balanced/Max (T17–19), competențe domeniu (T13–14,17–19), instrumente deterministe (T15), excluderea familiilor la review (T16; nu independență epistemică), indisponibilitate înaintea execuției (T05–06,09–12,21, doar planificare). TR-C01 filtre înainte rank, C02 determinism, C03 plan fără autoritate, C04 identitate exactă (P, binding real I4), C05 fallback delimitat (P alternative, D operațional I5), C06 fără replay automat (C), C07 revocare/stop (C, autoritativ I4/I5), C08 diversitate ≠ independență, C09 Learning OFF/Shared Experience 1.0 (C), C10 Restricted.
+
+M-031/M-034 aplicabilitatea în I3 (documentată și de M-037 / M-043 validation): O = 02/03/08/12/13/14; P = 04/05/06/07/09 (RMS-09 D pentru fallback operațional); C = 01/10/11/15. Nu interpreta 15/15 familii reconciliate ca 15 PASS operaționale. O obligație de etapă; P doar partea informațională; C conservare; D amânat. RM-ST original nu trebuie rescris; transferă M-031 când ai nevoie de formularea literală.
+
+## 7. M-036 — sursa normativă originală pentru remediere
+
+**Anexa A reproduce integral M-040/M-036, fără rescrierea constatărilor.** Fișierul M-040 din această conversație a fost verificat în timpul predării: 30.134 bytes, 732 linii, SHA-256 `b837cc198d85a520799c211a95c7216aa92bf23147e8edfa7c7e5f3ff15e5a9b`. Conține toate cele 16 secțiuni ale raportului M-036; conversiile vizuale sunt marcate editorial. Referințele la probe sunt cele originale, nu loguri brute incluse. În caz de neconcordanță între sinteza de aici și anexa A, prevalează textul original și deciziile ulterioare explicite.
+
+**Verificări M-036 documentate ca efectuate independent în mandatul istoric:** reconstrucție R1→R2→M035 cu patch-uri exacte; SHA-256 patch M035 `3d829495f8bcc4fe2cebd93638a118d01ba4f4e34080b16ffd17187301f5cc92`, 108.992 bytes; 19/19 fișiere cumulative, 7/7 postimagini, recalcul proiecție tree M035 cu 185/185 identități B2, 6/6 module R1/R2, 12/12 fișiere R2 neschimbate; test T15 numai linia inventarului cu `router.py`. 24/24 teste proprii (16 router+6 ranking+2 izolare/conservare), 1,773 s, Linux CPython 3.13.5 `-I -S -B`, zero FAIL/ERROR/SKIP și evenimente refuzate de harness. După execuție overlay conservat. ZIP M035 original BLOCKED, manifest intern 23 fișiere neconfirmat complet, NOT RUN checkout B2 complet, Windows/Docker/CI. Proiecția structurală ≠ bytes checkout. Aceste rezultate nu sunt repetate astăzi.
+
+Verdict original: **NO-GO — ACCEPTARE FINALĂ RM-I3; CONDITIONAL GO pentru conservarea candidatului M-035 și reconcilierea focalizată.** 6/8 decizii M-034 PASS (CL02/CL03 PARTIAL); 12/14 filtre PASS (F10/F13 PARTIAL); 20/24 familii normative PASS (T09/T19/T21/T24 PARTIAL), deși execuția 24/24 PASS. Nu declara ZERO defecte deoarece suita trece. 1 P1 contractual, 2 P2; nicio operațiune reală peste limite demonstrată; zero P0 demonstrate. Toate aceste rezultate sunt legate de identitatea exactă M-035, nu de M-043.
+
+### 7.1. Localizare și obligații originale (textul complet în anexa A)
+
+| ID | Titlu/formulare originală din registrul M-036 | Severitate / dovadă |
+|---|---|---|
+| M036-F01 | Relația insuficient definită și verificată dintre observațiile hardware și estimarea Capacity | P1 contractual; §5.2 `router.py:512–550`, `_capacity_binding()`; probă RAM snapshot 4 bytes, necesar 8, proiecție 16, R2 2 repetări, F10 PASS și SELECTED. Nu orice diferență este contradicție: total/disponibil/used/plafon distinct trebuie separate. |
+| M036-F02 | Deadline global expirat clasificat NO_CANDIDATE pentru inventar gol | P2; §10.2 `_global_failure()`, `router.py:742–773`, RoutePlan 813–822; deadline viitor și expirat cu inventar gol ambele NO_CANDIDATE, expirat trebuie BLOCKED. |
+| M036-F03 | Competență opțională UNKNOWN reprezentată prin filtrul NOT_APPLICABLE | P2; §9.2 `router.py:573–592`; SELECTED legitim posibil, F13 NA/SATISFIED, Q UNKNOWN/0; motiv explicit OPTIONAL_UNKNOWN fără a transforma opțional în obligatoriu. |
+| M036-Q01 | ZIP original și manifest intern integral inaccesibile | Blocaj probatoriu M-036 |
+| M036-Q02 | Checkout complet B2 și calificare integrată | NOT RUN M-036 |
+
+Formulările originale ale corecțiilor §14:
+
+| ID | Corecție |
+|---|---|
+| M036-C01 | Reconcilierea semantică a observațiilor hardware cu proiecțiile R2 aplicabile |
+| M036-C02 | Clasificarea deadline-ului global expirat |
+| M036-C03 | Justificarea exactă a competențelor opționale UNKNOWN |
+| M036-C04 | Completarea probelor și verificarea artefactului final |
+
+Formulările originale ale controalelor §14.1:
+
+| Control propus | Dovadă obligatorie |
+|---|---|
+| I3-R01 | Date hardware semantic contradictorii nu produc recomandare pozitivă |
+| I3-R02 | Date hardware coerente și suficiente păstrează selecția legitimă |
+| I3-R03 | Deadline expirat produce BLOCKED chiar dacă inventarul este gol |
+| I3-R04 | Competența opțională necunoscută păstrează contribuția zero și justificarea UNKNOWN |
+
+Original: „Aceste controale pot fi introduse ca subteste ale familiilor existente. Nu impun artificial creșterea numărului total de metode de la 24 la 28.” M-043 a ales patru metode distincte; acest număr nu este o cerință normativă nouă. Nu modifica modulele R1/R2 deja acceptate fără mandat distinct. Nu implementa al doilea Capacity Manager. Expirarea oricăror observații hardware utilizate trebuie să limiteze RoutePlan.
+
+### 7.2. Matricea M-036 (acoperire; toată suita executată PASS)
+
+T01 contracte/politici PASS; T02 identitate PASS; T03 DemandBinding PASS; T04 filtre înainte rank PASS în corpus; T05 Restricted/admin PASS; T06 constrângeri/permisiuni PASS; T07 date/destinație PASS informațional; T08 capabilități/context PASS; T09 Capacity/UNKNOWN PARTIAL F01; T10 cost/Free-only PASS; T11 snapshot/expirare PASS; T12 availability/deadline PASS pentru corpus; T13 profiluri aprobate PASS; T14 praguri obligatorii PASS; T15 instrument determinist PASS; T16 excludere familii PASS; T17 profile PASS; T18 normalizare PASS; T19 opționale PARTIAL F03; T20 determinism/tie PASS; T21 rezultate distincte PARTIAL F02; T22 justificare/fingerprint PASS în corpus; T23 izolare/alternative PASS sintetic; T24 conservare PARTIAL checkout complet. Nu modifica verdicturile istorice retrospectiv.
+
+## 8. M-043 și starea post-M-040 — RAPORTAT, nu calificare proprie
+
+Surse consultate direct în timpul handover: `manifest.json` M-043 (5.448 bytes), `corrective-matrix.json` (901 bytes), `resource-management-router-contract-v1.md` (19.486 bytes), `resource-management-rm-i3-validation.md` (10.688 bytes), `M043-archive-replay-tests.txt` (4.238 bytes), `NAZERA_M-037_R2_SECURITY_Review_M043.md` (6.457 bytes), M-041. Nu s-au rulat cod, teste ori calificare nouă pentru M-043 în această predare.
+
+### 8.1. Identitatea declarată și manifestul M-043
+
+- Arhivă `NAZERA-v0.13.1-RM-I3-R2-M043-delta.zip`, 65.630 bytes, SHA-256 `e9d94d767d0474235b4dd7593ffc19bd9c3bb8049966ee77ae9f1dac8efde936` **raportat**. Arhiva a fost găsită în Library; octeții nu au fost materializați pentru această predare. Nu o declara verificată binar de Arhitect II.
+- Schema `nazera.corrective-delta/1.0`, implementation_mandate M-042, mission M-043, source_tree `39b6e8af015e3f7ab578d287dfeb6cf7483abe3a`, candidate_tree `f65cbe26cb0a46c4c6f83d5b0ccde2fb236b25ab`, source/candidate 204 bloburi, B2 185 projected, 6 module R1/R2 conservate. Acceptance: `NOT ACCEPTED — functional delta only; M-037 independent SECURITY and integrated qualification pending` (text manifest, anterior follow-up-ului SECURITY).
+- Manifest declară 14 fișiere hash-uite, ZIP 15 intrări conform jurnalului. Cinci modificări față de M035, niciun fișier repo adăugat. `delta-vs-M035.patch` 39.274 bytes SHA-256 `ab1348604e2f7d380145aa1c0e08d3d118ed194319c3007368df4e4b26a2a234` (SECURITY a recalculat independent, nu Arhitect II în acest handover).
+
+| Cale | Bytes post | Git blob pre → post | SHA-256 post din manifest |
+|---|---:|---|---|
+| resource_management/router.py | 51938 | `cf23c963c72498b68a7682dec250eba5876122d0` → `60dfc7a929ba09a4f9b00e4dac6cc1728ab96ccc` | `c2de3dd8e7211cf502915a9d1f153a7dd427af40f2d7afb7842faa9e09af4106` |
+| tests/test_rm_router.py | 31736 | `cd0a6ee421d070633745544001f13f8f76b44705` → `4cafadddce22186ecbde8d80275e12bb06aa85a4` | `bb9965223247f27a5ad7729596cf74ef6724e19048c8e1f1c4cf66078c6626d2` |
+| tests/test_rm_ranking.py | 9651 | `e45a0a426d8aa51d69a18912570070ad22fbe2d0` → `dc0e24fc31041b9a755e3ddcfcd79951e717fa20` | `ef251b593e441db805f3bf0c061361362daf38cb16cc41b583687d9bb263c38a` |
+| docs/resource-management-router-contract-v1.md | 19486 | `a9535c2601df54b5e79dd15abc8b400c4033adf3` → `0ced6f22ea322f80a16e888b60f829d9f50df7a5` | `52f77e603c8450cadbb10945f53edac33fc43ad7fe672be9443175a1b9dc3af4` |
+| docs/resource-management-rm-i3-validation.md | 10688 | `36cfe4ee0fd4129e8440b5ff2dfa420e9d9386b6` → `487450cc19156c791a6bd453258ecdb6ba6e922f` | `c280c9becf6559b8a8ddcb440293fb7fbe8313712839536dc5ba7bc6f9012be0` |
+
+SHA-256 router.py pre M035 `71e40786f55b37667f511185dfd22ba10385b77970cdcb0db0365e0a032cd9ac` (46.916 bytes, 850 linii), post M043 51.938 bytes, 943 linii. SECURITY follow-up a verificat 3/3 digesturi router pre/patch/router post, fără execuție.
+
+### 8.2. Remedieri declarate de implementator (sinteză a contractului M-042/M-043, nu verdict de audit)
+
+C01: `CandidateInput.hardware_bindings`, tuplu imutabil `HardwareBinding(counter, metric, relation)`; CounterKey exact incluzând layer, unit, window, scope; metric RAM/VRAM/CONCURRENCY. Exact un binding per hardware requirement aplicabil; foreign/conflict refuzat, lipsă/pozitiv neinventariat UNKNOWN, canonicalizarea în request digest; duplicate counter bindings contract invalid. SAME_LIMIT = snapshot total vs limit; SAME_CONSUMED = used vs consumed; SAME_REMAINING = available vs remaining; DISTINCT_TOTAL/USED/AVAILABLE = alt plafon semantic, fără echivalare numerică arbitrară. SAME necesită cantitate și bază contabilă comparabile, current KNOWN, timestamp egal în fereastră, unitate corectă. Contradicție `HARDWARE_CONTRADICTION`; relație lipsă/expirată/estimated/necunoscută `HARDWARE_RELATION_UNKNOWN`; niciuna nu poate ranka. Observație totală/disponibilă sub necesar este imposibilitate independentă chiar dacă plafon distinct; used nu este available. R2 rămâne estimator unic, fără dublă deducere. Expirarea observației hardware limitează planul. Autenticitatea semanticii/inventarului = I4. Contract router/1.0 păstrat cu câmp aditiv și motive noi; fingerprinturile se schimbă ca efect intenționat (chiar și câmp gol).
+
+C02: deadline explicit ≤ as_of produce BLOCKED / DEADLINE_INFEASIBLE înainte de evaluarea candidaților, inclusiv inventar gol; viitor sau NA legitim păstrează NO_CANDIDATE gol. C03: opțional UNKNOWN rămâne UNKNOWN, contribuție zero pe dimensiunea lipsă, fără renormalizare; dacă pragurile obligatorii trec, F13 PASS cu OPTIONAL_UNKNOWN, motiv păstrat în reason_codes, Q state/reason și optional_quality_unknown. Tool fără dimensiuni obligatorii NA veritabil cu OPTIONAL_NOT_APPLICABLE; cerința obligatorie de competență nu se poate eluda. C04: implementatorul raportează verificări arhive, 185 B2 în proiecție, patch replay, 6/6 module, 14/14 fișiere overlay nemodificate, 204 bloburi, log. **Nu este închisă independent calificarea integrată**.
+
+Acoperire declarată I3-R01: RAM/VRAM/concurență contradictorii, inclusiv diferențe când ambele suficiente; relații lipsă/stale/estimated/NA, timestamp neconcordant, plafon fizic mai mic, binding greșit/duplicat/conflict și candidat alternativ. R02: total/used/remaining coerent, distinct suficient, contabilitatea rezervărilor conservată, expirare, canonicalizare/fingerprint, lipsă inventar pentru necesar pozitiv. R03: deadline trecut/limită exactă, inventar gol/negol, viitor/NA și selecție legitimă. R04: toate/parțial dimensiuni opționale unknown, fără renormalizare, motive, model cunoscut, tool NA legitim, mandatory unknown exclude. Acestea sunt afirmațiile matricei implementatorului; evaluatorul trebuie să verifice aserțiunile și să reproducă în domeniul autorizat, nu să le promoveze automat la PASS propriu.
+
+### 8.3. Jurnalul efectiv disponibil și starea probelor
+
+`M043-archive-replay-tests.txt`: RAPORTAT de implementator, Linux CPython 3.13.5, flags 1/1/True (izolat/no site/no bytecode), 28 metode în 2,542 s, zero failures/errors/skips, zero denied audit events; 24 T01–24 + R01/R02/R03/R04; cleanup PASS, overlay original neschimbat. Raportează verificări M035 ZIP 24 intrări/23 manifest, M043 ZIP 15/14, 185 B2 projected, 6 module, 14/14 overlay intact, tree M043. NOT RUN actual B2 blob byte checkout, full host T15 branch, Docker/Windows/CI, independent SECURITY. `M042-candidate-tests.txt` (3.611 bytes) este jurnal separat, SHA manifest `40072875e6915eb7a19a2c613fe4282ec2e669e105159b6c152a49c45bcb2279`; nu confunda cu replay-ul separat M043. `corrective-matrix.json` declară C01/C02/C03 PASS functional synthetic, C04 projected/externally recorded replay; Q02 NOT RUN, M037 NOT EVALUATED în implementare.
+
+Nu există un raport propriu M-044 în istoricul recuperat sau documentele găsite. Căutarea specifică în contextul personal a găsit numai predarea M-043 a implementatorului, M-040 și exemple de Diagnostic Studio cu M-044 demonstrativ; niciun raport/mandat M-044 integral sau verdict. Concluzia este INDISPONIBIL, nu că M-044 nu ar fi existat nicăieri. Dacă operatorul furnizează M-044 autentic sau confirmă acceptare ulterioară, actualizează checkpointul numai pe baza sursei.
+
+### 8.4. SECURITY — M-037/M-041 și follow-up M-043
+
+RAPORTAT din documentele SECURITY, nu reexecutat de Arhitect II. M-041 recuperează originalul M-037 cu șase controale statice favorabile: importuri standard/RM, Restricted/Free-only, ranking toate 14 filtre, plan informativ, fără apeluri operaționale directe, T15 numai inventar. M037-F01 proveniență autentică a constrângerilor/aprobărilor P1 potențial la I4; F02 identitatea politicii vs aprobare efectivă P1 potențial la I4; F03 NA vs opțional UNKNOWN P2 static (suprapus M036-F03, nu defect nou separat); F04 integritate binară și izolare independentă, lacună probatorie. F01/F02 nu blochează fundația izolată I3, dar nu PASS operațional; obligatorii înainte I4.
+
+Document follow-up `NAZERA_M-037_R2_SECURITY_Review_M043.md`: CONDITIONAL GO — STATIC SECURITY REVIEW; independent final gate PENDING. A recuperat patch-uri M035/M043, a aplicat 14 hunk-uri ale router.py textual și a verificat 3/3 digesturi; nu a materializat ZIP M043, nu a verificat complet arborele Git, nu a importat/rulat cod. F01/F02 DEFERRED TO I4; F03 ADDRESSED IN SOURCE (I3-R04 PASS raportat, închidere condiționată de dovezi); F04 PARTIAL CLOSURE (ZIP complet, manifest binar, arbore complet și izolare runtime restante). Nicio încălcare operațională nouă identificată static. RM-I3 NOT ACCEPTED prin predarea SECURITY. În registrul de flux, rezultatul SECURITY poate apărea RESULT_READY prin NEXUS; raportul este disponibil, dar acceptarea gate-ului rămâne PENDING. Nu lansa campanie paralelă SECURITY.
+
+## 9. Gate-ul restant și următoarele acțiuni (propuneri, NU mandate)
+
+Ultimul verdict propriu pe M-035 este NO-GO; M-043 este un candidat nou cu remedieri raportate, nu un verdict propriu asupra lui. Nu îl respinge automat din cauza defectelor deja remediate declarat, nici nu îl accepta fără probe. Starea reală a unui eventual M-044 este necunoscută.
+
+În ordinea dependențelor, numai după mandat explicit:
+
+1. Confirmă identitatea și dispoziția Project Control pentru M-043 sau succesorul real. Dacă există M-044 executat, recuperează originalul și dovezile înainte să repeți. Dacă nu, operatorul poate atribui calificarea independentă focalizată. Confirmă accesul la ZIP M043 exact și M035 preimagine, manifest, patch și normele M-040/M-034/M-031. Nu substitui arhiva printr-un fișier cu același nume. Verificare SHA-256 bytes, inventar fără intrări neașteptate, hashuri manifest, pre/postimagini, proiecție și aplicare controlată; dacă nu există acces la octeți, BINAR BLOCKED chiar dacă textul și bloburile sunt corecte.
+2. Calificare tehnică focalizată C01–C04, I3-R01–04 + T09/T19/T21/T24; conservarea restului T01–24, 14 filtre, 8 decizii, RoutePlan, normalizare, deadline/expirare, P50/P95, justificare și ranking. Verifică aserțiunile și comportamentele pozitive; 28/28 raportate nu echivalează cu independent PASS. Doar dacă este autorizat, reexecută pe copie exactă în mediu sintetic sigur. Nu redeschide RM-I1/RM-I2 acceptate; nu altera modulele lor. Separă verdict static, probe sintetice efective, proiecție Git și calificare integrată.
+3. Calificare locală cumulativă I3 autorizată separat, preferabil reutilizată de Architecture II și SECURITY în loc de campanii identice. Exact B2→R1→I2-R2→M035→M043, arbori exacți; 185/185 bytes Git B2 conservați, 6/6 module R1/R2, 6/6 pinuri T15 efectiv exercitate, overlay neschimbat, fără modificări neautorizate. T23 și T24 complete; audit hook nu este OS isolation. Docker dedicat non-root, offline și limitat numai dacă autorizat, fără date reale și credențiale. 24 familii + cele patru corective aplicabile (28 metode dacă același candidat), zero FAIL/ERROR/SKIP, zero efecte operaționale noi, zero recomandări neeligibile în corpus. Păstrează loguri brute, exit codes, aserțiuni și acoperire, SHA-uri, identitate runtime, inventar pre/post, cleanup. Închide M036-Q01/Q02 și M037-F04 în domeniul demonstrat. Nu număra R01–04 de două ori.
+4. SECURITY completează dispoziția independentă finală pentru exact candidatul calificat; reutilizează probele acceptabile furnizate de Arhitect II/Codex. M037-F03 corespondent M036-F03, nu contabiliza separat; F01/F02 transfer obligatoriu I4 fără PASS operațional.
+5. Project Control decide ACCEPTED sau NOT ACCEPTED pentru RM-I3. Niciun merge/release/I4/I5/I6 fără mandat. Înainte de I4, condițiile de autenticitate a datelor, tarifelor, cotelor, politicilor și aprobărilor; binding la necesarul real, resursă, cerere și receipt; grant/recheck/revocare/stop; rezervări concurente, contabilizare reală, stare incertă persistentă; fără replay/refund neautorizat. Nicio activare Learning prin trecerea I3.
+
+Pragurile originale M-036 §15 (vezi anexa A) sunt: SHA-256 candidat final confirmat, manifest/patch integral, B2 185/185 efectiv, module 6/6, toate testele I3 și C01–03 PASS, FAIL/ERROR/SKIP 0, T15 6/6 pinuri, recomandări neeligibile în corpus 0, efecte operaționale noi 0. Nu sunt praguri noi impuse în handover. Nu cere o campanie CLE, SEC-002, NEBS, Q2/Q3 ori regresii istorice generale, în afara unui motiv concret și mandat.
+
+## 10. Registrul artefactelor și transferul efectiv
+
+**Distincție:** nume/ID Library permit localizare în contextul vechi, nu garantează acces nou. Digestul ZIP declarat nu este hash verificat în predarea curentă. Atașează efectiv sursele originale în noul chat, nu doar URL-uri temporare. Nu include secrete. Nu inventa un fișier sau un link.
+
+| Artefact / versiune | Dimensiune și SHA-256 | Proveniență / stare | Acțiune transfer |
+|---|---|---|---|
+| `M-040_M-036_Normative_Source_Recovery.md` | 30.134 bytes; `b837cc198d85a520799c211a95c7216aa92bf23147e8edfa7c7e5f3ff15e5a9b` | CONFIRMAT bytes în container în această predare, 732 linii, original M-036 în conversie Markdown | Anexa A inclusă integral; original standalone disponibil, păstrează pentru Worker I |
+| `NAZERA-v0.13.1-RM-I3-R1-M035-delta.zip` | 102.142 bytes; `ece6575a79b5896669a68cbc642d897a8b05bc3ca9b34b1bcdb86bcbb87a456c` | Library `/NAZERA/`, ID `file_00000000ef78821091299bb618e07784`; hash raportat, M036 ZIP BLOCKED; implementator M043 raportează verificare | Obligatoriu pentru preimagine/qualificare M043; operator să transfere ZIP original |
+| `NAZERA-v0.13.1-RM-I3-R2-M043-delta.zip` | 65.630 bytes; `e9d94d767d0474235b4dd7593ffc19bd9c3bb8049966ee77ae9f1dac8efde936` | Library `/NAZERA/`, ID `file_00000000b8d4821095821fdc89729890`; raportat, neconfirmat binar propriu | Prioritar ZIP original |
+| `manifest.json` M043 | 5.448 bytes; SHA extern necunoscut | ID `file_00000000722c8210bcec65e1b2ac8229`; citit integral, nu confunda cu alte manifeste cu același nume | Original din ZIP, verifică și copia separată |
+| `delta-vs-M035.patch` | 39.274 bytes; `ab1348604e2f7d380145aa1c0e08d3d118ed194319c3007368df4e4b26a2a234` | ID `file_000000009c0c8210b50d722967521896`; SECURITY recalculat, nu propriu în această predare | ZIP + copie dacă necesar |
+| `tree-projection.json` M043 | 5.647 bytes; `b1be2230e407c2ef0fe3a5e266c993547fa3320d5f56b9fa0b9abb23720b4208` (manifest) | ID `file_00000000ee7c8210a5a7fd46047815dd`; proiecție, nu checkout | Din ZIP |
+| `corrective-matrix.json` M043 | 901 bytes; `b64b82f0f00b8585b9f4d41c53383454d4124c31dd7dc9f57e16f61c8cf38aa0` (manifest) | ID `file_00000000021c8210aabfb0dec99579f6`; citit, dispoziții implementator | Din ZIP |
+| `M042-candidate-tests.txt` | 3.611 bytes; `40072875e6915eb7a19a2c613fe4282ec2e669e105159b6c152a49c45bcb2279` (manifest) | ID `file_00000000f5048210b652eb600c829486`; raportat | Din ZIP |
+| `M043-archive-replay-tests.txt` | 4.238 bytes; SHA-256 necunoscut în această predare | ID `file_000000005e2082109293887dcfde5163`; citit integral; jurnal extern separat | Transfer standalone, nu îl confunda cu M042 |
+| `resource-management-router-contract-v1.md` M043 | 19.486 bytes, hash în §8.1 | ID `file_000000005e2c8210a496291c3836c7d6`; contract corectiv citit | Din ZIP |
+| `resource-management-rm-i3-validation.md` M043 | 10.688 bytes, hash în §8.1 | ID `file_00000000a42c8210b948fa10b2a8d9b9`; matricea originală + corecții citite | Din ZIP |
+| `verify_m043_delta.py` | 6.728 bytes; `87f130d7da80804458c66bf5b51b4c73fb4a5e87b6b5d740154145b1131b7e82` (manifest) | ID `file_000000000f208210ac2020cc077bf68d`; script din predare, neexecutat aici | Din ZIP; inspectează înaintea execuției autorizate |
+| `M-041_M-037_Original_Security_Boundary_Review.md` | 18.016 bytes, SHA necunoscut | ID `file_00000000b3e08210a12252f42170989d`; text consultat; export raw refuzat | Transfer original separat |
+| `NAZERA_M-037_R2_SECURITY_Review_M043.md` | 6.457 bytes, SHA necunoscut | ID `file_0000000033dc8210aa9979d33c3d9fd2`; text integral consultat; export raw refuzat | Transfer original separat |
+| M-034 Architecture Rev1.0 `Text lipit(20261209-181244).txt` | 49.072 bytes, SHA necunoscut | ID `file_00000000fe1082109f3fe5c10ee40721`; original text accesibil, export raw refuzat | Transfer contract §§5–27,29–30 integral |
+| M-019 `M-019_M-012_RM-I1_Normative_Contract.md` | 565 linii în lectura istorică, SHA necunoscut | ID `file_0000000019688210bf0650397db7fb0e`; export raw refuzat | Transfer original pentru contracte, nu recalifica I1 |
+| M-028 `Text lipit(20261209-152801).txt` | SHA/dimensiune necunoscute aici | ID `file_0000000055888210802f8490326a50fb`; citit istoric, export raw refuzat | Transfer original dacă este necesar A01–12/RM-T |
+| M-031 — Consolidated Security Requirements Rev1.0 | Nume exact fișier/bytes/SHA necunoscute | Text original recuperat istoric în M-033/M-034; în această predare nu s-a identificat fișier original exportabil | Transfer original, nu rescrie 30 criterii din memorie |
+| M-030 raport brut și probe Docker | Nume exact/bytes/SHA necunoscute | Acceptare documentată în M-034 §1/M-039; loguri brute indisponibile aici | Transfer rezultate acceptate la nevoie, nu repeta campania |
+| M-044 / succesor real | INDISPONIBIL | Căutarea nu a recuperat raport/mandat original | Cere operatorului sursa numai înaintea mandatului relevant |
+
+### 10.1. Arhive istorice I1/I2 (referințe; transfer doar dacă necesare reconstrucției)
+
+| Candidat | Arhivă / transfer | Bytes / SHA-256 | Dovadă |
+|---|---|---|---|
+| M-013 | `NAZERA-v0.13.1-RM-I1-M013-delta.zip`, `M018-original-transfer.json` | 27.898 / `117caf15a6cf6d3fc5c113274d6767015adfb434d422c5f06d78ac6c244469ec` | Verificat independent istoric M-020 prin Base64, 10/10 intrări, 9/9 manifest |
+| M-022 | `NAZERA-v0.13.1-RM-I1-R1-M022-delta.zip`, `M022-RM-I1-R1-transfer.json` | 85.951 / `4fa583b61f8cb3348446d017859912850bb12f4c2e76ee4264a3195168b25448` | Verificat M-023, 19/19 intrări 18/18 manifest; M-022-2 denumire distinctă neconfirmată, tree R1 acceptat |
+| M-025 | `NAZERA-v0.13.1-RM-I2-M025-delta.zip` | 76.724 / `f2eaa3becf922c00c7b7fde6898b5db0fe45cba736bff951b90f52519df7e602` | M-026 binar verificat; SHA recalculat din atașament în handover, MATCH |
+| M-027 | `NAZERA-v0.13.1-RM-I2-R1-M027-delta.zip` | 100.391 / `2d3483a0d5dab42394d8bdb794d3de9b71ca4412fe7d4139f7133012e2eea4c9` | M-029 patch, M-033 ZIP ulterior confirmat; SHA recalculat în handover, MATCH |
+| M-032 | `NAZERA-v0.13.1-RM-I2-R2-M032-delta.zip` | 130.918 / `4e5b37b36d20b80715c65c802b35c7fa55ff006d0838caddb667978256c25015` | M-033 ZIP BLOCKED atunci; patch verificat, tree R2 acceptat M-030. Nu pretinde recalculul ZIP propriu |
+
+M-039 documente propuse: `PROJECT_STATUS.proposal.md` 6.468 bytes, `ROADMAP.proposal.md` 4.903 bytes, `REMAINING_REQUIREMENTS.md` 6.211 bytes; SHA neconfirmate aici. Sunt propuneri, nu fișiere aplicate. Cut-off M037 și blocajele documentare de atunci sunt depășite doar prin M-040/M-041; nu ignora condițiile reale de acceptare. Logurile brute și worktree-urile temporare ale M015/M020/M023/M026/M029/M033/M036 nu sunt garantate disponibile în chatul nou; rapoartele atestă execuțiile istorice, nu transferul lor automat.
+
+### 10.2. Checklist de transfer
+
+- [ ] Dosarul `CONTINUITATE_ARHITECT_II_2026-12-11.md`, integral, UTF-8.
+- [ ] M-040 standalone, dacă trebuie folosit de alți agenți (anexa A deja integrală în acest dosar).
+- [ ] Originalele M-034, M-031, M-019, M-028; contractele sunt mari, trebuie puse la dispoziție separat. Materializarea raw a M034/M019/M028 în această predare a fost refuzată; M031 nu a fost identificat ca fișier exportabil. Nu sunt atașate ca originale fictive.
+- [ ] ZIP-urile exacte M035 și M043, manifest, patch, matrice, loguri M042/M043; copia separată a replay-ului dacă nu este în ZIP.
+- [ ] M041 și follow-up SECURITY M037/M043; textul consultat nu poate fi exportat ca raw în această predare.
+- [ ] Probe acceptate M030/M024 și baseline-uri Git exacte, dacă sunt necesare viitoarei calificări, nu ca motiv de repetare.
+- [ ] Raport/mandat M044 sau succesor real, dacă există la operator; confirmarea identității și acceptării de către Project Control, nu rezultate demo NEXUS.
+- [ ] Confirmă faptul că noul chat vede conținutul și octeții necesari. O referință Library, un path sandbox vechi sau un screenshot nu sunt acces efectiv.
+- [ ] Verifică SHA-256 la primire; pentru surse mari care nu au hash confirmat calculează când octeții sunt disponibili, fără a inventa digest anterior.
+
+## 11. Ultimul mandat propriu confirmat — integral
+
+Textul operatorului, reprodus din conversație:
+
+> # Project Control — M-040
+> ## Normative Source Recovery — M-036
+> M-038 este BLOCKED din cauza indisponibilității raportului original M-036.
+> Recuperează din istoricul propriei conversații raportul integral M-036 privind calificarea RM-I3-R1.
+> Predă formulările originale M036-F01–03, M036-C01–04, I3-R01–04, verdictul și referințele probelor justificative.
+> Distinge explicit informațiile originale de eventualele reconstrucții. Nu inventa cerințe lipsă.
+> Nu repeta calificarea, nu modifica repository-ul și nu extinde mandatul.
+> Predă raportul într-un singur fișier Markdown, destinat transferului către WORKER_GPT_I.
+> Începe raportul cu M-040. STANDBY după predare.
+
+Stare: DELIVERED, SOURCE RECOVERED. Documentul M-040 este prezent, integral, verificat; nu are restanțe proprii de redactare. Blocajul documentar privind lipsa M-036 poate fi închis prin transfer. Contractul M043 citează M-040, ceea ce confirmă că implementatorul declară folosirea sursei; nu echivalează cu acceptare finală. Ultima solicitare actuală este predarea contextului; nu este o nouă misiune de calificare. **Nu există mandat activ propriu confirmat. STANDBY.** M044 și succesorii nu sunt cunoscuți ca mandate reale în sursele accesibile, nu se reiau automat. Condiția reluării: operatorul furnizează mandat explicit și identitatea/sursele necesare; dacă există o probă deja confirmată, o reutilizezi, nu o refaci.
+
+## 12. Preferințe de colaborare și livrare
+
+Limba română, răspunsuri directe, rapoarte scurte la evenimente importante. Începe raportul cu ID-ul mandatului, identitatea exactă, rezultate, limitări, verdict, STANDBY după predare. Pentru rapoarte lungi, TXT/Markdown descărcabil; pentru cod/artefacte, fișiere sau ZIP cu SHA-256 calculat efectiv când posibil, fără panouri lungi Canvas/Document. Nu promite muncă în fundal. Nu crea un mandat nou printr-o recomandare. Evită duplicarea testelor și a consumului de resurse. Dacă un document lipsește, consultă sursa exactă disponibilă înaintea interpretării; dacă nu se poate, BLOCKED/INDISPONIBIL și descrie ce este necesar. Folosește hashuri, versiuni, loguri, line ranges și trasabilitate, nu afirmații generale. Pentru viitorul UI al NEXUS: preferința utilizatorului este seamless premium minimalist, navigație compactă, inspector contextual, fără chat duplicat; această preferință de design nu schimbă contractele tehnice ale Arhitectului II.
+
+## 13. Limitele acestei predări
+
+Acesta este un dosar de continuitate. S-a citit istoricul propriu, fișierul M-040, documente normative și surse de predare post-M-040 disponibile (M043 manifest/matrice/contracte/log, M-037 follow-up și M041), s-a căutat M-044 și s-au verificat hashurile documentului M-040 și ale celor două ZIP istorice M025/M027 disponibile în container. Nu s-au pornit teste noi, nu s-a aplicat niciun patch, nu s-a modificat repository-ul, nu s-a reinterogat main pentru stare curentă, nu s-a recalificat M-043. Originalele mari M034/M019/M028/M041 și review-ul SECURITY au fost identificabile/citibile, dar materializarea raw a fost refuzată; M031 original exportabil și M044 original nu au fost recuperate. Lista de transfer marchează aceste lacune. Datele istorice rămân legate de mandatul și candidatul lor. Organizarea dosarului, clasificările de proveniență și ordinea acțiunilor sunt editoriale, nu cerințe normative noi.
+
+---
+
+# ANEXA A — M-040 integral, conținând raportul original M-036
+
+Următorul bloc este copierea integrală a documentului M-040 verificat în această sesiune, cu nota sa de fidelitate. Nu reprezintă o repetare a calificării, iar raportul intern păstrează starea istorică de la 9–10 decembrie 2026. Starea de continuitate actualizată este în capitolele precedente. Orice dispoziție ulterioară explicită a Project Control prevalează.
+
+# M-040 — Normative Source Recovery — M-036
+
+**Destinatar:** WORKER_GPT_I, prin Project Control  
+**Scop:** deblocarea M-038 prin transferul raportului original M-036.  
+**Data recuperării:** 10 decembrie 2026  
+**Sursă:** răspunsul original al Arhitectului II la mandatul „Project Control — M-036 / Independent Qualification — RM-I3-R1”, disponibil integral în istoricul propriei conversații.
+
+## Notă de fidelitate și utilizare
+
+- Raportul de mai jos reproduce textul, tabelele, identitățile, rezultatele și concluziile originale ale M-036. Formulările M036-F01–03, M036-C01–04 și I3-R01–04 sunt transcrise literal, fără reformulare normativă.
+- Singura reconstrucție editorială constă în conversia componentelor vizuale interactive (indicatori, bare, diagrame și carduri) în text și tabele Markdown. Aceste conversii sunt marcate cu „Conversie vizuală”. Nu reprezintă cerințe noi.
+- Referințele la cod, linii, teste și rezultate sunt cele din raportul original. Nu s-au efectuat verificări noi și nu se pretinde disponibilitatea logurilor brute sau a scripturilor temporare în acest fișier. Raportul original declara explicit că ZIP-ul M-035 nu a putut fi verificat binar.
+- M-040 este un transfer documentar, nu o nouă calificare, o aprobare de implementare sau o modificare a deciziilor Project Control. Nu se extinde mandatul M-038; orice dispoziție ulterioară a Project Control prevalează.
+
+**Localizare rapidă în raportul original:** M036-F01 §5.2; M036-F02 §10.2; M036-F03 §9.2; registrul §13; M036-C01–04 §14; I3-R01–04 §14.1; pragurile de calificare §15; verdictul și limitele §16. Referințele probelor sunt păstrate în secțiunile respective și în §1–3, §6–12.
+
+---
+
+# M-036 — Independent Qualification — RM-I3-R1
+
+Arhitect II · Independent Technical Review · 9 decembrie 2026
+
+**Destinatar:** Project Control
+
+Evaluarea este limitată la candidatului M-035, Routerul determinist și interacțiunile sale cu contractele RM-I1/RM-I2 deja acceptate. Nu am repetat calificările generale ale etapelor precedente și nu am executat campania atribuită SECURITY.
+
+## 1. Identitatea candidatului și integritatea artefactelor
+
+| Element | Identitate |
+|---|---|
+| Repository | IoanNatanael/nazera |
+| Candidat | M-035 — RM-I3-R1 |
+| Contract Router | `router/1.0` |
+| Contract Resource Management | `rm/1.0` |
+| Arhivă | `NAZERA-v0.13.1-RM-I3-R1-M035-delta.zip` |
+| Dimensiune din metadate | 102.142 bytes |
+| B2 commit | `166dfeea9a2bbfbe0b26fbb65b8369c19e847859` |
+| R2 acceptat | `a10fe89b143335fdd71d1964b9fa277a45a8e065` |
+| Arbore candidat | `39b6e8af015e3f7ab578d287dfeb6cf7483abe3a` |
+
+SHA-256 autorizat al arhivei M-035:
+
+```text
+ece6575a79b5896669a68cbc642d897a8b05bc3ca9b34b1bcdb86bcbb87a456c
+```
+
+Accesul direct la octeții ZIP-ului original a fost refuzat. Am recuperat însă patch-ul cumulativ integral, manifestul, proiecția Git și documentația aferentă.
+
+Prin transferul textului patch-urilor în mediul local de verificare am putut reconstrui și executa **sursele exacte ale candidatului**, nu o implementare aproximativă.
+
+### 1.1. Verificarea criptografică
+
+*Conversie vizuală: indicatorii originali.*
+
+| Indicator | Rezultat |
+|---|---|
+| Patch-ul M-035 integral | PASS — 108.992 bytes |
+| Fișiere cumulative reconstruite | 19/19 |
+| Postimagini noi sau modificate | 7/7 PASS |
+| ZIP original M-035 | BLOCKED |
+
+SHA-256 recalculat pentru `delta-vs-R2.patch`:
+
+```text
+3d829495f8bcc4fe2cebd93638a118d01ba4f4e34080b16ffd17187301f5cc92
+```
+
+Coincide exact cu manifestul M-035.
+
+Am verificat suplimentar arhiva originală R1 recuperată din transferul reversibil M-022:
+
+- SHA-256 original: PASS.
+- Integritatea ZIP: PASS.
+- Fișierele declarate în manifest: 18/18 PASS.
+
+Patch-ul R2 a fost reconstruit cu SHA-256 identic manifestului M-032. Am aplicat efectiv, într-un director temporar, ambele patch-uri succesive, după verificarea precondițiilor de aplicare.
+
+**Reconstrucția R1 → R2 → M-035: PASS.**
+
+Integritatea tuturor celor 23 de fișiere declarate în manifestul ZIP M-035 nu poate fi certificată fără accesul la arhiva binară originală.
+
+---
+
+## 2. Conservarea baseline-urilor B2, R1 și R2
+
+Am recuperat direct din GitHub metadatele complete ale arborelui B2 și am recalculat arborele Git al candidatului, utilizând identitățile bloburilor calculate din cele 19 fișiere efectiv reconstruite.
+
+*Conversie vizuală: identitățile arborilor și compoziția candidatului.*
+
+| Etapă | Arbore | Bloburi | Rezultat |
+|---|---|---:|---|
+| B2 | `4c6d83c5f70aa39fea7a10f4a70d108d60125c35` | 185 | PASS |
+| R2 acceptat | `a10fe89b143335fdd71d1964b9fa277a45a8e065` | 198 | PASS |
+| M-035 | `39b6e8af015e3f7ab578d287dfeb6cf7483abe3a` | 204 | PASS |
+
+Toate identitățile recalculate coincid exact cu valorile autorizate.
+
+Compoziția arborelui M-035: 185 B2, 13 căi R1/R2, 6 fișiere I3 noi.
+
+### 2.1. Inventarul modificărilor
+
+| Fișier | Operațiune |
+|---|---|
+| `resource_management/router.py` | Adăugat |
+| `tests/test_rm_router.py` | Adăugat |
+| `tests/test_rm_ranking.py` | Adăugat |
+| `tests/test_rm_router_isolation.py` | Adăugat |
+| `docs/resource-management-router-contract-v1.md` | Adăugat |
+| `docs/resource-management-rm-i3-validation.md` | Adăugat |
+| `tests/test_rm_i1_foundation.py` | O singură modificare autorizată |
+
+Toate cele șase module Python acceptate RM-I1/RM-I2 sunt conservate cu identitățile Git originale.
+
+### 2.2. I1-T15
+
+Modificarea efectivă este exclusiv:
+
+```diff
+- {'__init__.py','contracts.py','catalog.py','competency.py','capacity.py','telemetry.py'})
++ {'__init__.py','contracts.py','catalog.py','competency.py','capacity.py','telemetry.py','router.py'})
+```
+
+Prin inversarea modificării, testul I3-T24 verifică identitatea exactă a preimaginii R2.
+
+**Nicio aserțiune precedentă nu a fost eliminată.**
+
+| Verificare | Verdict |
+|---|---|
+| Conservare module R1/R2 | 6/6 PASS |
+| Fișiere R2 neschimbate | 12/12 PASS |
+| Conservare bloburi B2 în proiecție | 185/185 PASS |
+| Modificări ale căilor existente în B2 | 0 |
+| Checkout complet B2, cu octeții tuturor bloburilor | NOT RUN |
+
+Ultimul punct rămâne distinct de dovada structurală a arborelui Git.
+
+---
+
+## 3. Reexecutarea independentă I3-T01–24
+
+Am utilizat harnessul original M-035, după verificarea SHA-256 a acestuia, într-un mediu temporar separat.
+
+*Conversie vizuală: indicatorii execuției independente.*
+
+| Indicator | Rezultat |
+|---|---|
+| Teste I3 reproduse independent | 24/24 PASS |
+| FAIL / ERROR / SKIP | 0 / 0 / 0 |
+| Evenimente interzise detectate de harness | 0 |
+| Durata execuției independente | 1,773 s |
+
+| Suită | Implementator | M-036 independent |
+|---|---:|---:|
+| Router și eligibilitate | 16/16 | 16/16 PASS |
+| Ranking și justificare | 6/6 | 6/6 PASS |
+| Izolare și conservare | 2/2 | 2/2 PASS |
+| Total | 24/24 | **24/24 PASS** |
+
+Mediu: Linux, CPython 3.13.5, opțiuni `-I -S -B`, mediu curățat, fără pornirea produsului NAZERA.
+
+Identitățile tuturor celor 19 fișiere au fost conservate după execuție.
+
+**Cele 24 de teste trec efectiv.** Totuși, verificările suplimentare ale Arhitectului II au identificat trei aspecte semantice care nu sunt acoperite integral de suita livrată.
+
+---
+
+# 4. Calificarea deciziilor arhitecturale M-034
+
+Am confruntat implementarea efectivă cu documentul original M-034 — Architecture Revision 1.0, inclusiv deciziile din secțiunea 29 și criteriile din secțiunile 24–27.
+
+| Decizie | Obligație | Verdict M-036 |
+|---|---|---|
+| M034-CL01 | Contractele Routerului izolate în `router.py` | PASS |
+| M034-CL02 | DemandBinding și consumul coerent al estimărilor | PARTIAL |
+| M034-CL03 | Distincția NO_CANDIDATE / BLOCKED | PARTIAL |
+| M034-CL04 | Economy, Balanced și Max | PASS |
+| M034-CL05 | P95 în ranking, P50 în justificare | PASS |
+| M034-CL06 | Prioritatea instrumentelor deterministe calificate | PASS |
+| M034-CL07 | Alternative exclusiv informaționale | PASS |
+| M034-N01 | Normalizare și ranking determinist | PASS |
+
+*Conversie vizuală: conformitatea deciziilor arhitecturale — 6/8 PASS; 6 PASS, 2 PARTIAL.*
+
+Nu am identificat o divergență arhitecturală care să justifice reconstruirea Routerului.
+
+# 5. DemandBinding și consumul rezultatelor R2
+
+## 5.1. Mecanisme confirmate
+
+`DemandBinding` conservă identitatea cerinței, resursa exactă, versiunea, configurația, snapshotul, necesarul, proiecțiile și estimarea capacității.
+
+| Proprietate | Verdict |
+|---|---|
+| Binding cu sarcina exactă | PASS |
+| Binding ResourceKey și ResourceVersion | PASS |
+| Settings digest | PASS |
+| Numărul operațiunilor solicitate | PASS |
+| Minimele de input/output tokens | PASS |
+| Identitatea snapshotului | PASS |
+| Recalcularea estimării Capacity | PASS |
+| Recalcularea estimării Cost | PASS |
+| Refuzul estimărilor pozitive nejustificate | PASS în controalele existente |
+| Contradicțiile cotelor comune | PASS |
+| Coerența tuturor observațiilor hardware | PARTIAL |
+
+Un aspect favorabil important este că Routerul nu acceptă automat un `CapacityEstimate` doar pentru că fingerprintul acestuia a fost furnizat în DemandBinding.
+
+Recalculează estimarea prin funcțiile pure R2 și compară rezultatul.
+
+Această proprietate trebuie conservată în orice corecție ulterioară.
+
+## 5.2. M036-F01 — Reconcilierea incompletă a observațiilor hardware
+
+**P1 — lacună contractuală de coerență, cu rezultat pozitiv reprodus independent**
+
+Referință: `router.py:512–550`, în special `_capacity_binding()`.
+
+Implementarea reconciliază explicit observațiile `snapshot.quotas` cu proiecțiile Capacity. Nu există însă o reconciliere echivalentă pentru observațiile `ram`, `vram` și `concurrency` ale snapshotului.
+
+Am executat un control sintetic asupra unei resurse locale.
+
+| Element | Valoare |
+|---|---:|
+| Observație RAM din snapshot | 4 bytes |
+| Necesar RAM declarat | 8 bytes |
+| Capacitate indicată de proiecția separată | 16 bytes |
+| Repetări calculate R2 | 2 |
+| Filtrul F10 | PASS |
+| Rezultat Router | SELECTED |
+
+Valorile sunt intenționat mici pentru verificarea logicii deterministe, nu reprezintă o configurație hardware reală.
+
+*Conversie vizuală: controlul coerenței intrărilor hardware — RAM observată 4 bytes; necesar declarat 8 bytes; proiecție Capacity 16 bytes; rezultatul efectiv SELECTED.*
+
+Routerul utilizează rezultatul pozitiv R2 fără să stabilească relația semantică dintre observația hardware și proiecția locală.
+
+Controlul pozitiv, în care observația RAM a fost compatibilă cu proiecția, a returnat de asemenea SELECTED.
+
+### Interpretarea exactă
+
+Nu presupun că orice diferență dintre o observație RAM și un contor local constituie automat o contradicție.
+
+Snapshotul poate descrie capacitate totală, disponibilă sau utilizată, iar proiecția poate reprezenta un plafon distinct. Relația trebuie identificată explicit.
+
+Defectul constă în faptul că Routerul nu poate distinge aceste situații și nici nu impune reconcilierea atunci când observațiile descriu aceeași capacitate aplicabilă.
+
+Nu am demonstrat o execuție reală peste limitele hardware și nu redeschid calificarea aritmeticii R2.
+
+### Corecție necesară
+
+Project Control trebuie să dispună explicit asupra contractului dintre observațiile hardware ale snapshotului și proiecțiile Capacity.
+
+Recomand:
+
+- Conservarea semanticii exacte a observațiilor aplicabile.
+- Refuzul contradicțiilor determinate înaintea rankingului.
+- Tratament conservator când relația este necesară, dar necunoscută.
+- Reutilizarea calculelor R2, fără implementarea unui al doilea Capacity Manager.
+
+Autentificarea surselor și colectarea hardware reală rămân responsabilități RM-I4.
+
+---
+
+# 6. Matricea celor 14 filtre obligatorii
+
+Am verificat ordinea și implementarea filtrelor în `_assess()`, comparându-le cu M-034 §9.
+
+| Filtru | Condiție | Verdict |
+|---|---|---|
+| F01 | Identitate și configurație | PASS |
+| F02 | Stare administrativă | PASS |
+| F03 | Calificare și capabilități aprobate | PASS |
+| F04 | Restricted | PASS |
+| F05 | Constrângerile misiunii | PASS |
+| F06 | Clasificarea datelor și destinație | PASS |
+| F07 | Capabilitățile obligatorii | PASS |
+| F08 | Modalități și context | PASS |
+| F09 | Disponibilitate și cooldown | PASS |
+| F10 | Capacity și DemandBinding | PARTIAL — M036-F01 |
+| F11 | Free-only | PASS |
+| F12 | Deadline | PASS în evaluarea candidatului |
+| F13 | Competență | PARTIAL — M036-F03 |
+| F14 | Excluderea resurselor și familiilor | PASS |
+
+Toate cele 14 filtre sunt implementate.
+
+12 sunt acceptabile integral în domeniul evaluat, iar două necesită reconcilierea aspectelor descrise în prezentul raport.
+
+## 6.1. Filtrarea precedă rankingul
+
+*Conversie vizuală: fluxul original.*
+
+```text
+RoutingRequest — Cerințe, constrângeri și candidați expliciți
+  ↓
+F01–F14 — Evaluarea conjunctivă a eligibilității
+  ├─ FAIL / UNKNOWN → Excludere justificată → Fără scor competitiv
+  └─ PASS / NA justificat → Eligibilitate → Calcul ranking
+  ↓
+RoutePlan — Recomandare informațională, fără autoritate
+```
+
+Am confirmat că:
+
+- Candidații neeligibili nu primesc `weighted_score`.
+- `rank_candidates()` primește cererea completă, nu evaluări declarate eligibile de apelant.
+- `RoutePlan` este derivat din RoutingRequest.
+- Profilul Max nu elimină filtrele Restricted sau Free-only.
+
+Aceste proprietăți reprezintă o implementare favorabilă a TR-C01 și a părții informaționale RMS-02.
+
+# 7. Normalizarea, ponderile și rankingul
+
+## 7.1. Politicile aprobate
+
+*Conversie vizuală: ponderile procentuale din graficul original sunt echivalente cu tabelul original în basis points de mai jos.*
+
+| Indicator | Economy | Balanced | Max |
+|---|---:|---:|---:|
+| Competență | 3.500 | 5.000 | 7.500 |
+| Disponibilitate | 1.000 | 1.500 | 1.000 |
+| Latență | 1.500 | 1.500 | 1.000 |
+| Cost | 3.000 | 1.000 | 0 |
+| Headroom | 1.000 | 1.000 | 500 |
+| Total | 10.000 | 10.000 | 10.000 |
+
+Identice cu M-034.
+
+## 7.2. M034-N01
+
+| Indicator | Implementare | Verdict |
+|---|---|---|
+| Q | Agregare întreagă ponderată a competențelor aplicabile | PASS |
+| A | 10.000 numai pentru resurse eligibile | PASS |
+| L | P95, referință fixă și limită inferioară zero | PASS |
+| C | 10.000 pentru gratuitate confirmată | PASS |
+| H | Repetări R2 raportate la referința fixă | PASS |
+
+Formula aplicată:
+
+$$S_r=\sum_{i=1}^{5}w_i x_i$$
+
+cu:
+
+$$0\leq S_r\leq100\,000\,000$$
+
+Nu există normalizare dependentă de ceilalți candidați și nu se redistribuie ponderile pentru compensarea indicatorilor necunoscuți.
+
+## 7.3. Controlul comparativ din I3-T17
+
+Am recalculat separat scorurile de referință corespunzătoare fixture-urilor din test.
+
+*Conversie vizuală: scorurile exacte din graficul original.*
+
+| Politică | Model A | Model B |
+|---|---:|---:|
+| Economy | 89.50 | 75.00 |
+| Balanced | 85.00 | 74.25 |
+| Max | 77.50 | 82.25 |
+
+Scoruri exprimate pe o scară 0–100 pentru afișare. Implementarea compară scorurile întregi nerotunjite.
+
+Rezultatul independent al testului confirmă:
+
+| Politică | Câștigător |
+|---|---|
+| Economy | Model A |
+| Balanced | Model A |
+| Max | Model B |
+
+Modelul C, cu tarif pozitiv, este exclus în toate cele trei politici.
+
+**M034-CL04 și M034-N01: PASS.**
+
+## 7.4. Departajarea
+
+Ordinea efectivă este:
+
+1. Prioritatea clasei EXACT_DETERMINISTIC, dacă este aplicabilă.
+2. Scorul multicriterial superior.
+3. Competența Q superioară.
+4. ResourceKey canonic în ordine ascendentă.
+
+I3-T20 verifică permutările inventarului și cazurile de egalitate.
+
+Un control suplimentar executat independent a confirmat că inversarea ordinii a doi candidați identici ca scor produce același `decision_digest` și aceeași departajare canonică.
+
+**Determinism: PASS.**
+
+---
+
+# 8. P50, P95 și politica Telemetry
+
+Implementarea reutilizează estimările R2, fără modificarea algoritmului statistic deja acceptat.
+
+| Proprietate | Verdict |
+|---|---|
+| Verificarea politicii Telemetry | PASS |
+| Recalcularea estimării furnizate | PASS |
+| P95 utilizat în ranking | PASS |
+| P50 conservat în justificare | PASS |
+| Observații opționale expirate | UNKNOWN |
+| Contribuție pentru latență necunoscută | Zero |
+| Renormalizare favorabilă | Absentă |
+| Modificarea competențelor prin telemetrie | Absentă |
+
+În cazul unui deadline explicit, Routerul utilizează maximul dintre estimarea totală declarată și P95 înmulțit cu numărul de operațiuni.
+
+Acesta reprezintă un criteriu informațional conservator, nu o garanție de terminare.
+
+Implementarea refuză și cazul în care estimarea ocupă exact întregul timp rămas. Această decizie este documentată și conservatoare, deoarece nu ar mai exista un interval pozitiv de valabilitate pentru plan.
+
+**M034-CL05: PASS.**
+
+# 9. Competențele și instrumentele deterministe
+
+## 9.1. Competențele obligatorii
+
+Testele I3-T13 și I3-T14 confirmă următoarele proprietăți:
+
+| Control | Verdict |
+|---|---|
+| Profil aprobat | PASS |
+| ResourceVersion exact | PASS |
+| Settings digest exact | PASS |
+| Suita de evaluare compatibilă | PASS |
+| Referința profilului din snapshot | PASS |
+| Număr minim de eșantioane | PASS |
+| Toate pragurile obligatorii | PASS |
+| Compensarea unei competențe obligatorii insuficiente | Refuzată |
+| Competențe specifice domeniului | PASS |
+
+O resursă foarte competentă în matematică nu poate compensa încălcarea unei cerințe obligatorii din alt domeniu.
+
+## 9.2. M036-F03 — NOT_APPLICABLE utilizat pentru competența opțională necunoscută
+
+**P2 — diferență semantică și de justificare, reprodusă independent**
+
+Referință: `router.py:573–592`.
+
+Am verificat o sarcină fără praguri de competență obligatorii, pentru un model al cărui profil este UNKNOWN.
+
+Rezultatul:
+
+| Element | Rezultat efectiv |
+|---|---|
+| Decizie | SELECTED |
+| F13 | NOT_APPLICABLE |
+| Motiv F13 | SATISFIED |
+| Stare indicator Q | UNKNOWN |
+| Valoare normalizată Q | 0 |
+
+Selecția poate fi legitimă conform politicii aprobate pentru indicatorii opționali necunoscuți.
+
+Problema este reprezentarea contradictorie a justificării: competența este necunoscută, dar filtrul o prezintă drept inaplicabilă.
+
+M-034 permite contribuția zero pentru competența opțională necunoscută. Nu stabilește că aceasta devine NOT_APPLICABLE.
+
+### Corecție recomandată
+
+Conservarea selecției legitime în cazul dimensiunilor exclusiv opționale, dar reprezentarea explicită a motivului `OPTIONAL_UNKNOWN`.
+
+NOT_APPLICABLE trebuie rezervat situațiilor în care inaplicabilitatea rezultă efectiv din tipul resursei și cerința sarcinii.
+
+Nu recomand transformarea tuturor competențelor opționale în filtre obligatorii.
+
+## 9.3. Instrumentele deterministe
+
+I3-T15 demonstrează că un instrument determinist calificat poate fi preferat unui model LLM cu scor maxim, dacă satisface integral cerința.
+
+Instrumentul nu primește artificial o competență de 10.000.
+
+Dacă instrumentul este necalificat sau nu deține capabilitatea deterministă necesară, prioritatea nu se aplică.
+
+**M034-CL06 și RM-T14: PASS.**
+
+---
+
+# 10. SELECTED, NO_CANDIDATE și BLOCKED
+
+## 10.1. Comportamente confirmate
+
+| Situație | Rezultat verificat |
+|---|---|
+| Există candidat eligibil | SELECTED |
+| Catalog explicit gol, cu intrări globale valide | NO_CANDIDATE |
+| Toți candidații incompatibili funcțional | NO_CANDIDATE |
+| Capacitate insuficientă | BLOCKED |
+| Date obligatorii necunoscute | BLOCKED |
+| Constrângeri expirate | BLOCKED |
+| Identități contradictorii în inventar | BLOCKED |
+| Candidat eligibil și alți candidați excluși | SELECTED |
+
+## 10.2. M036-F02 — Deadline global expirat și inventar gol
+
+**P2 — diferență de clasificare normativă, reprodusă independent**
+
+Referințe: `_global_failure()`, `router.py:742–773`, și constructorul RoutePlan, liniile 813–822.
+
+Am executat două controale cu inventar explicit gol.
+
+| Scenariu | Rezultat |
+|---|---|
+| Deadline viitor | NO_CANDIDATE |
+| Deadline deja expirat | NO_CANDIDATE |
+
+Al doilea rezultat nu distinge o cerință temporală imposibilă de lipsa candidaților.
+
+Conform M-034 §8.1, NO_CANDIDATE presupune intrări globale valide. Expirarea unei constrângeri temporale obligatorii justifică BLOCKED.
+
+Nu este o eroare care produce selecția unei resurse neeligibile. Ambele rezultate rămân negative.
+
+### Corecție recomandată
+
+Verificarea deadline-ului global înaintea construirii rezultatului pentru inventarul gol, cu motiv explicit atunci când termenul a expirat.
+
+Se conservă semantica NO_CANDIDATE pentru incompatibilitățile funcționale cunoscute.
+
+**M034-CL03: PARTIAL până la reconcilierea acestui caz.**
+
+---
+
+# 11. RoutePlan: justificare, expirare și fingerprint
+
+## 11.1. Conținutul rezultatului
+
+| Proprietate | Verdict |
+|---|---|
+| Versiune contractuală | PASS |
+| Identitatea cerinței | PASS |
+| Digestul constrângerilor | PASS |
+| Revizia și digestul politicii | PASS |
+| Referințele snapshoturilor | PASS |
+| Resursa exactă recomandată | PASS |
+| Motivele excluderilor | PASS, cu observația F03 |
+| Scorurile normalizate | PASS |
+| Ordinea candidaților | PASS |
+| P50 și P95 | PASS |
+| Momentul evaluării explicit | PASS |
+| Fingerprint reproductibil | PASS |
+
+## 11.2. Expirarea recomandării
+
+I3-T11 și I3-T12 verifică valabilitatea planului în raport cu:
+
+- Snapshotul și observațiile utilizate.
+- DemandBinding.
+- Estimarea Capacity și tarifele.
+- Constrângerile misiunii.
+- Politica temporală și deadline-ul.
+
+`current_at()` conservă intervalul semi-deschis acceptat în R2.
+
+$$t_{\mathrm{evaluare}}\leq t_{\mathrm{as\_of}}<t_{\mathrm{expirare}}$$
+
+Un RoutePlan expirat nu devine o recomandare curentă numai pentru că fingerprintul său este valid.
+
+**Expirarea RoutePlan: PASS în controalele existente.**
+
+Închiderea M036-F01 trebuie însă să conserve și limitele temporale ale oricăror observații hardware suplimentare utilizate pentru eligibilitate.
+
+## 11.3. Alternative informative
+
+`ranked_candidates` conține candidați eligibili ordonați, nu o secvență de apeluri autorizate.
+
+Nu există granturi, lease-uri, rezervări, refund, retry sau mecanisme de fallback operațional în contractul RoutePlan.
+
+**M034-CL07: PASS.**
+
+---
+
+# 12. Matricea finală I3-T01–24
+
+Separ rezultatul executării testului de calificarea completă a proprietății normative.
+
+| ID | Control | Execuție | Acoperire normativă |
+|---|---|---|---|
+| T01 | Contracte și politici | PASS | PASS |
+| T02 | Identitatea exactă | PASS | PASS |
+| T03 | DemandBinding | PASS | PASS |
+| T04 | Filtrare înaintea rankingului | PASS | PASS în corpusul existent |
+| T05 | Restricted și administrare | PASS | PASS |
+| T06 | Constrângeri și permisiuni | PASS | PASS |
+| T07 | Date și destinații | PASS | PASS informațional |
+| T08 | Capabilități și context | PASS | PASS |
+| T09 | Capacity și UNKNOWN | PASS | **PARTIAL — F01** |
+| T10 | Cost și Free-only | PASS | PASS |
+| T11 | Snapshot și expirare | PASS | PASS |
+| T12 | Disponibilitate și deadline | PASS | PASS |
+| T13 | Profiluri aprobate | PASS | PASS |
+| T14 | Praguri obligatorii | PASS | PASS |
+| T15 | Instrument determinist | PASS | PASS |
+| T16 | Excluderea familiilor | PASS | PASS |
+| T17 | Politici de selecție | PASS | PASS |
+| T18 | Normalizare exactă | PASS | PASS |
+| T19 | Indicatori opționali | PASS | **PARTIAL — F03** |
+| T20 | Determinism și departajare | PASS | PASS |
+| T21 | Rezultate distincte | PASS | **PARTIAL — F02** |
+| T22 | Justificare și fingerprint | PASS | PASS în corpusul existent |
+| T23 | Izolare și alternative | PASS | PASS în domeniul sintetic |
+| T24 | Conservarea baseline-urilor | PASS | **PARTIAL — checkout complet** |
+
+*Conversie vizuală: execuția independentă a suitei 24/24; acoperirea normativă integrală 20/24 (20 PASS, 4 PARTIAL).*
+
+Patru familii necesită completări de acoperire sau dovezi integrate. Nu există patru teste eșuate din suita livrată.
+
+Această diferență este importantă pentru acceptarea finală: testele implementate trec integral, dar nu exercită toate cazurile relevante ale contractelor aprobate.
+
+# 13. Registrul independent M-036
+
+| ID | Constatare | Severitate |
+|---|---|---|
+| M036-F01 | Relația insuficient definită și verificată dintre observațiile hardware și estimarea Capacity | P1 contractual |
+| M036-F02 | Deadline global expirat clasificat NO_CANDIDATE pentru inventar gol | P2 |
+| M036-F03 | Competență opțională UNKNOWN reprezentată prin filtrul NOT_APPLICABLE | P2 |
+| M036-Q01 | ZIP original și manifest intern integral inaccesibile | Blocaj probatoriu |
+| M036-Q02 | Checkout complet B2 și calificare integrată | NOT RUN |
+
+*Conversie vizuală: 3 defecte sau lacune funcționale; 1 constatare P1; 2 constatări P2; 0 defecte P0 demonstrate.*
+
+M036-F01 necesită o dispoziție contractuală explicită: comparația numerică este obligatorie numai pentru observații semantic comparabile. Nu propun tratarea arbitrară a tuturor datelor hardware drept același tip de capacitate.
+
+---
+
+# 14. Mandatul corectiv minimal recomandat
+
+| ID propus | Corecție |
+|---|---|
+| M036-C01 | Reconcilierea semantică a observațiilor hardware cu proiecțiile R2 aplicabile |
+| M036-C02 | Clasificarea deadline-ului global expirat |
+| M036-C03 | Justificarea exactă a competențelor opționale UNKNOWN |
+| M036-C04 | Completarea probelor și verificarea artefactului final |
+
+Recomand un singur delta corectiv, limitat la Router, testele I3 afectate și documentația contractuală.
+
+Nu este justificată modificarea modulelor R1/R2 deja acceptate, decât printr-un mandat distinct dacă reconcilierea C01 demonstrează concret că aceasta este indispensabilă.
+
+## 14.1. Controalele suplimentare necesare
+
+| Control propus | Dovadă obligatorie |
+|---|---|
+| I3-R01 | Date hardware semantic contradictorii nu produc recomandare pozitivă |
+| I3-R02 | Date hardware coerente și suficiente păstrează selecția legitimă |
+| I3-R03 | Deadline expirat produce BLOCKED chiar dacă inventarul este gol |
+| I3-R04 | Competența opțională necunoscută păstrează contribuția zero și justificarea UNKNOWN |
+
+Aceste controale pot fi introduse ca subteste ale familiilor existente.
+
+Nu impun artificial creșterea numărului total de metode de la 24 la 28.
+
+---
+
+# 15. Dispoziția privind calificarea următoare
+
+După remedierea focalizată și auditul SECURITY separat, recomand o singură calificare locală I3.
+
+| Criteriu | Prag |
+|---|---|
+| SHA-256 al candidatului final | Identitate confirmată |
+| Manifest și patch | Integritate completă |
+| B2 | 185/185 bloburi efectiv conservate |
+| Module R1/R2 | 6/6 conservate |
+| Teste I3 obligatorii | Toate PASS |
+| Controale M036-C01–03 | Toate PASS |
+| FAIL / ERROR / SKIP | 0 |
+| T15 pe checkout complet | 6/6 pinuri confirmate |
+| Recomandări neeligibile în corpus | 0 |
+| Efecte operaționale noi | 0 |
+
+Nu recomand repetarea campaniilor RM-I1, RM-I2, CLE, SEC-002 sau NEBS. Calificarea trebuie să exercite interacțiunile noi și să conserve dovezile acceptate anterior.
+
+---
+
+# 16. Verdict final independent
+
+M-036 · RM-I3-R1 Independent Qualification
+
+**NO-GO — ACCEPTARE FINALĂ RM-I3**
+
+**CONDITIONAL GO pentru conservarea candidatului M-035 și reconcilierea focalizată.**
+
+*Conversie vizuală: matricea originală a verdictului.*
+
+| Element | Verdict |
+|---|---|
+| Reconstrucția candidatului | PASS |
+| Arborele proiectat | PASS |
+| Conservarea B2 | 185/185 — PROIECȚIE |
+| Modulele R1/R2 | 6/6 PASS |
+| Testele independente I3 | 24/24 PASS |
+| M034-CL01–07 și N01 | 6 PASS / 2 PARTIAL |
+| Normalizare și ranking | PASS |
+| RoutePlan și fingerprint | PASS ÎN CORPUS |
+| Constatări P1 | 1 |
+| Constatări P2 | 2 |
+| ZIP original M-035 | BLOCKED |
+| Audit SECURITY | SEPARAT |
+| RM-I3 Acceptance Gate | NOT ACCEPTED |
+| RM-I4 | NEAUTORIZAT |
+| Learning | OFF |
+| Infrastructure Safety Gate | Restricted |
+| Politica de cost | Free-only |
+
+## Concluzia Arhitectului II
+
+M-035 implementează coerent cea mai mare parte a Routerului determinist. Separarea filtrării de ranking, recalcularea estimărilor R2, politicile fixe și identitatea RoutePlan constituie elemente solide care trebuie conservate.
+
+**Problema principală nu este algoritmul de ranking, ci completitudinea verificării semantice a datelor pe baza cărora Routerul declară eligibilitatea.**
+
+Recomand o reconciliere focalizată înainte de integrarea operațională RM-I4.
+
+### Limitele evaluării
+
+Am reconstruit efectiv candidatul, am calculat identitățile celor 19 fișiere cumulative, am recalculat arborele Git complet utilizând metadatele B2, am reexecutat independent cele 24 de teste I3 și am realizat controalele sintetice suplimentare descrise în raport.
+
+Nu am avut acces binar la ZIP-ul original M-035 și nu am verificat toate intrările interne ale arhivei. Nu am executat calificarea pe checkout B2 complet, Docker, Windows sau CI. Harnessul Python nu reprezintă o certificare de izolare OS.
+
+Severitățile M036-F01–03 și mandatul M036-C01–04 sunt contribuțiile proprii ale evaluării, supuse deciziei Project Control.
+
+Repository-ul a rămas nemodificat. Nu am repetat calificările generale RM-I1/RM-I2, nu am activat Learning și nu am autorizat RM-I4.
+
+---
+
+**Arhitect II — M-036 DELIVERED · 24/24 PASS independent · STANDBY.**
+
+---
+
+## Sfârșitul raportului original M-036 — delimitare editorială M-040
+
+**Dispoziția M-040:** sursa originală a formulărilor solicitate este recuperată din conversație și transferată în acest document. Nu sunt introduse cerințe suplimentare, nu au fost reluate probele și nu s-a modificat repository-ul. Learning OFF, Restricted, Free-only rămân neschimbate. Transfer către WORKER_GPT_I prin Project Control.
+
+**M-040 DELIVERED · STANDBY.**
+
+---
+
+# Sfârșitul anexei A — dispoziție de continuitate
+
+Predarea nu acordă autoritate operațională. Learning OFF · Restricted · Free-only. Arhitect II intră în STANDBY după predare. Nicio sarcină nouă nu se inițiază în chatul vechi.
+
+Confirmă pe scurt rolul, starea, ultimul mandat, blocajele și artefactele lipsă. Nu executa sarcini noi până la un mandat explicit; un mandat deja activ se reia numai după confirmarea operatorului și a precondițiilor. Nu repeta munca deja confirmată.

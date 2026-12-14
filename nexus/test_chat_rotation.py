@@ -1,0 +1,131 @@
+"""Exercise the actual bridge against temporary desk and mission ledgers."""
+import json
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from nexus_conversations import Desk
+from nexus_rotation import VERSION
+import test_recovery_0911 as base
+
+ROOT = 'https://chatgpt.com/g/g-p-' + '1'*32 + '-nazera'
+ROLE = 'WORKER_GPT_I'
+OLD = ROOT+'/c/original'
+NEW = ROOT+'/c/replacement'
+
+
+class RotationTests(unittest.TestCase):
+    add = base.RecoveryTests.add
+    poll = base.RecoveryTests.poll
+    post = base.RecoveryTests.post
+
+    def setUp(self):
+        base.RecoveryTests.setUp(self)
+        self.desk.register(ROLE,OLD)
+        self.data = dict(role=ROLE, conversation_url=OLD, bridge_version=VERSION, limit='MAX_CONVERSATION_LENGTH')
+
+    def begin(self,**changes):
+        return self.post('/api/chat/limit_reached',{**self.data,**changes})
+
+    def claim(self, r):
+        return self.post('/api/chat/rotation_intent',dict(r,page_url=r['project_url']))
+
+    def complete(self,r,p,**changes):
+        payload=dict(r,new_url=NEW,msg_id='A1',reply=p['ack'],prompt=p['prompt'])
+        return self.post('/api/chat/rotate_new',{**payload,**changes})
+
+    def test_idle_identity_role_snapshot_ack_dedup_and_restart(self):
+        self.add('M-093')
+        self.store.mark_dispatched('M-093')
+        self.store.record_result('M-093','Do not upload the private result')
+        r=self.begin()['rotation']
+        self.assertEqual(self.begin()['rotation'],r)
+        self.assertEqual(self.poll(OLD)['action'],'rotation_pending')
+        self.assertEqual(self.desk.mapping()[ROLE],OLD)
+        self.assertTrue(self.ap.enabled)
+        self.assertEqual(r['project_url'],ROOT+'/project')
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses=list(pool.map(self.claim,[r,r]))
+        self.assertEqual(sum(p['granted'] for p in responses),1)
+        p=responses[0]
+        self.assertIn('M-093',p['prompt'])
+        self.assertIn('Implementator tehnic principal',p['prompt'])
+        self.assertNotIn('private result',p['prompt'])
+        self.assertNotIn('Review M-093',p['prompt'])
+        for change in (dict(new_url=OLD),dict(new_url=NEW.replace('1'*32,'2'*32)),dict(new_url='https://chatgpt.com/c/new'),
+                       dict(msg_id=''),dict(reply='ok'),dict(prompt='wrong'),dict(role='SECURITY'),dict(rotation_id='ROT-x')):
+            self.assertFalse(self.complete(r,p,**change)['ok'])
+            self.assertEqual(self.desk.mapping()[ROLE],OLD)
+        self.assertTrue(self.complete(r,p)['ok'])
+        self.assertTrue(self.complete(r,p)['deduplicated'])
+        self.assertFalse(self.begin()['ok'])
+        self.assertEqual(self.store.get('M-093')['state'],'RESULT_READY')
+        self.assertIsNone(self.poll(OLD)['role'])
+        self.assertEqual(self.poll(NEW)['role'],ROLE)
+        self.assertEqual(sum(e['event']=='CHAT_ROTATED' for e in self.store.list_events()),1)
+        other=Desk(self.root/'desk')
+        self.addCleanup(other.close)
+        self.assertEqual(other.mapping()[ROLE],NEW)
+        self.assertEqual(other.db.execute('pragma quick_check').fetchone()[0],'ok')
+        self.assertEqual(self.store.db.execute('pragma quick_check').fetchone()[0],'ok')
+
+    def test_conflict_stop_off_and_unsupported_source(self):
+        for change in (dict(role='CODEX_1'),dict(role='SECURITY'),dict(conversation_url=self.coord),
+                       dict(conversation_url=OLD+'x'),dict(limit='RATE_LIMIT'),dict(bridge_version='0.9.22.2')):
+            self.assertFalse(self.begin(**change)['ok'])
+        self.ap.enabled=False
+        self.assertFalse(self.begin()['ok'])
+        self.ap.enabled=True
+        r=self.begin()['rotation']
+        self.ap.enabled=False
+        self.assertFalse(self.claim(r)['ok'])
+        self.ap.enabled=True
+        p=self.claim(r)
+        self.desk.register('SECURITY',NEW)
+        self.assertFalse(self.complete(r,p)['ok'])
+        self.desk.register(ROLE,ROOT+'/c/manual')
+        self.assertFalse(self.complete(r,p,new_url=ROOT+'/c/new2')['ok'])
+        self.assertEqual(self.desk.mapping()[ROLE],ROOT+'/c/manual')
+
+    def test_unattempted_job_moves_once_and_other_roles_continue(self):
+        self.add('M-1')
+        self.add('M-2','SECURITY')
+        self.desk.register('SECURITY',ROOT+'/c/security')
+        sent=self.poll(OLD,protocol='0912')
+        r=self.begin()['rotation']
+        self.assertEqual(self.poll(ROOT+'/c/security',protocol='0912')['mission_id'],'M-2')
+        oldpermit=self.post('/api/autopilot/send_intent',dict(delivery_id=sent['attempt_id'],mission_id='M-1',conversation_url=OLD))
+        self.assertFalse(oldpermit['ok'])
+        self.assertTrue(self.complete(r,self.claim(r))['ok'])
+        claimed=self.poll(NEW,protocol='0912',recover_active=1)
+        self.assertEqual(claimed['attempt_id'],sent['attempt_id'])
+        self.assertFalse(claimed['recovery_only'])
+        self.assertEqual(self.store.get('M-1')['attempts'],1)
+        permit=self.post('/api/autopilot/send_intent',dict(delivery_id=sent['attempt_id'],mission_id='M-1',conversation_url=NEW))
+        self.assertTrue(permit['granted'])
+
+    def test_uncertain_job_never_replays(self):
+        self.add('M-1')
+        sent=self.poll(OLD,protocol='0912')
+        self.store.claim_send_intent(sent['attempt_id'],OLD)
+        r=self.begin()['rotation']
+        self.assertTrue(self.complete(r,self.claim(r))['ok'])
+        self.assertEqual(self.store.get('M-1')['state'],'UNCERTAIN')
+        self.assertEqual(self.poll(NEW,protocol='0912',recover_active=1)['action'],'idle')
+        self.assertEqual(self.store.get('M-1')['attempts'],1)
+
+    def test_coordinator_limit_does_not_transfer_an_old_report_or_accept_its_identity_as_an_order(self):
+        self.desk.register('COORDONATOR',ROOT+'/c/coord')
+        self.add('M-1')
+        self.store.mark_dispatched('M-1')
+        self.store.record_result('M-1','result')
+        self.ap.step_once()
+        rid=self.ap.pending_report['id']
+        self.store.claim_send_intent(rid,ROOT+'/c/coord')
+        r=self.begin(role='COORDONATOR',conversation_url=ROOT+'/c/coord')['rotation']
+        self.assertIsNone(self.ap.pending_report)
+        p=self.claim(r)
+        self.assertTrue(self.complete(r,p)['ok'])
+        self.assertEqual(self.poll(NEW)['action'],'watch_coordinator')
+        self.assertTrue(self.store.get_setting('deferred_report:'+rid))
+        self.assertFalse(self.store.get_setting('report_reply:'+rid))
+        self.assertEqual(self.store.get('M-1')['state'],'RESULT_READY')
+        self.assertTrue(self.ap.enabled)

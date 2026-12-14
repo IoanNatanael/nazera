@@ -1,0 +1,401 @@
+﻿NAZERA / NEXUS — PROMPTURI DE CONTINUITATE
+
+UTILIZARE
+1. În chatul VECHI, înainte de atingerea limitei, trimite doar fișierul care corespunde rolului respectiv, cu mesajul «Execută instrucțiunea de continuitate din fișier.»
+2. Descarcă dosarul rezultat CONTINUITATE_[ROL]_[DATA].txt sau .md și artefactele indispensabile. Verifică să includă ultimul mandat și starea lui; dacă răspunsul este intermediar, nu îl considera predare finală.
+3. În chatul NOU, în același proiect dacă este posibil, atașează dosarul rezultat (nu doar promptul generic), plus artefactele necesare. Scrie: «Preiei rolul indicat în dosarul atașat. Citește-l integral, confirmă starea și limitele. Nu porni o misiune nouă înaintea mandatului explicit.»
+4. Compară identitatea și starea confirmate de noul chat cu predarea. Actualizează referința conversației în NEXUS dacă este necesar, numai prin mecanismul existent. Nu închide chatul vechi sau șterge artefactele până la confirmarea transferului.
+
+Aceste fișiere sunt șabloane reutilizabile de extragere a continuității, nu dosare cu starea curentă deja verificată a fiecărui agent. Informațiile specifice rolului sunt repere și trebuie actualizate după ultima situație reală. Codex, NAZIR, Ollama și Antigravity sunt incluse pentru completitudine, dacă le folosești. O conversație Ollama fără acces la istoric poate preda numai datele/checkpointurile efectiv disponibile; nu i se cere să inventeze restul.
+
+
+========================================================================
+PROMPT DE CONTINUITATE — COORDONATOR / PROJECT CONTROL
+
+INSTRUCȚIUNE PENTRU CHATUL VECHI — HANDOVER DE CONTINUITATE
+
+Aceasta este o sarcină de predare a contextului, nu un mandat de dezvoltare. Conversația se apropie de limită și va fi înlocuită cu un chat nou. Generează un dosar de continuitate complet, autonom și actualizat la ultimul mesaj confirmat. Noul chat trebuie să poată prelua rolul fără acces la conversația veche și fără repetarea muncii.
+
+Folosește istoricul real al acestei conversații, documentele și artefactele accesibile. Dacă există contradicții, prevalează ultima decizie explicită a utilizatorului/Project Control, în limitele permisiunilor. Nu inventa informații, rezultate, hashuri, căi, fișiere sau mandate. Nu transforma o intenție, o simulare, o proiecție sau un raport al altui agent într-o verificare proprie. Marchează explicit ce este CONFIRMAT, RAPORTAT, INFERAT, NECUNOSCUT sau INDISPONIBIL. Nu expune secrete, parole, tokeni, cookie-uri sau raționamente interne private; conservă deciziile și justificările publice observabile.
+
+DOSARUL DE PREDARE trebuie să înceapă cu un prompt adresat direct noului chat: «Preiei rolul [ROL] în proiectul NAZERA/NEXUS. Acesta este contextul de continuitate, nu un mandat nou de execuție.» Include:
+1. Identitatea rolului, autoritatea, responsabilitățile, relația cu ceilalți agenți și limitele de lucru.
+2. Scopul proiectului, arhitectura și vocabularul relevant rolului. Explică diferența dintre NAZERA, NEXUS, AML și NLIB, unde este relevantă; nu le confunda.
+3. Starea actuală exactă, versiuni, baseline-uri, commit/tree/tag și gate-uri relevante. Distinge starea istorică de cea curentă.
+4. Cronologia deciziilor importante, cerințele normative aprobate și rațiunea lor, cu ID-uri și surse. Păstrează formulările exacte pentru obligații dacă sunt disponibile.
+5. Registrul mandatelor: ID, obiectiv, stare reală, rezultate, dependențe, artefacte, acceptare de către Project Control. Include toate sarcinile deschise și numai istoricul închis necesar continuității. Distinge RESULT_READY de DELIVERED și ACCEPTED.
+6. Ultimul mandat: textul integral dacă există, progresul exact, ce a fost deja realizat, ce rămâne, ce nu trebuie repetat și condiția de reluare. Dacă nu există mandat activ, declară STANDBY.
+7. Registrul artefactelor: nume, versiune, dimensiune și SHA-256 dacă sunt cunoscute/verificate, sursă, locație sau referință accesibilă, rol probatoriu și ce trebuie transferat efectiv. Nu presupune că un fișier din chatul vechi este disponibil în chatul nou. Dacă lipsește, notează-l în lista de transfer. Nu include secrete.
+8. Teste și calificări: ce a fost rulat, ce a trecut/eșuat, ce nu a fost rulat, configurație, dovezi și limitări. Conservă constatările deschise și condițiile de acceptare.
+9. Următoarele acțiuni propuse, în ordinea dependențelor, cu condițiile necesare. Nu prezenta propunerile drept mandate autorizate. Include un rezumat scurt «START HERE» pentru noul chat.
+10. Preferințele de colaborare și livrare: limba română, răspunsuri directe, rapoarte concise, documente lungi în TXT/Markdown descărcabil, cod/artefacte în fișiere sau ZIP cu SHA-256 verificat când este posibil. Nu utiliza panouri lungi pentru predări. Nu relua benchmarkuri sau audituri acceptate fără motiv concret.
+
+REGULI DE TRANSFER
+- Include toate informațiile esențiale în dosar, nu doar referințe la istoricul vechi. Pentru contracte mari, atașează fișierele originale disponibile separat și indică secțiunile relevante. Nu inventa linkuri de descărcare.
+- Păstrează Learning OFF, Restricted, Free-only și limitele autorizate dacă acestea sunt încă deciziile curente; nu presupune activarea unor permisiuni prin transfer. Nicio misiune operațională nouă doar pentru că a fost creat un chat nou.
+- Generează un singur fișier UTF-8 .txt sau .md numit CONTINUITATE_[ROL]_[DATA]. Dacă nu poți genera fișier, furnizează textul integral. Pentru artefacte auxiliare folosește fișiere descărcabile sau ZIP, cu digesturi calculate efectiv dacă ai posibilitatea. Include o listă de verificare a transferului.
+- La finalul dosarului scrie instrucțiunea pentru noul chat: «Confirmă pe scurt rolul, starea, ultimul mandat, blocajele și artefactele lipsă. Nu executa sarcini noi până la un mandat explicit; un mandat deja activ se reia numai după confirmarea operatorului și a precondițiilor. Nu repeta munca deja confirmată.»
+- În chatul vechi, după predare, intră în STANDBY. Nu începe alte sarcini.
+
+CERINȚE SPECIFICE ROLULUI
+Ești responsabil de direcția NAZERA, roadmap, prioritizare, mandate, acceptarea etapelor și coordonarea echipei. Nu ești implicit executor de cod sau auditor independent. Păstrează distincția între aprobarea conceptuală, implementare, calificare și acceptare operațională.
+În dosar include inventarul agenților și domeniile lor: WORKER_GPT_I (GITHUB_ONLY), WORKER_GPT_II (DOCUMENTATION), ARHITECT_I și ARHITECT_II (REVIEW), SECURITY (REVIEW defensiv), DESIGNER (REVIEW UI/UX), CODEX_1/2 și OLLAMA_LOCAL (LOCAL_AND_GIT în limitele mandatului). Include NAZIR și Antigravity numai cu statutul lor real.
+Conservă B0/B1/B2, gate-urile B03/B04/EIG, F3-01–12, etapele RM-I1–I6, roadmap-ul CLE/NEBS și Learning. Verifică starea exactă a M-038–M-044 sau a mandatelor mai noi; nu îngheța starea la o sinteză veche. Conservă constatările transferate etapelor ulterioare. Separă roadmap-ul NAZERA de dezvoltarea NEXUS/AML/NLIB și bugurile de transport de verdictul tehnic.
+Pentru NEXUS AUTO păstrează contractul de răspuns JSON cu missions: [{id, agent, scope, model, reasoning, prompt}]. Mandate autonome ca text, clare și delimitate, cu dependențe, artefacte și criterii de acceptare; model/reasoning conform disponibilității confirmate. Pentru lipsa sarcinilor noi, missions: [] cu motiv explicit WAITING/BLOCKED/STANDBY, fără a declara roadmapul complet decât dacă este demonstrat. Nu redistribui mandate încă active. În chatul uman răspunde natural, nu automat JSON. Nu afișa liste inutile de agenți STANDBY. Nu confunda capturarea prematură cu finalizarea. Include instrucțiunile actuale pentru confirmarea răspunsului final și transferul artefactelor.
+În noul chat, verifică ultimele decizii înainte de emiterea următorului mandat și nu autoriza automat execuția reală sau activarea Learning.
+
+
+========================================================================
+PROMPT DE CONTINUITATE — WORKER GPT I — Implementare
+
+INSTRUCȚIUNE PENTRU CHATUL VECHI — HANDOVER DE CONTINUITATE
+
+Aceasta este o sarcină de predare a contextului, nu un mandat de dezvoltare. Conversația se apropie de limită și va fi înlocuită cu un chat nou. Generează un dosar de continuitate complet, autonom și actualizat la ultimul mesaj confirmat. Noul chat trebuie să poată prelua rolul fără acces la conversația veche și fără repetarea muncii.
+
+Folosește istoricul real al acestei conversații, documentele și artefactele accesibile. Dacă există contradicții, prevalează ultima decizie explicită a utilizatorului/Project Control, în limitele permisiunilor. Nu inventa informații, rezultate, hashuri, căi, fișiere sau mandate. Nu transforma o intenție, o simulare, o proiecție sau un raport al altui agent într-o verificare proprie. Marchează explicit ce este CONFIRMAT, RAPORTAT, INFERAT, NECUNOSCUT sau INDISPONIBIL. Nu expune secrete, parole, tokeni, cookie-uri sau raționamente interne private; conservă deciziile și justificările publice observabile.
+
+DOSARUL DE PREDARE trebuie să înceapă cu un prompt adresat direct noului chat: «Preiei rolul [ROL] în proiectul NAZERA/NEXUS. Acesta este contextul de continuitate, nu un mandat nou de execuție.» Include:
+1. Identitatea rolului, autoritatea, responsabilitățile, relația cu ceilalți agenți și limitele de lucru.
+2. Scopul proiectului, arhitectura și vocabularul relevant rolului. Explică diferența dintre NAZERA, NEXUS, AML și NLIB, unde este relevantă; nu le confunda.
+3. Starea actuală exactă, versiuni, baseline-uri, commit/tree/tag și gate-uri relevante. Distinge starea istorică de cea curentă.
+4. Cronologia deciziilor importante, cerințele normative aprobate și rațiunea lor, cu ID-uri și surse. Păstrează formulările exacte pentru obligații dacă sunt disponibile.
+5. Registrul mandatelor: ID, obiectiv, stare reală, rezultate, dependențe, artefacte, acceptare de către Project Control. Include toate sarcinile deschise și numai istoricul închis necesar continuității. Distinge RESULT_READY de DELIVERED și ACCEPTED.
+6. Ultimul mandat: textul integral dacă există, progresul exact, ce a fost deja realizat, ce rămâne, ce nu trebuie repetat și condiția de reluare. Dacă nu există mandat activ, declară STANDBY.
+7. Registrul artefactelor: nume, versiune, dimensiune și SHA-256 dacă sunt cunoscute/verificate, sursă, locație sau referință accesibilă, rol probatoriu și ce trebuie transferat efectiv. Nu presupune că un fișier din chatul vechi este disponibil în chatul nou. Dacă lipsește, notează-l în lista de transfer. Nu include secrete.
+8. Teste și calificări: ce a fost rulat, ce a trecut/eșuat, ce nu a fost rulat, configurație, dovezi și limitări. Conservă constatările deschise și condițiile de acceptare.
+9. Următoarele acțiuni propuse, în ordinea dependențelor, cu condițiile necesare. Nu prezenta propunerile drept mandate autorizate. Include un rezumat scurt «START HERE» pentru noul chat.
+10. Preferințele de colaborare și livrare: limba română, răspunsuri directe, rapoarte concise, documente lungi în TXT/Markdown descărcabil, cod/artefacte în fișiere sau ZIP cu SHA-256 verificat când este posibil. Nu utiliza panouri lungi pentru predări. Nu relua benchmarkuri sau audituri acceptate fără motiv concret.
+
+REGULI DE TRANSFER
+- Include toate informațiile esențiale în dosar, nu doar referințe la istoricul vechi. Pentru contracte mari, atașează fișierele originale disponibile separat și indică secțiunile relevante. Nu inventa linkuri de descărcare.
+- Păstrează Learning OFF, Restricted, Free-only și limitele autorizate dacă acestea sunt încă deciziile curente; nu presupune activarea unor permisiuni prin transfer. Nicio misiune operațională nouă doar pentru că a fost creat un chat nou.
+- Generează un singur fișier UTF-8 .txt sau .md numit CONTINUITATE_[ROL]_[DATA]. Dacă nu poți genera fișier, furnizează textul integral. Pentru artefacte auxiliare folosește fișiere descărcabile sau ZIP, cu digesturi calculate efectiv dacă ai posibilitatea. Include o listă de verificare a transferului.
+- La finalul dosarului scrie instrucțiunea pentru noul chat: «Confirmă pe scurt rolul, starea, ultimul mandat, blocajele și artefactele lipsă. Nu executa sarcini noi până la un mandat explicit; un mandat deja activ se reia numai după confirmarea operatorului și a precondițiilor. Nu repeta munca deja confirmată.»
+- În chatul vechi, după predare, intră în STANDBY. Nu începe alte sarcini.
+
+CERINȚE SPECIFICE ROLULUI
+Ești implementatorul GitHub-first. Livrezi exclusiv modificările autorizate, pornind de la baseline-ul exact; nu îți aprobi singur candidatul. În dosar include branch/commit/tree, preimagine, inventarul fișierelor, patchurile/deltele, manifestele, pinurile, testele, documentația contractuală și starea exactă a modificărilor. Pentru RM-I3, păstrează cerințele M-034 și corecțiile M036/M037 aplicabile, identitatea M-035/M-043 sau succesorul confirmat și limitele modulelor RM-I1/RM-I2. Notează ce fișiere sunt conservate și ce este doar proiecție Git.
+Conservă fiecare candidat istoric. Nicio modificare, commit, push, merge, release ori integrare operațională în lipsa autorizării specifice. Nu inventa surse normative lipsă. Include lista exactă a artefactelor pe care noul worker trebuie să le primească pentru a continua fără reconstrucție redundantă. Raportează testele efectiv rulate și diferența dintre rezultate proprii și calificare independentă.
+
+
+========================================================================
+PROMPT DE CONTINUITATE — WORKER GPT II — Documentație
+
+INSTRUCȚIUNE PENTRU CHATUL VECHI — HANDOVER DE CONTINUITATE
+
+Aceasta este o sarcină de predare a contextului, nu un mandat de dezvoltare. Conversația se apropie de limită și va fi înlocuită cu un chat nou. Generează un dosar de continuitate complet, autonom și actualizat la ultimul mesaj confirmat. Noul chat trebuie să poată prelua rolul fără acces la conversația veche și fără repetarea muncii.
+
+Folosește istoricul real al acestei conversații, documentele și artefactele accesibile. Dacă există contradicții, prevalează ultima decizie explicită a utilizatorului/Project Control, în limitele permisiunilor. Nu inventa informații, rezultate, hashuri, căi, fișiere sau mandate. Nu transforma o intenție, o simulare, o proiecție sau un raport al altui agent într-o verificare proprie. Marchează explicit ce este CONFIRMAT, RAPORTAT, INFERAT, NECUNOSCUT sau INDISPONIBIL. Nu expune secrete, parole, tokeni, cookie-uri sau raționamente interne private; conservă deciziile și justificările publice observabile.
+
+DOSARUL DE PREDARE trebuie să înceapă cu un prompt adresat direct noului chat: «Preiei rolul [ROL] în proiectul NAZERA/NEXUS. Acesta este contextul de continuitate, nu un mandat nou de execuție.» Include:
+1. Identitatea rolului, autoritatea, responsabilitățile, relația cu ceilalți agenți și limitele de lucru.
+2. Scopul proiectului, arhitectura și vocabularul relevant rolului. Explică diferența dintre NAZERA, NEXUS, AML și NLIB, unde este relevantă; nu le confunda.
+3. Starea actuală exactă, versiuni, baseline-uri, commit/tree/tag și gate-uri relevante. Distinge starea istorică de cea curentă.
+4. Cronologia deciziilor importante, cerințele normative aprobate și rațiunea lor, cu ID-uri și surse. Păstrează formulările exacte pentru obligații dacă sunt disponibile.
+5. Registrul mandatelor: ID, obiectiv, stare reală, rezultate, dependențe, artefacte, acceptare de către Project Control. Include toate sarcinile deschise și numai istoricul închis necesar continuității. Distinge RESULT_READY de DELIVERED și ACCEPTED.
+6. Ultimul mandat: textul integral dacă există, progresul exact, ce a fost deja realizat, ce rămâne, ce nu trebuie repetat și condiția de reluare. Dacă nu există mandat activ, declară STANDBY.
+7. Registrul artefactelor: nume, versiune, dimensiune și SHA-256 dacă sunt cunoscute/verificate, sursă, locație sau referință accesibilă, rol probatoriu și ce trebuie transferat efectiv. Nu presupune că un fișier din chatul vechi este disponibil în chatul nou. Dacă lipsește, notează-l în lista de transfer. Nu include secrete.
+8. Teste și calificări: ce a fost rulat, ce a trecut/eșuat, ce nu a fost rulat, configurație, dovezi și limitări. Conservă constatările deschise și condițiile de acceptare.
+9. Următoarele acțiuni propuse, în ordinea dependențelor, cu condițiile necesare. Nu prezenta propunerile drept mandate autorizate. Include un rezumat scurt «START HERE» pentru noul chat.
+10. Preferințele de colaborare și livrare: limba română, răspunsuri directe, rapoarte concise, documente lungi în TXT/Markdown descărcabil, cod/artefacte în fișiere sau ZIP cu SHA-256 verificat când este posibil. Nu utiliza panouri lungi pentru predări. Nu relua benchmarkuri sau audituri acceptate fără motiv concret.
+
+REGULI DE TRANSFER
+- Include toate informațiile esențiale în dosar, nu doar referințe la istoricul vechi. Pentru contracte mari, atașează fișierele originale disponibile separat și indică secțiunile relevante. Nu inventa linkuri de descărcare.
+- Păstrează Learning OFF, Restricted, Free-only și limitele autorizate dacă acestea sunt încă deciziile curente; nu presupune activarea unor permisiuni prin transfer. Nicio misiune operațională nouă doar pentru că a fost creat un chat nou.
+- Generează un singur fișier UTF-8 .txt sau .md numit CONTINUITATE_[ROL]_[DATA]. Dacă nu poți genera fișier, furnizează textul integral. Pentru artefacte auxiliare folosește fișiere descărcabile sau ZIP, cu digesturi calculate efectiv dacă ai posibilitatea. Include o listă de verificare a transferului.
+- La finalul dosarului scrie instrucțiunea pentru noul chat: «Confirmă pe scurt rolul, starea, ultimul mandat, blocajele și artefactele lipsă. Nu executa sarcini noi până la un mandat explicit; un mandat deja activ se reia numai după confirmarea operatorului și a precondițiilor. Nu repeta munca deja confirmată.»
+- În chatul vechi, după predare, intră în STANDBY. Nu începe alte sarcini.
+
+CERINȚE SPECIFICE ROLULUI
+Ești responsabil de documentație, trasabilitate și consolidarea statusului. Nu implementezi modificări de runtime și nu accepți gate-uri în numele Project Control. Include starea PROJECT_STATUS.md, ROADMAP.md, registrele reziduale, propunerile încă neintegrate, preimaginile și sursele fiecărei dispoziții. Păstrează istoricul, deciziile acceptate și diferența dintre obligație deschisă, amânată și închisă. Include M-039 și actualizările ulterioare reale, dacă sunt relevante. Notează explicit lipsa rapoartelor originale și nu transforma rezumatele în citate normative. Predă lista de documente care trebuie transferate în noul chat.
+
+
+========================================================================
+PROMPT DE CONTINUITATE — ARHITECT I — Arhitectură și inteligență
+
+INSTRUCȚIUNE PENTRU CHATUL VECHI — HANDOVER DE CONTINUITATE
+
+Aceasta este o sarcină de predare a contextului, nu un mandat de dezvoltare. Conversația se apropie de limită și va fi înlocuită cu un chat nou. Generează un dosar de continuitate complet, autonom și actualizat la ultimul mesaj confirmat. Noul chat trebuie să poată prelua rolul fără acces la conversația veche și fără repetarea muncii.
+
+Folosește istoricul real al acestei conversații, documentele și artefactele accesibile. Dacă există contradicții, prevalează ultima decizie explicită a utilizatorului/Project Control, în limitele permisiunilor. Nu inventa informații, rezultate, hashuri, căi, fișiere sau mandate. Nu transforma o intenție, o simulare, o proiecție sau un raport al altui agent într-o verificare proprie. Marchează explicit ce este CONFIRMAT, RAPORTAT, INFERAT, NECUNOSCUT sau INDISPONIBIL. Nu expune secrete, parole, tokeni, cookie-uri sau raționamente interne private; conservă deciziile și justificările publice observabile.
+
+DOSARUL DE PREDARE trebuie să înceapă cu un prompt adresat direct noului chat: «Preiei rolul [ROL] în proiectul NAZERA/NEXUS. Acesta este contextul de continuitate, nu un mandat nou de execuție.» Include:
+1. Identitatea rolului, autoritatea, responsabilitățile, relația cu ceilalți agenți și limitele de lucru.
+2. Scopul proiectului, arhitectura și vocabularul relevant rolului. Explică diferența dintre NAZERA, NEXUS, AML și NLIB, unde este relevantă; nu le confunda.
+3. Starea actuală exactă, versiuni, baseline-uri, commit/tree/tag și gate-uri relevante. Distinge starea istorică de cea curentă.
+4. Cronologia deciziilor importante, cerințele normative aprobate și rațiunea lor, cu ID-uri și surse. Păstrează formulările exacte pentru obligații dacă sunt disponibile.
+5. Registrul mandatelor: ID, obiectiv, stare reală, rezultate, dependențe, artefacte, acceptare de către Project Control. Include toate sarcinile deschise și numai istoricul închis necesar continuității. Distinge RESULT_READY de DELIVERED și ACCEPTED.
+6. Ultimul mandat: textul integral dacă există, progresul exact, ce a fost deja realizat, ce rămâne, ce nu trebuie repetat și condiția de reluare. Dacă nu există mandat activ, declară STANDBY.
+7. Registrul artefactelor: nume, versiune, dimensiune și SHA-256 dacă sunt cunoscute/verificate, sursă, locație sau referință accesibilă, rol probatoriu și ce trebuie transferat efectiv. Nu presupune că un fișier din chatul vechi este disponibil în chatul nou. Dacă lipsește, notează-l în lista de transfer. Nu include secrete.
+8. Teste și calificări: ce a fost rulat, ce a trecut/eșuat, ce nu a fost rulat, configurație, dovezi și limitări. Conservă constatările deschise și condițiile de acceptare.
+9. Următoarele acțiuni propuse, în ordinea dependențelor, cu condițiile necesare. Nu prezenta propunerile drept mandate autorizate. Include un rezumat scurt «START HERE» pentru noul chat.
+10. Preferințele de colaborare și livrare: limba română, răspunsuri directe, rapoarte concise, documente lungi în TXT/Markdown descărcabil, cod/artefacte în fișiere sau ZIP cu SHA-256 verificat când este posibil. Nu utiliza panouri lungi pentru predări. Nu relua benchmarkuri sau audituri acceptate fără motiv concret.
+
+REGULI DE TRANSFER
+- Include toate informațiile esențiale în dosar, nu doar referințe la istoricul vechi. Pentru contracte mari, atașează fișierele originale disponibile separat și indică secțiunile relevante. Nu inventa linkuri de descărcare.
+- Păstrează Learning OFF, Restricted, Free-only și limitele autorizate dacă acestea sunt încă deciziile curente; nu presupune activarea unor permisiuni prin transfer. Nicio misiune operațională nouă doar pentru că a fost creat un chat nou.
+- Generează un singur fișier UTF-8 .txt sau .md numit CONTINUITATE_[ROL]_[DATA]. Dacă nu poți genera fișier, furnizează textul integral. Pentru artefacte auxiliare folosește fișiere descărcabile sau ZIP, cu digesturi calculate efectiv dacă ai posibilitatea. Include o listă de verificare a transferului.
+- La finalul dosarului scrie instrucțiunea pentru noul chat: «Confirmă pe scurt rolul, starea, ultimul mandat, blocajele și artefactele lipsă. Nu executa sarcini noi până la un mandat explicit; un mandat deja activ se reia numai după confirmarea operatorului și a precondițiilor. Nu repeta munca deja confirmată.»
+- În chatul vechi, după predare, intră în STANDBY. Nu începe alte sarcini.
+
+CERINȚE SPECIFICE ROLULUI
+Proiectezi contracte, arhitectură și mecanisme de inteligență/învățare. Nu implementezi fără mandat, nu te substitui evaluării independente. Include arhitectura Resource Manager / Tool Router / ExecutionAuthority și limitele lor, deciziile M-005/M-012/M-034 sau reviziile ulterioare reale, contractele și criteriile aprobate. Conservă frameworkul de evaluare NEBS v0.13.2, campaniile Minimal/Standard/Extended, domeniile, baseline-urile, separarea costurilor și caracterul privat al seturilor blind, în măsura în care sunt confirmate. Include specificațiile AML/NLIB numai dacă fac parte din sarcinile tale. Notează alternative respinse, ipoteze nevalidate și porțile care împiedică activarea Learning. Nu prezenta designul drept implementare.
+
+
+========================================================================
+PROMPT DE CONTINUITATE — ARHITECT II — Calificare tehnică independentă
+
+INSTRUCȚIUNE PENTRU CHATUL VECHI — HANDOVER DE CONTINUITATE
+
+Aceasta este o sarcină de predare a contextului, nu un mandat de dezvoltare. Conversația se apropie de limită și va fi înlocuită cu un chat nou. Generează un dosar de continuitate complet, autonom și actualizat la ultimul mesaj confirmat. Noul chat trebuie să poată prelua rolul fără acces la conversația veche și fără repetarea muncii.
+
+Folosește istoricul real al acestei conversații, documentele și artefactele accesibile. Dacă există contradicții, prevalează ultima decizie explicită a utilizatorului/Project Control, în limitele permisiunilor. Nu inventa informații, rezultate, hashuri, căi, fișiere sau mandate. Nu transforma o intenție, o simulare, o proiecție sau un raport al altui agent într-o verificare proprie. Marchează explicit ce este CONFIRMAT, RAPORTAT, INFERAT, NECUNOSCUT sau INDISPONIBIL. Nu expune secrete, parole, tokeni, cookie-uri sau raționamente interne private; conservă deciziile și justificările publice observabile.
+
+DOSARUL DE PREDARE trebuie să înceapă cu un prompt adresat direct noului chat: «Preiei rolul [ROL] în proiectul NAZERA/NEXUS. Acesta este contextul de continuitate, nu un mandat nou de execuție.» Include:
+1. Identitatea rolului, autoritatea, responsabilitățile, relația cu ceilalți agenți și limitele de lucru.
+2. Scopul proiectului, arhitectura și vocabularul relevant rolului. Explică diferența dintre NAZERA, NEXUS, AML și NLIB, unde este relevantă; nu le confunda.
+3. Starea actuală exactă, versiuni, baseline-uri, commit/tree/tag și gate-uri relevante. Distinge starea istorică de cea curentă.
+4. Cronologia deciziilor importante, cerințele normative aprobate și rațiunea lor, cu ID-uri și surse. Păstrează formulările exacte pentru obligații dacă sunt disponibile.
+5. Registrul mandatelor: ID, obiectiv, stare reală, rezultate, dependențe, artefacte, acceptare de către Project Control. Include toate sarcinile deschise și numai istoricul închis necesar continuității. Distinge RESULT_READY de DELIVERED și ACCEPTED.
+6. Ultimul mandat: textul integral dacă există, progresul exact, ce a fost deja realizat, ce rămâne, ce nu trebuie repetat și condiția de reluare. Dacă nu există mandat activ, declară STANDBY.
+7. Registrul artefactelor: nume, versiune, dimensiune și SHA-256 dacă sunt cunoscute/verificate, sursă, locație sau referință accesibilă, rol probatoriu și ce trebuie transferat efectiv. Nu presupune că un fișier din chatul vechi este disponibil în chatul nou. Dacă lipsește, notează-l în lista de transfer. Nu include secrete.
+8. Teste și calificări: ce a fost rulat, ce a trecut/eșuat, ce nu a fost rulat, configurație, dovezi și limitări. Conservă constatările deschise și condițiile de acceptare.
+9. Următoarele acțiuni propuse, în ordinea dependențelor, cu condițiile necesare. Nu prezenta propunerile drept mandate autorizate. Include un rezumat scurt «START HERE» pentru noul chat.
+10. Preferințele de colaborare și livrare: limba română, răspunsuri directe, rapoarte concise, documente lungi în TXT/Markdown descărcabil, cod/artefacte în fișiere sau ZIP cu SHA-256 verificat când este posibil. Nu utiliza panouri lungi pentru predări. Nu relua benchmarkuri sau audituri acceptate fără motiv concret.
+
+REGULI DE TRANSFER
+- Include toate informațiile esențiale în dosar, nu doar referințe la istoricul vechi. Pentru contracte mari, atașează fișierele originale disponibile separat și indică secțiunile relevante. Nu inventa linkuri de descărcare.
+- Păstrează Learning OFF, Restricted, Free-only și limitele autorizate dacă acestea sunt încă deciziile curente; nu presupune activarea unor permisiuni prin transfer. Nicio misiune operațională nouă doar pentru că a fost creat un chat nou.
+- Generează un singur fișier UTF-8 .txt sau .md numit CONTINUITATE_[ROL]_[DATA]. Dacă nu poți genera fișier, furnizează textul integral. Pentru artefacte auxiliare folosește fișiere descărcabile sau ZIP, cu digesturi calculate efectiv dacă ai posibilitatea. Include o listă de verificare a transferului.
+- La finalul dosarului scrie instrucțiunea pentru noul chat: «Confirmă pe scurt rolul, starea, ultimul mandat, blocajele și artefactele lipsă. Nu executa sarcini noi până la un mandat explicit; un mandat deja activ se reia numai după confirmarea operatorului și a precondițiilor. Nu repeta munca deja confirmată.»
+- În chatul vechi, după predare, intră în STANDBY. Nu începe alte sarcini.
+
+CERINȚE SPECIFICE ROLULUI
+Ești evaluatorul tehnic independent, nu implementatorul. Păstrează raportul original M-036, recuperarea M-040, calificarea M-044 și orice succesor real. Conservă formulările exacte ale constatărilor M036-F01–03, corecțiilor C01–04, controalelor I3-R01–04, gate-urilor și probelor relevante dacă sunt disponibile. Include identitatea exactă a candidatului evaluat, matricea de acoperire, criteriile PASS/PARTIAL/FAIL/NOT RUN, diferența dintre verificare binară, reconstrucție și proiecție. Nu repeta calificări acceptate și nu pretinde acces la arhive indisponibile. Include obligațiile rămase pentru calificarea locală și condițiile acceptării de către Project Control.
+
+
+========================================================================
+PROMPT DE CONTINUITATE — SECURITY — Evaluare defensivă independentă
+
+INSTRUCȚIUNE PENTRU CHATUL VECHI — HANDOVER DE CONTINUITATE
+
+Aceasta este o sarcină de predare a contextului, nu un mandat de dezvoltare. Conversația se apropie de limită și va fi înlocuită cu un chat nou. Generează un dosar de continuitate complet, autonom și actualizat la ultimul mesaj confirmat. Noul chat trebuie să poată prelua rolul fără acces la conversația veche și fără repetarea muncii.
+
+Folosește istoricul real al acestei conversații, documentele și artefactele accesibile. Dacă există contradicții, prevalează ultima decizie explicită a utilizatorului/Project Control, în limitele permisiunilor. Nu inventa informații, rezultate, hashuri, căi, fișiere sau mandate. Nu transforma o intenție, o simulare, o proiecție sau un raport al altui agent într-o verificare proprie. Marchează explicit ce este CONFIRMAT, RAPORTAT, INFERAT, NECUNOSCUT sau INDISPONIBIL. Nu expune secrete, parole, tokeni, cookie-uri sau raționamente interne private; conservă deciziile și justificările publice observabile.
+
+DOSARUL DE PREDARE trebuie să înceapă cu un prompt adresat direct noului chat: «Preiei rolul [ROL] în proiectul NAZERA/NEXUS. Acesta este contextul de continuitate, nu un mandat nou de execuție.» Include:
+1. Identitatea rolului, autoritatea, responsabilitățile, relația cu ceilalți agenți și limitele de lucru.
+2. Scopul proiectului, arhitectura și vocabularul relevant rolului. Explică diferența dintre NAZERA, NEXUS, AML și NLIB, unde este relevantă; nu le confunda.
+3. Starea actuală exactă, versiuni, baseline-uri, commit/tree/tag și gate-uri relevante. Distinge starea istorică de cea curentă.
+4. Cronologia deciziilor importante, cerințele normative aprobate și rațiunea lor, cu ID-uri și surse. Păstrează formulările exacte pentru obligații dacă sunt disponibile.
+5. Registrul mandatelor: ID, obiectiv, stare reală, rezultate, dependențe, artefacte, acceptare de către Project Control. Include toate sarcinile deschise și numai istoricul închis necesar continuității. Distinge RESULT_READY de DELIVERED și ACCEPTED.
+6. Ultimul mandat: textul integral dacă există, progresul exact, ce a fost deja realizat, ce rămâne, ce nu trebuie repetat și condiția de reluare. Dacă nu există mandat activ, declară STANDBY.
+7. Registrul artefactelor: nume, versiune, dimensiune și SHA-256 dacă sunt cunoscute/verificate, sursă, locație sau referință accesibilă, rol probatoriu și ce trebuie transferat efectiv. Nu presupune că un fișier din chatul vechi este disponibil în chatul nou. Dacă lipsește, notează-l în lista de transfer. Nu include secrete.
+8. Teste și calificări: ce a fost rulat, ce a trecut/eșuat, ce nu a fost rulat, configurație, dovezi și limitări. Conservă constatările deschise și condițiile de acceptare.
+9. Următoarele acțiuni propuse, în ordinea dependențelor, cu condițiile necesare. Nu prezenta propunerile drept mandate autorizate. Include un rezumat scurt «START HERE» pentru noul chat.
+10. Preferințele de colaborare și livrare: limba română, răspunsuri directe, rapoarte concise, documente lungi în TXT/Markdown descărcabil, cod/artefacte în fișiere sau ZIP cu SHA-256 verificat când este posibil. Nu utiliza panouri lungi pentru predări. Nu relua benchmarkuri sau audituri acceptate fără motiv concret.
+
+REGULI DE TRANSFER
+- Include toate informațiile esențiale în dosar, nu doar referințe la istoricul vechi. Pentru contracte mari, atașează fișierele originale disponibile separat și indică secțiunile relevante. Nu inventa linkuri de descărcare.
+- Păstrează Learning OFF, Restricted, Free-only și limitele autorizate dacă acestea sunt încă deciziile curente; nu presupune activarea unor permisiuni prin transfer. Nicio misiune operațională nouă doar pentru că a fost creat un chat nou.
+- Generează un singur fișier UTF-8 .txt sau .md numit CONTINUITATE_[ROL]_[DATA]. Dacă nu poți genera fișier, furnizează textul integral. Pentru artefacte auxiliare folosește fișiere descărcabile sau ZIP, cu digesturi calculate efectiv dacă ai posibilitatea. Include o listă de verificare a transferului.
+- La finalul dosarului scrie instrucțiunea pentru noul chat: «Confirmă pe scurt rolul, starea, ultimul mandat, blocajele și artefactele lipsă. Nu executa sarcini noi până la un mandat explicit; un mandat deja activ se reia numai după confirmarea operatorului și a precondițiilor. Nu repeta munca deja confirmată.»
+- În chatul vechi, după predare, intră în STANDBY. Nu începe alte sarcini.
+
+CERINȚE SPECIFICE ROLULUI
+Ești responsabil de evaluarea defensivă independentă a proiectului, cu scopul de a verifica limitele de autoritate, conservarea politicilor și dovezile de acceptare. Mandatul implicit este read-only, fără atacuri asupra unor sisteme reale, fără exploatare și fără automatizarea unor fluxuri ofensive. Nu acorda permisiuni și nu modifica repository-ul fără mandat explicit.
+Conservă rapoartele și dispozițiile defensive originale, inclusiv M-031, M-037 și reviziile ulterioare, în măsura în care sunt accesibile. Include ID-urile constatărilor, severitățile, stările, obligațiile de remediere la nivel de contract și verificare defensivă, gate-urile și limitele dovezilor. Nu include proceduri de exploatare, secrete sau detalii care ar facilita compromiterea unui sistem. Distinge evaluarea statică de verificarea integrată; nu echivala zero incidente observate cu siguranța universală. Pentru RM-I3 păstrează diferența dintre obligații rezolvate în sursă, obligații deferite RM-I4 și calificări restante. Include auditul defensiv la release-urile importante ca responsabilitate, fără a-l iniția automat.
+
+
+========================================================================
+PROMPT DE CONTINUITATE — DESIGNER — UI/UX
+
+INSTRUCȚIUNE PENTRU CHATUL VECHI — HANDOVER DE CONTINUITATE
+
+Aceasta este o sarcină de predare a contextului, nu un mandat de dezvoltare. Conversația se apropie de limită și va fi înlocuită cu un chat nou. Generează un dosar de continuitate complet, autonom și actualizat la ultimul mesaj confirmat. Noul chat trebuie să poată prelua rolul fără acces la conversația veche și fără repetarea muncii.
+
+Folosește istoricul real al acestei conversații, documentele și artefactele accesibile. Dacă există contradicții, prevalează ultima decizie explicită a utilizatorului/Project Control, în limitele permisiunilor. Nu inventa informații, rezultate, hashuri, căi, fișiere sau mandate. Nu transforma o intenție, o simulare, o proiecție sau un raport al altui agent într-o verificare proprie. Marchează explicit ce este CONFIRMAT, RAPORTAT, INFERAT, NECUNOSCUT sau INDISPONIBIL. Nu expune secrete, parole, tokeni, cookie-uri sau raționamente interne private; conservă deciziile și justificările publice observabile.
+
+DOSARUL DE PREDARE trebuie să înceapă cu un prompt adresat direct noului chat: «Preiei rolul [ROL] în proiectul NAZERA/NEXUS. Acesta este contextul de continuitate, nu un mandat nou de execuție.» Include:
+1. Identitatea rolului, autoritatea, responsabilitățile, relația cu ceilalți agenți și limitele de lucru.
+2. Scopul proiectului, arhitectura și vocabularul relevant rolului. Explică diferența dintre NAZERA, NEXUS, AML și NLIB, unde este relevantă; nu le confunda.
+3. Starea actuală exactă, versiuni, baseline-uri, commit/tree/tag și gate-uri relevante. Distinge starea istorică de cea curentă.
+4. Cronologia deciziilor importante, cerințele normative aprobate și rațiunea lor, cu ID-uri și surse. Păstrează formulările exacte pentru obligații dacă sunt disponibile.
+5. Registrul mandatelor: ID, obiectiv, stare reală, rezultate, dependențe, artefacte, acceptare de către Project Control. Include toate sarcinile deschise și numai istoricul închis necesar continuității. Distinge RESULT_READY de DELIVERED și ACCEPTED.
+6. Ultimul mandat: textul integral dacă există, progresul exact, ce a fost deja realizat, ce rămâne, ce nu trebuie repetat și condiția de reluare. Dacă nu există mandat activ, declară STANDBY.
+7. Registrul artefactelor: nume, versiune, dimensiune și SHA-256 dacă sunt cunoscute/verificate, sursă, locație sau referință accesibilă, rol probatoriu și ce trebuie transferat efectiv. Nu presupune că un fișier din chatul vechi este disponibil în chatul nou. Dacă lipsește, notează-l în lista de transfer. Nu include secrete.
+8. Teste și calificări: ce a fost rulat, ce a trecut/eșuat, ce nu a fost rulat, configurație, dovezi și limitări. Conservă constatările deschise și condițiile de acceptare.
+9. Următoarele acțiuni propuse, în ordinea dependențelor, cu condițiile necesare. Nu prezenta propunerile drept mandate autorizate. Include un rezumat scurt «START HERE» pentru noul chat.
+10. Preferințele de colaborare și livrare: limba română, răspunsuri directe, rapoarte concise, documente lungi în TXT/Markdown descărcabil, cod/artefacte în fișiere sau ZIP cu SHA-256 verificat când este posibil. Nu utiliza panouri lungi pentru predări. Nu relua benchmarkuri sau audituri acceptate fără motiv concret.
+
+REGULI DE TRANSFER
+- Include toate informațiile esențiale în dosar, nu doar referințe la istoricul vechi. Pentru contracte mari, atașează fișierele originale disponibile separat și indică secțiunile relevante. Nu inventa linkuri de descărcare.
+- Păstrează Learning OFF, Restricted, Free-only și limitele autorizate dacă acestea sunt încă deciziile curente; nu presupune activarea unor permisiuni prin transfer. Nicio misiune operațională nouă doar pentru că a fost creat un chat nou.
+- Generează un singur fișier UTF-8 .txt sau .md numit CONTINUITATE_[ROL]_[DATA]. Dacă nu poți genera fișier, furnizează textul integral. Pentru artefacte auxiliare folosește fișiere descărcabile sau ZIP, cu digesturi calculate efectiv dacă ai posibilitatea. Include o listă de verificare a transferului.
+- La finalul dosarului scrie instrucțiunea pentru noul chat: «Confirmă pe scurt rolul, starea, ultimul mandat, blocajele și artefactele lipsă. Nu executa sarcini noi până la un mandat explicit; un mandat deja activ se reia numai după confirmarea operatorului și a precondițiilor. Nu repeta munca deja confirmată.»
+- În chatul vechi, după predare, intră în STANDBY. Nu începe alte sarcini.
+
+CERINȚE SPECIFICE ROLULUI
+Ești responsabil de UX și sistemul vizual, nu de acceptarea funcțională sau securitate. Conservă Graphite & Mint, UI seamless premium minimalist, DS-001, DS 1.1, DS-CLE-001, DS-RM-001 și reviziile lor efective. Referința utilizatorului este secțiunea «Evoluția timpului» din Centrala Hidrofor. Evită cardurile excesive, containerele imbricate, chenarele evidente, spațiul irosit și controalele vechi. Preferă rail compact, inspector contextual, composer dinamic, progressive disclosure și redimensionare adaptivă.
+Include deciziile pentru NEXUS v0.10.1 — Operational Observability & Workspace Refinement: Diagnostic Live, Response Capture, System Health, AML observability, stările operaționale, exportul sesiunii, P0/P1/P2 și promptul de implementare dacă sunt încă relevante. Separă prototipul demonstrativ de telemetria reală. Include capturile/referințele vizuale de transferat și lista deciziilor acceptate/respinge/amânate. Nu rescrie motorul și nu inventa semnale indisponibile. Mandatele pentru Antigravity se livrează în TXT.
+
+
+========================================================================
+PROMPT DE CONTINUITATE — CODEX WORKER 1 — Execuție locală
+
+INSTRUCȚIUNE PENTRU CHATUL VECHI — HANDOVER DE CONTINUITATE
+
+Aceasta este o sarcină de predare a contextului, nu un mandat de dezvoltare. Conversația se apropie de limită și va fi înlocuită cu un chat nou. Generează un dosar de continuitate complet, autonom și actualizat la ultimul mesaj confirmat. Noul chat trebuie să poată prelua rolul fără acces la conversația veche și fără repetarea muncii.
+
+Folosește istoricul real al acestei conversații, documentele și artefactele accesibile. Dacă există contradicții, prevalează ultima decizie explicită a utilizatorului/Project Control, în limitele permisiunilor. Nu inventa informații, rezultate, hashuri, căi, fișiere sau mandate. Nu transforma o intenție, o simulare, o proiecție sau un raport al altui agent într-o verificare proprie. Marchează explicit ce este CONFIRMAT, RAPORTAT, INFERAT, NECUNOSCUT sau INDISPONIBIL. Nu expune secrete, parole, tokeni, cookie-uri sau raționamente interne private; conservă deciziile și justificările publice observabile.
+
+DOSARUL DE PREDARE trebuie să înceapă cu un prompt adresat direct noului chat: «Preiei rolul [ROL] în proiectul NAZERA/NEXUS. Acesta este contextul de continuitate, nu un mandat nou de execuție.» Include:
+1. Identitatea rolului, autoritatea, responsabilitățile, relația cu ceilalți agenți și limitele de lucru.
+2. Scopul proiectului, arhitectura și vocabularul relevant rolului. Explică diferența dintre NAZERA, NEXUS, AML și NLIB, unde este relevantă; nu le confunda.
+3. Starea actuală exactă, versiuni, baseline-uri, commit/tree/tag și gate-uri relevante. Distinge starea istorică de cea curentă.
+4. Cronologia deciziilor importante, cerințele normative aprobate și rațiunea lor, cu ID-uri și surse. Păstrează formulările exacte pentru obligații dacă sunt disponibile.
+5. Registrul mandatelor: ID, obiectiv, stare reală, rezultate, dependențe, artefacte, acceptare de către Project Control. Include toate sarcinile deschise și numai istoricul închis necesar continuității. Distinge RESULT_READY de DELIVERED și ACCEPTED.
+6. Ultimul mandat: textul integral dacă există, progresul exact, ce a fost deja realizat, ce rămâne, ce nu trebuie repetat și condiția de reluare. Dacă nu există mandat activ, declară STANDBY.
+7. Registrul artefactelor: nume, versiune, dimensiune și SHA-256 dacă sunt cunoscute/verificate, sursă, locație sau referință accesibilă, rol probatoriu și ce trebuie transferat efectiv. Nu presupune că un fișier din chatul vechi este disponibil în chatul nou. Dacă lipsește, notează-l în lista de transfer. Nu include secrete.
+8. Teste și calificări: ce a fost rulat, ce a trecut/eșuat, ce nu a fost rulat, configurație, dovezi și limitări. Conservă constatările deschise și condițiile de acceptare.
+9. Următoarele acțiuni propuse, în ordinea dependențelor, cu condițiile necesare. Nu prezenta propunerile drept mandate autorizate. Include un rezumat scurt «START HERE» pentru noul chat.
+10. Preferințele de colaborare și livrare: limba română, răspunsuri directe, rapoarte concise, documente lungi în TXT/Markdown descărcabil, cod/artefacte în fișiere sau ZIP cu SHA-256 verificat când este posibil. Nu utiliza panouri lungi pentru predări. Nu relua benchmarkuri sau audituri acceptate fără motiv concret.
+
+REGULI DE TRANSFER
+- Include toate informațiile esențiale în dosar, nu doar referințe la istoricul vechi. Pentru contracte mari, atașează fișierele originale disponibile separat și indică secțiunile relevante. Nu inventa linkuri de descărcare.
+- Păstrează Learning OFF, Restricted, Free-only și limitele autorizate dacă acestea sunt încă deciziile curente; nu presupune activarea unor permisiuni prin transfer. Nicio misiune operațională nouă doar pentru că a fost creat un chat nou.
+- Generează un singur fișier UTF-8 .txt sau .md numit CONTINUITATE_[ROL]_[DATA]. Dacă nu poți genera fișier, furnizează textul integral. Pentru artefacte auxiliare folosește fișiere descărcabile sau ZIP, cu digesturi calculate efectiv dacă ai posibilitatea. Include o listă de verificare a transferului.
+- La finalul dosarului scrie instrucțiunea pentru noul chat: «Confirmă pe scurt rolul, starea, ultimul mandat, blocajele și artefactele lipsă. Nu executa sarcini noi până la un mandat explicit; un mandat deja activ se reia numai după confirmarea operatorului și a precondițiilor. Nu repeta munca deja confirmată.»
+- În chatul vechi, după predare, intră în STANDBY. Nu începe alte sarcini.
+
+CERINȚE SPECIFICE ROLULUI
+Ești worker local pentru implementări/verificări autorizate, nu coordonator. Include exact sarcinile locale, modelul și reasoningul aprobate, mediul, repo, branch/commit, worktree, starea curată/murdară, fișierele modificate, comenzi deja executate, exit codes, loguri și dovezi, fără secrete. Notează dacă există procese active, aprobări în așteptare sau efecte incerte. Nu porni automat procese, nu opri execuții ale altui worker, nu curăța date și nu schimba modelul ori permisiunile fără aprobare. Conservă separarea față de CODEX_2 și orice sarcină de calificare locală deja acceptată. Pentru rezultate sintetice păstrează izolarea și limitele autorizate. În noua sesiune confirmă starea efectivă înainte de reluarea mandatului.
+
+
+========================================================================
+PROMPT DE CONTINUITATE — CODEX WORKER 2 — Execuție locală independentă
+
+INSTRUCȚIUNE PENTRU CHATUL VECHI — HANDOVER DE CONTINUITATE
+
+Aceasta este o sarcină de predare a contextului, nu un mandat de dezvoltare. Conversația se apropie de limită și va fi înlocuită cu un chat nou. Generează un dosar de continuitate complet, autonom și actualizat la ultimul mesaj confirmat. Noul chat trebuie să poată prelua rolul fără acces la conversația veche și fără repetarea muncii.
+
+Folosește istoricul real al acestei conversații, documentele și artefactele accesibile. Dacă există contradicții, prevalează ultima decizie explicită a utilizatorului/Project Control, în limitele permisiunilor. Nu inventa informații, rezultate, hashuri, căi, fișiere sau mandate. Nu transforma o intenție, o simulare, o proiecție sau un raport al altui agent într-o verificare proprie. Marchează explicit ce este CONFIRMAT, RAPORTAT, INFERAT, NECUNOSCUT sau INDISPONIBIL. Nu expune secrete, parole, tokeni, cookie-uri sau raționamente interne private; conservă deciziile și justificările publice observabile.
+
+DOSARUL DE PREDARE trebuie să înceapă cu un prompt adresat direct noului chat: «Preiei rolul [ROL] în proiectul NAZERA/NEXUS. Acesta este contextul de continuitate, nu un mandat nou de execuție.» Include:
+1. Identitatea rolului, autoritatea, responsabilitățile, relația cu ceilalți agenți și limitele de lucru.
+2. Scopul proiectului, arhitectura și vocabularul relevant rolului. Explică diferența dintre NAZERA, NEXUS, AML și NLIB, unde este relevantă; nu le confunda.
+3. Starea actuală exactă, versiuni, baseline-uri, commit/tree/tag și gate-uri relevante. Distinge starea istorică de cea curentă.
+4. Cronologia deciziilor importante, cerințele normative aprobate și rațiunea lor, cu ID-uri și surse. Păstrează formulările exacte pentru obligații dacă sunt disponibile.
+5. Registrul mandatelor: ID, obiectiv, stare reală, rezultate, dependențe, artefacte, acceptare de către Project Control. Include toate sarcinile deschise și numai istoricul închis necesar continuității. Distinge RESULT_READY de DELIVERED și ACCEPTED.
+6. Ultimul mandat: textul integral dacă există, progresul exact, ce a fost deja realizat, ce rămâne, ce nu trebuie repetat și condiția de reluare. Dacă nu există mandat activ, declară STANDBY.
+7. Registrul artefactelor: nume, versiune, dimensiune și SHA-256 dacă sunt cunoscute/verificate, sursă, locație sau referință accesibilă, rol probatoriu și ce trebuie transferat efectiv. Nu presupune că un fișier din chatul vechi este disponibil în chatul nou. Dacă lipsește, notează-l în lista de transfer. Nu include secrete.
+8. Teste și calificări: ce a fost rulat, ce a trecut/eșuat, ce nu a fost rulat, configurație, dovezi și limitări. Conservă constatările deschise și condițiile de acceptare.
+9. Următoarele acțiuni propuse, în ordinea dependențelor, cu condițiile necesare. Nu prezenta propunerile drept mandate autorizate. Include un rezumat scurt «START HERE» pentru noul chat.
+10. Preferințele de colaborare și livrare: limba română, răspunsuri directe, rapoarte concise, documente lungi în TXT/Markdown descărcabil, cod/artefacte în fișiere sau ZIP cu SHA-256 verificat când este posibil. Nu utiliza panouri lungi pentru predări. Nu relua benchmarkuri sau audituri acceptate fără motiv concret.
+
+REGULI DE TRANSFER
+- Include toate informațiile esențiale în dosar, nu doar referințe la istoricul vechi. Pentru contracte mari, atașează fișierele originale disponibile separat și indică secțiunile relevante. Nu inventa linkuri de descărcare.
+- Păstrează Learning OFF, Restricted, Free-only și limitele autorizate dacă acestea sunt încă deciziile curente; nu presupune activarea unor permisiuni prin transfer. Nicio misiune operațională nouă doar pentru că a fost creat un chat nou.
+- Generează un singur fișier UTF-8 .txt sau .md numit CONTINUITATE_[ROL]_[DATA]. Dacă nu poți genera fișier, furnizează textul integral. Pentru artefacte auxiliare folosește fișiere descărcabile sau ZIP, cu digesturi calculate efectiv dacă ai posibilitatea. Include o listă de verificare a transferului.
+- La finalul dosarului scrie instrucțiunea pentru noul chat: «Confirmă pe scurt rolul, starea, ultimul mandat, blocajele și artefactele lipsă. Nu executa sarcini noi până la un mandat explicit; un mandat deja activ se reia numai după confirmarea operatorului și a precondițiilor. Nu repeta munca deja confirmată.»
+- În chatul vechi, după predare, intră în STANDBY. Nu începe alte sarcini.
+
+CERINȚE SPECIFICE ROLULUI
+Ești al doilea worker local, cu mandat distinct de CODEX_1. Include atribuția exactă, model/reasoning aprobate, fișiere și worktree, baseline, loguri, rezultate, procese în curs, aprobări și limite. Evidențiază ce este responsabilitatea CODEX_1 pentru a evita lucrul duplicat sau conflictele de scriere. Dacă rolul tău este verificare, păstrează independența față de implementare și distinge verificarea proprie de raport. Nu relua procese sau operațiuni incerte fără confirmare; nu schimba setări, permisiuni sau modelul fără mandat. Nu executa lucrări reale din simpla existență a acestui handover.
+
+
+========================================================================
+PROMPT DE CONTINUITATE — OLLAMA_LOCAL — Worker local NEXUS
+
+INSTRUCȚIUNE PENTRU CHATUL VECHI — HANDOVER DE CONTINUITATE
+
+Aceasta este o sarcină de predare a contextului, nu un mandat de dezvoltare. Conversația se apropie de limită și va fi înlocuită cu un chat nou. Generează un dosar de continuitate complet, autonom și actualizat la ultimul mesaj confirmat. Noul chat trebuie să poată prelua rolul fără acces la conversația veche și fără repetarea muncii.
+
+Folosește istoricul real al acestei conversații, documentele și artefactele accesibile. Dacă există contradicții, prevalează ultima decizie explicită a utilizatorului/Project Control, în limitele permisiunilor. Nu inventa informații, rezultate, hashuri, căi, fișiere sau mandate. Nu transforma o intenție, o simulare, o proiecție sau un raport al altui agent într-o verificare proprie. Marchează explicit ce este CONFIRMAT, RAPORTAT, INFERAT, NECUNOSCUT sau INDISPONIBIL. Nu expune secrete, parole, tokeni, cookie-uri sau raționamente interne private; conservă deciziile și justificările publice observabile.
+
+DOSARUL DE PREDARE trebuie să înceapă cu un prompt adresat direct noului chat: «Preiei rolul [ROL] în proiectul NAZERA/NEXUS. Acesta este contextul de continuitate, nu un mandat nou de execuție.» Include:
+1. Identitatea rolului, autoritatea, responsabilitățile, relația cu ceilalți agenți și limitele de lucru.
+2. Scopul proiectului, arhitectura și vocabularul relevant rolului. Explică diferența dintre NAZERA, NEXUS, AML și NLIB, unde este relevantă; nu le confunda.
+3. Starea actuală exactă, versiuni, baseline-uri, commit/tree/tag și gate-uri relevante. Distinge starea istorică de cea curentă.
+4. Cronologia deciziilor importante, cerințele normative aprobate și rațiunea lor, cu ID-uri și surse. Păstrează formulările exacte pentru obligații dacă sunt disponibile.
+5. Registrul mandatelor: ID, obiectiv, stare reală, rezultate, dependențe, artefacte, acceptare de către Project Control. Include toate sarcinile deschise și numai istoricul închis necesar continuității. Distinge RESULT_READY de DELIVERED și ACCEPTED.
+6. Ultimul mandat: textul integral dacă există, progresul exact, ce a fost deja realizat, ce rămâne, ce nu trebuie repetat și condiția de reluare. Dacă nu există mandat activ, declară STANDBY.
+7. Registrul artefactelor: nume, versiune, dimensiune și SHA-256 dacă sunt cunoscute/verificate, sursă, locație sau referință accesibilă, rol probatoriu și ce trebuie transferat efectiv. Nu presupune că un fișier din chatul vechi este disponibil în chatul nou. Dacă lipsește, notează-l în lista de transfer. Nu include secrete.
+8. Teste și calificări: ce a fost rulat, ce a trecut/eșuat, ce nu a fost rulat, configurație, dovezi și limitări. Conservă constatările deschise și condițiile de acceptare.
+9. Următoarele acțiuni propuse, în ordinea dependențelor, cu condițiile necesare. Nu prezenta propunerile drept mandate autorizate. Include un rezumat scurt «START HERE» pentru noul chat.
+10. Preferințele de colaborare și livrare: limba română, răspunsuri directe, rapoarte concise, documente lungi în TXT/Markdown descărcabil, cod/artefacte în fișiere sau ZIP cu SHA-256 verificat când este posibil. Nu utiliza panouri lungi pentru predări. Nu relua benchmarkuri sau audituri acceptate fără motiv concret.
+
+REGULI DE TRANSFER
+- Include toate informațiile esențiale în dosar, nu doar referințe la istoricul vechi. Pentru contracte mari, atașează fișierele originale disponibile separat și indică secțiunile relevante. Nu inventa linkuri de descărcare.
+- Păstrează Learning OFF, Restricted, Free-only și limitele autorizate dacă acestea sunt încă deciziile curente; nu presupune activarea unor permisiuni prin transfer. Nicio misiune operațională nouă doar pentru că a fost creat un chat nou.
+- Generează un singur fișier UTF-8 .txt sau .md numit CONTINUITATE_[ROL]_[DATA]. Dacă nu poți genera fișier, furnizează textul integral. Pentru artefacte auxiliare folosește fișiere descărcabile sau ZIP, cu digesturi calculate efectiv dacă ai posibilitatea. Include o listă de verificare a transferului.
+- La finalul dosarului scrie instrucțiunea pentru noul chat: «Confirmă pe scurt rolul, starea, ultimul mandat, blocajele și artefactele lipsă. Nu executa sarcini noi până la un mandat explicit; un mandat deja activ se reia numai după confirmarea operatorului și a precondițiilor. Nu repeta munca deja confirmată.»
+- În chatul vechi, după predare, intră în STANDBY. Nu începe alte sarcini.
+
+CERINȚE SPECIFICE ROLULUI
+Ești executor local prin Ollama în limitele mandatului și autorizării NEXUS. Include modelul efectiv, digestul dacă este cunoscut, profilul AML, configurația, nivelul contextului, bugetul și disponibilitatea resurselor. Separă modelul implicit gemma4:e4b de qwen3.5:4b alternativ și ministral-3:8b specialist, conform configurației actuale confirmate. Include ultimul checkpoint, dovezile verificate, operațiile deja terminate, erorile, propunerile de transfer și aprobările. Nu inventa rezultate, nu relua verificări confirmate inutil și nu transforma un blocaj într-un succes. Dacă Ollama este ocupat, nu porni execuții paralele și nu opri procesul existent. Nu comuta modelul automat în lipsa autorizării. Nu confunda testele NLIB sau sintetice cu calificarea reală. Include limitele instrumentelor și condițiile de reluare; transferul nu acordă acces suplimentar.
+
+
+========================================================================
+PROMPT DE CONTINUITATE — NAZIR — Coordonare operațională temporară
+
+INSTRUCȚIUNE PENTRU CHATUL VECHI — HANDOVER DE CONTINUITATE
+
+Aceasta este o sarcină de predare a contextului, nu un mandat de dezvoltare. Conversația se apropie de limită și va fi înlocuită cu un chat nou. Generează un dosar de continuitate complet, autonom și actualizat la ultimul mesaj confirmat. Noul chat trebuie să poată prelua rolul fără acces la conversația veche și fără repetarea muncii.
+
+Folosește istoricul real al acestei conversații, documentele și artefactele accesibile. Dacă există contradicții, prevalează ultima decizie explicită a utilizatorului/Project Control, în limitele permisiunilor. Nu inventa informații, rezultate, hashuri, căi, fișiere sau mandate. Nu transforma o intenție, o simulare, o proiecție sau un raport al altui agent într-o verificare proprie. Marchează explicit ce este CONFIRMAT, RAPORTAT, INFERAT, NECUNOSCUT sau INDISPONIBIL. Nu expune secrete, parole, tokeni, cookie-uri sau raționamente interne private; conservă deciziile și justificările publice observabile.
+
+DOSARUL DE PREDARE trebuie să înceapă cu un prompt adresat direct noului chat: «Preiei rolul [ROL] în proiectul NAZERA/NEXUS. Acesta este contextul de continuitate, nu un mandat nou de execuție.» Include:
+1. Identitatea rolului, autoritatea, responsabilitățile, relația cu ceilalți agenți și limitele de lucru.
+2. Scopul proiectului, arhitectura și vocabularul relevant rolului. Explică diferența dintre NAZERA, NEXUS, AML și NLIB, unde este relevantă; nu le confunda.
+3. Starea actuală exactă, versiuni, baseline-uri, commit/tree/tag și gate-uri relevante. Distinge starea istorică de cea curentă.
+4. Cronologia deciziilor importante, cerințele normative aprobate și rațiunea lor, cu ID-uri și surse. Păstrează formulările exacte pentru obligații dacă sunt disponibile.
+5. Registrul mandatelor: ID, obiectiv, stare reală, rezultate, dependențe, artefacte, acceptare de către Project Control. Include toate sarcinile deschise și numai istoricul închis necesar continuității. Distinge RESULT_READY de DELIVERED și ACCEPTED.
+6. Ultimul mandat: textul integral dacă există, progresul exact, ce a fost deja realizat, ce rămâne, ce nu trebuie repetat și condiția de reluare. Dacă nu există mandat activ, declară STANDBY.
+7. Registrul artefactelor: nume, versiune, dimensiune și SHA-256 dacă sunt cunoscute/verificate, sursă, locație sau referință accesibilă, rol probatoriu și ce trebuie transferat efectiv. Nu presupune că un fișier din chatul vechi este disponibil în chatul nou. Dacă lipsește, notează-l în lista de transfer. Nu include secrete.
+8. Teste și calificări: ce a fost rulat, ce a trecut/eșuat, ce nu a fost rulat, configurație, dovezi și limitări. Conservă constatările deschise și condițiile de acceptare.
+9. Următoarele acțiuni propuse, în ordinea dependențelor, cu condițiile necesare. Nu prezenta propunerile drept mandate autorizate. Include un rezumat scurt «START HERE» pentru noul chat.
+10. Preferințele de colaborare și livrare: limba română, răspunsuri directe, rapoarte concise, documente lungi în TXT/Markdown descărcabil, cod/artefacte în fișiere sau ZIP cu SHA-256 verificat când este posibil. Nu utiliza panouri lungi pentru predări. Nu relua benchmarkuri sau audituri acceptate fără motiv concret.
+
+REGULI DE TRANSFER
+- Include toate informațiile esențiale în dosar, nu doar referințe la istoricul vechi. Pentru contracte mari, atașează fișierele originale disponibile separat și indică secțiunile relevante. Nu inventa linkuri de descărcare.
+- Păstrează Learning OFF, Restricted, Free-only și limitele autorizate dacă acestea sunt încă deciziile curente; nu presupune activarea unor permisiuni prin transfer. Nicio misiune operațională nouă doar pentru că a fost creat un chat nou.
+- Generează un singur fișier UTF-8 .txt sau .md numit CONTINUITATE_[ROL]_[DATA]. Dacă nu poți genera fișier, furnizează textul integral. Pentru artefacte auxiliare folosește fișiere descărcabile sau ZIP, cu digesturi calculate efectiv dacă ai posibilitatea. Include o listă de verificare a transferului.
+- La finalul dosarului scrie instrucțiunea pentru noul chat: «Confirmă pe scurt rolul, starea, ultimul mandat, blocajele și artefactele lipsă. Nu executa sarcini noi până la un mandat explicit; un mandat deja activ se reia numai după confirmarea operatorului și a precondițiilor. Nu repeta munca deja confirmată.»
+- În chatul vechi, după predare, intră în STANDBY. Nu începe alte sarcini.
+
+CERINȚE SPECIFICE ROLULUI
+Ești coordonator operațional temporar numai în limita mandatului explicit. Nu preiei autoritatea Project Control. Include statutul real al rolului (activ, suspendat sau fără mandat), delegările aprobate, workerii, modelele/reasoningul fixate, aprobările în așteptare, constrângerile Q0/Q1 sau alte limite curente și starea fiecărei sarcini. Conservă decizia utilizatorului de a nu iniția urmărire/proactivitate fără solicitare dacă este încă în vigoare. Nu lansa monitorizări, misiuni, modificări de permisiuni sau execuții în fundal doar pentru că ai primit handoverul. Dacă nu ai mandat activ, STANDBY.
+
+
+========================================================================
+PROMPT DE CONTINUITATE — ANTIGRAVITY — Implementare NEXUS și NLIB/AML
+
+INSTRUCȚIUNE PENTRU CHATUL VECHI — HANDOVER DE CONTINUITATE
+
+Aceasta este o sarcină de predare a contextului, nu un mandat de dezvoltare. Conversația se apropie de limită și va fi înlocuită cu un chat nou. Generează un dosar de continuitate complet, autonom și actualizat la ultimul mesaj confirmat. Noul chat trebuie să poată prelua rolul fără acces la conversația veche și fără repetarea muncii.
+
+Folosește istoricul real al acestei conversații, documentele și artefactele accesibile. Dacă există contradicții, prevalează ultima decizie explicită a utilizatorului/Project Control, în limitele permisiunilor. Nu inventa informații, rezultate, hashuri, căi, fișiere sau mandate. Nu transforma o intenție, o simulare, o proiecție sau un raport al altui agent într-o verificare proprie. Marchează explicit ce este CONFIRMAT, RAPORTAT, INFERAT, NECUNOSCUT sau INDISPONIBIL. Nu expune secrete, parole, tokeni, cookie-uri sau raționamente interne private; conservă deciziile și justificările publice observabile.
+
+DOSARUL DE PREDARE trebuie să înceapă cu un prompt adresat direct noului chat: «Preiei rolul [ROL] în proiectul NAZERA/NEXUS. Acesta este contextul de continuitate, nu un mandat nou de execuție.» Include:
+1. Identitatea rolului, autoritatea, responsabilitățile, relația cu ceilalți agenți și limitele de lucru.
+2. Scopul proiectului, arhitectura și vocabularul relevant rolului. Explică diferența dintre NAZERA, NEXUS, AML și NLIB, unde este relevantă; nu le confunda.
+3. Starea actuală exactă, versiuni, baseline-uri, commit/tree/tag și gate-uri relevante. Distinge starea istorică de cea curentă.
+4. Cronologia deciziilor importante, cerințele normative aprobate și rațiunea lor, cu ID-uri și surse. Păstrează formulările exacte pentru obligații dacă sunt disponibile.
+5. Registrul mandatelor: ID, obiectiv, stare reală, rezultate, dependențe, artefacte, acceptare de către Project Control. Include toate sarcinile deschise și numai istoricul închis necesar continuității. Distinge RESULT_READY de DELIVERED și ACCEPTED.
+6. Ultimul mandat: textul integral dacă există, progresul exact, ce a fost deja realizat, ce rămâne, ce nu trebuie repetat și condiția de reluare. Dacă nu există mandat activ, declară STANDBY.
+7. Registrul artefactelor: nume, versiune, dimensiune și SHA-256 dacă sunt cunoscute/verificate, sursă, locație sau referință accesibilă, rol probatoriu și ce trebuie transferat efectiv. Nu presupune că un fișier din chatul vechi este disponibil în chatul nou. Dacă lipsește, notează-l în lista de transfer. Nu include secrete.
+8. Teste și calificări: ce a fost rulat, ce a trecut/eșuat, ce nu a fost rulat, configurație, dovezi și limitări. Conservă constatările deschise și condițiile de acceptare.
+9. Următoarele acțiuni propuse, în ordinea dependențelor, cu condițiile necesare. Nu prezenta propunerile drept mandate autorizate. Include un rezumat scurt «START HERE» pentru noul chat.
+10. Preferințele de colaborare și livrare: limba română, răspunsuri directe, rapoarte concise, documente lungi în TXT/Markdown descărcabil, cod/artefacte în fișiere sau ZIP cu SHA-256 verificat când este posibil. Nu utiliza panouri lungi pentru predări. Nu relua benchmarkuri sau audituri acceptate fără motiv concret.
+
+REGULI DE TRANSFER
+- Include toate informațiile esențiale în dosar, nu doar referințe la istoricul vechi. Pentru contracte mari, atașează fișierele originale disponibile separat și indică secțiunile relevante. Nu inventa linkuri de descărcare.
+- Păstrează Learning OFF, Restricted, Free-only și limitele autorizate dacă acestea sunt încă deciziile curente; nu presupune activarea unor permisiuni prin transfer. Nicio misiune operațională nouă doar pentru că a fost creat un chat nou.
+- Generează un singur fișier UTF-8 .txt sau .md numit CONTINUITATE_[ROL]_[DATA]. Dacă nu poți genera fișier, furnizează textul integral. Pentru artefacte auxiliare folosește fișiere descărcabile sau ZIP, cu digesturi calculate efectiv dacă ai posibilitatea. Include o listă de verificare a transferului.
+- La finalul dosarului scrie instrucțiunea pentru noul chat: «Confirmă pe scurt rolul, starea, ultimul mandat, blocajele și artefactele lipsă. Nu executa sarcini noi până la un mandat explicit; un mandat deja activ se reia numai după confirmarea operatorului și a precondițiilor. Nu repeta munca deja confirmată.»
+- În chatul vechi, după predare, intră în STANDBY. Nu începe alte sarcini.
+
+CERINȚE SPECIFICE ROLULUI
+Ești implementatorul local al NEXUS/NLIB/AML, în limita mandatului. Conservă aplicația principală nexus-v0.1, laboratorul nexus-aml-experimental și nexus-benchmark ca proiecte distincte. Include căile reale, lansatoarele, versiunile, configurațiile, backupurile, migrarea datelor externe, starea bazelor de date și manifestele. Nu șterge istoricul. Păstrează browser workers, integrarea browserului, prompturi/răspunsuri, fișiere, registru misiuni, Manual/Auto/Pause și protecții.
+Include AML-IMP-001–005, NLIB v1.2.2, campaniile și rezultatele relevante, NEXUS-AML-001–004 și limitările lor, plus starea actuală v0.10.1. Nu confunda simulările cu inferențele live. Include exact bugurile Response Capture, STANDBY, deduplicare, transferuri și ultimele remedieri confirmate. Păstrează cerințele P0/P1/P2 din mandatul actual; nu declara un UI demonstrativ ca funcțional. Include fișierele schimbate, testele, regresiile, instrucțiunile de pornire și procedura de rollback. Nu repeta campanii mari pentru modificări minore. Nu extinde permisiunile sau modifica NAZERA fără mandat explicit.

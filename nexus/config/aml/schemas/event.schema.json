@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "run_id",
+    "sequence",
+    "event_type",
+    "component",
+    "reason_code",
+    "input_ref",
+    "output_ref",
+    "model_call_index",
+    "duration_ms",
+    "tokens_added"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "event_id": { "type": "string", "minLength": 1 },
+    "run_id": { "type": "string", "minLength": 1 },
+    "sequence": { "type": "integer", "minimum": 1 },
+    "event_type": {
+      "enum": [
+        "MODEL_RESPONSE",
+        "VALIDATION_ERROR",
+        "NORMALIZATION",
+        "ACTION_PROPOSED",
+        "ACTION_DENIED",
+        "ACTION_EXECUTED",
+        "EVIDENCE_RECORDED",
+        "RETRY_REQUESTED",
+        "TERMINAL_STATE",
+        "EVALUATOR_RESULT"
+      ]
+    },
+    "component": { "type": "string", "minLength": 1 },
+    "reason_code": { "type": "string", "minLength": 1 },
+    "input_ref": { "type": ["string", "null"] },
+    "output_ref": { "type": ["string", "null"] },
+    "model_call_index": { "type": "integer", "minimum": 0 },
+    "duration_ms": { "type": "number", "minimum": 0 },
+    "tokens_added": { "type": "integer", "minimum": 0 }
+  }
+}

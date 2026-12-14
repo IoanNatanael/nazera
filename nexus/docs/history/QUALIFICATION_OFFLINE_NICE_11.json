@@ -1,0 +1,137 @@
+{
+  "version": "NICE 1.1 qualification-v1",
+  "mode": "selected-offline-regression",
+  "modules": [
+    "test_v09",
+    "test_acceptance_20",
+    "test_chat_continuity",
+    "test_interactive_budget_update",
+    "test_local_chat_quality",
+    "test_local_chat_quality_ui",
+    "test_nice_adaptive",
+    "test_nice_batch_files",
+    "test_nice_cognitive",
+    "test_nice_controlled_files",
+    "test_nice_desktop_documents",
+    "test_nice_desktop_interaction",
+    "test_nice_memory_safety",
+    "test_nice_planning",
+    "test_nice_qualification",
+    "test_nice_practical_local"
+  ],
+  "total": 293,
+  "passed": 268,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 25,
+  "expected_failures": 0,
+  "unexpected_successes": 0,
+  "skipped_tests": [
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_adaptive_json_check_uses_no_agent_or_inference",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_advisory_plan_never_stages_or_dispatches",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_desktop_menu_keeps_draft_and_invalid_count_refused",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_desktop_png_artifact_is_exact_sent_snapshot",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_desktop_resume_without_new_capture_never_runs_tools",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_desktop_route_has_no_workspace_tools",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_document_attachments_use_tool_free_route",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_generic_resume_after_plan_never_invokes_tools",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_image_readonly_uses_tool_free_route",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_inventory_without_inference",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_legacy_full_pc_selection_is_protected_in_interactive_chat",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_memory_commands_are_local_and_do_not_invoke_inference",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_model_profile_is_metadata_only",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_pending_attachments_do_not_cross_conversations",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_readonly_exact_math_does_not_invoke_agent_or_model",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_reviewed_batch_needs_approval_and_restores",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_reviewed_proposal_needs_explicit_human_apply_and_restore",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_trace_summary_and_error_only_one_terminal_message",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_unconfirmed_chat_saved_as_uncertain_once",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_local_chat_quality_ui.ChatQualityUI.test_wrong_workspace_blocks_agent_before_model_call",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_nice_practical_local.PracticalLocalUI.test_capture_cancel_preserves_draft",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_nice_practical_local.PracticalLocalUI.test_changed_draft_during_preview_refused",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_nice_practical_local.PracticalLocalUI.test_confirmed_capture_exact_bytes_sent_only_on_send",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_nice_practical_local.PracticalLocalUI.test_confirmed_capture_only_attaches",
+      "reason": "PySide6 required for integration tests"
+    },
+    {
+      "id": "test_nice_practical_local.PracticalLocalUI.test_open_folder_requires_explicit_approval",
+      "reason": "PySide6 required for integration tests"
+    }
+  ],
+  "simulated_codex_detection": true,
+  "verdict": "PARTIAL",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.13.5",
+  "live_model_qualification": "NOT_RUN",
+  "autonomous_pc_qualification": "NOT_RUN"
+}

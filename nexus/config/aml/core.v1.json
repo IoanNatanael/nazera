@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "aml_version": "1.0.0",
+  "environment": "NLIB_SYNTHETIC",
+  "default_mode": "NATIVE",
+  "learning": false,
+  "allow_external_ai": false,
+  "allow_real_tools": false,
+  "allow_profile_mutation": false,
+  "limits": {
+    "max_regenerations": 2,
+    "max_report_regenerations": 1,
+    "max_model_calls": 12,
+    "max_synthetic_calls": 8,
+    "max_identical_no_progress": 1
+  },
+  "evidence": {
+    "append_only": true,
+    "preserve_raw_output": true,
+    "deterministic_annex": true
+  },
+  "failure_policy": "FAIL_CLOSED",
+  "profile_policy": "FROZEN_PER_CAMPAIGN"
+}

@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "NEXUS v0.9 Local Bridge",
+  "version": "0.9.22.4",
+  "description": "Punte locală între taburile ChatGPT și NEXUS (127.0.0.1:8765).",
+  "permissions": [
+    "tabs",
+    "downloads",
+    "storage",
+    "alarms"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "host_permissions": [
+    "https://chatgpt.com/*",
+    "http://127.0.0.1/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

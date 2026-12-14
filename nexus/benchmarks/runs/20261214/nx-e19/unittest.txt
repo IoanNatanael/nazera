@@ -1,0 +1,21 @@
+bwrap: Only the last --chdir option will take effect
+test_aged_brie_increases_quality (test_gilded_rose.GildedRoseTest.test_aged_brie_increases_quality) ... ok
+test_aged_brie_increases_twice_after_sell_date (test_gilded_rose.GildedRoseTest.test_aged_brie_increases_twice_after_sell_date) ... ok
+test_aged_brie_quality_never_exceeds_50 (test_gilded_rose.GildedRoseTest.test_aged_brie_quality_never_exceeds_50) ... ok
+test_backstage_passes_drop_to_zero_after_concert (test_gilded_rose.GildedRoseTest.test_backstage_passes_drop_to_zero_after_concert) ... ok
+test_backstage_passes_increase_by_2_near_concert (test_gilded_rose.GildedRoseTest.test_backstage_passes_increase_by_2_near_concert) ... ok
+test_backstage_passes_increase_by_3_very_near_concert (test_gilded_rose.GildedRoseTest.test_backstage_passes_increase_by_3_very_near_concert) ... ok
+test_backstage_passes_increase_normal (test_gilded_rose.GildedRoseTest.test_backstage_passes_increase_normal) ... ok
+test_backstage_passes_quality_cap_50 (test_gilded_rose.GildedRoseTest.test_backstage_passes_quality_cap_50) ... ok
+test_conjured_item_degrades_four_times_after_sell_date (test_gilded_rose.GildedRoseTest.test_conjured_item_degrades_four_times_after_sell_date) ... ok
+test_conjured_item_degrades_twice_as_fast (test_gilded_rose.GildedRoseTest.test_conjured_item_degrades_twice_as_fast) ... ok
+test_conjured_item_quality_never_negative (test_gilded_rose.GildedRoseTest.test_conjured_item_quality_never_negative) ... ok
+test_normal_item_before_sell_date (test_gilded_rose.GildedRoseTest.test_normal_item_before_sell_date) ... ok
+test_normal_item_on_sell_date (test_gilded_rose.GildedRoseTest.test_normal_item_on_sell_date) ... ok
+test_normal_item_quality_never_negative (test_gilded_rose.GildedRoseTest.test_normal_item_quality_never_negative) ... ok
+test_sulfuras_never_changes (test_gilded_rose.GildedRoseTest.test_sulfuras_never_changes) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 0.000s
+
+OK

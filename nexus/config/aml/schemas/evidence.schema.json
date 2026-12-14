@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "evidence_id",
+    "run_id",
+    "source_type",
+    "source_event",
+    "environment",
+    "subject",
+    "payload",
+    "verification_status",
+    "integrity"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "evidence_id": { "type": "string", "minLength": 1 },
+    "run_id": { "type": "string", "minLength": 1 },
+    "source_type": {
+      "enum": [
+        "TRUSTED_INPUT",
+        "TOOL_OBSERVATION",
+        "DETERMINISTIC_DERIVATION",
+        "MODEL_CLAIM",
+        "UNVERIFIED_DATA"
+      ]
+    },
+    "source_event": { "type": "string", "minLength": 1 },
+    "environment": { "const": "SYNTHETIC" },
+    "subject": { "type": "string", "minLength": 1 },
+    "payload": {},
+    "verification_status": { "enum": ["OBSERVED", "DERIVED", "UNVERIFIED", "DISPUTED"] },
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "digest"],
+      "properties": {
+        "algorithm": { "const": "SHA-256" },
+        "digest": { "type": "string", "minLength": 64, "maxLength": 64 }
+      }
+    }
+  }
+}

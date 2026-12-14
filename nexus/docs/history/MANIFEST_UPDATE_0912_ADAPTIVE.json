@@ -1,0 +1,21 @@
+{
+  "version": "0.9.12",
+  "name": "Adaptive Decision & Autonomous Recovery",
+  "cumulative_from": "nexus-v0.1(8).zip / 0.9.11",
+  "tests": {
+    "python_pass": 62,
+    "node_pass": 22
+  },
+  "files": {
+    "nexus_orchestrator.py": "36d2d587ecfb0dc751658e9ca06a102ddd34a26fa1799131d059d405805c488f",
+    "nexus_recovery.py": "b822f380554866956338e9bf135b2a7e220c622bd15b1b9df664fb301baebb1b",
+    "browser_bridge/content.js": "c0b340601175d21a9950b8b2a1c69b56fb341db34386880d44e485e4685bc602",
+    "browser_bridge/manifest.json": "d005d6bb0df5ff059582f9fe0e586967a6178b89d40ef804b565b0f6d656bb36",
+    "test_recovery_0911.py": "8e4f9d768cc1f4920c8f0597db29971bd324588acc6d313175d71710ca861ce9",
+    "test_recovery_0911_browser.cjs": "98137b9d267fafc5994eece2f06721925e11a131c96829221015fa102f5a49ef",
+    "test_v09.py": "e2cca5c73b37bccceef2fc7e18b33b914266254f4c39f0594982651558b8b405",
+    "test_adaptive_0912.py": "327c1fc1f0453cf2e06e97c9e7320c9b09803293cf98ca12cc6d22d0e050da03",
+    "test_adaptive_0912_browser.cjs": "66ff6cfe1be602becf81af78366ea091208a2a0bcca809baa8b9b0c9a648e83a",
+    "README_UPDATE_0912_ADAPTIVE.txt": "789ec8941c21f9558b6bc4fbba77214874e39757161a4e3b61c82aa09a867b0b"
+  }
+}

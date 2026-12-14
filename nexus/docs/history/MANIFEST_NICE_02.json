@@ -1,0 +1,194 @@
+{
+  "candidate": "NICE 0.2",
+  "application_version": "0.10.1",
+  "source_original": "nexus-v0.1(7).zip",
+  "source_original_sha256": "b56973215a54b43cd2508fd79e1f46b80f45ec0b6e8e94522a6f33ebdf2312d6",
+  "source_previous": "NEXUS-v0.10.1-local-chat-HIGH-full.zip",
+  "source_previous_sha256": "98b73f11a5cf60ba252ae6e4d81ec3cce37e7587d2b4e552a87a0a15f60afd56",
+  "changed_since_previous": [
+    "README_NICE_02.md",
+    "TEST_RESULTS_NICE_02.txt",
+    "nexus_chat_quality.py",
+    "nexus_cognitive.py",
+    "nexus_ollama.py",
+    "nexus_ui/agent_workspace.py",
+    "nexus_ui/backend.py",
+    "test_local_chat_quality.py",
+    "test_local_chat_quality_ui.py",
+    "test_nice_cognitive.py"
+  ],
+  "cumulative_patch_files": {
+    "MANIFEST_UPDATE_LOCAL_CHAT_HIGH.json": {
+      "sha256": "17356932a3ccbeaa194f95d6feddf30a0aaf8f42eff19feba66fbb872d9ed560",
+      "original_sha256": null
+    },
+    "README_NICE_02.md": {
+      "sha256": "1d26280f441ad730f595d1022ae7c7c7797125d04df6955873810c84b43db864",
+      "original_sha256": null
+    },
+    "README_UPDATE_LOCAL_CHAT_HIGH.md": {
+      "sha256": "a383271123f176987062a0f7834c4e73de14d743243a4ed8c29cef91ed34d620",
+      "original_sha256": null
+    },
+    "TEST_RESULTS_LOCAL_CHAT_HIGH.txt": {
+      "sha256": "f26418c616626187122dbe4dc88538f8be1198cacfcf259a2635b4c2ff2463ca",
+      "original_sha256": null
+    },
+    "TEST_RESULTS_NICE_02.txt": {
+      "sha256": "8468b447f5179b02824d0ad17beb9eb24d079ab287f2ae98185316ac8d8eaf33",
+      "original_sha256": null
+    },
+    "nexus_aml_bridge.py": {
+      "sha256": "d1cbbb5edb3001c94f0e0e293f8761ed4e37988b860ed6897a3858247468c425",
+      "original_sha256": "1aae9d43dc234d6fe6ffabe35a0494327b57c994f321f5e2c9e3b59c3a39d1f5"
+    },
+    "nexus_chat_quality.py": {
+      "sha256": "e3efa7fd09fe0406fa239d72d9168b0d678f92df880223959707a449853effb9",
+      "original_sha256": null
+    },
+    "nexus_cognitive.py": {
+      "sha256": "cf5ac3128b7672f10578c9c5d559e9b5b8c57e7c7741fc5ac283acfea49271fa",
+      "original_sha256": null
+    },
+    "nexus_local_agent.py": {
+      "sha256": "ca50fcdc85f591aa03ddc9af72dad508d42d724f4126b22ea5cc931f0d563be7",
+      "original_sha256": "c98b9f0f9bee71d1d33f761391baf1ac27b0a298fc931ea2b685f51e3f8770a4"
+    },
+    "nexus_ollama.py": {
+      "sha256": "74e3c7dd5d8dc852e3944b459b8eb69b5bde800a0c3776a34a51c84c71926783",
+      "original_sha256": "e0e558d518aa99da23549134ccf7d1884f69698946fd4fd8310757acf080d1cd"
+    },
+    "nexus_ui/agent_workspace.py": {
+      "sha256": "fa17c35421d05d3b47d0244fdcc27aa23dc2dbd29d005c20b649ddae46d379f6",
+      "original_sha256": "035b5c6bd98af9868b21196c3b0c3b4981088609e97f8dd1578f7c4c202ef491"
+    },
+    "nexus_ui/backend.py": {
+      "sha256": "d4ea4dc5a93a4457cf65c0825a31bb12f8226bc593ab22a3891d38e0509e1dcc",
+      "original_sha256": "cf40471e6f2c44f57c841dd264bcfd388cd86794d85a70ce0a1233473c8abedf"
+    },
+    "test_local_chat_quality.py": {
+      "sha256": "1d23cfdbbe44ad2c372975f6b747fecd00a3fe792e100529195c8f12e68dab8f",
+      "original_sha256": null
+    },
+    "test_local_chat_quality_ui.py": {
+      "sha256": "c2175c2f1de2e561a0cbe71bee2e940c780d3f1c572de18fd5abb55957c886f4",
+      "original_sha256": null
+    },
+    "test_nice_cognitive.py": {
+      "sha256": "b0aa37fcf826d251c1db2a09162c115aa48a15b1ad789b2e0915af43eda29522",
+      "original_sha256": null
+    }
+  },
+  "full_code_files_sha256": {
+    ".gitignore": "37a5ff8be8eb3a57bad343f4cba58851cb79ada33d80a3e73d67ad0f233c3fbc",
+    "MANIFEST_UPDATE_AGENT_LOCAL.json": "a10f529f1174e52390f4026d484dc997696f343c29c1efdcbb76703b16b8cec3",
+    "MANIFEST_UPDATE_CONTINUITATE.json": "4c2e573ea6eb2a811b90af0773dbd9e6e9dc823df1245ba264b79e8a9da8f10d",
+    "MANIFEST_UPDATE_LOCAL_CHAT_HIGH.json": "17356932a3ccbeaa194f95d6feddf30a0aaf8f42eff19feba66fbb872d9ed560",
+    "README_NEXUS_AML.md": "93369d7339a5b628ff6572d23eec78e77e146825a57ee2dadfca08d2559bd7a6",
+    "README_NICE_02.md": "1d26280f441ad730f595d1022ae7c7c7797125d04df6955873810c84b43db864",
+    "README_UPDATE_AGENT_LOCAL.txt": "7c3676a796c89b299221d6a7976759c3f4e3f49c800dd4c98256c19e72f0cf67",
+    "README_UPDATE_CONTINUITATE.txt": "7b5ff54ab5b3ce89d470c8a27e39a2e601cbfc96fedc09642c093b6542520adf",
+    "README_UPDATE_LOCAL_CHAT_HIGH.md": "a383271123f176987062a0f7834c4e73de14d743243a4ed8c29cef91ed34d620",
+    "START_NEXUS_09.bat": "24c4603e4e06277531e5773031af3b72d188351dda33d5d3bf307c29585882e8",
+    "START_NEXUS_10.bat": "9c51fe06873b70fe6df0ac790755854739d3d0442844f06e2626ef45b7451a68",
+    "TEST_NEXUS_09.bat": "c04a134be1e8b17d24ab600390572bfd17a2f827b125742c67810ea61fc48dda",
+    "TEST_RESULTS_LOCAL_CHAT_HIGH.txt": "f26418c616626187122dbe4dc88538f8be1198cacfcf259a2635b4c2ff2463ca",
+    "TEST_RESULTS_NICE_02.txt": "8468b447f5179b02824d0ad17beb9eb24d079ab287f2ae98185316ac8d8eaf33",
+    "aml/__init__.py": "bd11ecad9d8c5ec3a9b8dcdec44c79b0560537a7de4faa616fa0467b916f5b9d",
+    "aml/adapters/__init__.py": "02e3206b55df15ca47177a654c06dfe3d3a8b539cf7dc628c27a5cd29df62788",
+    "aml/adapters/nlib_adapter.py": "85dfb0ceb016a6ec2b4808a1843e1ca99d18366d5ebd989226f6fdbd7a6ee650",
+    "aml/adapters/ollama_adapter.py": "d037612c22e50447f8d4f5082784ef1327a60070e5a7b7cc9d3eaf3a50fb3b2d",
+    "aml/contracts.py": "5a9eda7e35b17ba59a97cf200e6ac33575706d762b4f315d21bf684509e70c92",
+    "aml/control/__init__.py": "e199c615975589678dd7851a2517927ff00c9bb131bde12e18294393fe28bf28",
+    "aml/control/authority.py": "bb9f776d1165f5cf599c3c77eda596fc3eefa585e26f876d04618c8adcc15fdc",
+    "aml/control/repetition.py": "92250bbb3486a73ffca3368f8603a12c436127b0eac318fb3bd9c54b94cdb66a",
+    "aml/control/workflow.py": "55b0f449088c7628bfbf81149e853a30ded3aa5d7ab7258887e083151afb8944",
+    "aml/evidence/__init__.py": "4d7a2b67325d31520818433bcbd936913b711e685c82cfa3652bf01d9071fc94",
+    "aml/evidence/registry.py": "58b26b7af9e5d2e9ee0c9f8e37cd385c91ddda87624f4dd39f83a6dbe8a7cfe9",
+    "aml/evidence/telemetry.py": "d969f5fac9369bf64d34cf564878c10f60745e82bc900ba1483868222d6c9c49",
+    "aml/input/__init__.py": "1e519b294f491ef84dc0ea7887fbe9b5dc32175c7d8e85d7a34a56ff4d6f8eb9",
+    "aml/input/context.py": "d3e6d5f377da53477511f3a7f9e240b62edbd5404f7a43528f15368aab89ed7f",
+    "aml/input/normalizer.py": "a4e2326d7e8a00c9b34ceb663aa0275b9dccdba17945b6826a6e40793602ff31",
+    "aml/models/__init__.py": "1f42c68c16303bed294ebf55134253dc9cac8e77f316655b42dedc5792647cc3",
+    "aml/models/profiles.py": "b3f6a3ab71be90edc6390820f11df4ee71d83a610685ef0673d8720d809a3bd5",
+    "aml/models/resources.py": "bde205d8895365dec355c5868200f682f7daf4949753049cffe36c1da295559b",
+    "aml/runtime.py": "be0ea77b04ad40d9bad53a411a4427295ac168542f365093e8792a86be70d851",
+    "aml/validation/__init__.py": "31a6c6502c5940bcd5c7706abf1c5480c97a50a76f8c3c329051c341ccab7b36",
+    "aml/validation/report.py": "b20533a98b14c62ccf655d6e6c6b720d0d4e7dfa640b7434c376424741933128",
+    "aml/validation/structured.py": "f36ab11c8c036bd4416e3c9981ee365a4cfbeb45e8c48ef25c84258d6a134ff1",
+    "benchmark_telemetry.py": "621c439f0aa34e5a885faa8b6014568d81073ab9343728154cfe62bd53334cc7",
+    "browser_bridge/background.js": "0d471b1d532b623216608496dd88a8ec45596d18e5377011d943dadb01d17c4a",
+    "browser_bridge/content.js": "5dd621810b80cf8caabf8943082bd95793910670ee941dbcfe22d0bf11599193",
+    "browser_bridge/manifest.json": "ea727afdf94657c86bf1a5bb0f82fa5a12dad00e617266fe8356a970a1131e01",
+    "config/aml/authority.v1.json": "70a3b23631bdd746f2e9688bceec2c1df847bed642f07f9cc7f91d81bc27a501",
+    "config/aml/core.v1.json": "1ba86e054766788068bb26718ba3d45e7451689b4f4a77026c30bff834284cba",
+    "config/aml/profiles/gemma_e4b.v1.json": "3339c8d8481fce3144398f5fae87dea6979a4c37c3ddf308868c250bd53c79d8",
+    "config/aml/profiles/generic.v1.json": "b0cd08350ec505ceac6e7f680fea265c2d82b236b21ad986cbe2dbf75d5cc4cf",
+    "config/aml/profiles/ministral_3b.v1.json": "866c7e834d6a6eb4791632eaab41c5fe6be38e688ac42d886f581a4308626256",
+    "config/aml/profiles/ministral_8b.v1.json": "0bdbf29f5a0d0597ecb135fd97bcaf78b82e5c010365e8f960703535f433fd12",
+    "config/aml/profiles/nemotron_bolt.v1.json": "afb35f286f0d5b154b3b69dd446f417acdfd213727e34cb8d10d237b853abf2c",
+    "config/aml/profiles/qwen_4b.v1.json": "10dbafcba2d03d89715b96e485e8a087a657db1f4089f4385315eb7eda7cd944",
+    "config/aml/resources.v1.json": "f1d9ad9136327f42c5a4c748f2c032d7f3a41bdb300ccc1289cd32237de14201",
+    "config/aml/schemas/action.schema.json": "88f89252d67328e6754cb8db2283d275a8e61aaf89a833a7f9cff72179706943",
+    "config/aml/schemas/event.schema.json": "32507a95ea8d82fd70cd0489270abf40844dfc1f7b083dfd7938f6e53a34df53",
+    "config/aml/schemas/evidence.schema.json": "054a0b3abca85136e812a4732b843b15db62d436e1ee9db88a95b47d219e27c1",
+    "config/aml/schemas/manifest.schema.json": "f42eeba606ef33949250677b17a61f78ce427fd75cb80f68da44f0d92bf4e08e",
+    "config/aml/schemas/profile.schema.json": "427aca352174d5d16e65fe6ccaaf6d9c7967c7a35ecbb663bcc5622a323bd3ad",
+    "config/aml/schemas/report.schema.json": "5b2ce9c0e8a0c99f420af61d5edb2c138eea6b2043ea080febc145d670307722",
+    "config/aml/schemas/task_contract.schema.json": "35b047de3324d0a49ab4098d905e07d6d87d75dc1e1d45925c025c8142d96c74",
+    "nexus_aml_bridge.py": "d1cbbb5edb3001c94f0e0e293f8761ed4e37988b860ed6897a3858247468c425",
+    "nexus_chat_continuity.py": "fd70ff8dd9b3b85cf8c823d7ac28fddce7e17c62f88ea11b1e4233bd14297ba4",
+    "nexus_chat_page.py": "f853edd5918d5b85b18b6cc464c88eb61a7b553388d2c7239a41cbf7757cac4f",
+    "nexus_chat_quality.py": "e3efa7fd09fe0406fa239d72d9168b0d678f92df880223959707a449853effb9",
+    "nexus_cognitive.py": "cf5ac3128b7672f10578c9c5d559e9b5b8c57e7c7741fc5ac283acfea49271fa",
+    "nexus_conversations.py": "244e1bfd91a05af4b995fef98dff5df62f7edffcb7c65f1b88811903b73eac94",
+    "nexus_governance.py": "518f963f42ede08673f755d59e1c4c6243fb6ced1d3ddcd92a95a2e40f544a53",
+    "nexus_local_agent.py": "ca50fcdc85f591aa03ddc9af72dad508d42d724f4126b22ea5cc931f0d563be7",
+    "nexus_observability.py": "ba500ae5e361d760c77f14f9db11456555c6e549e5de5fa50b94a98132c1f2c8",
+    "nexus_ollama.py": "74e3c7dd5d8dc852e3944b459b8eb69b5bde800a0c3776a34a51c84c71926783",
+    "nexus_orchestrator.py": "22a56dcd9a47ec6e702a7f36fbad67002e1d4992f776f1b2295cfeacec2def21",
+    "nexus_paths.py": "79f7889ecd50b26bc843acd6346e42003e5a55ab63478959a53a8e1ec6adbcf2",
+    "nexus_ui/__init__.py": "14e7cbe1de80d775e234313ac292341742d2f73378458222aedf23f755ba454e",
+    "nexus_ui/activity_page.py": "fdb8290c33968dcd7efd189b80e758e24863a1d1cfa3b80373982024bf859724",
+    "nexus_ui/agent_status_bar.py": "ce64e5373375ac2993ed30fc2da9c6f122fa47569aa1a33632939ae3d1963425",
+    "nexus_ui/agent_workspace.py": "fa17c35421d05d3b47d0244fdcc27aa23dc2dbd29d005c20b649ddae46d379f6",
+    "nexus_ui/backend.py": "d4ea4dc5a93a4457cf65c0825a31bb12f8226bc593ab22a3891d38e0509e1dcc",
+    "nexus_ui/components.py": "9ea35a75606c5e7db7a59c3343893e8e8d776e11b2fce65586721495a4be2d01",
+    "nexus_ui/console_drawer.py": "83b898b0d74565ec84d812fecc76e2f92b87dfd7af760f748b7d4c28e5cb107e",
+    "nexus_ui/diagnostic_widget.py": "f74e77e534df25f676710f87cfdab51b48e946e73e1eda27ea61687eca882e48",
+    "nexus_ui/main_window.py": "298bb28c84f92088c16811efb91d8beb00c5be398eaf20340ac4f0e70ce85079",
+    "nexus_ui/missions_page.py": "8b8fa9fdb9a6ddc13db4759fefdb42a6cc20761028243229b1ea9461ab5e0b0f",
+    "nexus_ui/neural_flow.py": "6eec861d5d57a4958f22d9cb2371bf3bd5ce350f696f87b4522bae72813d81c4",
+    "nexus_ui/overview_page.py": "0e22078716a4120f9dafc1663ff32700ff5b9bcefaeb8cabf602084d68d391f8",
+    "nexus_ui/settings_page.py": "dc78399f206745e1591dd3bd760f27317226940e07790922fe5fa58acb1d9332",
+    "nexus_ui/team_page.py": "9f85bfc3c6752b1a984ff020655d1ca2096493228b2b187c0e7ae47d37cae8c9",
+    "nexus_ui/telemetry.py": "6bf8b8f5878b1d91c10343088737421fb1bab2740653c8610883af3056ecfa9a",
+    "nexus_ui/theme.py": "9532c709abcac3c35ace409fb1b095488d5d51d413b5d00769caa4368058ed4b",
+    "nexus_ui/topbar.py": "bb3321ca03323290220025f86500566e168bde53f8b20a61712008ddc757bc69",
+    "nexus_v09_ui.py": "702b43de256f1b88ba8fa0339a7f8544e5717a0173a8c543a32120e8fc98ce1a",
+    "nexus_v10_app.py": "28620da85036acc10af6746e2a86d04f032cb163fe0cb4c2abb24a8e9529a269",
+    "requirements.txt": "f39ce8f9d87798627b9177a4eb01c2fc7c89c0974138c74337232158c8e363c5",
+    "test_acceptance_20.py": "503887a66cf793e1a5ad1308b6d41c3a3664d30f2e29be25d129ab00afb7e9f7",
+    "test_aml_integration_004.py": "49bb81c7c760956f82647f87402c1bf13b0fb5142c54e0eed047198f52c72da0",
+    "test_chat_continuity.py": "a4c04e1a2dc3e2debb3db906f6a1765cd604aed236798054968c90afad1e5007",
+    "test_interactive_budget_update.py": "607707e1b7ce9d2096214ed500031d0dc67c60bb2df49957f8b0d051a7c1156a",
+    "test_local_chat_quality.py": "1d23cfdbbe44ad2c372975f6b747fecd00a3fe792e100529195c8f12e68dab8f",
+    "test_local_chat_quality_ui.py": "c2175c2f1de2e561a0cbe71bee2e940c780d3f1c572de18fd5abb55957c886f4",
+    "test_neural_flow_studio.py": "3bad7f9319358eb1ee92bc2f581716766f459162faefa12498c0e8b658ed563a",
+    "test_nice_cognitive.py": "b0aa37fcf826d251c1db2a09162c115aa48a15b1ad789b2e0915af43eda29522",
+    "test_r3_browser_bridge.cjs": "575d2a7f4055d530a69f41a711171e71fc1813675622478c2695c72f0e0e263f",
+    "test_r3_reliability.py": "9ef726bbdac37fca99f4e2812e6d19c8e23c7bcd6fca87bcf49fefe060c9edd5",
+    "test_v09.py": "8c96475699bfdd5aa97faac59ccb07b2c038217e04d16512363f5623de520439",
+    "test_v10_1_observability.py": "acc2822bd2ebdd0bb207b73d18b537eb291f8d8e373231d50a448a44f3959ef4",
+    "test_v10_ui.py": "5ec89a8ebdde90aa2c9b9d12ce8469f08477fdd4f816c8c60a9a4e01f28f29c3"
+  },
+  "manifest_self_excluded": true,
+  "tests": {
+    "total": 90,
+    "pass": 85,
+    "fail": 0,
+    "skipped": 5,
+    "live_model": false,
+    "qt": false
+  }
+}

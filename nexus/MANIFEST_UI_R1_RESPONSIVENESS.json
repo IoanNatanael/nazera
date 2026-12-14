@@ -1,0 +1,31 @@
+{
+  "name": "NEXUS v0.11.2 R1 UI responsiveness and transparency patch",
+  "base_sha256": "9fe32fdd2c436217890fb49df1dc5eacc3f2accdb4789ab3cd3357d3df6d3a16",
+  "files": {
+    "nexus_ui/brain_stream.py": {
+      "before_sha256": "3ee67bcf933acf1dd9266cdfc5fb3fc117d503230f2904c428431823b295fce8",
+      "after_sha256": "8af6843f3788e9988f3e9295e0cb8c5d4f3090372c81ec8ea974db498be62a43"
+    },
+    "nexus_ui/feed_layout.py": {
+      "before_sha256": null,
+      "after_sha256": "39df71bc5996981cc0ffe56aceb4f6edd8e36b723ae889492d337b63cc0e184e"
+    },
+    "nexus_ui/backend.py": {
+      "before_sha256": "cb8727f36bd9d8ef05a41ab5ccb87485fe2edf2d64d620e0de9dfd1660cf1453",
+      "after_sha256": "0fac2cb799892c8ce35302cb3f746a1836a3a084ba1f5dc1330888f406967752"
+    },
+    "nexus_observability.py": {
+      "before_sha256": "14f486c736040f1cb0eba7759569dc7b17fc049145043332af6c3d7ba3658968",
+      "after_sha256": "72aed4897ee263de7f186cfdf65cc4ec44f787baf46df87d62a1ac25405e692a"
+    },
+    "nexus_ui/diagnostic_widget.py": {
+      "before_sha256": "d855d0ef44a3ed3703415e9a83a548f003347f222d818c46a25e8089ef3d315f",
+      "after_sha256": "8dd4fd10e0b6b0de8fff00b500437932876b513d8bafc48efc21152442088fb9"
+    },
+    "test_r1_feed_presentation.py": {
+      "before_sha256": null,
+      "after_sha256": "a9f80a8e7c6be2d0e36000a4a177200937c64c3ac6889185c4380aa759d062a1"
+    }
+  },
+  "scope": "UI presentation only; no report release or resend, no new operational permissions, no browser bridge changes."
+}

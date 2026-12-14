@@ -1,0 +1,65 @@
+{
+  "name": "NEXUS Performance R2 and Report Controls",
+  "base_archive": "nexus-v0.1(20261213-222917).zip",
+  "base_sha256": "bd86a16642bbe849d36fd867d40cf1b5eb3319ce49d2ca57bb13f83929bda9f3",
+  "files": {
+    "nexus_observability.py": {
+      "before_sha256": "72aed4897ee263de7f186cfdf65cc4ec44f787baf46df87d62a1ac25405e692a",
+      "after_sha256": "43926218b2a8eb624cb74516c487f8be8deb378fe0619deb64760954dfdf9112",
+      "size": 92356
+    },
+    "nexus_ui/agent_status_bar.py": {
+      "before_sha256": "249ed6560e1520eda90193f5a428db5f1a2c50f5ae875b853f0b6c354fe87278",
+      "after_sha256": "0f1f9c41be8be48b11fa2c8397224719b932e80aaf8b8248a2653516956d3dff",
+      "size": 13183
+    },
+    "nexus_ui/backend.py": {
+      "before_sha256": "198ca0d199f07cf475c6802afb8b5611e761cb1ca5b2f563446ae77c4c1013c5",
+      "after_sha256": "3f47055997e6e10fbdcb6fb0e0e0be32a2711615730269efa0025317e324dfe7",
+      "size": 161709
+    },
+    "nexus_ui/brain_stream.py": {
+      "before_sha256": "76b733794e34d86974a3d12c72023f4fdaa0ec9e65e25c03c2a1d9c245ea55ca",
+      "after_sha256": "04d26cb9b2b911b0ce937cb9786682d5f3f8d67657dca1d7ef5bea8f6f483e51",
+      "size": 90545
+    },
+    "nexus_ui/diagnostic_frame.py": {
+      "before_sha256": null,
+      "after_sha256": "4a0b22c7d9313320d3e2142f1d4330049497f7b6ee5d126eeab7d8233f698461",
+      "size": 1819
+    },
+    "nexus_ui/diagnostic_widget.py": {
+      "before_sha256": "8dd4fd10e0b6b0de8fff00b500437932876b513d8bafc48efc21152442088fb9",
+      "after_sha256": "433b361477237e2994c7cc06822a377395b4ce5e9bef0dcc8ee3338aeae2dafa",
+      "size": 49738
+    },
+    "nexus_ui/overview_page.py": {
+      "before_sha256": "081d9b9304f6fd0641b4a5a3cdb970ea7012a947cc7078162f4f58263825690b",
+      "after_sha256": "0fbc276f545bdfbf9cd993f9bd7089a9606a7106c913ec11b0ef4a4fd6310bf3",
+      "size": 31171
+    },
+    "nexus_ui/report_diagnostic.py": {
+      "before_sha256": "318227a77c7acb9273757c484457240ae32c24b6a63ce7f1388daf5a60c7a7f0",
+      "after_sha256": "7af6573b564e7b77840f613c08ddca8ec8bf40d5a09aba1eb18e3c8393152ee1",
+      "size": 5273
+    },
+    "nexus_ui/report_review.py": {
+      "before_sha256": null,
+      "after_sha256": "d7cd3f70432a32ec348380bc7c8e9ff725934d710f0c15d12c1d9819301dd7c9",
+      "size": 7504
+    },
+    "test_performance_r2.py": {
+      "before_sha256": null,
+      "after_sha256": "98fa0b91433693e03dbfd018a98f857c99c5771042fe1ba23765d89529834cb8",
+      "size": 10442
+    }
+  },
+  "tests": {
+    "command": "python -m unittest -q test_performance_r2 test_r1_ui_control test_r1_feed_presentation test_stabilization_v0112 test_brain_stream_overhaul",
+    "executed": 58,
+    "passed": 57,
+    "skipped": 1,
+    "failed": 0,
+    "note": "Synthetic and isolated backend method tests; PySide6 unavailable; no actual browser or model call."
+  }
+}

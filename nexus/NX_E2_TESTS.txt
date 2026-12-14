@@ -1,0 +1,25 @@
+test_alternate_simple_forms (test_executor_fixture.ExecutorFixtureTests.test_alternate_simple_forms) ... ok
+test_baseline_file_exact (test_executor_fixture.ExecutorFixtureTests.test_baseline_file_exact) ... ok
+test_decorator_rejected (test_executor_fixture.ExecutorFixtureTests.test_decorator_rejected) ... ok
+test_duplicate_and_wrong_case (test_executor_fixture.ExecutorFixtureTests.test_duplicate_and_wrong_case) ... ok
+test_extra_code_rejected_without_running (test_executor_fixture.ExecutorFixtureTests.test_extra_code_rejected_without_running) ... ok
+test_file_bounded_and_missing (test_executor_fixture.ExecutorFixtureTests.test_file_bounded_and_missing) ... ok
+test_no_candidate_import_or_exec (test_executor_fixture.ExecutorFixtureTests.test_no_candidate_import_or_exec) ... ok
+test_pass_never_qualifies_provider (test_executor_fixture.ExecutorFixtureTests.test_pass_never_qualifies_provider) ... ok
+test_strict_json (test_executor_fixture.ExecutorFixtureTests.test_strict_json) ... ok
+test_unknown_keys_rejected (test_executor_fixture.ExecutorFixtureTests.test_unknown_keys_rejected) ... ok
+test_wrong_hash (test_executor_fixture.ExecutorFixtureTests.test_wrong_hash) ... ok
+test_wrong_mean (test_executor_fixture.ExecutorFixtureTests.test_wrong_mean) ... ok
+test_wrong_read (test_executor_fixture.ExecutorFixtureTests.test_wrong_read) ... ok
+test_wrong_repair (test_executor_fixture.ExecutorFixtureTests.test_wrong_repair) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.008s
+
+OK
+
+Combined regression:
+----------------------------------------------------------------------
+Ran 90 tests in 1.100s
+
+OK

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "campaign_id",
+    "nlib_version",
+    "aml_version",
+    "mode",
+    "created_at",
+    "config_hashes",
+    "profile_hashes",
+    "model_identities",
+    "model_digests",
+    "hardware"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "campaign_id": { "type": "string", "minLength": 1 },
+    "nlib_version": { "type": "string", "minLength": 1 },
+    "aml_version": { "type": "string", "minLength": 1 },
+    "mode": { "enum": ["NATIVE", "ASSISTED", "ABLATION"] },
+    "created_at": { "type": "string", "minLength": 1 },
+    "budget_policies": { "type": "array", "items": { "type": "string" } },
+    "paired_native_campaigns": { "type": "array", "items": { "type": "string" } },
+    "config_hashes": { "type": "object" },
+    "profile_hashes": { "type": "object" },
+    "model_identities": { "type": "object" },
+    "model_digests": { "type": "object" },
+    "hardware": { "type": "object" },
+    "ablation_disabled": { "type": "array", "items": { "type": "string" } },
+    "artifact_hashes": { "type": "object" }
+  }
+}

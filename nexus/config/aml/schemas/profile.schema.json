@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "profile_version",
+    "model",
+    "prompt_style",
+    "context_policy",
+    "max_regenerations",
+    "max_report_regenerations",
+    "inference"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "profile_version": { "type": "string", "minLength": 1 },
+    "model": {
+      "enum": [
+        "generic",
+        "ministral-3:8b",
+        "nemotron-3.5-bolt:e4b",
+        "gemma4:e4b",
+        "ministral-3:3b",
+        "qwen3.5:4b"
+      ]
+    },
+    "prompt_style": {
+      "enum": ["CONCISE", "STRICT_STRUCTURED", "EVIDENCE_FOCUSED", "STEPWISE"]
+    },
+    "context_policy": {
+      "enum": ["COMPACT", "BALANCED", "PIN_EVIDENCE", "PIN_REQUIREMENTS"]
+    },
+    "max_regenerations": { "type": "integer", "minimum": 0, "maximum": 2 },
+    "max_report_regenerations": { "type": "integer", "minimum": 0, "maximum": 1 },
+    "inference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policy"],
+      "properties": {
+        "policy": { "enum": ["INHERIT_BASELINE", "APPROVED_EXPERIMENT"] }
+      }
+    }
+  }
+}

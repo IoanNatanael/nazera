@@ -1,0 +1,182 @@
+"""NEXUS controlled OpenCode transport for approved engineering and qualification."""
+import argparse, base64, json, os, subprocess, time, urllib.request as web
+import hashlib, uuid, threading
+from pathlib import Path
+from aml.provider_budget import ProbeBudget, default_budget_path, _claim
+from contextlib import closing
+
+def agent_call(budget,job,model,tokens,remaining,reserve,cap=20):
+    with closing(budget._connect(create=True)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('CREATE TABLE IF NOT EXISTS nx_agent_calls(job TEXT,model TEXT,ts REAL)')
+        used=db.execute('SELECT count(*) FROM nx_agent_calls WHERE job=?',(job,)).fetchone()[0]
+        if used>=cap or (model!='nemotron' and (remaining-used<=reserve or reserve<0)):
+            return 'AGENT_LIMIT'
+        now=budget.clock()
+        blocked=_claim(db,now,'nvidia' if model=='nemotron' else 'gemini',model,tokens)
+        if blocked: return blocked
+        db.execute('INSERT INTO nx_agent_calls VALUES(?,?,?)',(job,model,now))
+        return 'ATTEMPT_RESERVED'
+
+ROOT=Path(__file__).resolve().parent
+LAB=ROOT.parent/'NX_E8_live'
+MODELS={'nemotron':('NVIDIA_API_KEY','https://integrate.api.nvidia.com/v1/chat/completions'),
+        'gemini-3.5-flash-lite':('GEMINI_API_KEY','https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'),
+        'gemini-3.8-flash':('GEMINI_API_KEY','https://generativelanguage.googleapis.com/v1beta/openai/chat/completions')}
+FILES=('energy_monitor.py','test_energy_monitor.py','example_data.json','REPORT.md')
+def qualification_summary():
+    """Offline evidence only. Never selects or starts an executor."""
+    evidence=json.loads((LAB/'qualification.json').read_text(encoding='utf8'))
+    rows=[]
+    for item in evidence['results']:
+        folder=LAB/item['folder']
+        if folder.resolve().parent!=LAB.resolve():
+            raise ValueError('invalid run')
+        for name in ('energy_monitor.py','test_energy_monitor.py','example_data.json','verification.json','numeric.txt'):
+            path=folder/name
+            if (path.is_symlink() or path.stat().st_size>500000 or
+                    hashlib.sha256(path.read_bytes()).hexdigest()!=item['sha256'][name]):
+                raise ValueError('evidence changed')
+        rows.append(f"{item['label']} · {item['passed']}/{item['tests']} teste · {item['score']}/100")
+    return "NX-TEST-001 · probe izolate, fără calificare autonomă\n" + "\n".join(rows)
+
+
+class Direct(web.HTTPRedirectHandler):
+    def redirect_request(self,*args): return None
+
+def linux(p):
+    p=p.resolve()
+    return '/mnt/'+p.drive[0].lower()+p.as_posix()[2:]
+
+def sandbox(seconds):
+    return ['wsl.exe','-d','Ubuntu','--exec','timeout','-k','1',str(seconds),'bwrap',
+        '--unshare-all','--unshare-user','--disable-userns','--new-session','--die-with-parent',
+        '--ro-bind','/usr/bin','/usr/bin','--ro-bind','/usr/lib','/usr/lib','--symlink','usr/bin','/bin',
+        '--symlink','usr/lib','/lib','--symlink','usr/lib64','/lib64','--ro-bind','/usr/lib64','/usr/lib64',
+        '--proc','/proc','--dev','/dev','--tmpfs','/tmp','--clearenv','--setenv','HOME','/tmp',
+        '--setenv','PATH','/usr/bin','--tmpfs','/work','--chdir','/work']
+
+def run(model,remaining,reserve,spent=0,*,job=None,cancel=None):
+    cap=job['calls'] if job else 20
+    seconds=job['seconds'] if job else 600
+    if not 1<=cap<=40 or not 30<=seconds<=900: raise ValueError('budget')
+    key,url=MODELS[model]
+    binary=LAB/'opencode'
+    with binary.open('rb') as binary_file:
+        digest=hashlib.file_digest(binary_file,'sha256').hexdigest()
+    if digest!='68a16c6e3c1ee6d1872bfdc8d5f42aeedfed863cfff3fc4a69e895678d9e025b':
+        raise ValueError('CLI integrity')
+    auth=os.environ[key]
+    budget=ProbeBudget(default_budget_path())
+    if model!='nemotron' and (remaining-reserve<cap-spent or reserve<0):
+        raise ValueError('Insufficient agent budget')
+    folder=job['folder'] if job else LAB/('run-'+uuid.uuid4().hex[:10])
+    folder.mkdir()
+    print(folder,flush=True)
+    task=job['task'] if job else (ROOT/'qualification/NX-TEST-001.txt').read_text(encoding='utf8')
+    if not 0<=spent<cap: raise ValueError('spent')
+    args=sandbox(seconds-10)+['--ro-bind',linux(binary),'/opencode','--ro-bind',linux(ROOT/'qualification/nx_worker.py'),'/worker.py','/usr/bin/python3','/worker.py']
+    started=time.monotonic()
+    def log(**row):
+        with (folder/'audit.jsonl').open('a',encoding='utf8') as f:
+            f.write(json.dumps(dict(t=round(time.monotonic()-started,3),**row))+'\n')
+    log(model='nvidia/nemotron-3.5-lightning-30b-a3b' if model=='nemotron' else model,task=hashlib.sha256(task.encode()).hexdigest())
+    proc=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+            env={k:v for k,v in os.environ.items() if k.upper() in ('SYSTEMROOT','WINDIR','PATH','USERPROFILE','LOCALAPPDATA','TEMP','TMP')})
+    timer=threading.Timer(seconds-3,proc.kill)
+    def watch():
+        while proc.poll() is None:
+            if cancel.wait(0.25):
+                proc.kill()
+                return
+    if cancel is not None: threading.Thread(target=watch,daemon=True).start()
+    timer.start()
+    def send(**item):
+        proc.stdin.write(json.dumps(item).encode()+b'\n')
+        proc.stdin.flush()
+    count=0
+    finished=False
+    ready=False
+    try:
+        send(model=model,task=task,**({k:job[k] for k in ('source','write','commands')} if job else {}))
+        while True:
+            line=proc.stdout.readline(4000000)
+            if not line: break
+            msg=json.loads(line)
+            if msg.get('isolated') is True:
+                ready=True
+                log(isolated=True)
+            elif 'call' in msg:
+                body=msg['call']
+                if not ready or count+spent>=cap or body['model']!=model or not body.get('stream'):
+                    log(stop='call guard',stream=body.get('stream'))
+                    send(status=400,body=base64.b64encode(b'{"error":{"message":"budget exhausted"}}').decode())
+                    break
+                if model=='nemotron':
+                    body['model']='nvidia/nemotron-3.5-lightning-30b-a3b'
+                    body['chat_template_kwargs']={'enable_thinking':False}
+                data=json.dumps(body,ensure_ascii=False).encode()
+                if len(data)>900000 or (model!='nemotron' and len(data)+8192>250000):
+                    log(stop='payload limit')
+                    break
+                while True:
+                    if time.monotonic()-started>seconds-10 or proc.poll() is not None or (cancel and cancel.is_set()): raise TimeoutError
+                    state=agent_call(budget,job['key'] if job else folder.name,model,len(data)+8192,remaining,reserve,cap)
+                    if state not in ('TPM_LIMIT','RPM_LIMIT'): break
+                    time.sleep(2)
+                if state!='ATTEMPT_RESERVED':
+                    log(stop=state)
+                    break
+                count+=1
+                log(call=count,size=len(data))
+                req=web.Request(url,data,{'Authorization':'Bearer '+auth,'Content-Type':'application/json','User-Agent':'NEXUS-Qualification/0.12'})
+                try:
+                    with web.build_opener(web.ProxyHandler({}),Direct()).open(req,timeout=min(50,max(1,seconds-6-(time.monotonic()-started)))) as res:
+                        raw=res.read(2500000)
+                    log(http=200,bytes=len(raw))
+                except (TimeoutError,web.URLError) as e:
+                    if not isinstance(e, web.HTTPError):
+                        log(stop=type(e).__name__)
+                        break
+                    log(http=e.code)
+                    if e.code in (429,503) and count+spent<cap:
+                        time.sleep(4)
+                        send(status=e.code,body=base64.b64encode(b'{"error":{"message":"temporary unavailability"}}').decode())
+                        continue
+                    break
+                send(status=200,body=base64.b64encode(raw).decode())
+            elif job and 'snapshot' in msg:
+                if msg.get('violations') or not set(msg['snapshot']).issubset(job['write']):
+                    log(stop='unauthorized change',violations=msg.get('violations'))
+                    break
+                tmp=folder/'checkpoint.tmp'
+                tmp.write_text(json.dumps(msg['snapshot']),encoding='utf8')
+                tmp.replace(folder/'checkpoint.json')
+                log(checkpoint=hashlib.sha256((folder/'checkpoint.json').read_bytes()).hexdigest())
+            elif not job and msg.get('file') in FILES:
+                with (folder/msg['file']).open('wb') as f:
+                    f.write(base64.b64decode(msg['data'],validate=True))
+                log(saved=msg['file'])
+            else:
+                if msg.get('exit')==0: finished=True
+                log(**msg)
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.stdin.close()
+            try: proc.wait(timeout=2)
+            except subprocess.TimeoutExpired: proc.kill()
+        log(total_calls=count)
+    if job: return finished and (folder/"checkpoint.json").exists() and proc.returncode==0
+    return finished and all((folder/f).is_file() for f in FILES)
+
+if __name__=='__main__':
+    cli=argparse.ArgumentParser()
+    cli.add_argument('--model',choices=MODELS,required=True)
+    cli.add_argument('--remaining',type=int,required=True)
+    cli.add_argument('--reserve',type=int,required=True)
+    cli.add_argument('--confirmed-free',action='store_true',required=True)
+    cli.add_argument('--spent',type=int,default=0)
+    args=cli.parse_args()
+    raise SystemExit(0 if run(args.model,args.remaining,args.reserve,args.spent) else 1)
+

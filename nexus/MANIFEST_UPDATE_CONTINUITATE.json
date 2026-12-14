@@ -1,0 +1,36 @@
+{
+  "files": {
+    "nexus_chat_continuity.py": {
+      "sha256": "fd70ff8dd9b3b85cf8c823d7ac28fddce7e17c62f88ea11b1e4233bd14297ba4",
+      "bytes": 5491
+    },
+    "nexus_local_agent.py": {
+      "sha256": "c98b9f0f9bee71d1d33f761391baf1ac27b0a298fc931ea2b685f51e3f8770a4",
+      "bytes": 37056
+    },
+    "nexus_aml_bridge.py": {
+      "sha256": "1aae9d43dc234d6fe6ffabe35a0494327b57c994f321f5e2c9e3b59c3a39d1f5",
+      "bytes": 47749
+    },
+    "nexus_ui/backend.py": {
+      "sha256": "cf40471e6f2c44f57c841dd264bcfd388cd86794d85a70ce0a1233473c8abedf",
+      "bytes": 68989
+    },
+    "nexus_ui/agent_workspace.py": {
+      "sha256": "035b5c6bd98af9868b21196c3b0c3b4981088609e97f8dd1578f7c4c202ef491",
+      "bytes": 46660
+    },
+    "test_chat_continuity.py": {
+      "sha256": "a4c04e1a2dc3e2debb3db906f6a1765cd604aed236798054968c90afad1e5007",
+      "bytes": 5851
+    },
+    "test_interactive_budget_update.py": {
+      "sha256": "607707e1b7ce9d2096214ed500031d0dc67c60bb2df49957f8b0d051a7c1156a",
+      "bytes": 4714
+    },
+    "README_UPDATE_CONTINUITATE.txt": {
+      "sha256": "7b5ff54ab5b3ce89d470c8a27e39a2e601cbfc96fedc09642c093b6542520adf",
+      "bytes": 2791
+    }
+  }
+}

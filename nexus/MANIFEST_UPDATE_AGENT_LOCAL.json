@@ -1,0 +1,10 @@
+{
+  "files_sha256": {
+    "nexus_local_agent.py": "9423e5b90c92de9d78c1fd19dc7fedf1e5b8c176851d2f328d182bd8d6675943",
+    "nexus_aml_bridge.py": "2c877fa54c4edb353daec81b6aba78efa829821a9265387f406b465823a7996d",
+    "nexus_ui/backend.py": "8e746173d111fc3073ddff3f8cd328106947a0fcb0128fd7a9d1b08adc956cf2",
+    "nexus_ui/agent_workspace.py": "16c0ff333930c944cbe3e1f551a59705df968e0e7daeb9da036b1d6efc6db47f",
+    "test_interactive_budget_update.py": "607707e1b7ce9d2096214ed500031d0dc67c60bb2df49957f8b0d051a7c1156a",
+    "README_UPDATE_AGENT_LOCAL.txt": "7c3676a796c89b299221d6a7976759c3f4e3f49c800dd4c98256c19e72f0cf67"
+  }
+}

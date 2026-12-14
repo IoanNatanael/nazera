@@ -1,0 +1,49 @@
+{
+  "update": "Final Operational Candidate",
+  "base": "nexus-v0.1(20261211-224116).zip",
+  "files": {
+    "nexus_self_heal.py": {
+      "base_sha256": null,
+      "sha256": "38473d58255c23b3f16fa093c9d7891c773a16932942ccd195665aa4b4676b07",
+      "bytes": 8971
+    },
+    "nexus_ui/backend.py": {
+      "base_sha256": "b2d45187f7622d05ce9f99d09dd11420ee5a7054733ce33c982173cbb13a3bf2",
+      "sha256": "eb0ad94ba27665d548c25ff4d3f9128d9da1340e21f953a38103f38281b17014",
+      "bytes": 102860
+    },
+    "nexus_ui/brain_stream.py": {
+      "base_sha256": "30c0e1153f1a948642e5b8e6066b902f6452f7b7c699a6a0a39704ebb3c45030",
+      "sha256": "b8b2065f64e7ccf1eb0697b553c336b3f694e986709bcd24362f19908918b40c",
+      "bytes": 33844
+    },
+    "aml/operational.py": {
+      "base_sha256": "5bc34b6b05ccaed202fcfe402775c71107b10e3914169f211d5103772171c233",
+      "sha256": "5675503a07d7c439a0a5ff0373afc046cb5304d63a067ee63bdae5e21e4124f6",
+      "bytes": 9962
+    },
+    "aml/operator_commands.py": {
+      "base_sha256": "42c480854299cc3d5634d4e24c1c04c4ac97ddcc65c530a57dda3f4c12a3340c",
+      "sha256": "13ec8f3ea0ca62bd7bb8f2c0d32116781fc05f69ef1dead417e2fb32f2b00196",
+      "bytes": 1357
+    },
+    "test_self_heal.py": {
+      "base_sha256": null,
+      "sha256": "767446aed7abb0e0c5cf36fde50f0cff525e242fe2e54254606fccc850b2a862",
+      "bytes": 8664
+    },
+    "README_FINAL_OPERATIONAL.txt": {
+      "base_sha256": null,
+      "sha256": "a2718fdd7746ebdc9382d800637e5ad17254b62b442b21f9fbfb81cf1abb2ef6",
+      "bytes": 2792
+    }
+  },
+  "protected_unchanged": {
+    "browser_bridge/content.js": "2e5198da26bd479a079b591861f1063fa90d330f2c4c21fb4e1a52cd2715a993",
+    "browser_bridge/background.js": "76416c49d48405fe76c0ff04e6347a30e02ce8b8337722fdab6b2cbe25cfc6dc",
+    "browser_bridge/manifest.json": "e45140dd034c9b3d04b47ab04ebb66d51fb14a0a50c74db89a1f6708227f8ec1",
+    "nexus_orchestrator.py": "e1084d4c622bfefc436f85f475f37de61a0ac02324b790b83c730ae7d988dfee",
+    "nexus_ui/agent_status_bar.py": "16ad69c76e2d28d3589a1c4dab76d71affe23d90f14fdfd70a65cacde33799e8"
+  },
+  "contains_runtime_data": false
+}

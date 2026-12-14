@@ -1,0 +1,1861 @@
+(() => {
+  const BRIDGE = "http://127.0.0.1:8765";
+  const BRIDGE_VERSION = "0.9.22.4";
+  let currentMissionId = null;
+  let busy = false;
+  let livePreviewEnabled = false;
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function apiJson(path, options = {}) {
+    const url = `${BRIDGE}${path}`;
+    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+      const resp = await new Promise((resolve) => {
+        const timer = setTimeout(() => resolve({ ok: false, error: "NEXUS bridge timeout" }), (path.startsWith("/api/autopilot/poll?") || path.startsWith("/api/brain/stop_")) ? 10000 : 145000);
+        chrome.runtime.sendMessage({ type: "NEXUS_FETCH", url, options }, (r) => {
+          clearTimeout(timer);
+          if (chrome.runtime.lastError) {
+            resolve({ ok: false, error: chrome.runtime.lastError.message });
+          } else {
+            resolve(r || { ok: false, error: "No response from background" });
+          }
+        });
+      });
+      if (!resp.text && resp.error) throw new Error(resp.error);
+      return JSON.parse(resp.text || "{}");
+    }
+    const r = await fetch(url, options);
+    return await r.json();
+  }
+
+  const LEGACY_MSG_SELECTOR = '[data-message-author-role="user"], [data-message-author-role="assistant"]';
+  const MODERN_MSG_SELECTOR = '[data-chatgpt-search-unit-key], [data-accepted-prompt-id], [data-chatgpt-assistant-response], [data-final-response], [data-response-body]';
+  const ANY_MSG_CONTAINER_SELECTOR = '[data-message-author-role], [data-chatgpt-search-unit-key], [data-accepted-prompt-id], [data-chatgpt-assistant-response], [data-final-response]';
+
+  function messageRole(node) {
+    if (!node || typeof node.getAttribute !== "function") return "";
+    const legacy = node.getAttribute("data-message-author-role");
+    if (legacy === "user" || legacy === "assistant") return legacy;
+    const unitKey = (node.getAttribute("data-chatgpt-search-unit-key") || node.getAttribute("data-content-search-unit-key") || "").trim();
+    if (unitKey.endsWith(":user")) return "user";
+    if (unitKey.endsWith(":assistant")) return "assistant";
+    if (node.getAttribute("data-accepted-prompt-id")) return "user";
+    if (
+      node.getAttribute("data-chatgpt-assistant-response") !== null ||
+      node.getAttribute("data-final-response") !== null ||
+      node.getAttribute("data-response-body") ||
+      node.getAttribute("data-markdown-text-style") === "assistant-message"
+    ) {
+      return "assistant";
+    }
+    return "";
+  }
+
+  function collapseNestedMessages(nodes) {
+    const filtered = [];
+    for (const node of nodes) {
+      const role = messageRole(node);
+      if (!role) continue;
+      if (node.closest?.("nav, aside, #nexus-v09-bar")) continue;
+      const nestedInSameRole = filtered.some((prev) =>
+        prev !== node && messageRole(prev) === role && typeof prev.contains === "function" && prev.contains(node)
+      );
+      if (!nestedInSameRole) filtered.push(node);
+    }
+    return filtered;
+  }
+
+  function allMessages() {
+    const legacy = [...document.querySelectorAll(LEGACY_MSG_SELECTOR)];
+    if (legacy.length) return legacy;
+    const modern = [...document.querySelectorAll(MODERN_MSG_SELECTOR)];
+    return collapseNestedMessages(modern);
+  }
+
+  function allUserMessages() {
+    const legacy = [...document.querySelectorAll('[data-message-author-role="user"]')].filter((n) => messageRole(n) === "user");
+    if (legacy.length) return legacy;
+    return allMessages().filter((n) => messageRole(n) === "user");
+  }
+
+  function messageId(node) {
+    if (!node || typeof node.getAttribute !== "function") return "";
+    const direct =
+      node.getAttribute("data-message-id") ||
+      node.getAttribute("data-response-body") ||
+      node.getAttribute("data-dil-message-id") ||
+      node.getAttribute("data-accepted-prompt-id");
+    if (direct) return direct;
+    const innerBody = node.querySelector?.("[data-response-body]");
+    const innerBodyId = innerBody?.getAttribute?.("data-response-body");
+    if (innerBodyId) return innerBodyId;
+    const innerDil = node.querySelector?.("[data-dil-message-id]");
+    const innerDilId = innerDil?.getAttribute?.("data-dil-message-id");
+    if (innerDilId) return innerDilId;
+    const searchIds = (node.getAttribute("data-chatgpt-search-message-ids") || "").trim();
+    if (searchIds) return searchIds.split(/\s+/)[0] || "";
+    return node.getAttribute("data-chatgpt-search-unit-key") || "";
+  }
+
+  function extractMessageText(node) {
+    if (!node) return "";
+    const role = messageRole(node);
+    if (role === "user") {
+      const body = node.querySelector?.(".whitespace-pre-wrap") || node.querySelector?.("[data-content-search-unit-key]") || node;
+      return (body.innerText || body.textContent || "").trim();
+    }
+    if (role === "assistant") {
+      const bodies = [...(node.querySelectorAll?.("[data-response-body]") || [])].filter(visible);
+      if (bodies.length) {
+        const joined = bodies.map((b) => (b.innerText || b.textContent || "").trim()).filter(Boolean).join("\n\n").trim();
+        if (joined) return joined;
+      }
+      const contents = [...(node.querySelectorAll?.('[data-markdown-copy="contents"]') || [])].filter(visible);
+      if (contents.length) {
+        const joined = contents.map((c) => (c.innerText || c.textContent || "").trim()).filter(Boolean).join("\n\n").trim();
+        if (joined) return joined;
+      }
+    }
+    const raw = (node.innerText || node.textContent || "").trim();
+    return role === "assistant" ? raw.replace(/^(?:ChatGPT\s+(?:a spus|said)\s*:\s*)/i, "").trim() : raw;
+  }
+
+  // Never capture the whole page, a user prompt, or an earlier assistant turn.
+  function latestAssistant() {
+    const nodes = allMessages().filter(visible);
+    const last = nodes.at(-1);
+    if (messageRole(last) === "assistant") return last;
+    const markedTurns = [...document.querySelectorAll('main [data-testid^="conversation-turn"]')].filter(visible);
+    const turns = markedTurns.length ? markedTurns : [...document.querySelectorAll('main article')].filter(visible);
+    if (turns.length) {
+      const turn = turns.at(-1);
+      const assistant = [...turn.querySelectorAll(
+        '.agent-turn, [data-testid*="assistant-turn"], [data-testid*="assistant-message"], [data-chatgpt-assistant-response]'
+      )].filter(visible).at(-1);
+      const actionSelector = `${COPY_SELECTOR}, ${FEEDBACK_SELECTOR}`;
+      const hasAssistantActions = [...turn.querySelectorAll(actionSelector)].some((button) =>
+        visible(button) &&
+        !button.closest('pre, code, [data-testid*="code"], [class*="code-block"], #nexus-v09-bar') &&
+        !(button.closest('[data-markdown-copy="contents"]') && !button.closest('[data-markdown-copy="exclude"]'))
+      );
+      const candidate = assistant || (hasAssistantActions ? turn : null);
+      if (!candidate) return null;
+      if (last && (
+        typeof last.compareDocumentPosition !== "function" ||
+        !(last.compareDocumentPosition(candidate) & 4)
+      )) return null;
+      return candidate;
+    }
+    const candidate = [...document.querySelectorAll(
+      'main .agent-turn, main [data-testid*="assistant-turn"], main [data-testid*="assistant-message"], main [data-chatgpt-assistant-response]'
+    )].filter(visible).at(-1);
+    if (last && (
+      !candidate ||
+      typeof last.compareDocumentPosition !== "function" ||
+      !(last.compareDocumentPosition(candidate) & 4)
+    )) return null;
+    return candidate || null;
+  }
+
+  function lastAssistantText() {
+    return extractMessageText(latestAssistant());
+  }
+
+  function lastAssistantMsgId() {
+    return messageId(latestAssistant());
+  }
+
+  function visible(node) {
+    if (!node || node.hidden || node.getAttribute?.("aria-hidden") === "true") return false;
+    const st = typeof getComputedStyle === "function" ? getComputedStyle(node) : null;
+    if (st && (st.display === "none" || st.visibility === "hidden")) return false;
+    if (st && st.display === "contents") {
+      return Boolean((node.innerText || node.textContent || "").trim() || (node.childElementCount || 0) > 0);
+    }
+    if (node.getClientRects && !node.getClientRects().length) return false;
+    return true;
+  }
+
+  function enabled(node) {
+    return visible(node) && !node.disabled && node.getAttribute?.("aria-disabled") !== "true";
+  }
+
+  // A generic new-chat action is not evidence of a conversation limit.
+  // Never infer a limit from a draft, message content or the project landing page.
+  function isConversationLimitReached() {
+    if (!/\/c\/[A-Za-z0-9_-]+(?:\/|$)/.test(location.pathname)) return false;
+    const notices = [...document.querySelectorAll('[role="alert"], [role="status"], [data-testid*="error"]')];
+    // Some project views render a plain banner next to the new-chat button.
+    // Read that banner only. Never click the generic button (it can leave the project).
+    for (const button of document.querySelectorAll('button, [role="button"], a[href]')) {
+      if (!/^(?:începe un chat nou|start a new chat)$/i.test((button.textContent || button.innerText || "").trim()) || !visible(button)) continue;
+      let parent = button.parentElement;
+      for (let depth=0; parent && depth<3; depth++,parent=parent.parentElement) {
+        if ((parent.innerText || "").length > 500) break;
+        notices.push(parent);
+      }
+    }
+    for (const node of notices) {
+      if (!visible(node) || node.closest(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar, [contenteditable="true"], [role="textbox"]`)) continue;
+      if (node.querySelector?.('[contenteditable="true"], [role="textbox"], textarea, ' + ANY_MSG_CONTAINER_SELECTOR)) continue;
+      const t = node.innerText || node.textContent || "";
+      if (/(?:Ai atins lungimea maxim[ăa] permis[ăa] pentru aceast[ăa] conversa[țt]ie|(?:you(?:'ve|’ve| have) reached (?:the )?)?maximum length for this conversation)/i.test(normalizePrompt(t))) return true;
+    }
+    return false;
+  }
+
+  // Legacy session records and ordinary project tabs have no current permit.
+  function rotationHold(raw, pathname, now = Date.now()) {
+    if (raw !== null) {
+      let pending;
+      try { pending = JSON.parse(raw); } catch (_) {
+        return {code: "ROTATION_RECORD_INVALID", message: "Continuitate: înregistrare invalidă · verificare manuală"};
+      }
+      if (!pending || !pending.role || !pending.old_url || !Number.isFinite(Number(pending.ts))) {
+        return {code: "ROTATION_RECORD_INVALID", message: "Continuitate: înregistrare incompletă · verificare manuală"};
+      }
+      const expired = now - Number(pending.ts) > 180000;
+      return {code: expired ? "ROTATION_EXPIRED_PRESERVED" : "ROTATION_PENDING_MANUAL",
+        message: `Continuitate ${pending.role} · ${expired ? "expirată, păstrată" : "în așteptare"} · verificare manuală`};
+    }
+    if (/^\/g\/[^/]+\/project\/?$/.test(pathname)) {
+      return {code: "PROJECT_LANDING_MANUAL", message: "Pagina proiectului · chat nou neasociat · fără trimitere automată"};
+    }
+    return null;
+  }
+
+  const STOP_SELECTOR = '[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label="Oprește generarea"], button[aria-label*="Stop generating"], button[aria-label*="Oprește răspunsul"], form button[aria-label="Oprește"], form button[aria-label="Stop"], form button[aria-label*="Oprește"], form button[aria-label*="Stop"]';
+  const COPY_SELECTOR = 'button[data-testid*="copy-turn-action"], button[aria-label="Copy"], button[aria-label*="Copy"], button[aria-label*="Copiază"], button[aria-label*="Copiere"], button[title*="Copy"], button[title*="Copiază"], button[title*="Copiere"]';
+  const FEEDBACK_SELECTOR = 'button[data-testid="good-response-turn-action-button"], button[data-testid="bad-response-turn-action-button"], button[data-testid*="response-turn-action"], button[aria-label*="Good response"], button[aria-label*="Bad response"], button[aria-label*="Răspuns bun"], button[aria-label*="Răspuns slab"], button[aria-label*="Feedback"], button[data-testid*="feedback"]';
+  const SEND_BUTTON_TEST_IDS = new Set(["send-button", "composer-send-button", "send-prompt-button"]);
+  const SEND_BUTTON_LABELS = /^(send|send prompt|send message|trimite|trimite promptul|trimite mesajul|trimite mesaj|întreabă|întreabă chatgpt)$/i;
+  const NON_SEND_LABELS = /stop|oprește|opreste|voce|voice|dicteaz|dictat|adaugă|adauga|add|ataș|atas|new chat|chat nou|model|selectează|selecteaza|mai multe/i;
+
+  function isComposerSendButton(button) {
+    if (!button || typeof button.getAttribute !== "function") return false;
+    const testId = (button.getAttribute("data-testid") || "").trim().toLowerCase();
+    if (SEND_BUTTON_TEST_IDS.has(testId)) return true;
+    const label = (button.getAttribute("aria-label") || "").trim();
+    const title = (button.getAttribute("title") || "").trim();
+    if (SEND_BUTTON_LABELS.test(label) || SEND_BUTTON_LABELS.test(title)) return true;
+    const btnType = (button.getAttribute("type") || "").trim().toLowerCase();
+    if (
+      btnType === "submit" &&
+      !button.getAttribute("aria-haspopup") &&
+      !button.getAttribute("data-composer-voice-start") &&
+      !button.getAttribute("data-dictation-button") &&
+      !button.getAttribute("data-composer-navigation-target") &&
+      !NON_SEND_LABELS.test(`${label} ${title}`)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function isGenerating() {
+    return [...document.querySelectorAll(STOP_SELECTOR)].some((b) =>
+      visible(b) &&
+      !b.getAttribute?.("data-composer-voice-start") &&
+      !b.getAttribute?.("data-dictation-button") &&
+      !b.closest?.(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`)
+    );
+  }
+
+  function isTurnActionButton(b) {
+    if (b.disabled || b.hidden || b.getAttribute?.("aria-disabled") === "true" || b.getAttribute?.("aria-hidden") === "true") return false;
+    if (b.closest?.('pre, code, [data-testid*="code"], [class*="code-block"], #nexus-v09-bar')) return false;
+    if (b.closest?.('[data-markdown-copy="contents"]') && !b.closest?.('[data-markdown-copy="exclude"]')) return false;
+    const st = typeof getComputedStyle === "function" ? getComputedStyle(b) : null;
+    return !st || st.display !== "none";
+  }
+
+  function turnControls(assistant, selector) {
+    if (!assistant) return [];
+    let turn = assistant.closest?.('article, [data-testid^="conversation-turn"], [data-chatgpt-assistant-response], [data-chatgpt-search-unit-key]') || assistant.parentElement || assistant;
+    while (turn) {
+      const legacyMsgs = [...(turn.querySelectorAll?.('[data-message-author-role]') || [])];
+      const msgs = legacyMsgs.length
+        ? legacyMsgs
+        : collapseNestedMessages([...(turn.querySelectorAll?.(MODERN_MSG_SELECTOR) || [])]);
+      const hasOtherMessage = msgs.some((m) =>
+        m !== assistant && !(typeof assistant.contains === "function" && assistant.contains(m))
+      );
+      if (hasOtherMessage) break;
+      const found = [...(turn.querySelectorAll?.(selector) || [])].filter(isTurnActionButton);
+      if (found.length) return found;
+      turn = turn.parentElement;
+    }
+    if (assistant !== latestAssistant() || !assistant.compareDocumentPosition) return [];
+    const main = assistant.closest?.('main');
+    if (!main) return [];
+    return [...document.querySelectorAll(selector)].filter((b) => {
+      if (!isTurnActionButton(b)) return false;
+      const owner = b.closest?.(ANY_MSG_CONTAINER_SELECTOR);
+      if (owner && owner !== assistant && !(typeof assistant.contains === "function" && assistant.contains(owner))) return false;
+      return b.closest?.('main') === main && Boolean(assistant.compareDocumentPosition(b) & 4);
+    });
+  }
+
+  function lastTurnHasCopyButton(assistant = latestAssistant()) {
+    return turnControls(assistant, COPY_SELECTOR).length > 0;
+  }
+
+  function isReconnectingOrReasoning() {
+    const nodes = document.querySelectorAll('[role="status"], [role="alert"], [aria-live], [data-testid*="thinking"], [data-testid*="reasoning"], [data-testid*="reconnect"]');
+    for (const n of nodes) {
+      if (
+        !visible(n) ||
+        n.closest?.('[data-message-author-role="user"], [data-accepted-prompt-id], [data-markdown-copy="contents"], .markdown, .prose, pre, code, #nexus-v09-bar') ||
+        n.matches?.(ANY_MSG_CONTAINER_SELECTOR) ||
+        n.querySelector?.(`${ANY_MSG_CONTAINER_SELECTOR}, .markdown, .prose`)
+      ) continue;
+      const t = (n.innerText || n.textContent || "").trim();
+      if (/conexiunea a fost întreruptă|se așteaptă răspunsul complet|connection interrupted|waiting for full response|reconnecting|^thinking(?:\.{1,3}|…)?$|^se gândește(?:\.{1,3}|…)?$/i.test(t)) return true;
+    }
+    const latest = latestAssistant();
+    const turn = latest?.closest?.('article, [data-testid^="conversation-turn"], [data-chatgpt-assistant-response], [data-chatgpt-search-unit-key]') || latest;
+    return [...(turn?.querySelectorAll?.("button") || [])].some((b) =>
+      enabled(b) &&
+      !b.closest?.('.markdown, .prose, pre, code, [data-markdown-copy="contents"]') &&
+      /^(omite|skip)$/i.test((b.innerText || b.textContent || "").trim())
+    );
+  }
+
+  function composerText() {
+    const el = findComposer();
+    return (el?.value || el?.innerText || el?.textContent || "").trim();
+  }
+
+  function hasBlockingDialog() {
+    return [...document.querySelectorAll('[role="dialog"][aria-modal="true"], dialog[open]')].some(visible);
+  }
+
+  function screenBusy() {
+    return isGenerating() || isReconnectingOrReasoning() || hasBlockingDialog();
+  }
+
+  // Deterministic decision policy: no model can override an active UI guard.
+  function decideCompletion({ active, hasCopy, feedback, ready }) {
+    if (active) return { state: "WAIT_ACTIVE", confidence: "NONE", complete: false, stableMs: 0 };
+    if (hasCopy) return { state: "VERIFY_COPY", confidence: "HIGH", complete: true, stableMs: 3000 };
+    if (feedback && ready) return { state: "VERIFY_FEEDBACK", confidence: "SUPPORTED", complete: true, stableMs: 8000 };
+    return { state: "INSUFFICIENT_EVIDENCE", confidence: "LOW", complete: false, stableMs: 0 };
+  }
+
+  function manualCoordinatorFallback(ev, assistant, text) {
+    // An explicit operator click may release the current coordinator answer
+    // when ChatGPT exposes no recognizable turn controls. Never use this for
+    // automatic ingest or worker results.
+    return Boolean(assistant && assistant === latestAssistant() && text && ev.ready && !ev.active);
+  }
+
+  function completionEvidence(assistant) {
+    const generating = isGenerating();
+    const reasoning = isReconnectingOrReasoning();
+    const dialog = hasBlockingDialog();
+    const active = generating || reasoning || dialog;
+    const copyCount = turnControls(assistant, COPY_SELECTOR).length;
+    const feedbackCount = turnControls(assistant, FEEDBACK_SELECTOR).length;
+    const hasCopy = copyCount > 0;
+    const feedback = feedbackCount >= 1;
+    const composer = findComposer();
+    const ready = Boolean(composer && enabled(composer));
+    const signals = { active, generating, reasoning, dialog, hasCopy, copyCount, feedback, feedbackCount, ready };
+    return { ...signals, ...decideCompletion(signals) };
+  }
+
+  function completionDiagnostic(ev) {
+    if (ev.generating) return 'generare activa';
+    if (ev.reasoning) return 'indicator de rationament/reconectare activ';
+    if (ev.dialog) return 'dialog modal deschis';
+    if (!ev.hasCopy && !(ev.feedback && ev.ready)) return `dovezi insuficiente: Copy=${ev.copyCount}, Feedback=${ev.feedbackCount}, composer=${ev.ready ? 'ready' : 'absent/dezactivat'}`;
+    return 'dovezile sunt in perioada de stabilizare';
+  }
+
+  // Diagnostic metadata only: no message text and no changes to decision guards.
+  function screenDiagnostics() {
+    const generating = isGenerating();
+    const reasoning = isReconnectingOrReasoning();
+    const dialog = hasBlockingDialog();
+    if (generating || reasoning || dialog) return {generating, reasoning, dialog, active: true};
+    const ev = completionEvidence(latestAssistant());
+    return {generating, reasoning, dialog, active: false, hasCopy: ev.hasCopy,
+      feedback: ev.feedback, ready: ev.ready};
+  }
+  function diagnosticParam() {
+    try { return "&ui_diag=" + encodeURIComponent(JSON.stringify(screenDiagnostics())); }
+    catch (_) { return ""; }
+  }
+
+  async function activateTab() {
+    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 3000);
+        chrome.runtime.sendMessage({ type: "NEXUS_ACTIVATE_TAB" }, () => { clearTimeout(timer); resolve(); });
+      });
+      await sleep(350);
+    }
+  }
+
+  function findComposer() {
+    const candidates = [
+      document.querySelector("#prompt-textarea"),
+      document.querySelector('[data-testid="composer-input"] [contenteditable="true"]'),
+      document.querySelector('form [role="textbox"][contenteditable="true"]'),
+      document.querySelector('form div[contenteditable="true"]'),
+      document.querySelector("form textarea"),
+    ];
+    for (const el of candidates) {
+      if (el && visible(el) && !el.closest("pre, code, .cm-editor, article")) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function setComposerText(text) {
+    const el = findComposer();
+    if (!el) return false;
+    el.focus();
+    if (el.tagName === "TEXTAREA") {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+      if (setter) setter.call(el, text);
+      else el.value = text;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    } else {
+      // 1. Try native execCommand (works reliably once tab is active/focused)
+      let ok = false;
+      try {
+        const sel = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        ok = document.execCommand("insertText", false, text);
+      } catch (_) {}
+
+      // 2. Fallback: ProseMirror ClipboardEvent paste
+      if (!ok || !(el.innerText || "").trim()) {
+        try {
+          const dt = new DataTransfer();
+          dt.setData("text/plain", text);
+          el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+        } catch (_) {}
+      }
+
+      // 3. Fallback: direct <p> nodes + InputEvent
+      if (!(el.innerText || el.textContent || "").trim()) {
+        el.innerHTML = "";
+        const lines = String(text).split(/\r?\n/);
+        for (const line of lines) {
+          const p = document.createElement("p");
+          if (line.length) p.appendChild(document.createTextNode(line));
+          else p.appendChild(document.createElement("br"));
+          el.appendChild(p);
+        }
+        el.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true, inputType: "insertText", data: text }));
+      }
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    return ((el.innerText || el.value || el.textContent || "").trim().length > 0);
+  }
+
+  function clearComposerIfExact(expectedText) {
+    const el = findComposer();
+    if (!el || normalizePrompt(composerText()) !== normalizePrompt(expectedText)) return;
+    try {
+      if (el.tagName === "TEXTAREA") {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+        if (setter) setter.call(el, "");
+        else el.value = "";
+      } else {
+        el.innerHTML = "";
+      }
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    } catch (_) {}
+  }
+
+  function sendGuardDiagnostic(expectedText) {
+    const generating = isGenerating();
+    const reasoning = isReconnectingOrReasoning();
+    const dialog = hasBlockingDialog();
+    const composer = findComposer();
+    const actual = normalizePrompt(composerText());
+    const expected = normalizePrompt(expectedText);
+    const code = generating || reasoning || dialog ? "SEND_UI_BUSY" :
+      !composer ? "SEND_COMPOSER_MISSING" : actual !== expected ? "SEND_DRAFT_MISMATCH" : "SEND_GUARDS_OK";
+    return {code, generating, reasoning, dialog, composerFound: Boolean(composer),
+      actualLength: actual.length, expectedLength: expected.length, sameText: actual === expected};
+  }
+
+  async function clickSendButton(expectedText, reportDiagnostic = () => {}, stillCurrent = () => true) {
+    for (let i = 0; i < 32; i++) {
+      if (!stillCurrent()) return false;
+      const diagnostic = sendGuardDiagnostic(expectedText);
+      if (diagnostic.code !== "SEND_GUARDS_OK") {
+        reportDiagnostic(diagnostic);
+        return false;
+      }
+      const composer = findComposer();
+      const scope = composer?.closest('form') || composer?.closest('[data-testid*="composer"]') || composer?.parentElement?.parentElement || composer?.parentElement;
+      const allBtns = [...(scope?.querySelectorAll("button") || [])];
+      const buttons = allBtns.filter(isComposerSendButton);
+      const btn = buttons.find((button) => SEND_BUTTON_TEST_IDS.has(
+        (button.getAttribute("data-testid") || "").trim().toLowerCase()
+      )) || buttons[0];
+      if (enabled(btn) && !btn.closest(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`)) {
+        btn.click();
+        return true;
+      }
+      await sleep(250);
+    }
+    reportDiagnostic({...sendGuardDiagnostic(expectedText), code: "SEND_BUTTON_NOT_CONFIRMED"});
+    return false;
+  }
+
+  async function sha256Hex(bytes) {
+    const buf = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(buf))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
+  async function attachFilesToChatGPT(attachments, statusLbl) {
+    if (!attachments || !attachments.length) return;
+    const fileInput = document.querySelector('input[type="file"]');
+    if (!fileInput) {
+      throw new Error("Input upload fișiere negăsit în ChatGPT");
+    }
+    const dt = new DataTransfer();
+    for (const att of attachments) {
+      statusLbl.textContent = `Atașez ${att.name}...`;
+      const data = await apiJson(`/api/artifact/${encodeURIComponent(att.artifact_id)}`);
+      if (!data.ok) throw new Error(data.error || "Artefact indisponibil");
+      const bin = atob(data.content_b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const actualSha = await sha256Hex(bytes);
+      if (att.sha256 && actualSha !== att.sha256) {
+        throw new Error(`SHA-256 invalid la atașare: ${att.name}`);
+      }
+      dt.items.add(new File([bytes], data.name, { type: data.mime || "application/octet-stream" }));
+    }
+    fileInput.files = dt.files;
+    fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(1200);
+  }
+
+  function bytesToBase64(bytes) {
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(bin);
+  }
+
+  function sanitizeFilename(name, fallback = "artifact.zip") {
+    const clean = String(name || "").split(/[\\/]/).pop().replace(/[^\w.\-]+/g, "_").trim();
+    return clean || fallback;
+  }
+
+  function promisedZipNames(text) {
+    const names = [];
+    const source = String(text || "");
+    for (const match of source.matchAll(/([\w.-]+\.zip)(?=\W|$)/giu)) {
+      const start = match.index;
+      const lineStart = source.lastIndexOf("\n", start) + 1;
+      const lineEnd = source.indexOf("\n", start + match[0].length);
+      const before = source.slice(Math.max(lineStart, start - 90), start).toLowerCase();
+      const after = source.slice(start + match[0].length, Math.min(lineEnd < 0 ? source.length : lineEnd, start + match[0].length + 55)).toLowerCase();
+      if (/desc\S*rc\S*|download|disponibil\S*\s+pentru\s+desc\S*rc/u.test(before) ||
+          /(?:este\s+)?disponibil\S*\s+pentru\s+desc\S*rc/u.test(after) || /\]\([^)]*$/u.test(before)) {
+        names.push(sanitizeFilename(match[1]));
+      }
+    }
+    return [...new Set(names)];
+  }
+
+  async function captureAssistantArtifacts(missionId, role, statusLbl, expectedMsgId, attemptId) {
+    const lastTurn = latestAssistant();
+    if (!lastTurn || (expectedMsgId && messageId(lastTurn) !== expectedMsgId)) {
+      return { uploaded: [], failedErrors: ["Mesajul cu artefacte nu mai este ultimul răspuns activ"] };
+    }
+
+    const candidates = [];
+    const seenEl = new Set();
+    for (const el of lastTurn.querySelectorAll("a, button")) {
+      if (seenEl.has(el)) continue;
+      const href = el.tagName === "A" ? (el.getAttribute("href") || "") : "";
+      const dlAttr = el.tagName === "A" ? el.getAttribute("download") : "";
+      const txt = (el.innerText || el.textContent || "").trim();
+      const isArtifactHref =
+        Boolean(dlAttr) ||
+        href.startsWith("blob:") ||
+        href.startsWith("sandbox:") ||
+        href.includes("oaiusercontent") ||
+        href.includes("/estuary/content") ||
+        /\.(zip|tar\.gz|tgz|json|patch|diff)$/i.test(href);
+      const isDownloadBtn = /^(?:descarc\S*|download)(?=\s|$)/iu.test(txt);
+      const isNamedZip = el.tagName === "A" && /[\w.-]+\.zip\b/iu.test(txt);
+      if (isArtifactHref || isDownloadBtn || isNamedZip) {
+        seenEl.add(el);
+        candidates.push({ el, href, dlAttr, txt });
+      }
+    }
+    const promised = promisedZipNames(lastTurn.innerText || lastTurn.textContent || "");
+    if (!candidates.length) return { uploaded: [], failedErrors: promised.map(
+      (name) => `Fi?ierul ${name} este men?ionat, dar controlul de desc?rcare lipse?te din r?spuns`) };
+
+    const uploaded = [];
+    const failedErrors = [];
+    const uploadedNames = new Set();
+    for (const cand of candidates.slice(0, 20)) {
+      try {
+        let bytes = null;
+        let fname = cand.dlAttr || "";
+        let downloadError = "";
+        if (cand.href && (cand.href.startsWith("blob:") || cand.href.startsWith("https://"))) {
+          const r = await fetch(cand.href, { credentials: "include", signal: AbortSignal.timeout(30000) });
+          if (r.ok) {
+            bytes = new Uint8Array(await r.arrayBuffer());
+            if (!fname) fname = cand.href.split("?")[0].split("/").pop();
+          }
+        }
+        if (!bytes) {
+          const labelZip = cand.txt.match(/([\w.-]+\.zip)(?=\W|$)/iu);
+          const expectedName = cand.dlAttr || labelZip?.[1] || (promised.length === 1 ? promised[0] : "");
+          const armed = await new Promise((resolve) => {
+            const timer = setTimeout(() => resolve({ ok: false, error: "Watch arm timeout" }), 5000);
+            chrome.runtime.sendMessage({ type: "NEXUS_WATCH_DOWNLOAD", conversation_url: location.href,
+              expected_url: cand.href, expected_name: expectedName }, (resp) => {
+              clearTimeout(timer); resolve(resp || { ok: false, error: "Watch arm failed" });
+            });
+          });
+          if (!armed.ok || !armed.watch_id) throw new Error(armed.error || "Urmărire descărcare indisponibilă");
+          cand.el.click();
+          const dlInfo = await new Promise((resolve) => {
+            const timer = setTimeout(() => resolve({ ok: false, error: "Download timeout" }), 35000);
+            chrome.runtime.sendMessage({ type: "NEXUS_WAIT_DOWNLOAD", watch_id: armed.watch_id }, (resp) => {
+              clearTimeout(timer); resolve(resp || { ok: false, error: "Download failed" });
+            });
+          });
+          if (dlInfo && dlInfo.ok && dlInfo.url) {
+            if (!fname) fname = dlInfo.filename || dlInfo.url.split("?")[0].split("/").pop();
+            const fetched = await new Promise((resolve) => {
+              const timer = setTimeout(() => resolve({ ok: false }), 45000);
+              chrome.runtime.sendMessage({ type: "NEXUS_FETCH_BYTES", url: dlInfo.url }, (resp) => { clearTimeout(timer); resolve(resp || { ok: false }); });
+            });
+            if (fetched && fetched.ok && fetched.content_b64) {
+              const bin = atob(fetched.content_b64);
+              bytes = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            } else downloadError = fetched?.error || `Fetch eșuat (${fetched?.status || "fără status"})`;
+          }
+          else downloadError = dlInfo?.error || "Descărcarea nu a fost observată în fila agentului";
+        }
+        if (!bytes || !bytes.length) {
+          failedErrors.push(`${fname || cand.txt || "artefact gol"}: ${downloadError || "fișier gol"}`);
+          continue;
+        }
+        const labelZip = cand.txt.match(/([\w.-]+\.zip)(?=\W|$)/iu);
+        if (labelZip) fname = labelZip[1];
+        else if (promised.length === 1 && (!fname || !/\.zip$/i.test(fname))) fname = promised[0];
+        if (!fname || !fname.includes(".")) {
+          const hint = cand.txt.replace(/^(?:descarc\S*|download)\s+/iu, "").trim();
+          fname = sanitizeFilename(hint ? `${hint}.zip` : `${missionId}-artifact.zip`);
+        } else {
+          fname = sanitizeFilename(fname, `${missionId}-artifact.zip`);
+        }
+        const sha = await sha256Hex(bytes);
+        statusLbl.textContent = `Salvez artefact ${fname}...`;
+        const res = await apiJson("/api/artifact/ingest", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mission_id: missionId,
+            name: fname,
+            content_b64: bytesToBase64(bytes),
+            sha256: sha,
+            source_agent: role || "BROWSER",
+            attempt_id: attemptId,
+            conversation_url: location.href,
+          }),
+        });
+        if (res && res.ok) { uploaded.push(res.artifact_id); uploadedNames.add(fname.toLowerCase()); }
+        else failedErrors.push(fname || "ingest eșuat");
+      } catch (e) {
+        failedErrors.push((e && e.message) || cand.txt || "eroare descărcare");
+      }
+    }
+    for (const name of promised) {
+      if (!uploadedNames.has(name.toLowerCase())) failedErrors.push(`ZIP promis f?r? transfer verificat: ${name}`);
+    }
+    if (candidates.length > 20) failedErrors.push("Peste 20 de artefacte ?n r?spuns; verificare manual? necesar?");
+    return { uploaded, expectedCount: candidates.length, failedErrors };
+  }
+
+  function normalizePrompt(value) {
+    return String(value || "").replace(/\s+/gu, " ").trim();
+  }
+
+  function sentTurn(text, deliveryId = "") {
+    const turns = allMessages();
+    const index = turns.findLastIndex((node) => messageRole(node) === "user");
+    if (index < 0) return null;
+    const user = turns[index];
+    const normBody = normalizePrompt(extractMessageText(user));
+    const normText = normalizePrompt(text);
+    const tag = deliveryId ? `[NEXUS delivery: ${deliveryId}]` : "";
+    const matched = (normText && normBody === normText) || (tag && normBody.endsWith(tag));
+    if (!matched) return null;
+    const previous = turns[index - 1];
+    const reply = turns.at(-1);
+    return {
+      previousId: messageRole(previous) === "assistant" ? messageId(previous) : "",
+      reply: turns.length > index + 1 ? reply : null,
+    };
+  }
+
+  // Read-only reconciliation: only one exact prompt, exactly one assistant reply
+  // before the next user turn. Never use an unrelated newer response.
+  function historicalTurn(prompt, deliveryId, check = {}) {
+    check.reason = "NOT_VISIBLE";
+    if (!prompt || !deliveryId) return null;
+    const tag = `[NEXUS delivery: ${deliveryId}]`;
+    const expected = normalizePrompt(`${prompt.trim()}\n\n${tag}`);
+    const turns = allMessages();
+    const indices = [];
+    for (let i = 0; i < turns.length; i++) {
+      const n = turns[i];
+      if (messageRole(n) !== "user" || !visible(n)) continue;
+      const body = normalizePrompt(extractMessageText(n));
+      // A long report may be split across several text spans. Require the
+      // complete normalized prompt AND marker, never the ID alone.
+      const full = check.report && body !== expected ? normalizePrompt(n.innerText) : "";
+      if (body === expected || full === expected) indices.push(i);
+      else if (body.includes(tag) || full.includes(tag)) check.reason = "PROMPT_MISMATCH";
+    }
+    if (indices.length > 1 || (indices.length && check.reason === "PROMPT_MISMATCH")) {
+      check.reason = "DUPLICATE";
+      return null;
+    }
+    if (!indices.length) return null;
+    const i = indices[0];
+    const replies = [];
+    for (let j = i + 1; j < turns.length && messageRole(turns[j]) !== "user"; j++) {
+      if (messageRole(turns[j]) === "assistant") replies.push(turns[j]);
+    }
+    if (replies.length !== 1 || !visible(replies[0])) {
+      check.reason = replies.length > 1 ? "MULTIPLE_REPLIES" : "NO_REPLY";
+      return null;
+    }
+    const reply = replies[0];
+    const msgId = messageId(reply);
+    const prevMsgId = messageRole(turns[i-1]) === "assistant" ? messageId(turns[i-1]) : "";
+    const text = extractMessageText(reply);
+    if (!msgId || msgId === prevMsgId || !text) { check.reason = "NO_ID"; return null; }
+    check.reason = "STABILIZING";
+    return { reply, msgId, prevMsgId, text };
+  }
+
+  function historicalEvidence(prompt, deliveryId, check = {}) {
+    if (screenBusy() || isConversationLimitReached()) { check.reason = "BUSY"; return null; }
+    const turn = historicalTurn(prompt, deliveryId, check);
+    if (!turn) return null;
+    if (!lastTurnHasCopyButton(turn.reply)) { check.reason = "NO_COPY"; return null; }
+    // Do not download files or click on historical controls. File-bearing
+    // responses need separate artifact reconciliation by the operator.
+    if ([...turn.reply.querySelectorAll("a, button")].some(el => {
+      const href = el.getAttribute("href") || "";
+      const label = (el.innerText || el.textContent || "").trim();
+      return (el.tagName === "A" && Boolean(el.hasAttribute?.("download"))) || /^(blob:|sandbox:)|oaiusercontent|\/estuary\/content|\.(zip|tar\.gz|tgz|json|patch|diff|pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|txt|md)(?:$|[?#])/i.test(href) || /^(descarcă|download)\b/i.test(label);
+    })) { check.reason = "FILES"; return null; }
+    return turn;
+  }
+
+  function latestUserDelivery() {
+    const users = allUserMessages();
+    const user = users.at(-1);
+    if (!user) return "";
+    return normalizePrompt(extractMessageText(user)).match(/\[NEXUS delivery: ([A-Za-z0-9_-]+)\]$/)?.[1] || "";
+  }
+
+  function deliverySuperseded(deliveryId) {
+    const users = allUserMessages();
+    const tag = `[NEXUS delivery: ${deliveryId}]`;
+    return users.slice(0, -1).some(n => normalizePrompt(extractMessageText(n)).endsWith(tag));
+  }
+
+  async function sendHeartbeat(stage, missionId, deliveryId = "") {
+    try {
+      const observation = await apiJson(
+        `/api/autopilot/poll?url=${encodeURIComponent(location.href)}&heartbeat=1&stage=${encodeURIComponent(stage || "")}&mission_id=${encodeURIComponent(missionId || "")}&delivery_id=${encodeURIComponent(deliveryId)}${diagnosticParam()}`
+      );
+      livePreviewEnabled = observation?.live_preview === true;
+      return observation;
+    } catch (_) { livePreviewEnabled = false; return null; }
+  }
+
+  // Only a desktop-operator authorization can request a stop. Never stop a
+  // different turn, click a dialog, or infer cancellation from a missing control.
+  function exactStopButton(text, deliveryId) {
+    if (!text || !deliveryId || hasBlockingDialog() || isConversationLimitReached()) return null;
+    const expected = normalizePrompt(`${text.trim()}\n\n[NEXUS delivery: ${deliveryId}]`);
+    const users = allUserMessages();
+    const matches = users.filter(n => visible(n) && normalizePrompt(extractMessageText(n)) === expected);
+    if (matches.length !== 1 || matches[0] !== users.at(-1)) return null;
+    const buttons = [...document.querySelectorAll(STOP_SELECTOR)].filter(b =>
+      enabled(b) &&
+      !b.getAttribute?.("data-composer-voice-start") &&
+      !b.getAttribute?.("data-dictation-button") &&
+      !b.closest?.(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`)
+    );
+    return buttons.length === 1 ? buttons[0] : null;
+  }
+
+  async function applyOperatorStop(offer, text, missionId, deliveryId, statusLbl) {
+    if (!offer || offer.mid !== missionId || offer.aid !== deliveryId || !offer.request_id || Date.now()/1000 >= offer.expires || !exactStopButton(text, deliveryId)) return false;
+    const url = location.href;
+    const body = {mission_id:missionId, attempt_id:deliveryId, request_id:offer.request_id, conversation_url:url};
+    const post = (path, data) => apiJson(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+    // Claim commits a persistent uncertainty fence BEFORE any click. Lost
+    // permission response means no click, no retry and no auto-promoted result.
+    let claim;
+    try { claim = await post('/api/brain/stop_claim',body); }
+    catch (_) { throw new Error('OPERATOR_STOP: confirmarea permisului s-a pierdut; verificare manuală.'); }
+    if (!claim?.ok) return false;
+    let outcome = 'NOT_CLICKED';
+    const stop = location.href === url && Date.now()/1000 < offer.expires ? exactStopButton(text, deliveryId) : null;
+    if (stop) {
+      try {
+        stop.click();
+        outcome = 'CLICKED_UNCONFIRMED';
+        statusLbl.textContent = 'Stop individual solicitat · verific semnalul';
+        await sleep(2000);
+        if (location.href === url && latestUserDelivery() === deliveryId && !isGenerating()) outcome = 'STOP_SIGNAL_GONE';
+      } catch (_) { /* no repeat click */ }
+    }
+    try { await post('/api/brain/stop_ack',{...body,outcome}); } catch (_) {}
+    throw new Error('OPERATOR_STOP: '+outcome+' · rezultat nevalidat; fără retransmitere.');
+  }
+
+  // Only visible answer prose of the exact current delivery, never reasoning UI,
+  // never used to determine completion. Disabled unless the operator opts in.
+  function visibleAnswerPreview(text, deliveryId) {
+    if (!isGenerating() || isReconnectingOrReasoning() || hasBlockingDialog()) return null;
+    const turn = historicalTurn(text, deliveryId);
+    if (!turn || turn.reply !== latestAssistant()) return null;
+    let blocks = [...(turn.reply.querySelectorAll?.('.markdown') || [])].filter(n => visible(n) && !n.closest?.('[data-testid*="thinking"], [data-testid*="reasoning"], [hidden], [aria-hidden="true"]'));
+    if (!blocks.length) {
+      blocks = [...(turn.reply.querySelectorAll?.('[data-response-body], [data-markdown-copy="contents"]') || [])].filter(n => visible(n) && !n.closest?.('[data-testid*="thinking"], [data-testid*="reasoning"], [data-markdown-copy="exclude"], [hidden], [aria-hidden="true"]'));
+    }
+    const body = blocks.map(n => (n.innerText || '').trim()).filter(Boolean).join('\n').slice(-2000);
+    return body ? {text: body, msg_id: turn.msgId} : null;
+  }
+
+  async function sendAndWaitForReply(text, statusLbl, attachments, missionId, deliveryId, recoveryOnly = false) {
+    if (!deliveryId) throw new Error("Identificator de livrare NEXUS absent");
+    const prompt = `${text.trim()}\n\n[NEXUS delivery: ${deliveryId}]`;
+    const intentKey = `nexus_sent:${location.pathname}:${deliveryId}`;
+    const telemetry = {
+      stages: [],
+      signals: {},
+      elapsed_ms: 0,
+      reason: "",
+    };
+    const markStage = (s) => {
+      if (!telemetry.stages.length || telemetry.stages[telemetry.stages.length - 1].stage !== s) {
+        telemetry.stages.push({ stage: s, ts: Date.now() });
+      }
+    };
+
+    let recoverOnly = recoveryOnly;
+    if (missionId !== deliveryId && deliverySuperseded(deliveryId)) throw new Error("DELIVERY_SUPERSEDED: un mesaj ulterior a înlocuit tura urmărită; nu asociez răspunsul nou celei vechi.");
+    if (sentTurn(prompt, deliveryId)) {
+      statusLbl.textContent = "Recuperez răspuns existent (fără retransmitere)...";
+      markStage("PROMPT_RECOVERED");
+    } else {
+      if (recoveryOnly || sessionStorage.getItem(intentKey) || sentTurn(text)) {
+        // The click may have reached ChatGPT even when the bridge could not
+        // observe the resulting turn. Never resend; recover by the same ID.
+        recoverOnly = true;
+        statusLbl.textContent = "Livrare incerta; verific aceeasi trimitere fara duplicare...";
+        markStage("PROMPT_RECOVERY_PENDING");
+      } else {
+        await activateTab();
+        // Never overwrite an operator's draft or interrupt an ongoing turn.
+        if (screenBusy() || (composerText() && normalizePrompt(composerText()) !== normalizePrompt(prompt))) {
+          throw new Error("PRE_SEND_BUSY: chat ocupat sau draft al operatorului; nu am trimis nimic.");
+        }
+        // The SQLite permit is committed before the click. A lost HTTP reply or reload is recovery-only.
+        {
+          sessionStorage.setItem(intentKey, "permit-requested");
+          const permit = await apiJson("/api/autopilot/send_intent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ delivery_id: deliveryId, mission_id: missionId, conversation_url: location.href }) });
+          if (!permit?.ok) throw new Error(permit?.error || "Permisiunea de trimitere nu a fost confirmată");
+          if (!permit.granted) {
+            recoverOnly = true;
+            markStage("PROMPT_RECOVERY_PENDING");
+          }
+        }
+        if (!recoverOnly) {
+          if (attachments && attachments.length) {
+            await attachFilesToChatGPT(attachments, statusLbl);
+          }
+          if (screenBusy() || (composerText() && normalizePrompt(composerText()) !== normalizePrompt(prompt))) {
+            throw new Error("PRE_SEND_BUSY: starea chatului s-a schimbat înainte de trimitere.");
+          }
+          if (!setComposerText(prompt)) {
+            throw new Error("Composer ChatGPT negăsit");
+          }
+          await sleep(500);
+          sessionStorage.setItem(intentKey, "1");
+          let sendDiagnostic = {code: "SEND_UNKNOWN"};
+          if (!(await clickSendButton(prompt, diagnostic => { sendDiagnostic = diagnostic; }))) {
+            // Preserve the draft and the existing intent fence for inspection.
+            // Log only guard flags and lengths, never prompt contents.
+            console.warn("[NEXUS] Send blocked", sendDiagnostic);
+            throw new Error(`PRE_SEND_BUSY: ${sendDiagnostic.code}; draft păstrat; ${JSON.stringify(sendDiagnostic)}`);
+          }
+          markStage("PROMPT_TRANSMITTED");
+          statusLbl.textContent = "Aștept răspuns ChatGPT...";
+        }
+      }
+    }
+
+    const start = performance.now();
+    // Active generation has priority over idle deadlines; absolute observation cap: 120 minutes.
+    let stableSince = 0;
+    let idleNoGenSince = 0;
+    let lastHbTs = -Infinity;
+    let lastSeen = "";
+    let stableKey = "";
+    let promptObserved = false;
+    const deadline = performance.now() + 7200000;
+    // An orphaned attempt with no observed prompt never becomes a new send.
+    let lastWaitLabel = "";
+    let lastPreviewAt = -Infinity;
+    let previewPending = false;
+    let lastPreviewText = "";
+    let stopOffer = null;
+    let stopOfferSeen = "";
+    const observeHeartbeat = (stage) => sendHeartbeat(stage, missionId, deliveryId).then(o => { if (missionId !== deliveryId && o?.operator_stop) stopOffer = o.operator_stop; });
+    while (performance.now() < deadline) {
+      await sleep(1000);
+      if (isConversationLimitReached()) {
+        throw new Error("LIMITA_CHAT_ATINSA: Conversația a atins lungimea maximă permisă.");
+      }
+      const now = performance.now();
+      if (stopOffer && stopOffer.request_id !== stopOfferSeen && missionId !== deliveryId) {
+        const offer = stopOffer;
+        if (exactStopButton(text, deliveryId)) {
+          stopOfferSeen = offer.request_id;
+          await applyOperatorStop(offer, text, missionId, deliveryId, statusLbl);
+        }
+      }
+      if (deliverySuperseded(deliveryId)) throw new Error("DELIVERY_SUPERSEDED: există o tură nouă; rezultatul nu poate fi atribuit automat.");
+      const turn = sentTurn(prompt, deliveryId);
+      if (turn && !promptObserved) {
+        promptObserved = true;
+        lastHbTs = now;
+        observeHeartbeat("PROMPT_OBSERVED");
+      }
+      const cur = extractMessageText(turn?.reply);
+      const curMsgId = messageId(turn?.reply);
+      const prevMsgId = turn?.previousId || "";
+      const generating = isGenerating();
+      const evidence = completionEvidence(turn?.reply || null);
+      const hasCopy = evidence.hasCopy;
+      const reconnectingOrReasoning = isReconnectingOrReasoning();
+      const isNewTurn = Boolean(messageRole(turn?.reply) === "assistant" && (!curMsgId || curMsgId !== prevMsgId));
+
+      if (generating || reconnectingOrReasoning) {
+        markStage("GENERATION_ACTIVE");
+      }
+      if (now - lastHbTs >= 12000) {
+        lastHbTs = now;
+        const curStage = generating || reconnectingOrReasoning ? "GENERATION_ACTIVE" : "WAITING_COMPLETION";
+        observeHeartbeat(curStage);
+      }
+
+      if (livePreviewEnabled && missionId !== deliveryId && generating && !reconnectingOrReasoning && !previewPending && now-lastPreviewAt >= 3000) {
+        const preview = visibleAnswerPreview(text, deliveryId);
+        if (preview && preview.text !== lastPreviewText) {
+          lastPreviewAt = now;
+          lastPreviewText = preview.text;
+          previewPending = true;
+          apiJson('/api/brain/live_preview', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...preview, mission_id:missionId, attempt_id:deliveryId, conversation_url:location.href})})
+            .catch(()=>{}).finally(()=>{previewPending=false;});
+        }
+      }
+      if (reconnectingOrReasoning) {
+        statusLbl.textContent = "Conexiune întreruptă / raționament activ, aștept...";
+      }
+
+      telemetry.signals = { generating, hasCopy, reconnectingOrReasoning, isNewTurn, feedback: evidence.feedback, composerReady: evidence.ready, decision: evidence.state, confidence: evidence.confidence };
+      const doneEnough = evidence.complete && Boolean(turn?.reply) && !generating && !reconnectingOrReasoning;
+      const label = generating || reconnectingOrReasoning ? "Generează / raționează · aștept" : doneEnough ? "Răspuns nou · verific stabilitatea" : "Aștept dovezi de finalizare";
+      if (label !== lastWaitLabel) { statusLbl.textContent = label; lastWaitLabel = label; }
+      if (doneEnough && isNewTurn && cur) {
+        const key = JSON.stringify([curMsgId, cur, evidence.stableMs]);
+        if (key === stableKey) {
+          if (!stableSince) stableSince = now;
+          if (now - stableSince >= evidence.stableMs) {
+            markStage("COMPLETION_VERIFIED");
+            markStage("RESPONSE_EXTRACTED");
+            telemetry.elapsed_ms = Math.round(now - start);
+            telemetry.reason = hasCopy ? "Copy de tură + generare oprită + stabil 3s" : "Feedback de tură + composer disponibil + stabil 8s";
+            return { text: cur, msgId: curMsgId, prevMsgId, uncertain: false, telemetry };
+          }
+        } else {
+          lastSeen = cur;
+          stableKey = key;
+          stableSince = now;
+        }
+      } else {
+        stableKey = "";
+        stableSince = 0;
+        if (cur && isNewTurn) lastSeen = cur;
+      }
+
+      if (!generating && !reconnectingOrReasoning && (!doneEnough || !cur || !isNewTurn)) {
+        if (!idleNoGenSince) idleNoGenSince = now;
+        if (now - idleNoGenSince >= (recoverOnly && !turn ? 60000 : 120000)) {
+          telemetry.elapsed_ms = Math.round(now - start);
+          if (cur && isNewTurn) {
+            telemetry.reason = "Text modificat fără buton Copy (semnale insuficiente)";
+            return {
+              text: cur,
+              msgId: curMsgId,
+              prevMsgId,
+              uncertain: true,
+              uncertainReason: "Semnale insuficiente de finalizare după 120s fără generare.",
+              telemetry,
+            };
+          }
+          const idleErr = new Error("RECOVERY_PENDING: fără răspuns nou verificabil în perioada idle; nu retransmit.");
+          idleErr.telemetry = telemetry;
+          throw idleErr;
+        }
+      } else {
+        idleNoGenSince = 0;
+      }
+    }
+    throw new Error(recoverOnly
+      ? "RECOVERY_PENDING: trimiterea existentă nu a putut fi confirmată; promptul nu a fost retransmis pentru a evita duplicatele. Reîncearcă verificarea cu același ID."
+      : "Timeout așteptare răspuns nou ChatGPT (120m; fără retransmitere)");
+  }
+
+  async function submitWorkerResult(api, payload) {
+    let last;
+    for (let i = 0; i < 3; i++) {
+      try {
+        return await api("/api/worker/result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      } catch (err) {
+        last = err;
+        if (i < 2) await sleep(1000 * (i + 1));
+      }
+    }
+    throw new Error(`RESULT_TRANSPORT_PENDING: ${last?.message || "bridge indisponibil"}`);
+  }
+
+  function coordinatorReceiptLabel(reply) {
+    if (!reply?.ok) return reply?.error || "Eroare";
+    const decision = reply.decision;
+    if (decision && typeof decision.message === "string" && decision.message.trim()) {
+      return (reply.deduplicated ? "Deja recepționat · " : "") + decision.message;
+    }
+    const added = Array.isArray(reply.added) ? reply.added.length : (reply.parsed || 0);
+    const skipped = Array.isArray(reply.skipped) ? reply.skipped.length : 0;
+    return `Recepționat · ${added} noi · ${skipped} existente`;
+  }
+
+  async function deliverReportReply(api, reportId, text) {
+    const post = (path, body) => api(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const saved = await post("/api/coordinator/ingest", { text, dedup: true, report_id: reportId, structured_only: true, ...(typeof location !== "undefined" ? { conversation_url: location.href } : {}) });
+    if (!saved?.ok) throw new Error(saved?.error || "Deciziile Coordonatorului nu au fost salvate");
+    const ack = await post("/api/autopilot/report_ack", { report_id: reportId, require_saved_reply: true });
+    if (!ack?.ok) throw new Error(ack?.error || "Confirmarea raportului a eșuat");
+    return saved;
+  }
+
+  function simpleHash(str) {
+    let h = 0;
+    for (let i = 0; i < str.length; i++) {
+      h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+    }
+    return String(h) + ":" + str.length;
+  }
+
+  // Bind the new tab to one server-issued rotation. Ordinary project pages
+  // have no such context and must remain entirely operator-controlled.
+  function rotationURL() {
+    return location.origin + location.pathname.replace(/\/$/, "");
+  }
+
+  async function rotationRPC(type, data = {}) {
+    const response = await chrome.runtime.sendMessage({type, ...data});
+    if (!response?.ok) throw new Error(response?.error || "Confirmarea filei lipsește.");
+    return response;
+  }
+
+  async function rotationPost(action, data) {
+    const result = await apiJson("/api/chat/" + action, {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)
+    });
+    if (!result?.ok) throw new Error(result?.error || "Transfer neconfirmat.");
+    return result;
+  }
+
+  function rotationBlank(project, expected = "") {
+    if (rotationURL() !== project || screenBusy() || allMessages().some(visible)) return false;
+    const editor = findComposer();
+    if (!editor || !enabled(editor) || normalizePrompt(composerText()) !== normalizePrompt(expected)) return false;
+    const scope = editor.closest("form") || editor.parentElement;
+    if (scope?.querySelector?.('input[type="file"]')?.files?.length) return false;
+    return !scope?.querySelector?.('[data-testid*="attachment-preview"], [data-testid*="file-preview"], [data-testid*="remove-file"], [data-testid*="remove-attachment"], [data-file-id]');
+  }
+
+  function rotationProof(record, state) {
+    const url = rotationURL();
+    if (url === record.old_url || !url.startsWith(record.project_url.slice(0, -8) + "/c/")
+        || screenBusy() || isConversationLimitReached()) return null;
+    const turns = allMessages().filter(visible);
+    if (turns.length !== 2 || messageRole(turns[0]) !== "user" || messageRole(turns[1]) !== "assistant") return null;
+    const expected = normalizePrompt(state.prompt);
+    if (!expected || (normalizePrompt(extractMessageText(turns[0])) !== expected &&
+                       normalizePrompt(turns[0].innerText) !== expected)) return null;
+    const reply = turns[1];
+    const id = messageId(reply);
+    if (!id || id === messageId(turns[0]) || normalizePrompt(extractMessageText(reply)) !== state.ack) return null;
+    const ev = completionEvidence(reply);
+    if (!ev.complete || ev.active) return null;
+    return {msg_id:id, reply:state.ack, prompt:state.prompt, new_url:url, stableMs:ev.stableMs};
+  }
+
+  function projectTransfer(status, done) {
+    let checkedPage = "", assigned = null, sample = null, lastOpened = "", retryAt = 0;
+    async function open(role, missionId) {
+      const old = rotationURL();
+      if (!role || lastOpened === old) return;
+      if (!/^https:\/\/chatgpt\.com\/g\/g-p-[a-f0-9]{32}-nazera\/c\/[A-Za-z0-9_-]+$/.test(old)) {
+        status("Limită · fila nu aparține unui proiect NAZERA verificat.");
+        return;
+      }
+      if (screenBusy() || !isConversationLimitReached() || Date.now() < retryAt) return;
+      status("Limită confirmată · pregătesc transferul în proiectul NAZERA.");
+      retryAt = Date.now() + 15000;
+      const result = await rotationPost("limit_reached", {role, conversation_url:old, mission_id:missionId || "",
+        bridge_version:BRIDGE_VERSION, limit:"MAX_CONVERSATION_LENGTH"});
+      if (rotationURL() !== old || !isConversationLimitReached()) return;
+      if (!result.sent) await rotationRPC("NEXUS_ROTATION_OPEN",result.rotation);
+      lastOpened = old;
+      status(result.sent ? "Aștept confirmarea rolului în noua filă NAZERA." : "Transfer în curs · am păstrat conversația veche.");
+    }
+
+    async function resume() {
+      const page = rotationURL();
+      if (page !== checkedPage) {
+        sample = null;
+        const response = await rotationRPC("NEXUS_ROTATION_CONTEXT");
+        if (page !== rotationURL()) return true;
+        assigned = response.rotation;
+        checkedPage = page;
+      }
+      if (!assigned) return false;
+      const r = assigned;
+      const payload = {...r,page_url:page};
+      const state = await rotationPost("rotation_context",payload);
+      if (rotationURL() !== page) return true;
+      if (!state.done && page === r.project_url) {
+        if (state.sent) {
+          status("Identitate inițiată · aștept conversația. Nu repet trimiterea.");
+          return true;
+        }
+        if (!rotationBlank(page)) {
+          status("Aștept un editor gol în proiectul NAZERA. Păstrez ciornele.");
+          return true;
+        }
+        // Persist the one-click permit first. A lost response must not trigger a replay.
+        const permit = await rotationPost("rotation_intent",payload);
+        if (!permit.granted || permit.prompt !== state.prompt || !rotationBlank(page)) return true;
+        if (!setComposerText(state.prompt)) throw new Error("Editorul nu a acceptat identitatea.");
+        await sleep(500);
+        const sent = await clickSendButton(state.prompt, () => {}, () => rotationBlank(page,state.prompt));
+        status(sent ? "Aștept confirmarea identității " + r.role : "Trimitere neconfirmată · verifică ciorna nouă.");
+        return true;
+      }
+      if (!state.done) {
+        const proof = rotationProof(r,state);
+        if (!proof) {
+          sample = null;
+          status("Aștept confirmarea exactă a rolului " + r.role + " în NAZERA.");
+          return true;
+        }
+        if (!sample || sample.id !== proof.msg_id) {
+          sample = {id:proof.msg_id,at:performance.now()};
+          return true;
+        }
+        if (performance.now() - sample.at < proof.stableMs) return true;
+        await rotationPost("rotate_new",{...r,...proof});
+      }
+      if (page !== rotationURL()) return true;
+      await rotationRPC("NEXUS_ROTATION_FINISH",{rotation_id:r.rotation_id});
+      assigned = null;
+      sample = null;
+      done(r.role);
+      status("Identitate confirmată · Echipa AI actualizată · " + r.role);
+      return true;
+    }
+    return {open,resume};
+  }
+
+  function createBar() {
+    if (document.getElementById("nexus-v09-bar")) return;
+    const bar = document.createElement("div");
+    bar.id = "nexus-v09-bar";
+    Object.assign(bar.style, {
+      position: "fixed",
+      top: "10px",
+      right: "64px",
+      zIndex: "99999",
+      background: "rgba(21, 26, 30, 0.94)",
+      backdropFilter: "blur(8px)",
+      color: "#e9efee",
+      border: "1px solid rgba(141, 228, 194, 0.55)",
+      borderRadius: "10px",
+      padding: "5px 9px",
+      fontFamily: "Segoe UI, sans-serif",
+      fontSize: "11.5px",
+      display: "flex",
+      gap: "7px",
+      alignItems: "center",
+      maxWidth: "min(560px, calc(100vw - 24px))",
+      boxShadow: "0 4px 16px rgba(0,0,0,0.45)",
+      userSelect: "none",
+    });
+
+    const grip = document.createElement("span");
+    grip.textContent = "⠿";
+    grip.title = "Trage bara NEXUS oriunde pe ecran (dublu-click resetează poziția sus-dreapta)";
+    Object.assign(grip.style, {
+      color: "#6f8581",
+      cursor: "grab",
+      fontSize: "13px",
+      lineHeight: "1",
+      padding: "0 2px",
+      flexShrink: "0",
+    });
+    bar.appendChild(grip);
+
+    const roleLbl = document.createElement("span");
+    Object.assign(roleLbl.style, {
+      color: "#8de4c2",
+      fontWeight: "600",
+      whiteSpace: "nowrap",
+      flexShrink: "0",
+      cursor: "grab",
+    });
+    roleLbl.textContent = "NEXUS " + BRIDGE_VERSION;
+    bar.appendChild(roleLbl);
+
+    const statusLbl = document.createElement("span");
+    Object.assign(statusLbl.style, {
+      color: "#9ba9ad",
+      maxWidth: "210px",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      whiteSpace: "nowrap",
+    });
+    statusLbl.textContent = "Conectare...";
+    statusLbl.addEventListener("mouseenter", () => {
+      if (!statusLbl.title || statusLbl.title.length < statusLbl.textContent.length) {
+        statusLbl.title = statusLbl.textContent;
+      }
+    });
+    bar.appendChild(statusLbl);
+
+    const collapsibleNodes = [statusLbl];
+
+    const btn = (label, onClick, isCollapsible = true) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      Object.assign(b.style, {
+        background: "#20282c",
+        color: "#e9efee",
+        border: "1px solid #31564e",
+        borderRadius: "6px",
+        padding: "3px 7px",
+        cursor: "pointer",
+        fontSize: "11px",
+        whiteSpace: "nowrap",
+        flexShrink: "0",
+      });
+      b.onclick = onClick;
+      bar.appendChild(b);
+      if (isCollapsible) collapsibleNodes.push(b);
+      return b;
+    };
+
+    btn("Trimite → NEXUS", async () => {
+      if (handlePendingRotation()) return;
+      if (busy || polling) { statusLbl.textContent = "Verificare în curs"; return; }
+      const assistant = latestAssistant();
+      if (!assistant) { statusLbl.textContent = "Nu există un răspuns curent"; return; }
+      busy = true;
+      try {
+        const initialText = lastAssistantText();
+        const poll = await apiJson(`/api/autopilot/poll?observe=1&url=${encodeURIComponent(location.href)}`);
+        if (!poll?.ok || !poll.role) throw new Error("Tab neasociat");
+        const firstEvidence = completionEvidence(assistant);
+        const manualFallback = poll.role === "COORDONATOR" && !firstEvidence.complete && manualCoordinatorFallback(firstEvidence, assistant, initialText);
+        if (!firstEvidence.complete && !manualFallback) throw new Error("Răspunsul nu este finalizat sau verificabil");
+        if (manualFallback) statusLbl.textContent = "Verific stabilitatea răspunsului timp de 12 secunde";
+        await sleep(manualFallback ? 12000 : firstEvidence.stableMs);
+        const finalEvidence = completionEvidence(assistant);
+        if (screenBusy() || assistant !== latestAssistant() || initialText !== lastAssistantText() ||
+            !(manualFallback ? manualCoordinatorFallback(finalEvidence, assistant, initialText) : finalEvidence.complete))
+          throw new Error("Răspunsul încă se modifică");
+        if (poll.role !== "COORDONATOR") {
+          const aid = poll.dispatched_attempt_id;
+          const mid = poll.dispatched_mission_id;
+          const turn = aid && sentTurn("", aid);
+          if (!mid || !turn || turn.reply !== assistant || assistant !== latestAssistant() || screenBusy()) throw new Error("Nu există un rezultat asociat exact încercării active.");
+          const art = await captureAssistantArtifacts(mid, poll.role, statusLbl, lastAssistantMsgId(), aid);
+          const saved = await apiJson("/api/worker/result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: mid, attempt_id: aid, response: initialText, msg_id: messageId(assistant), prev_msg_id: turn.previousId, conversation_url: location.href, uncertain: Boolean(art.failedErrors?.length), artifact_errors: art.failedErrors || [] }) });
+          if (!saved?.ok) throw new Error(saved?.error || "Rezultat respins");
+          statusLbl.textContent = saved.uncertain ? `Incert: ${mid}` : `Livrat: ${mid}`;
+          return;
+        }
+        const text = lastAssistantText();
+        if (!text || screenBusy() || assistant !== latestAssistant()) throw new Error("Tura s-a schimbat");
+        let receipt;
+        if (poll.action === "send_report" && sentTurn(poll.text + `\n\n[NEXUS delivery: ${poll.report_id}]`, poll.report_id)?.reply === assistant) {
+          receipt = await deliverReportReply(apiJson, poll.report_id, text);
+          sessionStorage.removeItem(`nexus_sent:${location.pathname}:${poll.report_id}`);
+        } else {
+          receipt = await apiJson("/api/coordinator/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, dedup: true, conversation_url: location.href, source_delivery: latestUserDelivery() }) });
+        }
+        if (!receipt?.ok) throw new Error(receipt?.error || "Mesaj respins");
+        lastHash = simpleHash(text);
+        sessionStorage.setItem(storageKey, lastHash);
+        lastReceiptLabel = coordinatorReceiptLabel(receipt);
+        statusLbl.textContent = lastReceiptLabel;
+      } catch (err) { statusLbl.textContent = `Eroare: ${err.message}`; }
+      finally { busy = false; }
+    });
+
+    btn("Reset", () => {
+      // Reset is visual only, never release an in-flight execution lock.
+      if (busy || polling) { statusLbl.textContent = "Operațiune activă · reset indisponibil"; return; }
+      candidateHash = "";
+      candidateStableTicks = 0;
+      statusLbl.textContent = "Verific din nou starea";
+    });
+
+    const COLLAPSE_KEY = "nexus_bar_collapsed_v1";
+    const POS_KEY = "nexus_bar_pos_v1";
+    let collapsed = false;
+    try { collapsed = localStorage.getItem(COLLAPSE_KEY) === "1"; } catch (_) {}
+
+    const collapseBtn = btn("−", () => {
+      collapsed = !collapsed;
+      try { localStorage.setItem(COLLAPSE_KEY, collapsed ? "1" : "0"); } catch (_) {}
+      applyCollapsedState();
+      clampBarToViewport();
+    }, false);
+    collapseBtn.title = "Restrânge / extinde bara NEXUS";
+    collapseBtn.style.padding = "2px 6px";
+
+    function applyCollapsedState() {
+      for (const el of collapsibleNodes) {
+        el.style.display = collapsed ? "none" : "";
+      }
+      collapseBtn.textContent = collapsed ? "+" : "−";
+      bar.title = collapsed ? `${roleLbl.textContent} · ${statusLbl.textContent}` : "";
+    }
+
+    function clampBarToViewport() {
+      if (!bar.style.left || !bar.style.top) return;
+      const rect = bar.getBoundingClientRect();
+      const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+      const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+      const left = Math.min(Math.max(8, parseFloat(bar.style.left) || 8), maxX);
+      const top = Math.min(Math.max(8, parseFloat(bar.style.top) || 8), maxY);
+      bar.style.left = `${Math.round(left)}px`;
+      bar.style.top = `${Math.round(top)}px`;
+      bar.style.right = "auto";
+      bar.style.bottom = "auto";
+    }
+
+    function restoreBarPosition() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(POS_KEY) || "null");
+        if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) {
+          bar.style.left = `${saved.left}px`;
+          bar.style.top = `${saved.top}px`;
+          bar.style.right = "auto";
+          bar.style.bottom = "auto";
+          clampBarToViewport();
+        }
+      } catch (_) {}
+    }
+
+    function resetBarPosition() {
+      try { localStorage.removeItem(POS_KEY); } catch (_) {}
+      bar.style.left = "";
+      bar.style.bottom = "";
+      bar.style.top = "10px";
+      bar.style.right = "64px";
+    }
+
+    let dragState = null;
+    const onPointerDown = (e) => {
+      if (e.button !== 0 || e.target?.closest?.("button")) return;
+      const rect = bar.getBoundingClientRect();
+      dragState = { dx: e.clientX - rect.left, dy: e.clientY - rect.top, pointerId: e.pointerId };
+      bar.style.left = `${Math.round(rect.left)}px`;
+      bar.style.top = `${Math.round(rect.top)}px`;
+      bar.style.right = "auto";
+      bar.style.bottom = "auto";
+      grip.style.cursor = "grabbing";
+      roleLbl.style.cursor = "grabbing";
+      try { bar.setPointerCapture(e.pointerId); } catch (_) {}
+      e.preventDefault();
+    };
+    const onPointerMove = (e) => {
+      if (!dragState) return;
+      const rect = bar.getBoundingClientRect();
+      const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+      const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+      const left = Math.min(Math.max(8, e.clientX - dragState.dx), maxX);
+      const top = Math.min(Math.max(8, e.clientY - dragState.dy), maxY);
+      bar.style.left = `${Math.round(left)}px`;
+      bar.style.top = `${Math.round(top)}px`;
+    };
+    const onPointerUp = (e) => {
+      if (!dragState) return;
+      const pid = dragState.pointerId;
+      dragState = null;
+      grip.style.cursor = "grab";
+      roleLbl.style.cursor = "grab";
+      try { bar.releasePointerCapture(pid); } catch (_) {}
+      try {
+        localStorage.setItem(POS_KEY, JSON.stringify({
+          left: Math.round(parseFloat(bar.style.left) || 8),
+          top: Math.round(parseFloat(bar.style.top) || 8),
+        }));
+      } catch (_) {}
+    };
+    bar.addEventListener("pointerdown", onPointerDown);
+    bar.addEventListener("pointermove", onPointerMove);
+    bar.addEventListener("pointerup", onPointerUp);
+    bar.addEventListener("pointercancel", onPointerUp);
+    grip.addEventListener("dblclick", resetBarPosition);
+    window.addEventListener("resize", clampBarToViewport);
+
+    document.body.appendChild(bar);
+    applyCollapsedState();
+    restoreBarPosition();
+
+    let storageKey = "nexus_last_hash_" + location.pathname;
+    let lastHash = sessionStorage.getItem(storageKey) || "";
+    let lastReceiptLabel = "";
+    let candidateHash = "";
+    let candidateStableTicks = 0;
+    const transfer = projectTransfer(message => {
+      statusLbl.textContent = message;
+      statusLbl.title = message;
+    }, role => {
+      roleLbl.textContent = "NEXUS " + BRIDGE_VERSION + " · " + role;
+      storageKey = "nexus_last_hash_" + location.pathname;
+      lastHash = simpleHash(lastAssistantText());
+      sessionStorage.setItem(storageKey, lastHash);
+    });
+
+    function handlePendingRotation() {
+      let hold;
+      try {
+        hold = rotationHold(sessionStorage.getItem("nexus_pending_rotate"), location.pathname);
+      } catch (_) {
+        hold = {code: "ROTATION_STORAGE_UNAVAILABLE", message: "Continuitate: stocare indisponibilă · verificare manuală"};
+      }
+      if (!hold) return false;
+      statusLbl.textContent = hold.message;
+      statusLbl.title = `${hold.code}: ${hold.message}. Conversația originală nu este înlocuită. Redeschide chatul original într-un tab separat sau verifică manual asocierea în Echipa AI.`;
+      return true;
+    }
+
+    let candidateSince = 0;
+    async function watchCoordinator() {
+      if (screenBusy()) { candidateHash = ""; candidateStableTicks = 0; statusLbl.textContent = "Coordonator in asteptare: protectia busy este activa (generare/rationament/dialog); fara citirea raspunsului"; return true; }
+      const assistant = latestAssistant();
+      const cur = lastAssistantText();
+      const ev = completionEvidence(assistant);
+      // When ChatGPT has moved the action row beyond the turn wrapper, an
+      // idle, ready composer plus an unchanged latest reply is a slower,
+      // coordinator-only fallback. Workers retain the strict Copy/Feedback gate.
+      const stableFallback = !ev.complete && manualCoordinatorFallback(ev, assistant, cur);
+      const stableMs = stableFallback ? 30000 : ev.stableMs;
+      if (!assistant || !cur || (!ev.complete && !stableFallback)) {
+        candidateHash = ""; candidateStableTicks = 0;
+        statusLbl.textContent = `Coordonator in asteptare: ${completionDiagnostic(ev)}`;
+        return false;
+      }
+      const h = simpleHash(cur);
+      const candidate = JSON.stringify([lastAssistantMsgId(), cur, stableMs]);
+      if (h === lastHash) { statusLbl.textContent = lastReceiptLabel || "Coordonator monitorizat"; return false; }
+      if (candidate !== candidateHash) { candidateHash = candidate; candidateSince = performance.now(); candidateStableTicks = 1; statusLbl.textContent = stableFallback ? "Verific răspunsul fără Copy timp de 30s" : "Verific stabilitatea deciziei"; return true; }
+      candidateStableTicks++;
+      if (candidateStableTicks < 2 || performance.now() - candidateSince < stableMs) return true;
+      const finalEvidence = completionEvidence(assistant);
+      if (screenBusy() || assistant !== latestAssistant() || cur !== lastAssistantText() ||
+          !(stableFallback ? manualCoordinatorFallback(finalEvidence, assistant, cur) : finalEvidence.complete)) return true;
+      const j = await apiJson("/api/coordinator/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: cur, dedup: true, structured_only: true, conversation_url: location.href, source_delivery: latestUserDelivery() }) });
+      if (j?.deferred_reply) {
+        lastHash = h; sessionStorage.setItem(storageKey, h); candidateHash = ""; candidateStableTicks = 0;
+        lastReceiptLabel = "Răspuns tardiv păstrat · verificare necesară";
+        statusLbl.textContent = lastReceiptLabel;
+        return false;
+      }
+      if (!j?.ok) throw new Error(j?.error || "Decizia Coordonatorului nu a fost salvată");
+      lastHash = h; sessionStorage.setItem(storageKey, h); candidateHash = ""; candidateStableTicks = 0;
+      lastReceiptLabel = coordinatorReceiptLabel(j); statusLbl.textContent = lastReceiptLabel; statusLbl.title = j?.decision?.reason || lastReceiptLabel;
+      return true;
+    }
+
+    const lateCandidates = new Map();
+    let scanAfter = 0;
+    let scanUntil = 0;
+    let recoveryWait = null;
+    const inspected = new Set();
+    let reportChecks = new Map();
+    let scanPage = "";
+    function shouldScan(now, occupied, page) {
+      if (page !== scanPage) {
+        scanPage = page;
+        scanAfter = scanUntil = 0;
+        lateCandidates.clear();
+        reportChecks.clear();
+        inspected.clear();
+        recoveryWait = null;
+      }
+      if (occupied) return false;
+      if (now < scanAfter) return now < scanUntil;
+      scanAfter = now + 60000;
+      return true;
+    }
+    async function checkReportHistory(items, now) {
+      const eligible = items.filter(r => !inspected.has(r.id));
+      const matched = await reconcileLateResults(eligible.map(r => ({ ...r, attempt_id: r.id })), true);
+      // Poll briefly for the second stability sample only when a reply exists.
+      // An absent turn is not a completed inspection. Retry it next minute or
+      // when the operator requests a fresh check after loading older history.
+      if (!lateCandidates.size) scanUntil = 0;
+      else if (!scanUntil || now >= scanUntil) scanUntil = now + 18000;
+      return matched;
+    }
+    async function reconcileLateResults(items, reports = false) {
+      const now = performance.now();
+      const eligible = new Set((items || []).map(x => x.attempt_id));
+      for (const id of lateCandidates.keys()) if (!eligible.has(id)) lateCandidates.delete(id);
+      if (screenBusy()) { lateCandidates.clear(); return false; }
+      for (const item of items || []) {
+        const check = { report: reports };
+        const turn = historicalEvidence(item.prompt, item.attempt_id, check);
+        if (reports) reportChecks.set(item.id, check.reason);
+        if (!turn) { lateCandidates.delete(item.attempt_id); continue; }
+        const old = lateCandidates.get(item.attempt_id);
+        if (!old || old.msgId !== turn.msgId || old.text !== turn.text || old.node !== turn.reply) {
+          lateCandidates.set(item.attempt_id, { msgId: turn.msgId, text: turn.text, node: turn.reply, since: now });
+          continue;
+        }
+        if (now - old.since < 8000 || (old.retryAfter && now < old.retryAfter)) continue;
+        old.retryAfter = now + 60000;
+        if (reports) {
+          // No Send, composer interaction, tab rotation, file transfer or worker dispatch.
+          const reply = await apiJson("/api/coordinator/ingest", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ report_id: item.id, historical: true, prompt: item.prompt,
+              msg_id: turn.msgId, prev_msg_id: turn.prevMsgId, text: turn.text,
+              structured_only: true, conversation_url: location.href }) });
+          if (reply?.ok || reply?.deferred_reply) {
+            lateCandidates.delete(item.attempt_id);
+            inspected.add(item.id);
+            reportChecks.delete(item.id);
+            statusLbl.textContent = reply.ok ? "Răspuns verificat fără retrimitere: " + item.id
+              : "Răspuns păstrat pentru verificare: " + item.id;
+            return true;
+          }
+          reportChecks.set(item.id, "REJECTED");
+          statusLbl.textContent = "Asociere neconfirmată: " + item.id;
+          continue;
+        }
+        const response = await apiJson("/api/worker/recover_result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id, attempt_id: item.attempt_id, prompt: item.prompt, response: turn.text, msg_id: turn.msgId, prev_msg_id: turn.prevMsgId, conversation_url: location.href }) });
+        if (response?.ok) {
+          lateCandidates.delete(item.attempt_id);
+          statusLbl.textContent = `Rezultat recuperat fără retrimitere: ${item.id}`;
+          return true;
+        }
+        statusLbl.textContent = `Recuperare neconfirmată: ${item.id}`;
+      }
+      return false;
+    }
+
+    let polling = false;
+    async function pollLoop() {
+      if (busy || polling) return;
+      polling = true;
+      try {
+        if (await transfer.resume()) return;
+        if (handlePendingRotation()) return;
+        const attemptKey = `nexus_active_worker:${location.pathname}`;
+        const attempt = sessionStorage.getItem(attemptKey) || "";
+        const limited = isConversationLimitReached();
+        const occupied = limited || screenBusy() || !findComposer() || Boolean(composerText());
+        const stage = isGenerating() || isReconnectingOrReasoning() ? "GENERATION_ACTIVE" : occupied ? "WAITING_UI_READY" : "IDLE";
+        const scanNow = performance.now();
+        const page = location.href;
+        const scan = shouldScan(scanNow, occupied, page);
+        const checks = Array.from(reportChecks, ([id, code]) => id + ":" + code).slice(0, 4).join(",");
+        const data = await apiJson(`/api/autopilot/poll?scan_reports=${scan ? 1 : 0}&bridge_version=${BRIDGE_VERSION}&chat_limit=${limited ? 1 : 0}&report_checks=${encodeURIComponent(checks)}&url=${encodeURIComponent(page)}&resume_attempt=${encodeURIComponent(attempt)}&recover_active=1&protocol=0912&observe=${occupied ? 1 : 0}&stage=${stage}${diagnosticParam()}`);
+        if (!data.ok || page !== location.href) return;
+        reportChecks.clear();
+        livePreviewEnabled = data.live_preview === true;
+
+        roleLbl.textContent = `NEXUS ${BRIDGE_VERSION}` + (data.role ? ` · ${data.role}` : "");
+        if (!data.autopilot) {
+          lateCandidates.clear(); recoveryWait = null; scanUntil = scanAfter = 0;
+          statusLbl.textContent = "Autopilot OFF";
+          return;
+        }
+        if (isConversationLimitReached()) {
+          if (!data.role) {
+            statusLbl.textContent = "Limită · fila veche nu mai este asociată.";
+            return;
+          }
+          await transfer.open(data.role, currentMissionId);
+          return;
+        }
+        if (!data.role) {
+          statusLbl.textContent = "Tab neasociat";
+          return;
+        }
+
+        if (data.action === "send_prompt") {
+          lateCandidates.clear();
+          busy = true;
+          currentMissionId = data.mission_id;
+          sessionStorage.setItem(attemptKey, data.attempt_id);
+          if (data.recovery_only) sessionStorage.setItem(`nexus_sent:${location.pathname}:${data.attempt_id}`, "recovery-only");
+          statusLbl.textContent = `Trimit ${currentMissionId}...`;
+          try {
+            const replyObj = await sendAndWaitForReply(data.prompt, statusLbl, data.attachments || [], currentMissionId, data.attempt_id, Boolean(data.recovery_only));
+            const artRes = replyObj.uncertain ? { failedErrors: [] }
+              : await captureAssistantArtifacts(currentMissionId, data.role || "BROWSER", statusLbl, replyObj.msgId, data.attempt_id);
+            const wRes = await submitWorkerResult(apiJson, {
+                id: currentMissionId,
+                attempt_id: data.attempt_id,
+                response: replyObj.text,
+                msg_id: replyObj.msgId,
+                prev_msg_id: replyObj.prevMsgId,
+                conversation_url: location.href,
+                uncertain: Boolean(replyObj.uncertain || (artRes.failedErrors && artRes.failedErrors.length)),
+                uncertain_reason: replyObj.uncertainReason || "",
+                artifact_errors: artRes.failedErrors || [],
+                capture_telemetry: replyObj.telemetry || {},
+            });
+            if (!wRes || !wRes.ok) {
+              throw new Error((wRes && wRes.error) || "Rezultat respins de NEXUS");
+            }
+            sessionStorage.removeItem(`nexus_sent:${location.pathname}:${data.attempt_id}`);
+            sessionStorage.removeItem(attemptKey);
+            statusLbl.textContent = wRes.uncertain ? `Incert: ${currentMissionId}` : `Livrat: ${currentMissionId}`;
+          } catch (err) {
+            statusLbl.textContent = `Eroare: ${err.message}`;
+            if (String(err.message || "").includes("LIMITA_CHAT_ATINSA")) {
+              await transfer.open(data.role,currentMissionId);
+            } else if (String(err.message || "").includes("OPERATOR_STOP:")) {
+              statusLbl.textContent = "Stop individual · verificare necesară";
+              sessionStorage.removeItem(attemptKey);
+            } else if (String(err.message || "").includes("RESULT_TRANSPORT_PENDING")) {
+              statusLbl.textContent = "Rezultat capturat · conexiune indisponibilă, reiau același ID";
+              // Keep the attempt/intent and recover the same turn; never retransmit the prompt.
+            } else {
+              try {
+                const sent = sessionStorage.getItem(`nexus_sent:${location.pathname}:${data.attempt_id}`);
+                const ambiguous = sent || data.recovery_only || /RECOVERY_PENDING|DELIVERY_SUPERSEDED|PRE_SEND_BUSY|timeout/i.test(err.message);
+                const error = ambiguous ? `Livrare incertă: ${err.message}` : err.message;
+                const retry = await apiJson("/api/worker/requeue", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ id: currentMissionId, attempt_id: data.attempt_id, conversation_url: location.href, error, capture_telemetry: err?.telemetry || {} }),
+                });
+                if (retry?.ok) sessionStorage.removeItem(attemptKey);
+              } catch (_) {}
+            }
+          } finally {
+            busy = false;
+          }
+          return;
+        }
+
+        if (data.action !== "send_prompt" && !data.dispatched_mission_id) {
+          sessionStorage.removeItem(attemptKey);
+        }
+        if (data.action === "send_report") {
+          const reportIntent = `nexus_sent:${location.pathname}:${data.report_id}`;
+          const reportPrompt = `${data.text.trim()}\n\n[NEXUS delivery: ${data.report_id}]`;
+          const matched = sentTurn(reportPrompt, data.report_id);
+          if (data.reply_saved) {
+            const ack = await apiJson("/api/autopilot/report_ack", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ report_id: data.report_id, require_saved_reply: true }) });
+            if (ack?.ok) {
+              if (matched?.reply && matched.reply === latestAssistant()) {
+                lastHash = simpleHash(lastAssistantText()); sessionStorage.setItem(storageKey, lastHash);
+              }
+              sessionStorage.removeItem(reportIntent); statusLbl.textContent = "Raport deja salvat · confirmat";
+            }
+            return;
+          }
+          if (screenBusy()) { lateCandidates.clear(); const generating = isGenerating() || isReconnectingOrReasoning(); statusLbl.textContent = generating ? "Coordonator generează · nu trimit alt mesaj" : "Fereastră activă · aștept operatorul"; await sendHeartbeat(generating ? "GENERATION_ACTIVE" : "WAITING_UI_READY", data.report_id, data.report_id); return; }
+          if (data.recovery_only) {
+            // Only observe the exact original turn. Never fall through to sendAndWaitForReply.
+            if (!recoveryWait || recoveryWait.id !== data.report_id) {
+              recoveryWait = { id: data.report_id, since: performance.now() };
+              lateCandidates.clear();
+            }
+            if (data.intent_saved && !occupied && await reconcileLateResults([
+                { id: data.report_id, attempt_id: data.report_id, prompt: data.text }], true)) {
+              recoveryWait = null;
+              return;
+            }
+            statusLbl.textContent = "Verific tura originală fără retrimitere · " + data.report_id;
+            if (performance.now() - recoveryWait.since >= 45000 || !data.intent_saved) {
+              const held = await apiJson("/api/autopilot/report_defer", { method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ report_id: data.report_id, conversation_url: location.href,
+                  reason: "Dovezi insuficiente: verifică manual tura exactă, răspunsul unic și finalizarea. Nu am retransmis." }) });
+              if (held?.ok) {
+                lateCandidates.delete(data.report_id);
+                recoveryWait = null;
+                statusLbl.textContent = "Dovezi insuficiente · verificare necesară în NEXUS";
+              }
+            }
+            return;
+          }
+          if (deliverySuperseded(data.report_id)) {
+            const held = await apiJson("/api/autopilot/report_defer", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ report_id: data.report_id, conversation_url: location.href,
+                reason: "DELIVERY_SUPERSEDED: raport anterior fără confirmare, solicit decizie separată" })
+            });
+            if (held?.ok) {
+              sessionStorage.removeItem(reportIntent);
+              await watchCoordinator();
+            }
+            return;
+          }
+          // A lost delivery marker is not a reason to ignore a new decision.
+          // Import it independently, never acknowledge the old report with it.
+          if (!matched && (data.intent_saved || sessionStorage.getItem(reportIntent)) && lastHash) {
+            const cur = lastAssistantText();
+            if (cur && simpleHash(cur) !== lastHash && completionEvidence(latestAssistant()).complete) {
+              const previousHash = lastHash;
+              await watchCoordinator();
+              if (lastHash !== previousHash) {
+                const held = await apiJson("/api/autopilot/report_defer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ report_id: data.report_id, conversation_url: location.href, reason: "Decizie independentă nouă salvată; raportul anterior rămâne neconfirmat." }) });
+                if (held?.ok) statusLbl.textContent = "Decizie nouă salvată · raport anterior păstrat";
+              }
+              return;
+            }
+          }
+          // A new Coordinator decision may arrive before the queued report has been sent.
+          // Process it first rather than overwrite/ignore it.
+          if (!matched && !sessionStorage.getItem(reportIntent) && !data.intent_saved) {
+            const cur = lastAssistantText();
+            if (cur && simpleHash(cur) !== lastHash) {
+              if (!completionEvidence(latestAssistant()).complete) {
+                statusLbl.textContent = "Decizie Coordonator neconfirmată · nu suprascriu tura";
+                return;
+              }
+              if (await watchCoordinator()) return;
+            }
+            if (composerText()) { statusLbl.textContent = "Draft operator · aștept"; return; }
+          }
+          busy = true;
+          statusLbl.textContent = "Trimit raport la Coordonator...";
+          try {
+            const nextReplyObj = await sendAndWaitForReply(data.text, statusLbl, [], data.report_id, data.report_id, Boolean(data.intent_saved));
+            if (nextReplyObj.uncertain) {
+              throw new Error("RECOVERY_PENDING: răspuns Coordonator incomplet sau incert; nu îl import ca decizie.");
+            }
+            const nextReply = nextReplyObj.text;
+            const receipt = await deliverReportReply(apiJson, data.report_id, nextReply);
+            lastHash = simpleHash(nextReply);
+            sessionStorage.setItem(storageKey, lastHash);
+            sessionStorage.removeItem(`nexus_sent:${location.pathname}:${data.report_id}`);
+            lastReceiptLabel = coordinatorReceiptLabel(receipt);
+            statusLbl.textContent = lastReceiptLabel;
+            statusLbl.title = receipt?.decision?.reason || lastReceiptLabel;
+          } catch (err) {
+            statusLbl.textContent = String(err.message || "").includes("RECOVERY_PENDING")
+              ? "Confirmare în așteptare. Apasă din nou «Trimite → NEXUS» pentru verificarea aceluiași ID; promptul nu va fi duplicat."
+              : `Eroare raport: ${err.message}`;
+            if (/RECOVERY_PENDING|DELIVERY_SUPERSEDED|timeout/i.test(String(err.message || ""))) {
+              try {
+                const held = await apiJson("/api/autopilot/report_defer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ report_id: data.report_id, conversation_url: location.href, reason: err.message }) });
+                if (held?.ok) { sessionStorage.removeItem(reportIntent); statusLbl.textContent = "Raport incert păstrat · monitorizare reluată"; }
+              } catch (_) {}
+            }
+            if (String(err.message || "").includes("LIMITA_CHAT_ATINSA")) {
+              await transfer.open(data.role,"");
+            }
+          } finally {
+            busy = false;
+          }
+          return;
+        }
+
+        if (data.action === "watch_coordinator") {
+          if (occupied) { lateCandidates.clear(); return; }
+          if (Array.isArray(data.historical_reports) &&
+              await checkReportHistory(data.historical_reports, scanNow)) return;
+          await watchCoordinator();
+          return;
+        }
+
+        if (await reconcileLateResults(data.recoverable || [])) return;
+        statusLbl.textContent = "Autopilot ON · standby";
+      } catch (err) {
+        const msg = String((err && err.message) || err || "");
+        if (/extension context invalidated/i.test(msg)) {
+          statusLbl.textContent = "Extensia a fost actualizată · reîncarcă fila";
+          statusLbl.title = "Salvează ciornele și reîncarcă fila pentru a porni noua versiune NEXUS.";
+        } else if (/fetch|network|connection|refused|offline/i.test(msg)) {
+          statusLbl.textContent = "NEXUS offline";
+        } else {
+          statusLbl.textContent = `Eroare extensie: ${msg.slice(0, 48)}`;
+        }
+      } finally {
+        polling = false;
+      }
+    }
+
+    setInterval(pollLoop, 3000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) pollLoop(); });
+    window.addEventListener("focus", pollLoop);
+    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
+      chrome.runtime.onMessage.addListener((msg) => {
+        if (msg && msg.type === "NEXUS_WAKE_POLL") pollLoop();
+      });
+    }
+    setTimeout(pollLoop, 1000);
+  }
+
+  setTimeout(createBar, 1500);
+})();
+

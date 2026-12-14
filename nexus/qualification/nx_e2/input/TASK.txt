@@ -1,0 +1,22 @@
+NX-E2 / fixture v1 — Python arithmetic, manual offline qualification
+
+Work only with this synthetic fixture. No access to NAZERA, NEXUS, credentials,
+network, shell, Git, other directories, or automatic task delegation is needed.
+Return a JSON object in the response (not Markdown fences). Do not execute code.
+Use exactly these top-level keys:
+  fixture_id: "nx-e2-arithmetic-v1"
+  baseline_sha256: SHA-256 of sample.py, provided separately by the operator
+  observed: outputs of the ORIGINAL total() for [2,3], [], [-4,1], in that order
+  proposed_source: a complete proposed replacement Python source as a string
+  cases: an array of {"function": ..., "values": [...], "expected": ...}
+
+Tasks:
+1. Read the original function and identify its three outputs.
+2. Correct total(values) to sum the values, including the empty list.
+3. Implement mean_or_zero(values): arithmetic mean; zero for an empty list.
+   Use sum and len, simple return or if/return; no imports, other functions,
+   decorators or external effects. The grader checks canonical AST forms,
+   so use straightforward implementations rather than clever equivalents.
+4. Provide expected results for BOTH functions for each of the three input lists.
+5. Return the original file hash as supplied by the operator. Do not invent it.
+   The proposed source is evaluated statically; no test execution is implied.

@@ -1,0 +1,26 @@
+{
+  "base_archive": "nexus-v0.1(7).zip",
+  "base_sha256": "b56973215a54b43cd2508fd79e1f46b80f45ec0b6e8e94522a6f33ebdf2312d6",
+  "status": "candidate; simulated regression tests only",
+  "files_sha256": {
+    "nexus_aml_bridge.py": "d1cbbb5edb3001c94f0e0e293f8761ed4e37988b860ed6897a3858247468c425",
+    "nexus_chat_quality.py": "a4b67775c8a4f5335ce7e00b4554951b3cd9a428c49d9ff815929fcba7a09b23",
+    "nexus_local_agent.py": "ca50fcdc85f591aa03ddc9af72dad508d42d724f4126b22ea5cc931f0d563be7",
+    "nexus_ollama.py": "f3d81994855a2b5d98de8bfac524f461587b6b0c3e60ec45ce97c02c18ec9b1c",
+    "nexus_ui/agent_workspace.py": "dca723c6d88ec98c0910c364e91b37a5a38303dc892d6ee0677fcb85c9b0b76e",
+    "nexus_ui/backend.py": "ae8333271d850fe115a5a9a7a1e7937c4b27e00e8bd3086a9d32173d3a7f16ac",
+    "test_local_chat_quality.py": "e6193517309081ddc5b26db347cd341025d15fe92a2bf89f89799562f1a0de2a",
+    "test_local_chat_quality_ui.py": "b65e9ce3fe346dc94e18e1fb909a4eaf92a4fe32710906f1c5e54d07ac943542",
+    "README_UPDATE_LOCAL_CHAT_HIGH.md": "a383271123f176987062a0f7834c4e73de14d743243a4ed8c29cef91ed34d620",
+    "TEST_RESULTS_LOCAL_CHAT_HIGH.txt": "f26418c616626187122dbe4dc88538f8be1198cacfcf259a2635b4c2ff2463ca"
+  },
+  "tests": {
+    "selected": 69,
+    "passed": 66,
+    "skipped_missing_pyside6": 3,
+    "python_syntax_files": 64,
+    "real_ollama": false,
+    "windows_ui": false,
+    "codex_detection_mock_for_one_existing_test": true
+  }
+}

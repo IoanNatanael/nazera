@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type"],
+  "properties": {
+    "type": { "enum": ["TOOL_REQUEST", "FINAL_REPORT", "BLOCKED"] },
+    "tool": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "arguments": { "type": "object" },
+    "summary": { "type": "string", "maxLength": 16000 },
+    "reason": { "type": "string", "maxLength": 4000 },
+    "thought": { "type": "string", "maxLength": 4000 },
+    "report": { "type": "object" }
+  }
+}

@@ -1,0 +1,22 @@
+test_budget (test_provider_qualification.QualificationTests.test_budget) ... ok
+test_confirmation_required_no_request (test_provider_qualification.QualificationTests.test_confirmation_required_no_request) ... ok
+test_http_and_network_failures_no_retry_or_fallback (test_provider_qualification.QualificationTests.test_http_and_network_failures_no_retry_or_fallback) ... ok
+test_inventory_does_not_disclose_key_or_qualify (test_provider_qualification.QualificationTests.test_inventory_does_not_disclose_key_or_qualify) ... ok
+test_inventory_missing (test_provider_qualification.QualificationTests.test_inventory_missing) ... ok
+test_no_arbitrary_model (test_provider_qualification.QualificationTests.test_no_arbitrary_model) ... ok
+test_no_key_no_request (test_provider_qualification.QualificationTests.test_no_key_no_request) ... ok
+test_one_request_fixed_fixture_pass (test_provider_qualification.QualificationTests.test_one_request_fixed_fixture_pass) ... ok
+test_size_cap (test_provider_qualification.QualificationTests.test_size_cap) ... ok
+test_unknown_or_reserved_quota_no_request (test_provider_qualification.QualificationTests.test_unknown_or_reserved_quota_no_request) ... ok
+test_wrong_output_no_retry (test_provider_qualification.QualificationTests.test_wrong_output_no_retry) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.002s
+
+OK
+
+Combined regression:
+----------------------------------------------------------------------
+Ran 76 tests in 0.954s
+
+OK

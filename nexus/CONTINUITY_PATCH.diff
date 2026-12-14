@@ -1,0 +1,430 @@
+--- a/browser_bridge/content.js
++++ b/browser_bridge/content.js
+@@ -179,61 +179,39 @@
+     return visible(node) && !node.disabled && node.getAttribute?.("aria-disabled") !== "true";
+   }
+ 
++  // A generic new-chat action is not evidence of a conversation limit.
++  // Never infer a limit from a draft, message content or the project landing page.
+   function isConversationLimitReached() {
+-    const notices = document.querySelectorAll('[role="alert"], [role="status"], [data-testid*="error"], form');
++    if (!/\/c\/[A-Za-z0-9_-]+(?:\/|$)/.test(location.pathname)) return false;
++    const notices = document.querySelectorAll('[role="alert"], [role="status"], [data-testid*="error"]');
+     for (const node of notices) {
+-      if (!visible(node) || node.closest(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`)) continue;
++      if (!visible(node) || node.closest(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar, [contenteditable="true"], [role="textbox"]`)) continue;
++      if (node.querySelector?.('[contenteditable="true"], [role="textbox"], textarea, ' + ANY_MSG_CONTAINER_SELECTOR)) continue;
+       const t = node.innerText || node.textContent || "";
+       if (/Ai atins lungimea maximă permisă pentru această conversație|maximum length for this conversation/i.test(t)) return true;
+     }
+-    for (const b of document.querySelectorAll("button, a")) {
+-      if (!visible(b) || b.closest(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`)) continue;
+-      const t = (b.innerText || b.textContent || "").trim();
+-      if (/^(Începe un chat nou|Start a new chat)$/i.test(t) && b.closest('form, [class*="composer"], main')) return true;
+-    }
+     return false;
+   }
+ 
+-  function clickNewChatButton() {
+-    const projMatch = location.pathname.match(/^(\/g\/[^/]+)/);
+-    const projPrefix = projMatch ? projMatch[1] : "";
+-
+-    // 1. Prefer project-level "New chat" icon/button inside the current project folder (e.g. NAZERA) in sidebar
+-    if (projPrefix) {
+-      const projAnchors = document.querySelectorAll(`nav a[href^="${projPrefix}"], aside a[href^="${projPrefix}"]`);
+-      for (const a of projAnchors) {
+-        const row = a.closest('li, div[role="listitem"], div[class*="group"]') || a.parentElement;
+-        if (!row) continue;
+-        const rowBtns = row.querySelectorAll("button, a");
+-        for (const rb of rowBtns) {
+-          if (rb === a) continue;
+-          const lbl = `${rb.getAttribute("aria-label") || ""} ${rb.getAttribute("title") || ""} ${rb.innerText || ""}`.trim();
+-          if (/new\s*chat|chat\s*nou/i.test(lbl)) {
+-            rb.click();
+-            return true;
+-          }
+-        }
+-      }
+-      // Fallback: navigate directly to the project's new-chat page so it stays inside the NAZERA folder
+-      location.href = `${location.origin}${projPrefix}/project`;
+-      return true;
+-    }
+-
+-    // 2. Non-project fallback
+-    const btns = document.querySelectorAll("button, a");
+-    for (const b of btns) {
+-      const t = (b.innerText || b.textContent || "").trim();
+-      if (/^(Începe un chat nou|Start a new chat)$/i.test(t)) {
+-        b.click();
+-        return true;
+-      }
+-    }
+-    const newLink = document.querySelector('a[data-testid="create-new-chat-button"], nav a[href="/"]');
+-    if (newLink) {
+-      newLink.click();
+-      return true;
+-    }
+-    return false;
++  // Conversation rotation is deliberately operator-managed. A legacy pending
++  // record remains evidence, including after its old 180-second deadline.
++  function rotationHold(raw, pathname, now = Date.now()) {
++    if (raw !== null) {
++      let pending;
++      try { pending = JSON.parse(raw); } catch (_) {
++        return {code: "ROTATION_RECORD_INVALID", message: "Continuitate: înregistrare invalidă · verificare manuală"};
++      }
++      if (!pending || !pending.role || !pending.old_url || !Number.isFinite(Number(pending.ts))) {
++        return {code: "ROTATION_RECORD_INVALID", message: "Continuitate: înregistrare incompletă · verificare manuală"};
++      }
++      const expired = now - Number(pending.ts) > 180000;
++      return {code: expired ? "ROTATION_EXPIRED_PRESERVED" : "ROTATION_PENDING_MANUAL",
++        message: `Continuitate ${pending.role} · ${expired ? "expirată, păstrată" : "în așteptare"} · verificare manuală`};
++    }
++    if (/^\/g\/[^/]+\/project\/?$/.test(pathname)) {
++      return {code: "PROJECT_LANDING_MANUAL", message: "Pagina proiectului · chat nou neasociat · fără trimitere automată"};
++    }
++    return null;
+   }
+ 
+   const STOP_SELECTOR = '[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label="Oprește generarea"], button[aria-label*="Stop generating"], button[aria-label*="Oprește răspunsul"], form button[aria-label="Oprește"], form button[aria-label="Stop"], form button[aria-label*="Oprește"], form button[aria-label*="Stop"]';
+@@ -489,30 +467,40 @@
+     } catch (_) {}
+   }
+ 
+-  async function clickSendButton(expectedText) {
++  function sendGuardDiagnostic(expectedText) {
++    const generating = isGenerating();
++    const reasoning = isReconnectingOrReasoning();
++    const dialog = hasBlockingDialog();
++    const composer = findComposer();
++    const actual = normalizePrompt(composerText());
++    const expected = normalizePrompt(expectedText);
++    const code = generating || reasoning || dialog ? "SEND_UI_BUSY" :
++      !composer ? "SEND_COMPOSER_MISSING" : actual !== expected ? "SEND_DRAFT_MISMATCH" : "SEND_GUARDS_OK";
++    return {code, generating, reasoning, dialog, composerFound: Boolean(composer),
++      actualLength: actual.length, expectedLength: expected.length, sameText: actual === expected};
++  }
++
++  async function clickSendButton(expectedText, reportDiagnostic = () => {}) {
+     for (let i = 0; i < 32; i++) {
+-      if (screenBusy() || normalizePrompt(composerText()) !== normalizePrompt(expectedText)) return false;
++      const diagnostic = sendGuardDiagnostic(expectedText);
++      if (diagnostic.code !== "SEND_GUARDS_OK") {
++        reportDiagnostic(diagnostic);
++        return false;
++      }
+       const composer = findComposer();
+       const scope = composer?.closest('form') || composer?.closest('[data-testid*="composer"]') || composer?.parentElement?.parentElement || composer?.parentElement;
+       const allBtns = [...(scope?.querySelectorAll("button") || [])];
+       const buttons = allBtns.filter(isComposerSendButton);
+-      let btn = buttons.find((button) => SEND_BUTTON_TEST_IDS.has(
++      const btn = buttons.find((button) => SEND_BUTTON_TEST_IDS.has(
+         (button.getAttribute("data-testid") || "").trim().toLowerCase()
+       )) || buttons[0];
+-      if (!btn && i >= 4) {
+-        btn = allBtns.find((b) => {
+-          if (!enabled(b)) return false;
+-          if (b.getAttribute("aria-haspopup") || b.getAttribute("data-composer-voice-start") || b.getAttribute("data-dictation-button") || b.getAttribute("data-composer-navigation-target")) return false;
+-          const lbl = `${b.getAttribute("aria-label") || ""} ${b.getAttribute("title") || ""} ${b.innerText || ""}`.trim();
+-          return !NON_SEND_LABELS.test(lbl);
+-        });
+-      }
+       if (enabled(btn) && !btn.closest(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`)) {
+         btn.click();
+         return true;
+       }
+       await sleep(250);
+     }
++    reportDiagnostic({...sendGuardDiagnostic(expectedText), code: "SEND_BUTTON_NOT_CONFIRMED"});
+     return false;
+   }
+ 
+@@ -835,7 +823,7 @@
+     return body ? {text: body, msg_id: turn.msgId} : null;
+   }
+ 
+-  async function sendAndWaitForReply(text, statusLbl, attachments, missionId, deliveryId, recoveryOnly = false, continuity = false) {
++  async function sendAndWaitForReply(text, statusLbl, attachments, missionId, deliveryId, recoveryOnly = false) {
+     if (!deliveryId) throw new Error("Identificator de livrare NEXUS absent");
+     const prompt = `${text.trim()}\n\n[NEXUS delivery: ${deliveryId}]`;
+     const intentKey = `nexus_sent:${location.pathname}:${deliveryId}`;
+@@ -870,7 +858,7 @@
+           throw new Error("PRE_SEND_BUSY: chat ocupat sau draft al operatorului; nu am trimis nimic.");
+         }
+         // The SQLite permit is committed before the click. A lost HTTP reply or reload is recovery-only.
+-        if (!continuity) {
++        {
+           sessionStorage.setItem(intentKey, "permit-requested");
+           const permit = await apiJson("/api/autopilot/send_intent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ delivery_id: deliveryId, mission_id: missionId, conversation_url: location.href }) });
+           if (!permit?.ok) throw new Error(permit?.error || "Permisiunea de trimitere nu a fost confirmată");
+@@ -891,9 +879,12 @@
+           }
+           await sleep(500);
+           sessionStorage.setItem(intentKey, "1");
+-          if (!(await clickSendButton(prompt))) {
+-            clearComposerIfExact(prompt);
+-            throw new Error("PRE_SEND_BUSY: butonul Send nu s-a activat; verificare necesară înainte de retrimitere.");
++          let sendDiagnostic = {code: "SEND_UNKNOWN"};
++          if (!(await clickSendButton(prompt, diagnostic => { sendDiagnostic = diagnostic; }))) {
++            // Preserve the draft and the existing intent fence for inspection.
++            // Log only guard flags and lengths, never prompt contents.
++            console.warn("[NEXUS] Send blocked", sendDiagnostic);
++            throw new Error(`PRE_SEND_BUSY: ${sendDiagnostic.code}; draft păstrat; ${JSON.stringify(sendDiagnostic)}`);
+           }
+           markStage("PROMPT_TRANSMITTED");
+           statusLbl.textContent = "Aștept răspuns ChatGPT...";
+@@ -917,14 +908,14 @@
+     let lastPreviewText = "";
+     let stopOffer = null;
+     let stopOfferSeen = "";
+-    const observeHeartbeat = (stage) => sendHeartbeat(stage, missionId, deliveryId).then(o => { if (!continuity && missionId !== deliveryId && o?.operator_stop) stopOffer = o.operator_stop; });
++    const observeHeartbeat = (stage) => sendHeartbeat(stage, missionId, deliveryId).then(o => { if (missionId !== deliveryId && o?.operator_stop) stopOffer = o.operator_stop; });
+     while (performance.now() < deadline) {
+       await sleep(1000);
+       if (isConversationLimitReached()) {
+         throw new Error("LIMITA_CHAT_ATINSA: Conversația a atins lungimea maximă permisă.");
+       }
+       const now = performance.now();
+-      if (stopOffer && stopOffer.request_id !== stopOfferSeen && !continuity && missionId !== deliveryId) {
++      if (stopOffer && stopOffer.request_id !== stopOfferSeen && missionId !== deliveryId) {
+         const offer = stopOffer;
+         if (exactStopButton(text, deliveryId)) {
+           stopOfferSeen = offer.request_id;
+@@ -956,7 +947,7 @@
+         observeHeartbeat(curStage);
+       }
+ 
+-      if (livePreviewEnabled && !continuity && missionId !== deliveryId && generating && !reconnectingOrReasoning && !previewPending && now-lastPreviewAt >= 3000) {
++      if (livePreviewEnabled && missionId !== deliveryId && generating && !reconnectingOrReasoning && !previewPending && now-lastPreviewAt >= 3000) {
+         const preview = visibleAnswerPreview(text, deliveryId);
+         if (preview && preview.text !== lastPreviewText) {
+           lastPreviewAt = now;
+@@ -1115,7 +1106,7 @@
+       flexShrink: "0",
+       cursor: "grab",
+     });
+-    roleLbl.textContent = "NEXUS 0.9.22";
++    roleLbl.textContent = "NEXUS 0.9.22.1";
+     bar.appendChild(roleLbl);
+ 
+     const statusLbl = document.createElement("span");
+@@ -1158,6 +1149,7 @@
+     };
+ 
+     btn("Trimite → NEXUS", async () => {
++      if (handlePendingRotation()) return;
+       if (busy || polling) { statusLbl.textContent = "Verificare în curs"; return; }
+       const assistant = latestAssistant();
+       if (!assistant) { statusLbl.textContent = "Nu există un răspuns curent"; return; }
+@@ -1324,52 +1316,17 @@
+     let candidateStableTicks = 0;
+     let limitReported = false;
+ 
+-    async function handlePendingRotation() {
+-      let pending = null;
++    function handlePendingRotation() {
++      let hold;
+       try {
+-        const raw = sessionStorage.getItem("nexus_pending_rotate");
+-        if (raw) pending = JSON.parse(raw);
+-      } catch (_) {}
+-      if (!pending || !pending.role || Date.now() - Number(pending.ts || 0) > 180000) {
+-        sessionStorage.removeItem("nexus_pending_rotate");
+-        return false;
+-      }
+-      if (location.href === pending.old_url || isConversationLimitReached()) {
+-        return false;
+-      }
+-      busy = true;
+-      try {
+-        const old = new URL(pending.old_url);
+-        const oldProject = old.pathname.match(/^(\/g\/[^/]+)/)?.[1] || "";
+-        if (old.origin !== location.origin || (oldProject && !location.pathname.startsWith(oldProject + "/"))) {
+-          sessionStorage.removeItem("nexus_pending_rotate");
+-          throw new Error("Chatul nou nu aparține proiectului inițial; continuitatea necesită verificare manuală.");
+-        }
+-        statusLbl.textContent = `Inițializez chat nou (${pending.role})...`;
+-        const cData = await apiJson(`/api/chat/continuity?role=${encodeURIComponent(pending.role)}`);
+-        const snapText = (cData && cData.snapshot_text) || "";
+-        if (snapText) {
+-          const rotationId = `ROTATE-${pending.role}-${pending.ts}`;
+-          const reply = await sendAndWaitForReply(snapText, statusLbl, [], rotationId, rotationId, false, true);
+-          if (reply.uncertain) throw new Error("Continuitate neconfirmată; nu schimb conversația înregistrată.");
+-          await sleep(1000);
+-        }
+-        if (/\/c\/[A-Za-z0-9_-]+/.test(location.pathname)) {
+-          await apiJson("/api/chat/rotate_new", {
+-            method: "POST",
+-            headers: { "Content-Type": "application/json" },
+-            body: JSON.stringify({ role: pending.role, new_url: location.href, old_url: pending.old_url }),
+-          });
+-          sessionStorage.removeItem("nexus_pending_rotate");
+-          statusLbl.textContent = `Chat nou salvat (${pending.role})`;
+-          return true;
+-        }
+-      } catch (err) {
+-        statusLbl.textContent = `Eroare rotire chat: ${err.message}`;
+-      } finally {
+-        busy = false;
+-      }
+-      return false;
++        hold = rotationHold(sessionStorage.getItem("nexus_pending_rotate"), location.pathname);
++      } catch (_) {
++        hold = {code: "ROTATION_STORAGE_UNAVAILABLE", message: "Continuitate: stocare indisponibilă · verificare manuală"};
++      }
++      if (!hold) return false;
++      statusLbl.textContent = hold.message;
++      statusLbl.title = `${hold.code}: ${hold.message}. Conversația originală nu este înlocuită. Redeschide chatul original într-un tab separat sau verifică manual asocierea în Echipa AI.`;
++      return true;
+     }
+ 
+     let candidateSince = 0;
+@@ -1442,7 +1399,7 @@
+       if (busy || polling) return;
+       polling = true;
+       try {
+-        if (await handlePendingRotation()) return;
++        if (handlePendingRotation()) return;
+         const attemptKey = `nexus_active_worker:${location.pathname}`;
+         const attempt = sessionStorage.getItem(attemptKey) || "";
+         const occupied = screenBusy() || !findComposer() || Boolean(composerText()) || isConversationLimitReached();
+@@ -1451,31 +1408,27 @@
+         if (!data.ok) return;
+         livePreviewEnabled = data.live_preview === true;
+ 
+-        roleLbl.textContent = data.role ? `NEXUS 0.9.22 · ${data.role}` : "NEXUS 0.9.22";
++        roleLbl.textContent = data.role ? `NEXUS 0.9.22.1 · ${data.role}` : "NEXUS 0.9.22.1";
++        if (!data.autopilot) {
++          statusLbl.textContent = "Autopilot OFF";
++          return;
++        }
+         if (isConversationLimitReached()) {
+-          statusLbl.textContent = "LIMITĂ CHAT — Creez chat nou...";
++          statusLbl.textContent = "LIMITĂ CHAT · continuitate manuală";
++          statusLbl.title = "Limită explicită detectată. Conversația veche rămâne asociată; verificare operator necesară.";
+           if (!limitReported && data.role) {
+-            limitReported = true;
+             try {
+-              await apiJson("/api/chat/limit_reached", {
++              const result = await apiJson("/api/chat/limit_reached", {
+                 method: "POST",
+                 headers: { "Content-Type": "application/json" },
+                 body: JSON.stringify({ role: data.role, conversation_url: location.href, mission_id: currentMissionId }),
+               });
+-              sessionStorage.setItem(
+-                "nexus_pending_rotate",
+-                JSON.stringify({ role: data.role, old_url: location.href, ts: Date.now() })
+-              );
+-              clickNewChatButton();
++              limitReported = result?.ok === true;
+             } catch (_) {}
+           }
+           return;
+         }
+         limitReported = false;
+-        if (!data.autopilot) {
+-          statusLbl.textContent = "Autopilot OFF";
+-          return;
+-        }
+         if (!data.role) {
+           statusLbl.textContent = "Tab neasociat";
+           return;
+@@ -1519,11 +1472,7 @@
+                   headers: { "Content-Type": "application/json" },
+                   body: JSON.stringify({ role: data.role, conversation_url: location.href, mission_id: currentMissionId }),
+                 });
+-                sessionStorage.setItem(
+-                  "nexus_pending_rotate",
+-                  JSON.stringify({ role: data.role, old_url: location.href, ts: Date.now() })
+-                );
+-                clickNewChatButton();
++                statusLbl.textContent = "LIMITĂ CHAT · continuitate manuală";
+               } catch (_) {}
+             } else if (String(err.message || "").includes("OPERATOR_STOP:")) {
+               statusLbl.textContent = "Stop individual · verificare necesară";
+@@ -1634,11 +1583,7 @@
+                   headers: { "Content-Type": "application/json" },
+                   body: JSON.stringify({ role: data.role, conversation_url: location.href, mission_id: "" }),
+                 });
+-                sessionStorage.setItem(
+-                  "nexus_pending_rotate",
+-                  JSON.stringify({ role: data.role, old_url: location.href, ts: Date.now() })
+-                );
+-                clickNewChatButton();
++                statusLbl.textContent = "LIMITĂ CHAT · continuitate manuală";
+               } catch (_) {}
+             }
+           } finally {
+--- a/browser_bridge/manifest.json
++++ b/browser_bridge/manifest.json
+@@ -1,7 +1,7 @@
+ {
+   "manifest_version": 3,
+   "name": "NEXUS v0.9 Local Bridge",
+-  "version": "0.9.22",
++  "version": "0.9.22.1",
+   "description": "Punte locală între taburile ChatGPT și NEXUS (127.0.0.1:8765).",
+   "permissions": [
+     "tabs",
+--- a/test_adaptive_0912_browser.cjs
++++ b/test_adaptive_0912_browser.cjs
+@@ -16,7 +16,7 @@
+   answer.closest=sel=>sel.includes('article')?turn:null;
+   const composer=n();
+   const document={querySelectorAll:sel=>sel.includes('stop-button')?s.stops:sel.includes('aria-modal')?s.dialogs:sel==='[data-message-author-role="user"]'?s.messages.filter(n=>n.getAttribute('data-message-author-role')==='user'):sel.includes('data-message-author-role')?s.messages:[],querySelector:sel=>sel==='#prompt-textarea'?composer:null};
+-  const ctx={document,...extra}; vm.runInNewContext(hooks,ctx); return {s,user,answer,manual,newer,document,...ctx.testHooks};
++  const ctx={document,location:{pathname:"/c/synthetic-test"},...extra}; vm.runInNewContext(hooks,ctx); return {s,user,answer,manual,newer,document,...ctx.testHooks};
+ }
+ test('decision priority: active guard overrides positive signals',()=>{
+   const e=environment(); assert.equal(e.decideCompletion({active:true,hasCopy:true,feedback:true,ready:true}).state,'WAIT_ACTIVE');
+--- /dev/null
++++ b/test_rotation_manual_guard.cjs
+@@ -0,0 +1,48 @@
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const vm = require('node:vm');
++const test = require('node:test');
++const path = require('node:path');
++const source = fs.readFileSync(path.join(__dirname,'browser_bridge','content.js'),'utf8');
++const hooks = source.replace('  setTimeout(createBar, 1500);','  globalThis.testHooks = { isConversationLimitReached, rotationHold, sendGuardDiagnostic, clickSendButton };');
++assert.notEqual(hooks,source);
++function node(text='', extra={}) {
++  return {innerText:text,textContent:text,getAttribute:()=>null,getClientRects:()=>[{}],closest:()=>null,querySelector:()=>null,querySelectorAll:()=>[],...extra};
++}
++function env({pathname='/c/test', notices=[], composer=null, stops=[], dialogs=[]}={}) {
++  const doc = {querySelectorAll:sel=>sel.includes('stop-button')?stops:sel.includes('aria-modal')?dialogs:sel.startsWith('[role="alert"]')?notices:[],querySelector:sel=>sel==='#prompt-textarea'?composer:null};
++  const context={document:doc,location:{pathname},getComputedStyle:()=>({display:'block',visibility:'visible'})};
++  vm.runInNewContext(hooks,context); return context.testHooks;
++}
++const text='Ai atins lungimea maximă permisă pentru această conversație';
++test('generic new chat action is not a limit',()=>assert.equal(env({notices:[node('Start a new chat')]}).isConversationLimitReached(),false));
++test('explicit notice on established chat is recognized',()=>assert.equal(env({notices:[node(text)]}).isConversationLimitReached(),true));
++test('project page is not a conversation limit',()=>assert.equal(env({pathname:'/g/project-id/project',notices:[node(text)]}).isConversationLimitReached(),false));
++test('draft and hidden notices cannot trigger a limit',()=>{
++  assert.equal(env({notices:[node(text,{closest:()=>({})}),node(text,{hidden:true}),node(text,{querySelector:()=>({})})]}).isConversationLimitReached(),false);
++});
++test('rotation record remains on hold even after expiry',()=>{
++  const h=env(); const raw=JSON.stringify({role:'ARHITECT_II',old_url:'https://chatgpt.com/c/old',ts:1000});
++  assert.equal(h.rotationHold(raw,'/g/project-id/project',1001).code,'ROTATION_PENDING_MANUAL');
++  assert.equal(h.rotationHold(raw,'/c/new',200000).code,'ROTATION_EXPIRED_PRESERVED');
++  assert.equal(h.rotationHold('{','/c/old',1001).code,'ROTATION_RECORD_INVALID');
++});
++test('project landing stays manual; ordinary conversation is unaffected',()=>{
++  const h=env(); assert.equal(h.rotationHold(null,'/g/project-id/project').code,'PROJECT_LANDING_MANUAL'); assert.equal(h.rotationHold(null,'/g/project-id/c/old'),null);
++});
++test('send diagnostic gives precise flags without prompt contents',async()=>{
++  const h=env({composer:node('different secret text')}); let evidence;
++  assert.equal(await h.clickSendButton('expected private text',x=>evidence=x),false);
++  assert.equal(evidence.code,'SEND_DRAFT_MISMATCH'); assert.equal(evidence.sameText,false);
++  assert.ok(!JSON.stringify(evidence).includes('secret')); assert.ok(!JSON.stringify(evidence).includes('private'));
++  assert.equal(env().sendGuardDiagnostic('x').code,'SEND_COMPOSER_MISSING');
++  assert.equal(env({composer:node('x'),stops:[node()]}).sendGuardDiagnostic('x').code,'SEND_UI_BUSY');
++  assert.equal(env({composer:node('x')}).sendGuardDiagnostic('x').code,'SEND_GUARDS_OK');
++});
++test('extension no longer navigates or remaps automatically on chat rotation',()=>{
++  assert.ok(!source.includes('clickNewChatButton')); assert.ok(!source.includes('/api/chat/rotate_new'));
++  assert.ok(!source.includes('sessionStorage.removeItem("nexus_pending_rotate")'));
++  assert.ok(!source.includes('sessionStorage.setItem(\n                  "nexus_pending_rotate"'));
++  const start=source.indexOf('async function pollLoop()'); const stop=source.indexOf('if (!data.autopilot)',start);
++  assert.ok(stop<source.indexOf('if (isConversationLimitReached())',start));
++});

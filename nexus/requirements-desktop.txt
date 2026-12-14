@@ -1,0 +1,2 @@
+# Optional PDF text extraction; install in your existing NEXUS Python environment.
+pypdf>=5.9.0

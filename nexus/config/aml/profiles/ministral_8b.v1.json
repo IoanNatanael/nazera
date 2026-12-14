@@ -1,0 +1,10 @@
+{
+  "schema_version": "1.0",
+  "profile_version": "1.0.0-m8b",
+  "model": "ministral-3:8b",
+  "prompt_style": "CONCISE",
+  "context_policy": "BALANCED",
+  "max_regenerations": 1,
+  "max_report_regenerations": 1,
+  "inference": { "policy": "INHERIT_BASELINE" }
+}

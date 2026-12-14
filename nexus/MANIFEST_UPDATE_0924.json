@@ -1,0 +1,18 @@
+{
+  "update": "NEXUS 0.9.24 — Fix floating AgentChipWidget popup window",
+  "contains_runtime_data": false,
+  "files": {
+    "nexus_ui/agent_status_bar.py": {
+      "sha256": "16ad69c76e2d28d3589a1c4dab76d71affe23d90f14fdfd70a65cacde33799e8",
+      "bytes": 12490
+    },
+    "test_status_bar_0924.py": {
+      "sha256": "e10d4cb0493d8d76e091801d807c1d3d7c4879a84245591e964a01ea46da1a56",
+      "bytes": 1189
+    },
+    "README_UPDATE_0924.txt": {
+      "sha256": "ed6bf2ec0b797281361715bbaa3b15ffa27787745226de8fac1e1a2f636c40d7",
+      "bytes": 1079
+    }
+  }
+}

@@ -1,0 +1,13 @@
+NEXUS v0.11.0 RC1 — calificare locală (Codex)
+
+Scop: verificarea implementării pe Windows + Brave + Ollama, fără executarea mandatelor NAZERA în timpul calificării. Lucrează inițial cu Autopilot OFF, cu backup și date de test separate de profilul operațional. Nu elimina protecțiile sau istoricul, nu mări permisiunile.
+
+1. Identifică rădăcina reală a aplicației, profilul de date activ și versiunea extensiei. Verifică hash-ul ZIP și manifestul. Inspectează DB read-only înainte de instalare; nu edita DB manual pentru deblocare.
+2. Instalează dependențele existente, rulează testele offline enumerate în VALIDATION_BRAIN_0110.txt, inclusiv Qt, test_aml_integration_004 și celelalte suite Qt disponibile. Înregistrează exact rezultatele și versiunile.
+3. Verifică Brain Interface în PySide6: ambele perspective, selecție sincronizată, inspector, filtrul de atenție, consola, comenzi explicite, jurnal după restart, resize. Verifică în mod special că o confirmare anulată nu modifică starea.
+4. În conversații de test dedicate, cu sarcini text inofensive fără acces la repository sau execuții locale, verifică Browser Bridge 0.9.16: generare prelungită, Copy/Feedback, modal, intervenție manuală, răspuns nou finalizat, tab inactiv, reconectare, fragment vizibil opțional. Testează exact asocierea misiunii și încercării, fără folosirea conținutului vechi ca rezultat nou.
+5. Pentru stop individual folosește exclusiv o generare text de test. Confirmă că cererea pornește numai după aprobarea desktop, butonul activ corespunde turei, nu se repetă click-ul, starea rezultatului rămâne UNCERTAIN, iar alți workeri nu sunt opriți. Simulează un răspuns pierdut și verifică blocarea reacceptării rezultatului parțial. Nu declara anularea efectelor externe numai pe baza butonului.
+6. Pentru escaladare, folosește incidente de test și Coordonator de test. Verifică raportarea fără blocarea workeri, conservarea raportului anterior, notificarea distinctă autorizată manual și lipsa importului de noi mandate din răspunsul notificării. Nu retransmite un mandat incert.
+7. Pentru AML, verifică modelul local disponibil, analiza manuală și regimul automat opt-in, rate limiting, lipsa inferențelor când sistemul este sănătos, recomandări expirate/refuzate și prioritatea regulilor deterministe. Măsoară RAM/VRAM/CPU și timpul pentru un incident. Nu modifica Learning OFF sau permisiunile agenților.
+8. Reproduce HTTP 400 send_intent numai cu fixture de test; capturează corpul răspunsului și cauza refuzului. Nu relaxa verificarea ca să dispară eroarea.
+9. Raport final: PASS/FAIL pe caz, dovezi, modificări necesare, impact, blocaje. Nu declara release stabil înaintea testelor live. Păstrează Autopilot OFF pe instalația operațională până la aprobarea operatorului.

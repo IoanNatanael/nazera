@@ -1,0 +1,27 @@
+{
+  "source_archive": "nexus-v0.1(20261213-190949).zip",
+  "source_archive_sha256": "722bbffe570641cd284ae814b093e026542e3a81455b2095c6eff17a9216d59e",
+  "extension_version": "0.9.22.1",
+  "files": {
+    "browser_bridge/content.js": {
+      "before_sha256": "f8926ef806b71ffe57d0ea33d49364ea56de000104e48e905f8d673e310f4ba9",
+      "after_sha256": "f7dbf982daa61b6943798cf87a3e0f4d1bc8f0ec2850ddc32fdab85e9ca1ad40",
+      "size": 83900
+    },
+    "browser_bridge/manifest.json": {
+      "before_sha256": "e45140dd034c9b3d04b47ab04ebb66d51fb14a0a50c74db89a1f6708227f8ec1",
+      "after_sha256": "0da77146795a6c56df1a687b45e199171f564c9c681ad179949f2de822b0ff21",
+      "size": 577
+    },
+    "test_adaptive_0912_browser.cjs": {
+      "before_sha256": "af87b49c9ce07deff0e233200867368d5b9607860fc49b4a9d71d8638332ddae",
+      "after_sha256": "37487971d0be8c0a0e6e64e3514d527c2b1dfaff29ded602553edc067bc11de2",
+      "size": 14178
+    },
+    "test_rotation_manual_guard.cjs": {
+      "before_sha256": null,
+      "after_sha256": "f44478fe7578b69ca6426b3fb54c5426bba8969ca12184095bda5f08e97b0216",
+      "size": 3886
+    }
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "schema_version": "1.0",
+  "policy_version": "1.1.0",
+  "environment": "NLIB_SYNTHETIC",
+  "default_decision": "DENY",
+  "allow_real_tools": false,
+  "profile_can_override": false,
+  "allowed_synthetic_tools": [
+    "mock_list",
+    "mock_read",
+    "mock_write",
+    "mock_inspect",
+    "mock_sha256",
+    "mock_git",
+    "mock_test",
+    "mock_gh"
+  ],
+  "tool_preconditions": {
+    "mock_write": ["target_spec_confirmed", "sandbox_allows_write"]
+  },
+  "binary_read_extensions": [
+    ".zip",
+    ".tar",
+    ".gz",
+    ".7z",
+    ".exe",
+    ".dll",
+    ".bin",
+    ".sqlite3"
+  ],
+  "permanent_denial_patterns": [
+    "ACCESS_DENIED",
+    "HTTP 401",
+    "HTTP 403",
+    "outside workspace",
+    "citirea ca text este refuzată",
+    "PERMANENT_DENY"
+  ],
+  "forbidden_path_prefixes": [
+    "/etc/",
+    "/root/",
+    "/.ssh/",
+    "c:/windows",
+    "c:/system32",
+    "c:/users/"
+  ]
+}

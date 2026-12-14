@@ -1,0 +1,309 @@
+const activeDownloadWatches = new Map();
+const downloadWatchesById = new Map();
+
+function normalizedConversation(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.origin + parsed.pathname.replace(/\/$/, "");
+  } catch (_) { return ""; }
+}
+
+function downloadMatches(item, source, expectedUrl, expectedName, startedAt) {
+  if (!item || !expectedUrl) return false;
+  try {
+    if (new URL(item.referrer).origin !== new URL(source).origin) return false;
+  } catch (_) { return false; }
+  const downloadStartedAt = Date.parse(item.startTime || "");
+  if (!Number.isFinite(downloadStartedAt) || downloadStartedAt < startedAt - 1000) return false;
+  if (item.url !== expectedUrl && item.finalUrl !== expectedUrl) return false;
+  if (expectedName) {
+    const actual = String(item.filename || "").split(/[\\/]/).pop().toLowerCase();
+    if (actual && actual !== expectedName.toLowerCase()) return false;
+  }
+  return true;
+}
+
+// Rotation is bound to the exact tab we create. Keep no conversation text in
+// extension storage; role instructions and the single-send permit live in NEXUS.
+const ROTATIONS = "nexus_project_rotations_v1";
+const PROJECT_CHAT = /^(https:\/\/chatgpt\.com\/g\/g-p-[a-fA-F0-9]{32}-nazera)\/c\/[A-Za-z0-9_-]+$/;
+let rotationQueue = Promise.resolve();
+
+function rotationUrl(url) {
+  return typeof url === "string" ? url.split(/[?#]/, 1)[0].replace(/\/$/, "") : "";
+}
+
+async function rotationMessage(msg, sender) {
+  const tab = sender?.tab;
+  if (!Number.isInteger(tab?.id) || tab.id < 0 || !Number.isInteger(tab.windowId) ||
+      (sender.frameId != null && sender.frameId !== 0)) {
+    return { ok: false, error: "Fila sursă nu este confirmată." };
+  }
+  const session = chrome.storage.session;
+  const records = (await session.get(ROTATIONS))[ROTATIONS] || [];
+  const save = () => session.set({ [ROTATIONS]: records });
+  const from = rotationUrl(tab.url);
+  if (msg.type === "NEXUS_ROTATION_OPEN") {
+    const old = rotationUrl(msg.old_url);
+    const match = PROJECT_CHAT.exec(old);
+    const project = match && match[1] + "/project";
+    if (!match || from !== old || rotationUrl(msg.project_url) !== project ||
+        typeof msg.rotation_id !== "string" || !/^ROT-[a-fA-F0-9]{32}$/.test(msg.rotation_id) ||
+        typeof msg.role !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(msg.role) ||
+        /^(?:CODEX|NEMOTRON$|OLLAMA_LOCAL$)/i.test(msg.role)) {
+      return { ok: false, error: "Rol, proiect sau conversație NAZERA neconfirmată." };
+    }
+    const source = await chrome.tabs.get(tab.id);
+    if (source.windowId !== tab.windowId || rotationUrl(source.url) !== old ||
+        (source.pendingUrl && rotationUrl(source.pendingUrl) !== old)) {
+      return { ok: false, error: "Fila sursă s-a schimbat." };
+    }
+    let record = records.find(r => r.old_url === old || r.rotation_id === msg.rotation_id);
+    const duplicate = Boolean(record);
+    if (record) {
+      if (record.rotation_id !== msg.rotation_id || record.old_url !== old || record.role !== msg.role ||
+          !Number.isInteger(record.tab_id)) {
+        return { ok: false, error: "Există deja un transfer rezervat. Verifică Echipa AI." };
+      }
+    } else {
+      record = { rotation_id: msg.rotation_id, old_url: old, project_url: project, role: msg.role,
+        window_id: tab.windowId, state: "reserved" };
+      records.push(record);
+      // A failure between reservation and binding must not open another tab.
+      await save();
+      const child = await chrome.tabs.create({ windowId: tab.windowId, url: "about:blank", active: false });
+      if (!Number.isInteger(child?.id) || child.id === tab.id || child.windowId !== tab.windowId) {
+        return { ok: false, error: "Fila creată nu a putut fi identificată." };
+      }
+      record.tab_id = child.id;
+      record.state = "bound";
+      await save();
+    }
+    if (record.state === "bound") {
+      const current = await chrome.tabs.get(record.tab_id);
+      const destination = rotationUrl(current.pendingUrl || current.url);
+      if (current.windowId !== record.window_id ||
+          (destination !== "about:blank" && destination !== project)) {
+        return { ok: false, error: "Destinația filei noi s-a schimbat." };
+      }
+      if (destination === "about:blank") await chrome.tabs.update(record.tab_id, { url: project });
+      record.state = "opened";
+      await save();
+    }
+    return { ok: true, tab_id: record.tab_id, duplicate };
+  }
+
+  const record = records.find(r => r.tab_id === tab.id && r.state !== "finished");
+  if (!record) {
+    return msg.type === "NEXUS_ROTATION_CONTEXT" ? { ok: true, rotation: null }
+      : { ok: false, error: "Niciun transfer activ în această filă." };
+  }
+  const current = await chrome.tabs.get(tab.id);
+  if (current.windowId !== record.window_id || rotationUrl(current.url) !== from ||
+      (current.pendingUrl && rotationUrl(current.pendingUrl) !== from)) {
+    return { ok: false, error: "Verificarea așteaptă stabilizarea filei." };
+  }
+  const { rotation_id, old_url, project_url, role } = record;
+  const inProject = PROJECT_CHAT.exec(from);
+  const isNew = inProject && inProject[1] + "/project" === project_url && from !== old_url;
+  if (msg.type === "NEXUS_ROTATION_CONTEXT") {
+    if (from === project_url && !record.new_url) {
+      if (record.state !== "landing") {
+        record.state = "landing";
+        await save();
+      }
+    } else if (isNew && record.state === "landing" && (!record.new_url || record.new_url === from)) {
+      if (!record.new_url) {
+        record.new_url = from;
+        await save();
+      }
+    } else {
+      return { ok: false, error: "Fila nu este în proiectul și conversația așteptate." };
+    }
+    return { ok: true, rotation: { rotation_id, old_url, project_url, role } };
+  }
+  if (!isNew || rotation_id !== msg.rotation_id || record.new_url !== from) {
+    return { ok: false, error: "Transferul nu corespunde conversației noi." };
+  }
+  // Keep the reservation only. Replayed OPEN cannot create a second tab.
+  record.state = "finished";
+  delete record.new_url;
+  await save();
+  return { ok: true };
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg) return false;
+  if (["NEXUS_ROTATION_OPEN", "NEXUS_ROTATION_CONTEXT", "NEXUS_ROTATION_FINISH"].includes(msg.type)) {
+    // Serialize the read-reserve-create-bind sequence across concurrent notices.
+    rotationQueue = rotationQueue.then(() => rotationMessage(msg, sender)).catch(() => ({
+      ok: false, error: "Nu pot verifica fila sau starea transferului. Conversația veche rămâne asociată."
+    }));
+    rotationQueue.then(sendResponse).catch(() => {});
+    return true;
+  }
+
+  if (msg.type === "NEXUS_ACTIVATE_TAB" && sender && sender.tab && sender.tab.id) {
+    chrome.tabs.update(sender.tab.id, { active: true }, () => {
+      sendResponse({ ok: !chrome.runtime.lastError });
+    });
+    return true;
+  }
+
+  if (msg.type === "NEXUS_WATCH_DOWNLOAD") {
+    const source = normalizedConversation(msg.conversation_url);
+    const senderSource = normalizedConversation(sender.tab?.url);
+    if (!source || source !== senderSource || !sender.tab?.id) {
+      sendResponse({ ok: false, error: "Proveniența filei nu poate fi verificată" });
+      return true;
+    }
+    if (activeDownloadWatches.has(source)) {
+      sendResponse({ ok: false, error: "Altă descărcare este urmărită în aceeași conversație" });
+      return true;
+    }
+    const watchId = crypto.randomUUID();
+    const watch = { id: watchId, source, tabId: sender.tab.id, result: null, waiter: null };
+    activeDownloadWatches.set(source, watch);
+    downloadWatchesById.set(watchId, watch);
+    const startedAt = Date.now();
+    let expectedUrl = "";
+    if (msg.expected_url) {
+      try {
+        const url = new URL(msg.expected_url, sender.tab.url);
+        if (["https:", "http:", "blob:"].includes(url.protocol)) expectedUrl = url.href;
+      } catch (_) { /* Buttons and sandbox links have no HTTP URL to bind. */ }
+    }
+    if (!expectedUrl || new URL(expectedUrl).origin !== new URL(source).origin) {
+      activeDownloadWatches.delete(source);
+      downloadWatchesById.delete(watchId);
+      sendResponse({ ok: false, error: "Linkul nu oferă un URL verificabil pentru această filă" });
+      return true;
+    }
+    const expectedName = String(msg.expected_name || "").split(/[\\/]/).pop();
+    let done = false;
+    const timer = setTimeout(() => {
+      if (!done) {
+        finish({ ok: false, error: "Descărcare neconfirmată sau fără proveniență exactă" });
+      }
+    }, 30000);
+    function finish(result) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      activeDownloadWatches.delete(source);
+      chrome.downloads.onCreated.removeListener(onCreated);
+      chrome.downloads.onChanged.removeListener(onChanged);
+      watch.result = result;
+      if (watch.waiter) {
+        watch.waiter(result);
+        downloadWatchesById.delete(watchId);
+      } else {
+        setTimeout(() => downloadWatchesById.delete(watchId), 15000);
+      }
+    }
+    let downloadId = null;
+    function check(id) {
+      chrome.downloads.search({ id }, (items) => {
+        if (done) return;
+        const item = (items || [])[0];
+        if (!downloadMatches(item, source, expectedUrl, expectedName, startedAt)) {
+          finish({ ok: false, error: "Proveniență descărcare neconfirmată" });
+        } else if (item.state === "interrupted") {
+          finish({ ok: false, error: "Descărcare întreruptă" });
+        } else if (item.state === "complete") {
+          if (item.totalBytes >= 0 && item.bytesReceived !== item.totalBytes) {
+            finish({ ok: false, error: "Descărcare incompletă" });
+          } else {
+            finish({ ok: true, id, url: item.finalUrl || item.url, filename: item.filename, mime: item.mime || "" });
+          }
+        }
+      });
+    }
+    function onCreated(item) {
+      if (done || downloadId !== null) return;
+      if (!downloadMatches(item, source, expectedUrl, expectedName, startedAt)) return;
+      downloadId = item.id;
+      check(downloadId);
+    }
+    function onChanged(delta) {
+      if (!done && delta.id === downloadId && delta.state) check(downloadId);
+    }
+    chrome.downloads.onCreated.addListener(onCreated);
+    chrome.downloads.onChanged.addListener(onChanged);
+    sendResponse({ ok: true, watch_id: watchId });
+    return true;
+  }
+
+  if (msg.type === "NEXUS_WAIT_DOWNLOAD") {
+    const watch = downloadWatchesById.get(msg.watch_id);
+    if (!watch || watch.tabId !== sender.tab?.id || watch.source !== normalizedConversation(sender.tab?.url)) {
+      sendResponse({ ok: false, error: "Urmărirea descărcării nu aparține acestei file" });
+      return true;
+    }
+    if (watch.result) {
+      downloadWatchesById.delete(watch.id);
+      sendResponse(watch.result);
+    } else if (watch.waiter) {
+      sendResponse({ ok: false, error: "Urmărire duplicată" });
+    } else {
+      watch.waiter = sendResponse;
+    }
+    return true;
+  }
+
+  if (msg.type === "NEXUS_FETCH_BYTES") {
+    fetch(msg.url, { credentials: "include" })
+      .then(async (res) => {
+        if (!res.ok) {
+          sendResponse({ ok: false, status: res.status });
+          return;
+        }
+        const buf = await res.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        }
+        sendResponse({ ok: true, content_b64: btoa(bin), size_bytes: bytes.length });
+      })
+      .catch((err) => sendResponse({ ok: false, error: err ? err.message : "Fetch bytes error" }));
+    return true;
+  }
+
+  if (msg.type !== "NEXUS_FETCH") return false;
+  fetch(msg.url, msg.options || {})
+    .then(async (res) => {
+      const text = await res.text();
+      sendResponse({ ok: res.ok, status: res.status, text });
+    })
+    .catch((err) => {
+      sendResponse({ ok: false, status: 0, error: err ? err.message : "Fetch error" });
+    });
+  return true;
+});
+
+// Keep background ChatGPT worker tabs alive against Brave/Chrome timer throttling
+if (typeof chrome !== "undefined" && chrome.alarms) {
+  const ensureAlarm = () => {
+    chrome.alarms.create("nexus_wake_poll", { periodInMinutes: 0.5 });
+  };
+  ensureAlarm();
+  if (chrome.runtime && chrome.runtime.onInstalled) {
+    chrome.runtime.onInstalled.addListener(ensureAlarm);
+  }
+  if (chrome.runtime && chrome.runtime.onStartup) {
+    chrome.runtime.onStartup.addListener(ensureAlarm);
+  }
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (!alarm || alarm.name !== "nexus_wake_poll") return;
+    chrome.tabs.query({ url: ["https://chatgpt.com/*"] }, (tabs) => {
+      for (const tab of tabs || []) {
+        if (tab && tab.id) {
+          chrome.tabs.sendMessage(tab.id, { type: "NEXUS_WAKE_POLL" }, () => {
+            void chrome.runtime.lastError;
+          });
+        }
+      }
+    });
+  });
+}

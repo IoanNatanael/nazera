@@ -1,0 +1,85 @@
+{
+  "update": "NEXUS v0.11.2 — Stabilization R1 (delta)",
+  "baseline": "NEXUS_v0.11.2_Complete_UX_and_Brain_PATCH.zip",
+  "baseline_sha256": "e95f72f4ab5793488bf3e35497259d7411d5e5c5d6cf762e94984b14194fbc22",
+  "additional_baseline": "nexus-v0.1(20261213-190949).zip",
+  "additional_baseline_sha256": "722bbffe570641cd284ae814b093e026542e3a81455b2095c6eff17a9216d59e",
+  "files": {
+    "aml/brain_intent.py": {
+      "sha256": "c9ba2031d0da233c64ac3de79bcbbe35b868c70551ec67e193fe6df8e87c2e7b",
+      "bytes": 19788,
+      "expected_previous_sha256": "a55d3ba4fc53acfcc2538e1c9b3e9e598d6127968cd5cc0edc0d30225da9695f",
+      "previous_source": "NEXUS_v0.11.2_Complete_UX_and_Brain_PATCH.zip"
+    },
+    "nexus_observability.py": {
+      "sha256": "14f486c736040f1cb0eba7759569dc7b17fc049145043332af6c3d7ba3658968",
+      "bytes": 91518,
+      "expected_previous_sha256": "5cd0e010faa443756569aa648b507f22515aeb7b548ad3b93be8166db82c0657",
+      "previous_source": "NEXUS_v0.11.2_Complete_UX_and_Brain_PATCH.zip"
+    },
+    "nexus_orchestrator.py": {
+      "sha256": "d738a0ed2b4a71cfa31cc9309a3a9d81ac3ca6e6e0bcee39e3296a2081d300da",
+      "bytes": 224051,
+      "expected_previous_sha256": "23d71b086ce37b6f5acb17f14c79355d8fc795bf164091cdec08fa7d344253bc",
+      "previous_source": "NEXUS_v0.11.2_Complete_UX_and_Brain_PATCH.zip"
+    },
+    "nexus_ollama.py": {
+      "sha256": "ba27a9d6bf5db5bd1ad62b9974e9056188e36c044311b3c9869e10feee61fd7c",
+      "bytes": 36887,
+      "expected_previous_sha256": "6f12d6858f76b821b0a37ad3e38d9aad8d2596c1ebb3f589524e73b34cda121e",
+      "previous_source": "nexus-v0.1(20261213-190949).zip"
+    },
+    "nexus_ui/backend.py": {
+      "sha256": "cb8727f36bd9d8ef05a41ab5ccb87485fe2edf2d64d620e0de9dfd1660cf1453",
+      "bytes": 152823,
+      "expected_previous_sha256": "989a5e890fc07fe91125ddcb797514dc6396a89dd70c058684c4e4e32a6d2821",
+      "previous_source": "NEXUS_v0.11.2_Complete_UX_and_Brain_PATCH.zip"
+    },
+    "nexus_ui/brain_stream.py": {
+      "sha256": "3ee67bcf933acf1dd9266cdfc5fb3fc117d503230f2904c428431823b295fce8",
+      "bytes": 79783,
+      "expected_previous_sha256": "c7c893f75f6ee795edf458ddfb62136d5af2bcddd403d88a83aa07ef56ac8374",
+      "previous_source": "NEXUS_v0.11.2_Complete_UX_and_Brain_PATCH.zip"
+    },
+    "nexus_ui/settings_page.py": {
+      "sha256": "eedaced22b29124abb12e0b681414ed1719a970fad239a256d5b1ca64a0b0580",
+      "bytes": 28400,
+      "expected_previous_sha256": "3aa7b6cf8f37db82b8d66a2d4fa46da3ac318126c1edd936d28a02baa2b167e2",
+      "previous_source": "NEXUS_v0.11.2_Complete_UX_and_Brain_PATCH.zip"
+    },
+    "nexus_ui/ops_helpers.py": {
+      "sha256": "6cb0f7e55b7c30b54b04eb02ebe6cd1e43def16a368a827efe01f95c4a058229",
+      "bytes": 11339,
+      "expected_previous_sha256": "4ddc3132b7e42820889627d146b67d8f7d17a5d7522f7a6500a799a0e1791191",
+      "previous_source": "NEXUS_v0.11.2_Complete_UX_and_Brain_PATCH.zip"
+    },
+    "test_stabilization_v0112.py": {
+      "sha256": "d98979bb8631ebc21b70ff405605545d8d56713b15becb8e36f3424a82ac5209",
+      "bytes": 8455,
+      "expected_previous_sha256": null,
+      "previous_source": null
+    },
+    "README_STABILIZATION_R1.txt": {
+      "sha256": "579eab9b850bc1190940761705bf189b64740a994f626035b48ed7eb33952a49",
+      "bytes": 3765,
+      "expected_previous_sha256": null
+    },
+    "TEST_RESULTS_STABILIZATION_R1.txt": {
+      "sha256": "4a5de20894bc6741cd92ec0fd16cb1a66b8b56991ec24f04c357ea8822564e74",
+      "bytes": 100,
+      "expected_previous_sha256": null
+    }
+  },
+  "contains_runtime_data": false,
+  "browser_bridge_modified": false,
+  "test_result": {
+    "total": 123,
+    "passed": 123,
+    "new_tests": 19,
+    "existing_tests": 104,
+    "scope": "selected synthetic/regression tests with isolated stores and loopback fixtures",
+    "qt_windows": "NOT_VERIFIED",
+    "live_model": "NOT_VERIFIED",
+    "github_publication_retrieval": "NOT_VERIFIED"
+  }
+}

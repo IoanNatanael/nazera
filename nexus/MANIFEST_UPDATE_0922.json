@@ -1,0 +1,39 @@
+{
+  "update": "NEXUS Bridge 0.9.22 — ChatGPT 2026 DOM, Movable Compact Bar & Brave Wakeup",
+  "base_version": "0.9.21",
+  "contains_runtime_data": false,
+  "files": {
+    "browser_bridge/manifest.json": {
+      "sha256": "e45140dd034c9b3d04b47ab04ebb66d51fb14a0a50c74db89a1f6708227f8ec1",
+      "bytes": 575
+    },
+    "browser_bridge/background.js": {
+      "sha256": "76416c49d48405fe76c0ff04e6347a30e02ce8b8337722fdab6b2cbe25cfc6dc",
+      "bytes": 3002
+    },
+    "browser_bridge/content.js": {
+      "sha256": "2e5198da26bd479a079b591861f1063fa90d330f2c4c21fb4e1a52cd2715a993",
+      "bytes": 81109
+    },
+    "aml/operator_commands.py": {
+      "sha256": "42c480854299cc3d5634d4e24c1c04c4ac97ddcc65c530a57dda3f4c12a3340c",
+      "bytes": 1194
+    },
+    "nexus_ui/brain_stream.py": {
+      "sha256": "30c0e1153f1a948642e5b8e6066b902f6452f7b7c699a6a0a39704ebb3c45030",
+      "bytes": 32025
+    },
+    "test_update_0922.py": {
+      "sha256": "2396c5362f2b70afc6573610a8b76553ec6b326ade949b90360ddb61e1adb58a",
+      "bytes": 2372
+    },
+    "test_dom_0922_browser.cjs": {
+      "sha256": "afc66d94d7fd7a6845a79e4a523deb2e5aee3f6b5b702192c227d1c9adff05e3",
+      "bytes": 5067
+    },
+    "README_UPDATE_0922.txt": {
+      "sha256": "b8f04ae4a6f7bb39e25ab95cd6fb8a0d50a7d2b572239d8bb5bec8252e92649c",
+      "bytes": 2741
+    }
+  }
+}

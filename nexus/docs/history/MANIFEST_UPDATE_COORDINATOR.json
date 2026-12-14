@@ -1,0 +1,41 @@
+{
+  "source_archive": "nexus-v0.1(6).zip",
+  "source_sha256": "b56973215a54b43cd2508fd79e1f46b80f45ec0b6e8e94522a6f33ebdf2312d6",
+  "files": [
+    {
+      "path": "nexus_ollama.py",
+      "sha256": "838d18c4afbbfc8a7251ef75e6fff2a16a2f9da01233b73449d09b3b85795839",
+      "size_bytes": 25170
+    },
+    {
+      "path": "nexus_orchestrator.py",
+      "sha256": "cd9ad7e8511dee8529a6f62be83b5acb9de093b6ff6b1883344fa7c849e4e50a",
+      "size_bytes": 101820
+    },
+    {
+      "path": "browser_bridge/content.js",
+      "sha256": "ecd580da8a57b4e505b6f81caa719c5312e21c7d2453ce476d768db60c428d5b",
+      "size_bytes": 38621
+    },
+    {
+      "path": "browser_bridge/manifest.json",
+      "sha256": "8d377c4a5221e6546ce894075117352c573f53014dfca7d21d29817bd2392773",
+      "size_bytes": 561
+    },
+    {
+      "path": "test_coordinator_decision_update.py",
+      "sha256": "b81a215c544f83e90d5bc7b85d00cfa9e0835bf58b19f84341558023992c5259",
+      "size_bytes": 6168
+    },
+    {
+      "path": "test_coordinator_decision_browser.cjs",
+      "sha256": "b3415aa30bc175ff7b82577e46a36feb8612fa0c44351906aa3b07761e55bef4",
+      "size_bytes": 1315
+    },
+    {
+      "path": "README_UPDATE_COORDINATOR.txt",
+      "sha256": "1ff5627a568810cbd1ee6be0367b9431ef559a2e876c0bd8a4c63447637b5639",
+      "size_bytes": 2075
+    }
+  ]
+}

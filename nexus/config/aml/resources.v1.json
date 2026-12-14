@@ -1,0 +1,11 @@
+{
+  "schema_version": "1.0",
+  "resources_version": "1.0.0",
+  "single_active_model": true,
+  "min_free_ram_mb": 1024,
+  "max_vram_mb_budget": 6144,
+  "keep_warm_within_model_batch": true,
+  "unload_between_models": true,
+  "default_num_ctx": 4096,
+  "default_temperature": 0.0
+}

@@ -1,0 +1,81 @@
+{
+  "update": "NEXUS v0.11.2 — Complete UX, Unified Operational Center, Simplified Settings & Natural Brain Interventions",
+  "stages": [
+    "Stage 1 (Settings)",
+    "Stage 2 (Operational Center & Triage)",
+    "Stage 3 (Natural Interventions & Chat Overhaul)",
+    "Stage 4 (Regression Tests)"
+  ],
+  "contains_runtime_data": false,
+  "python_tests_passed": 153,
+  "files": {
+    "aml/brain_intent.py": {
+      "sha256": "a55d3ba4fc53acfcc2538e1c9b3e9e598d6127968cd5cc0edc0d30225da9695f",
+      "bytes": 16247
+    },
+    "aml/operator_commands.py": {
+      "sha256": "bbb148500799fb421c2fbe395953bbbedba056366599f62722c291c536fbb16f",
+      "bytes": 2519
+    },
+    "nexus_observability.py": {
+      "sha256": "5cd0e010faa443756569aa648b507f22515aeb7b548ad3b93be8166db82c0657",
+      "bytes": 90431
+    },
+    "nexus_orchestrator.py": {
+      "sha256": "23d71b086ce37b6f5acb17f14c79355d8fc795bf164091cdec08fa7d344253bc",
+      "bytes": 221881
+    },
+    "nexus_ui/backend.py": {
+      "sha256": "989a5e890fc07fe91125ddcb797514dc6396a89dd70c058684c4e4e32a6d2821",
+      "bytes": 147862
+    },
+    "nexus_ui/brain_stream.py": {
+      "sha256": "c7c893f75f6ee795edf458ddfb62136d5af2bcddd403d88a83aa07ef56ac8374",
+      "bytes": 74021
+    },
+    "nexus_ui/components.py": {
+      "sha256": "b4090ed3fde9ee2808fac4e52ea7d6845a636b1c41f9f4788cff7fe39c85dc91",
+      "bytes": 20671
+    },
+    "nexus_ui/diagnostic_widget.py": {
+      "sha256": "d855d0ef44a3ed3703415e9a83a548f003347f222d818c46a25e8089ef3d315f",
+      "bytes": 47554
+    },
+    "nexus_ui/main_window.py": {
+      "sha256": "dbea2a59db49f7abad5f3d2b1fa8b2e93c1036e9a8bcca580eab58d0d5a95545",
+      "bytes": 13662
+    },
+    "nexus_ui/ops_helpers.py": {
+      "sha256": "4ddc3132b7e42820889627d146b67d8f7d17a5d7522f7a6500a799a0e1791191",
+      "bytes": 10163
+    },
+    "nexus_ui/overview_page.py": {
+      "sha256": "081d9b9304f6fd0641b4a5a3cdb970ea7012a947cc7078162f4f58263825690b",
+      "bytes": 30978
+    },
+    "nexus_ui/settings_page.py": {
+      "sha256": "3aa7b6cf8f37db82b8d66a2d4fa46da3ac318126c1edd936d28a02baa2b167e2",
+      "bytes": 25635
+    },
+    "nexus_ui/topbar.py": {
+      "sha256": "56b2db0af3b0fde0ee5e8a314799d8720a04fabfa32e7f67be5f08cd4a43bf7c",
+      "bytes": 13431
+    },
+    "test_v10_ui.py": {
+      "sha256": "943c09adbdbb15bffee7548975955b8524a164be78785c09d4be5ca0b70f9bb6",
+      "bytes": 17754
+    },
+    "test_brain_stream_overhaul.py": {
+      "sha256": "9e659e69704d2082fc05a04b02661d32bba3e79e983f492d87c1f38c12445e7b",
+      "bytes": 9833
+    },
+    "test_ux_and_brain_interventions.py": {
+      "sha256": "8bca7596f7599d23f1237c4ba0f766ed4f582c3a78944725a5a1632813b513bf",
+      "bytes": 11203
+    },
+    "README_UX_COMPLETE_v0112.txt": {
+      "sha256": "f57901b2ed405e92065b53f71355e3f552848d4336df3c2787f133a048876922",
+      "bytes": 4329
+    }
+  }
+}

@@ -1,0 +1,291 @@
+"""Operator-approved, explicit public file snapshots for the OpenCode executor."""
+import base64, hashlib, json, os, re, subprocess, time, uuid
+from pathlib import Path
+from nexus_opencode import run, sandbox, LAB
+
+MODEL='gemini-3.5-flash-lite'
+COMMANDS=['pwd','ls','ls -la','git status','git status --short','git diff','git diff --stat',
+          'git log -1','git branch','python3 --version','python3 -m unittest discover -v',
+          'python3 -m unittest discover -s python/tests -v','cd python',
+          'cd python && python3 -m unittest discover -s tests -v',
+          'python3 -m unittest discover -s tests -v']
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+def encode(data):
+    return base64.b64encode(data).decode()
+
+def checked(name):
+    if (not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_./-]{0,170}',name)
+        or any(not part or part.startswith('.') or part.endswith('.') or os.path.isreserved(part)
+               for part in name.split('/'))):
+        raise ValueError('invalid relative path')
+    return name
+
+def snapshot(root,names):
+    data={}
+    for name in names:
+        p=root/checked(name)
+        if p.resolve()!=p.absolute() or not p.resolve().is_relative_to(root) or not p.is_file():
+            raise ValueError('unapproved path')
+        raw=p.read_bytes()
+        if len(raw)>500000: raise ValueError('file size')
+        data[name]=encode(raw)
+    if sum(map(len,data.values()))>1500000: raise ValueError('snapshot size')
+    return data
+
+def authorize(store,mid,*,root,read,write,criteria,restrictions,remaining,reserve,calls=40,seconds=900,
+              public_files_confirmed=False,free_confirmed=False,branch=None,commit=False,tests='python3 -m unittest discover -v'):
+    """Only invoked locally. Never accept this object from a browser message."""
+    m=store.get(mid)
+    if not (public_files_confirmed is True and free_confirmed is True and m and
+            m['agent']=='OPENCODE' and m['state']=='PENDING_APPROVAL' and m['scope']=='LOCAL_AND_GIT'
+            and m['model'] in ('default',MODEL) and read and write and criteria and restrictions
+            and tests in COMMANDS and 'unittest' in tests and 0<calls<=40 and 30<=seconds<=900
+            and remaining>=reserve+calls and reserve>=0):
+        raise ValueError('Mandat sau buget neautorizat')
+    if len(set(read+write))>128 or not tests.startswith(('python3 -m unittest','cd python && python3 -m unittest')):
+        raise ValueError('Unsupported validation')
+    if branch and not re.fullmatch(r'codex/[a-z0-9-]{1,60}',branch): raise ValueError('branch')
+    if commit and not branch: raise ValueError('branch required')
+    root=Path(root).resolve(strict=True)
+    for name in write:
+        if (root/checked(name)).exists() and name not in read: raise ValueError('undeclared file')
+    names=set(read+write)
+    if len(set(n.lower() for n in names))!=len(names): raise ValueError('ambiguous paths')
+    source=snapshot(root,read)
+    data=dict(root=str(root),read=read,write=write,criteria=criteria,restrictions=restrictions,
+              remaining=remaining,reserve=reserve,calls=calls,seconds=seconds,branch=branch,commit=commit,
+              tests=tests,key='engineering-'+uuid.uuid4().hex,identity=m['prompt_hash'],
+              digest=sha(json.dumps(source,sort_keys=True).encode()),attempt=1)
+    if branch:
+        data['head']=git(root,'rev-parse','HEAD').decode().strip()
+        data['source_branch']=git(root,'branch','--show-current').decode().strip()
+    store.set_setting('engineering:'+mid,json.dumps(data))
+    store.approve(mid)
+    return data
+
+def dispatch(ap,m,cancel):
+    store=ap.store
+    mid=m['id']
+    attempt=store.mark_dispatched(mid,'OpenCode izolat',actual_executor='OPENCODE')
+    if not attempt: return
+    ap._step_claim=(mid,attempt)
+    state='BLOCKED'
+    detail='Solicit autorizarea locală a fișierelor și bugetului OpenCode.'
+    try:
+        spec=json.loads(store.get_setting('engineering:'+mid) or '{}')
+        if not spec or spec['identity']!=m['prompt_hash'] or spec['attempt']!=store.get(mid)['attempts']:
+            raise PermissionError
+        from nexus_orchestrator import required_artifacts_preflight
+        ready,reason,required=required_artifacts_preflight(store.artifacts,m)
+        if not ready or required or m.get('depends_on') not in (None,'','[]'):
+            raise ValueError('Verify dependencies separately')
+        source=snapshot(Path(spec['root']),spec['read'])
+        if sha(json.dumps(source,sort_keys=True).encode())!=spec['digest']:
+            raise ValueError('Source changed')
+        folder=LAB/(spec['key']+'-'+str(spec['attempt']))
+        if spec.get('resume'):
+            prior=LAB/spec['resume']
+            rows,progress=evidence(prior,spec)
+            if sha((prior/'checkpoint.json').read_bytes())!=spec['verified']:
+                raise ValueError('Checkpoint changed')
+            source.update(progress)
+        task=('\n'.join([m['prompt'],'Acceptance: '+spec['criteria'],'Restrictions: '+spec['restrictions'],
+              'Work in /work, a synthetic Git snapshot. Read/search it, find the issue independently. '
+              'Use OpenCode file tools. Only edit: '+', '.join(spec['write']),
+              'Allowed shell commands: '+json.dumps(COMMANDS),
+              'Test command: '+spec['tests'],
+              'Inspect git diff. Do not commit yourself. NEXUS prepares the branch and commit separately. '
+              'Do not install anything, access external data or delegate. Finish with concise results, '
+              'test evidence, limitations and proposed commit message. If blocked start final answer with BLOCKED, '
+              'CLARIFY or UNCERTAIN. Stay under '+str(spec['calls'])+' calls including overhead.']))
+        if spec.get('resume'):
+            task+='\nResume verified files. Do not repeat completed operations. Reconciliation: '+spec['reconciled']
+        job=dict(spec,task=task,folder=folder,source=source,commands=COMMANDS,seconds=spec.get('time_left',spec['seconds']))
+        state='UNCERTAIN'
+        detail='Execuție întreruptă. Verifică jurnalul înainte de reluare.'
+        store.log(mid,'OPENCODE_STARTED',folder.name)
+        ok=run(MODEL,spec['remaining'],spec['reserve'],job=job,cancel=cancel)
+        if (folder/'checkpoint.json').exists():
+            _,files=evidence(folder,job)
+            (folder/'workspace.diff').write_text(diff_against(job,files),encoding='utf8')
+        state,detail=finish(folder,job,ok,cancel)
+    except PermissionError:
+        pass
+    except Exception as exc:
+        detail+=' '+type(exc).__name__
+    with store._lock:
+        current=store.get(mid)
+        if current and current['attempt_id']==attempt and current['state'] in ('DISPATCHED','RUNNING'):
+            store.record_result(mid,detail,state=state,error=None if state=='RESULT_READY' else detail)
+    ap.on_change()
+
+def finish(folder,job,ok,cancel):
+    rows=[json.loads(line) for line in (folder/'audit.jsonl').read_text().splitlines()]
+    calls=sum('call' in row for row in rows)
+    msg=f"OpenCode · {folder.name} · {calls} apeluri."
+    if cancel.is_set() or not ok or any('stop' in row for row in rows):
+        return 'UNCERTAIN',msg+' Execuție incompletă, verifică ultimele operații.'
+    texts=[]
+    for row in rows:
+        try: event=json.loads(row['event'])
+        except (KeyError,ValueError): continue
+        if event.get('type')=='text': texts.append(event['part'].get('text',''))
+    answer='\n'.join(texts)[-4000:]
+    if not answer or texts[-1].lstrip().startswith(('BLOCKED','UNCERTAIN','CLARIFY')):
+        return 'UNCERTAIN',msg+' '+answer
+    rows,files=evidence(folder,job)
+    if not diff_against(job,files):
+        return 'UNCERTAIN',msg+' Nicio modificare verificabilă. '+answer
+    return 'RESULT_READY',msg+' Rezultat candidat, verificare independentă necesară.\n'+answer
+
+
+
+def evidence(folder,spec):
+    rows=[json.loads(line) for line in (folder/'audit.jsonl').read_text().splitlines()]
+    marks=[r['checkpoint'] for r in rows if 'checkpoint' in r]
+    raw=(folder/'checkpoint.json').read_bytes()
+    if not marks or sha(raw)!=marks[-1] or any('violations' in r for r in rows):
+        raise ValueError('Checkpoint invalid')
+    files=json.loads(raw)
+    if not set(files)<=set(spec['write']): raise ValueError('Unauthorized file')
+    return rows,files
+
+def diff_against(spec,files):
+    import difflib
+    source=snapshot(Path(spec['root']),spec['read'])
+    if sha(json.dumps(source,sort_keys=True).encode())!=spec['digest']:
+        raise ValueError('Baseline changed')
+    changes=[]
+    for name,value in files.items():
+        before=base64.b64decode(source.get(name,'')).decode().splitlines(True)
+        after=base64.b64decode(value,validate=True).decode().splitlines(True)
+        changes.extend(difflib.unified_diff(before,after,'a/'+name,'b/'+name))
+    return ''.join(changes)
+
+def git(root,*args):
+    env={k:v for k,v in os.environ.items() if k.upper() in ('SYSTEMROOT','WINDIR','PATH','TEMP','TMP')}
+    env.update(GIT_CONFIG_NOSYSTEM='1',GIT_CONFIG_GLOBAL=os.devnull,GIT_TERMINAL_PROMPT='0')
+    return subprocess.run(['git','-c','core.hooksPath='+os.devnull,'-c','core.autocrlf=false',
+        '-c','user.name=NEXUS Qualification','-c','user.email=nx@example.invalid','-C',str(root),*args],
+        env=env,check=True,capture_output=True,timeout=60).stdout
+
+def prepare_branch(spec,folder,destination):
+    """No mutation of the operator's repository. Copy only allowlisted paths from HEAD."""
+    rows,files=evidence(folder,spec)
+    if any('stop' in r for r in rows) or not any(r.get('exit')==0 for r in rows):
+        raise ValueError('Not a completed attempt')
+    if not spec['branch'] or destination.exists() or destination.resolve().is_relative_to(Path(spec['root'])): raise ValueError('Branch not authorized or already prepared')
+    root=Path(spec['root'])
+    diff=diff_against(spec,files)
+    if not diff: raise ValueError('Empty diff')
+    head=git(root,'rev-parse','HEAD').decode().strip()
+    if head!=spec['head']: raise ValueError('Source HEAD changed')
+    for n in spec['read']:
+        if git(root,'show',head+':'+n)!=(root/n).read_bytes(): raise ValueError('Uncommitted input')
+    destination.mkdir()
+    git(destination,'clone','--no-local','--depth=1',root.as_uri(),'.')
+    if git(destination,'rev-parse','HEAD').decode().strip()!=head: raise ValueError('Clone mismatch')
+    git(destination,'remote','remove','origin')
+    git(destination,'switch','-c',spec['branch'])
+    if git(destination,'status','--porcelain'): raise ValueError('Dirty clone')
+    for name,value in files.items():
+        dest=destination/checked(name)
+        if dest.resolve()!=dest.absolute() or not dest.resolve().is_relative_to(destination.resolve()):
+            raise ValueError('invalid export')
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        dest.write_bytes(base64.b64decode(value,validate=True))
+    git(destination,'add','--',*files)
+    git(destination,'diff','--cached','--check')
+    patch=git(destination,'diff','--cached','--binary')
+    (folder/'candidate.patch').write_bytes(patch)
+    return sha(patch)
+
+def commit_reviewed(spec,folder,destination,digest,message):
+    if not message.strip() or message.startswith('-'): raise ValueError('commit message')
+    if not spec['commit'] or not spec['branch'] or not spec['branch'].startswith('codex/'):
+        raise PermissionError
+    if not (destination/'.git').is_dir() or destination.resolve()==Path(spec['root']):
+        raise ValueError('Separate clone required')
+    if git(destination,'branch','--show-current').decode().strip()!=spec['branch']:
+        raise ValueError('branch changed')
+    if git(destination,'rev-parse','HEAD').decode().strip()!=spec['head'] or git(destination,'remote'):
+        raise ValueError('Unexpected commit or remote')
+    paths=git(destination,'diff','--cached','--name-only','-z').decode().strip('\0').split('\0')
+    if not set(paths)<=set(spec['write']) or git(destination,'diff') or git(destination,'ls-files','--others','--exclude-standard'):
+        raise ValueError('unapproved changes')
+    if sha(git(destination,'diff','--cached','--binary'))!=digest or sha((folder/'candidate.patch').read_bytes())!=digest:
+        raise ValueError('Diff changed')
+    git(destination,'commit','-m',message)
+    if git(destination,'status','--porcelain') or git(destination,'rev-parse','HEAD^').decode().strip()!=spec['head']:
+        raise ValueError('verify commit manually')
+    (folder/'delivery.patch').write_bytes(git(destination,'format-patch','-1','--stdout'))
+    return git(destination,'rev-parse','HEAD').decode().strip()
+
+
+def resume_reviewed(store,mid,*,checkpoint_sha256,completed_and_next):
+    """Explicit local reconciliation. A remote reply cannot unlock an ambiguous attempt."""
+    row=store.get(mid)
+    if row['agent']!='OPENCODE' or row['state'] not in ('UNCERTAIN','FAILED','BLOCKED','CANCELLED') or not completed_and_next.strip():
+        raise ValueError('Reconcile this attempt first')
+    spec=json.loads(store.get_setting('engineering:'+mid))
+    if spec['attempt']!=row['attempts'] or spec['identity']!=row['prompt_hash']: raise ValueError('Stale')
+    prior=LAB/(spec['key']+'-'+str(spec['attempt']))
+    rows,files=evidence(prior,spec)
+    if not files or sha((prior/'checkpoint.json').read_bytes())!=checkpoint_sha256:
+        raise ValueError('Verify the exact checkpoint')
+    if 'total_calls' not in rows[-1]: raise ValueError('No confirmed stop')
+    left=spec.get('time_left',spec['seconds'])-int(rows[-1]['t'])-1
+    if left<30: raise ValueError('Time budget exhausted')
+    diff_against(spec,files)
+    spec.update(resume=prior.name,verified=checkpoint_sha256,reconciled=completed_and_next,
+                time_left=left,attempt=spec['attempt']+1)
+    store.set_setting('engineering:'+mid,json.dumps(spec))
+    store.log(mid,'OPENCODE_RECONCILED',checkpoint_sha256)
+    store.approve(mid)
+
+
+def main():
+    """Local operator entrypoint. No HTTP endpoint can import permissions."""
+    import argparse
+    from nexus_paths import resolve_user_data_root
+    from nexus_orchestrator import OrchestratorStore
+    parser=argparse.ArgumentParser(description='NEXUS · OpenCode · aprobare locală')
+    parser.add_argument('--registry',type=Path)
+    parser.add_argument('mission')
+    actions=parser.add_mutually_exclusive_group(required=True)
+    actions.add_argument('--approve-public',type=Path,metavar='JSON')
+    actions.add_argument('--resume-reviewed',metavar='SHA256')
+    actions.add_argument('--prepare-branch',type=Path)
+    actions.add_argument('--commit-reviewed',metavar='PATCH_SHA256')
+    parser.add_argument('--destination',type=Path)
+    parser.add_argument('--message')
+    args=parser.parse_args()
+    root=args.registry or resolve_user_data_root()/'orchestrator-data'
+    if not (root/'nexus_v09.sqlite3').is_file(): parser.error('Registru inexistent')
+    store=OrchestratorStore(root)
+    try:
+        mid=args.mission
+        if args.approve_public:
+            data=json.loads(args.approve_public.read_text(encoding='utf8'))
+            if data.pop('prompt_hash',None)!=store.get(mid)['prompt_hash']:
+                raise ValueError('Verifică mandatul înainte de aprobare')
+            print(authorize(store,mid,**data)['key'])
+        elif args.resume_reviewed:
+            resume_reviewed(store,mid,checkpoint_sha256=args.resume_reviewed,completed_and_next=args.message or '')
+        else:
+            spec=json.loads(store.get_setting('engineering:'+mid))
+            folder=LAB/(spec['key']+'-'+str(spec['attempt']))
+            if store.get(mid)['state'] not in ('RESULT_READY','REPORTED'):
+                raise ValueError('Rezultat neverificat')
+            if args.prepare_branch:
+                print(prepare_branch(spec,folder,args.prepare_branch))
+            elif args.destination and args.message:
+                print(commit_reviewed(spec,folder,args.destination,args.commit_reviewed,args.message))
+            else: parser.error('Specify --destination and --message')
+    finally:
+        store.close()
+
+if __name__=='__main__':
+    main()

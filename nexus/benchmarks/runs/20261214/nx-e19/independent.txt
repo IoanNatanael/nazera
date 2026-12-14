@@ -1,0 +1,2 @@
+3280 independent cases OK
+bwrap: Only the last --chdir option will take effect

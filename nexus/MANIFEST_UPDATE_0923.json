@@ -1,0 +1,19 @@
+{
+  "update": "NEXUS 0.9.23 — Coordinator Auto-Sync on Missing Missions & Parse Errors",
+  "base_version": "0.9.22",
+  "contains_runtime_data": false,
+  "files": {
+    "nexus_orchestrator.py": {
+      "sha256": "e1084d4c622bfefc436f85f475f37de61a0ac02324b790b83c730ae7d988dfee",
+      "bytes": 158828
+    },
+    "test_coordinator_autosync_0923.py": {
+      "sha256": "806eaf4569839ec65f4a5fb3dfb25c3d161d49be9a702a7d6b4c3bdd3fb92f0f",
+      "bytes": 7697
+    },
+    "README_UPDATE_0923.txt": {
+      "sha256": "9c98db2a4c0c4d7022fc1d05ded945d54ebe22d587be05ec0a88dc0f816ca4c3",
+      "bytes": 1928
+    }
+  }
+}

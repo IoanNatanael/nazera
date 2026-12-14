@@ -1,0 +1,173 @@
+{
+  "increment": "CCO-01 through CCO-08 cumulative — explicit local archived reply restoration with readback and restart test",
+  "baseline": "nexus-v0.1(20261214-003655).zip",
+  "baseline_sha256": "f5e63e89dca616dce0817af2017d23ba5f77c4b5a857f6ec7f2a174625528b8c",
+  "previous_patch": "NEXUS_CCO_07_Local_Inspection_CUMULATIVE_PATCH.zip",
+  "previous_patch_sha256": "ea466b16729687c5d9fb4e1aae0b0469b7ecedff88348ef99ea2bed2b52c862f",
+  "files": {
+    "aml/continuity_status.py": {
+      "old_sha256": null,
+      "cco01_sha256": "da49b67b9f07c5461c3617a6b75df744f597764152064893bb4b21648a3bd343",
+      "cco02_sha256": "e36b8b1450f19bb4d3a0340eb39f949cd59660ae0e1c152c19d719e5c4e46e10",
+      "new_sha256": "a70c0cb5b941e294c3da4b52d499e05c2b9dbea0ee05b7e01ad7ca709379e7b6",
+      "bytes": 7988,
+      "cco03_sha256": "a70c0cb5b941e294c3da4b52d499e05c2b9dbea0ee05b7e01ad7ca709379e7b6",
+      "cco04_sha256": "a70c0cb5b941e294c3da4b52d499e05c2b9dbea0ee05b7e01ad7ca709379e7b6",
+      "cco05_sha256": "a70c0cb5b941e294c3da4b52d499e05c2b9dbea0ee05b7e01ad7ca709379e7b6",
+      "cco06_sha256": "a70c0cb5b941e294c3da4b52d499e05c2b9dbea0ee05b7e01ad7ca709379e7b6",
+      "cco07_sha256": "a70c0cb5b941e294c3da4b52d499e05c2b9dbea0ee05b7e01ad7ca709379e7b6"
+    },
+    "nexus_ui/backend.py": {
+      "old_sha256": "839e465cbb21a31535a4f427a3023707db2d9c608c962ca94e22b94568ccf37f",
+      "cco01_sha256": "66017ad5251dd182cd4f19b16a3f76b339a8cc02c9143baba116f69a4af9adba",
+      "cco02_sha256": "3e2390f0b58474e77dd20bf8eaf89bb2259788fc4714634e8ec1d16944ebfae9",
+      "new_sha256": "e15349f6b74906ad5c877a6f5921ebce67708324aae64181d83ffc7c556b6b6f",
+      "bytes": 176831,
+      "cco03_sha256": "d49fe6ff7b222c4e10ac4a64db277227c268fa998d3eed50acec49eeeb1a073f",
+      "cco04_sha256": "d49fe6ff7b222c4e10ac4a64db277227c268fa998d3eed50acec49eeeb1a073f",
+      "cco05_sha256": "e15349f6b74906ad5c877a6f5921ebce67708324aae64181d83ffc7c556b6b6f",
+      "cco06_sha256": "e15349f6b74906ad5c877a6f5921ebce67708324aae64181d83ffc7c556b6b6f",
+      "cco07_sha256": "e15349f6b74906ad5c877a6f5921ebce67708324aae64181d83ffc7c556b6b6f"
+    },
+    "nexus_ui/brain_stream.py": {
+      "old_sha256": "5e7b4f9079c120083378ae63275d96151e509be0649982da81ed0725dff559ce",
+      "cco01_sha256": "ad5575f9bd12d941d31281723046dff50ff676af12a555853ebaf017d39f7e7b",
+      "cco02_sha256": "ad5575f9bd12d941d31281723046dff50ff676af12a555853ebaf017d39f7e7b",
+      "new_sha256": "b9b9eb4f827499b2c1e0aeacdf22dc5f8be76dc6c652da8b8ab8bdbd36574a9c",
+      "bytes": 100987,
+      "cco03_sha256": "ad5575f9bd12d941d31281723046dff50ff676af12a555853ebaf017d39f7e7b",
+      "cco04_sha256": "ad5575f9bd12d941d31281723046dff50ff676af12a555853ebaf017d39f7e7b",
+      "cco05_sha256": "ad5575f9bd12d941d31281723046dff50ff676af12a555853ebaf017d39f7e7b",
+      "cco06_sha256": "ad5575f9bd12d941d31281723046dff50ff676af12a555853ebaf017d39f7e7b",
+      "cco07_sha256": "9741332ad0194cd6050a4216425e77f83db92bb8b09a5b2ce485561984f21e15"
+    },
+    "nexus_ui/report_diagnostic.py": {
+      "old_sha256": "9c47532e2adaba03047fdb26379c502da6348f534e1014efacbcb4531ba2621f",
+      "cco01_sha256": null,
+      "cco02_sha256": "eb822f4be8e90c16c52a8612483cc15bbaeaa41195637959bce67673421b0ce4",
+      "new_sha256": "2c9c7449ea402b12e27dad83a373dee1b4a7c98d656b789708eea17335e7d644",
+      "bytes": 17748,
+      "cco03_sha256": "75e5097ee85b0bde8602c02cb8a02321f16ab518a13d4b395987e879cc788c78",
+      "cco04_sha256": "2c9c7449ea402b12e27dad83a373dee1b4a7c98d656b789708eea17335e7d644",
+      "cco05_sha256": "2c9c7449ea402b12e27dad83a373dee1b4a7c98d656b789708eea17335e7d644",
+      "cco06_sha256": "2c9c7449ea402b12e27dad83a373dee1b4a7c98d656b789708eea17335e7d644",
+      "cco07_sha256": "2c9c7449ea402b12e27dad83a373dee1b4a7c98d656b789708eea17335e7d644"
+    },
+    "nexus_ui/report_review.py": {
+      "old_sha256": "3eb92ab0ea0475511023add8334769ebe38c1a27f581f75995f9b9bb753b0785",
+      "cco01_sha256": null,
+      "cco02_sha256": "82fc457d3111f79f70a5ff1e6e7414aea1d839fc5b219d5124c97be57bf6772e",
+      "new_sha256": "1e140a755e43f57fe31e4e1426ac8341834dae206ab7fa85aea8ebafa0fbcf12",
+      "bytes": 15443,
+      "cco03_sha256": "d9331a9428d84be7513e666e17f30ca49074b3131ad284643e714a0d018b49be",
+      "cco04_sha256": "1e140a755e43f57fe31e4e1426ac8341834dae206ab7fa85aea8ebafa0fbcf12",
+      "cco05_sha256": "1e140a755e43f57fe31e4e1426ac8341834dae206ab7fa85aea8ebafa0fbcf12",
+      "cco06_sha256": "1e140a755e43f57fe31e4e1426ac8341834dae206ab7fa85aea8ebafa0fbcf12",
+      "cco07_sha256": "1e140a755e43f57fe31e4e1426ac8341834dae206ab7fa85aea8ebafa0fbcf12"
+    },
+    "test_cco_continuity.py": {
+      "old_sha256": null,
+      "cco01_sha256": "f439fb7343efaecdaab1182e4df43f8e2af009ebff0508c664436ed6f7402958",
+      "cco02_sha256": "f439fb7343efaecdaab1182e4df43f8e2af009ebff0508c664436ed6f7402958",
+      "new_sha256": "f439fb7343efaecdaab1182e4df43f8e2af009ebff0508c664436ed6f7402958",
+      "bytes": 6387,
+      "cco03_sha256": "f439fb7343efaecdaab1182e4df43f8e2af009ebff0508c664436ed6f7402958",
+      "cco04_sha256": "f439fb7343efaecdaab1182e4df43f8e2af009ebff0508c664436ed6f7402958",
+      "cco05_sha256": "f439fb7343efaecdaab1182e4df43f8e2af009ebff0508c664436ed6f7402958",
+      "cco06_sha256": "f439fb7343efaecdaab1182e4df43f8e2af009ebff0508c664436ed6f7402958",
+      "cco07_sha256": "f439fb7343efaecdaab1182e4df43f8e2af009ebff0508c664436ed6f7402958"
+    },
+    "test_cco_evidence.py": {
+      "old_sha256": null,
+      "cco01_sha256": null,
+      "cco02_sha256": "cf3e6b4ee9428123389025af821b7e12276a1106b72e98a04bfa89307da89d5f",
+      "new_sha256": "cf3e6b4ee9428123389025af821b7e12276a1106b72e98a04bfa89307da89d5f",
+      "bytes": 6894,
+      "cco03_sha256": "cf3e6b4ee9428123389025af821b7e12276a1106b72e98a04bfa89307da89d5f",
+      "cco04_sha256": "cf3e6b4ee9428123389025af821b7e12276a1106b72e98a04bfa89307da89d5f",
+      "cco05_sha256": "cf3e6b4ee9428123389025af821b7e12276a1106b72e98a04bfa89307da89d5f",
+      "cco06_sha256": "cf3e6b4ee9428123389025af821b7e12276a1106b72e98a04bfa89307da89d5f",
+      "cco07_sha256": "cf3e6b4ee9428123389025af821b7e12276a1106b72e98a04bfa89307da89d5f"
+    },
+    "test_cco_review.py": {
+      "old_sha256": null,
+      "cco01_sha256": null,
+      "cco02_sha256": null,
+      "new_sha256": "eb84ba9a39f2e3479c834179f0f9c959b98fddde671514310ac97d6ae19cc82b",
+      "bytes": 5472,
+      "cco03_sha256": "1826482bf91a8951e0631cda3e69a44fb58c1cf390079408c5ff49c733bc3031",
+      "cco04_sha256": "eb84ba9a39f2e3479c834179f0f9c959b98fddde671514310ac97d6ae19cc82b",
+      "cco05_sha256": "eb84ba9a39f2e3479c834179f0f9c959b98fddde671514310ac97d6ae19cc82b",
+      "cco06_sha256": "eb84ba9a39f2e3479c834179f0f9c959b98fddde671514310ac97d6ae19cc82b",
+      "cco07_sha256": "eb84ba9a39f2e3479c834179f0f9c959b98fddde671514310ac97d6ae19cc82b"
+    },
+    "test_cco_outcomes.py": {
+      "old_sha256": null,
+      "cco01_sha256": null,
+      "cco02_sha256": null,
+      "cco03_sha256": null,
+      "new_sha256": "c5911a7de6e628b7038dfb6d99b0f7a85232ac3cdb6cad16fd1867ffa97e1fdf",
+      "bytes": 2552,
+      "cco04_sha256": "c5911a7de6e628b7038dfb6d99b0f7a85232ac3cdb6cad16fd1867ffa97e1fdf",
+      "cco05_sha256": "c5911a7de6e628b7038dfb6d99b0f7a85232ac3cdb6cad16fd1867ffa97e1fdf",
+      "cco06_sha256": "c5911a7de6e628b7038dfb6d99b0f7a85232ac3cdb6cad16fd1867ffa97e1fdf",
+      "cco07_sha256": "c5911a7de6e628b7038dfb6d99b0f7a85232ac3cdb6cad16fd1867ffa97e1fdf"
+    },
+    "nexus_ui/ops_helpers.py": {
+      "old_sha256": "486e52820fc698fe1c367997bc4ad5dc8d399ead50bb663e947612891799abf9",
+      "cco04_sha256": null,
+      "new_sha256": "b6235916d0c57b29bf7be7276aae1ea1bce604492c6ab137fff0e2a65edd0e44",
+      "bytes": 21605,
+      "cco05_sha256": "5b2629e9e7c9b4f0e306a25859d1b7957aa4ec3f0c42a9fe8ffdfb34aa9a68b2",
+      "cco06_sha256": "856c5faf03bd43539ba0e9f4290e83ea1a3f38767a1fc14e60502ff1c3ad5626",
+      "cco07_sha256": "4895d9ec6bcf778ae69fd2fbbf8c80a602f064af3b786f533a14144130f2e929"
+    },
+    "nexus_ui/overview_page.py": {
+      "old_sha256": "2cde932caf853283e94f87b96ab15eb6e13714b6ef220ddef255cfe3c846e9d7",
+      "cco04_sha256": null,
+      "new_sha256": "13f830eb1c9f6fc544ef70fef90f1139e2fffd203934362a5211495f66599441",
+      "bytes": 35827,
+      "cco05_sha256": "c025a6ef3a00c6e37ba11a6187fba71e6d19eeb80b589e26945e2b54f5c0bfb3",
+      "cco06_sha256": "13f830eb1c9f6fc544ef70fef90f1139e2fffd203934362a5211495f66599441",
+      "cco07_sha256": "13f830eb1c9f6fc544ef70fef90f1139e2fffd203934362a5211495f66599441"
+    },
+    "test_cco_deferred_integrity.py": {
+      "old_sha256": null,
+      "cco04_sha256": null,
+      "new_sha256": "a16f1f133e350349072fd6e37c8ee9ba8843b8467e9772d6a78333c9b0ccd036",
+      "bytes": 4810,
+      "cco05_sha256": "a16f1f133e350349072fd6e37c8ee9ba8843b8467e9772d6a78333c9b0ccd036",
+      "cco06_sha256": "a16f1f133e350349072fd6e37c8ee9ba8843b8467e9772d6a78333c9b0ccd036",
+      "cco07_sha256": "a16f1f133e350349072fd6e37c8ee9ba8843b8467e9772d6a78333c9b0ccd036"
+    },
+    "test_cco_archive_reopen.py": {
+      "old_sha256": null,
+      "cco05_sha256": null,
+      "new_sha256": "0b2732f1700fff2ce763d27b50104f9e354dcc43a542c88485dd2d64d81cf44a",
+      "bytes": 3623,
+      "cco06_sha256": "0b2732f1700fff2ce763d27b50104f9e354dcc43a542c88485dd2d64d81cf44a",
+      "cco07_sha256": "0b2732f1700fff2ce763d27b50104f9e354dcc43a542c88485dd2d64d81cf44a"
+    },
+    "test_cco_local_inspection.py": {
+      "old_sha256": null,
+      "cco06_sha256": null,
+      "new_sha256": "388a7a906e7cb0e85ead032167ff448a9d0e1219cca7ce65c0b2f486ad3f9f8c",
+      "bytes": 5343,
+      "cco07_sha256": "388a7a906e7cb0e85ead032167ff448a9d0e1219cca7ce65c0b2f486ad3f9f8c"
+    },
+    "test_cco_local_recovery.py": {
+      "old_sha256": null,
+      "cco07_sha256": null,
+      "new_sha256": "3b2aa299c0e33ee93f0c13848c968214732756d2885aaa7aad9ef4012f4310e0",
+      "bytes": 5129
+    }
+  },
+  "tests": {
+    "total": 128,
+    "passed": 127,
+    "skipped": 1,
+    "failed": 0,
+    "suite": "test_cco_local_recovery test_cco_local_inspection test_cco_archive_reopen test_cco_deferred_integrity test_cco_outcomes test_cco_review test_cco_evidence test_cco_continuity test_r1_ui_control test_performance_r2 test_brain_readability test_stabilization_v0112 test_brain_stream_overhaul test_ux_and_brain_interventions"
+  },
+  "scope": "Local-only review restoration with exact report identity, no guessing among candidates, postcondition readback, preserved archive and guards. No external send, ACK, mission creation, delegation, permission or Browser Bridge changes."
+}

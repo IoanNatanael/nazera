@@ -1,0 +1,127 @@
+{
+  "version": "NICE 0.3",
+  "base": "NEXUS-NICE-0.2-full.zip",
+  "patch_base": "nexus-v0.1(7).zip, via cumulative NICE 0.2 patch",
+  "test_results": {
+    "pass": 103,
+    "fail": 0,
+    "skip": 8,
+    "total": 111,
+    "new_offline_tests": 18,
+    "new_qt_tests_skipped": 3
+  },
+  "changed_since_nice_02": [
+    "README_NICE_03.md",
+    "TEST_RESULTS_NICE_03.txt",
+    "nexus_chat_continuity.py",
+    "nexus_chat_page.py",
+    "nexus_chat_quality.py",
+    "nexus_local_agent.py",
+    "nexus_memory.py",
+    "nexus_orchestrator.py",
+    "nexus_protected_workspace.py",
+    "nexus_ui/agent_workspace.py",
+    "nexus_ui/backend.py",
+    "test_local_chat_quality_ui.py",
+    "test_nice_memory_safety.py"
+  ],
+  "patch_files": {
+    "MANIFEST_NICE_02.json": {
+      "sha256": "ffcfeecb0c7102fa0581e637a3276ba121bb2c39fe2ce9784efe71989f7fa479",
+      "bytes": 13741
+    },
+    "MANIFEST_UPDATE_LOCAL_CHAT_HIGH.json": {
+      "sha256": "17356932a3ccbeaa194f95d6feddf30a0aaf8f42eff19feba66fbb872d9ed560",
+      "bytes": 1436
+    },
+    "README_NICE_02.md": {
+      "sha256": "1d26280f441ad730f595d1022ae7c7c7797125d04df6955873810c84b43db864",
+      "bytes": 7160
+    },
+    "README_NICE_03.md": {
+      "sha256": "1751d90d8050215bfb4b0a689a0a25ce6a59e68666315e924372a5e6f03817c4",
+      "bytes": 8923
+    },
+    "README_UPDATE_LOCAL_CHAT_HIGH.md": {
+      "sha256": "a383271123f176987062a0f7834c4e73de14d743243a4ed8c29cef91ed34d620",
+      "bytes": 5983
+    },
+    "TEST_RESULTS_LOCAL_CHAT_HIGH.txt": {
+      "sha256": "f26418c616626187122dbe4dc88538f8be1198cacfcf259a2635b4c2ff2463ca",
+      "bytes": 10239
+    },
+    "TEST_RESULTS_NICE_02.txt": {
+      "sha256": "8468b447f5179b02824d0ad17beb9eb24d079ab287f2ae98185316ac8d8eaf33",
+      "bytes": 13059
+    },
+    "TEST_RESULTS_NICE_03.txt": {
+      "sha256": "2e6c78256ec284794f8de3423a8ef233de52d5e0093bc67656acda50b85e5fcb",
+      "bytes": 16166
+    },
+    "nexus_aml_bridge.py": {
+      "sha256": "d1cbbb5edb3001c94f0e0e293f8761ed4e37988b860ed6897a3858247468c425",
+      "bytes": 47952
+    },
+    "nexus_chat_continuity.py": {
+      "sha256": "7eb2beec73670f725d948321ab603d9f79f1d737a60a7bbcfa740e1206baf238",
+      "bytes": 5579
+    },
+    "nexus_chat_page.py": {
+      "sha256": "420f88cff2ad99c291e804eef98eb59446fc6588b88f76934cdbe7b1c0b4df76",
+      "bytes": 70282
+    },
+    "nexus_chat_quality.py": {
+      "sha256": "5c5da87057f1566aca55374ed6c959d79da28361d8b14788d159df821f82533c",
+      "bytes": 11437
+    },
+    "nexus_cognitive.py": {
+      "sha256": "cf5ac3128b7672f10578c9c5d559e9b5b8c57e7c7741fc5ac283acfea49271fa",
+      "bytes": 8338
+    },
+    "nexus_local_agent.py": {
+      "sha256": "54d6fb337f320325ef3b75689e61cf45eab7dee61c85ac75561e0f93d7b344d0",
+      "bytes": 46143
+    },
+    "nexus_memory.py": {
+      "sha256": "0d6bf0e627a0df52f4589397d8c546acb41cef57921657b71cf55f85f7cb5ccd",
+      "bytes": 4158
+    },
+    "nexus_ollama.py": {
+      "sha256": "74e3c7dd5d8dc852e3944b459b8eb69b5bde800a0c3776a34a51c84c71926783",
+      "bytes": 27189
+    },
+    "nexus_orchestrator.py": {
+      "sha256": "ce55218e699e9d8575cbf7d0417d7028094583a2d16fddd2fceb1ae0957208cb",
+      "bytes": 103213
+    },
+    "nexus_protected_workspace.py": {
+      "sha256": "5872ef72ef406f8a63f6a95f7045965bcf5204442e39aea977ef848e391f0783",
+      "bytes": 8873
+    },
+    "nexus_ui/agent_workspace.py": {
+      "sha256": "58bfbbee2a5970830c1ea872c9870bc5f5fcf320e1962bc22524dc603a76f8da",
+      "bytes": 48871
+    },
+    "nexus_ui/backend.py": {
+      "sha256": "7cbd60f247e20f96b3196da9500c06af6e9631dff94764633f72d52176d744ad",
+      "bytes": 72618
+    },
+    "test_local_chat_quality.py": {
+      "sha256": "1d23cfdbbe44ad2c372975f6b747fecd00a3fe792e100529195c8f12e68dab8f",
+      "bytes": 8932
+    },
+    "test_local_chat_quality_ui.py": {
+      "sha256": "1cc9297abca198c3e22c5dde7c0b60ba9b72c610f4500b1d0a78adc6b9330d56",
+      "bytes": 7050
+    },
+    "test_nice_cognitive.py": {
+      "sha256": "b0aa37fcf826d251c1db2a09162c115aa48a15b1ad789b2e0915af43eda29522",
+      "bytes": 9068
+    },
+    "test_nice_memory_safety.py": {
+      "sha256": "960c6124131bdeb42cd34591800063a9959121bbb529ade2d8a0fa63ed4474eb",
+      "bytes": 12442
+    }
+  },
+  "limits": "Interactive chat preview only; no automatic file modifications, OS sandbox or live Windows/model qualification."
+}

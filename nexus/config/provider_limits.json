@@ -1,0 +1,265 @@
+{
+  "daily_attempts": {
+    "groq": 30,
+    "openrouter": 30,
+    "cohere": 30,
+    "cloudflare": 30,
+    "nvidia": null
+  },
+  "gemini": {
+    "Gemini 3.8 Flash": {
+      "rpm": 5,
+      "tpm": 250000,
+      "rpd": 20
+    },
+    "Gemini 4 Hydrogen": {
+      "rpm": 5,
+      "tpm": 250000,
+      "rpd": 20
+    },
+    "Gemini Robotics ER 2 Preview": {
+      "rpm": 5,
+      "tpm": 250000,
+      "rpd": 20
+    },
+    "Gemini 3.6 Flash": {
+      "rpm": 5,
+      "tpm": 250000,
+      "rpd": 20
+    },
+    "Gemini 3 Flash": {
+      "rpm": 5,
+      "tpm": 250000,
+      "rpd": 20
+    },
+    "Gemini 3.5 Flash Lite": {
+      "rpm": 15,
+      "tpm": 250000,
+      "rpd": 500
+    },
+    "Gemini 3.1 Flash Lite": {
+      "rpm": 15,
+      "tpm": 250000,
+      "rpd": 500
+    },
+    "Gemma 4 31B": {
+      "rpm": 30,
+      "tpm": 16000,
+      "rpd": 14400
+    },
+    "Gemma 4 26B": {
+      "rpm": 30,
+      "tpm": 16000,
+      "rpd": 14400
+    },
+    "Gemini Transcribe 1": {
+      "rpm": 30,
+      "tpm": 100000,
+      "rpd": 300
+    },
+    "Gemini Nano Banana 3": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Genie 4": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Gemini 4 Neon": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Gemini 4 Carbon": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Gemini Omni 1.2 Flash": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Gemini 4 Argon": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Gemini Nano Banana 2.1": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Lyria 3 Pro": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Nano Banana 2 Lite (Gemini 3.1 Flash Lite Image)": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Nano Banana Pro (Gemini 3 Pro Image)": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Nano Banana 2 (Gemini 3.1 Flash Image)": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Deep Research Pro Preview": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Lyria 3 Clip": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Gemini 3.1 Pro": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Nano Banana (Gemini 2.5 Flash Preview Image)": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Gemini 2 Flash": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Gemini 2 Flash Lite": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Computer Use Preview": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Gemini 2.5 Pro TTS": {
+      "rpm": 0,
+      "tpm": 0,
+      "rpd": 0
+    },
+    "Gemini Decision 1": {
+      "rpm": 200,
+      "tpm": 50000,
+      "rpd": 10000
+    },
+    "Gemini 3.8 Flash Lite TTS": {
+      "rpm": 3,
+      "tpm": 10000,
+      "rpd": 10
+    },
+    "Gemini 3.8 Flash TTS": {
+      "rpm": 3,
+      "tpm": 10000,
+      "rpd": 10
+    },
+    "Gemini 3.1 Flash TTS": {
+      "rpm": 3,
+      "tpm": 10000,
+      "rpd": 10
+    },
+    "Gemini 2.5 Flash TTS": {
+      "rpm": 3,
+      "tpm": 10000,
+      "rpd": 10
+    },
+    "Antigravity": {
+      "rpm": 60,
+      "tpm": 100000,
+      "rpd": 100
+    },
+    "Gemini 3.5 Transcribe": {
+      "rpm": 3,
+      "tpm": 10000,
+      "rpd": 25
+    },
+    "Gemini 2.5 Flash Lite": {
+      "rpm": 10,
+      "tpm": 250000,
+      "rpd": 20
+    },
+    "Gemini Embedding 1": {
+      "rpm": 100,
+      "tpm": 30000,
+      "rpd": 1000
+    },
+    "Gemini Embedding 2": {
+      "rpm": 100,
+      "tpm": 30000,
+      "rpd": 1000
+    },
+    "Lyria Realtime": {
+      "rpm": 15,
+      "tpm": "-",
+      "rpd": 1500
+    },
+    "Gemini Transcribe Live 1": {
+      "rpm": "Unlimited",
+      "tpm": 50000,
+      "rpd": "Unlimited"
+    },
+    "Gemini 3.5 Transcribe Live": {
+      "rpm": "Unlimited",
+      "tpm": 50000,
+      "rpd": "Unlimited"
+    },
+    "Gemini 4 Live": {
+      "rpm": "Unlimited",
+      "tpm": 65000,
+      "rpd": "Unlimited"
+    },
+    "Gemini 3.8 Live": {
+      "rpm": "Unlimited",
+      "tpm": 65000,
+      "rpd": "Unlimited"
+    },
+    "Gemini 3.8 Live Extended Thinking": {
+      "rpm": "Unlimited",
+      "tpm": 65000,
+      "rpd": "Unlimited"
+    },
+    "Gemini 3 Flash Live": {
+      "rpm": "Unlimited",
+      "tpm": 65000,
+      "rpd": "Unlimited"
+    },
+    "Gemini 4 Live Translate": {
+      "rpm": "Unlimited",
+      "tpm": 20000,
+      "rpd": "Unlimited"
+    },
+    "Gemini 3.5 Live Translate": {
+      "rpm": "Unlimited",
+      "tpm": 20000,
+      "rpd": "Unlimited"
+    },
+    "Gemini 2.5 Flash Native Audio Dialog": {
+      "rpm": "Unlimited",
+      "tpm": 1000000,
+      "rpd": "Unlimited"
+    }
+  },
+  "tools_rpd": {
+    "Map grounding": 0,
+    "Search grounding": {
+      "Default": 1500,
+      "Gemini 3 and newer": 0,
+      "Gemini 2": 1500,
+      "Gemini 2.5": 1500
+    }
+  }
+}

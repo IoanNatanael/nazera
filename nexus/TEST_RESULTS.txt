@@ -1,0 +1,358 @@
+TAP version 13
+# Subtest: decision priority: active guard overrides positive signals
+ok 1 - decision priority: active guard overrides positive signals
+  ---
+  duration_ms: 7.909842
+  type: 'test'
+  ...
+# Subtest: operator fallback accepts only current idle response with ready composer
+ok 2 - operator fallback accepts only current idle response with ready composer
+  ---
+  duration_ms: 1.342086
+  type: 'test'
+  ...
+# Subtest: Copy and feedback use distinct stabilization thresholds
+ok 3 - Copy and feedback use distinct stabilization thresholds
+  ---
+  duration_ms: 0.917839
+  type: 'test'
+  ...
+# Subtest: one visible combined Feedback control plus ready composer is supported
+ok 4 - one visible combined Feedback control plus ready composer is supported
+  ---
+  duration_ms: 1.471571
+  type: 'test'
+  ...
+# Subtest: final response Copy evidence is accepted only with no active generation guard
+ok 5 - final response Copy evidence is accepted only with no active generation guard
+  ---
+  duration_ms: 1.293238
+  type: 'test'
+  ...
+# Subtest: code block Copy is excluded while response Copy in a sibling toolbar is detected
+ok 6 - code block Copy is excluded while response Copy in a sibling toolbar is detected
+  ---
+  duration_ms: 1.122048
+  type: 'test'
+  ...
+# Subtest: completed turn accepts its hover-hidden Copy, but not a disabled or unrelated Copy
+ok 7 - completed turn accepts its hover-hidden Copy, but not a disabled or unrelated Copy
+  ---
+  duration_ms: 1.54537
+  type: 'test'
+  ...
+# Subtest: latest response recovers a Copy toolbar outside its wrapper by document order
+ok 8 - latest response recovers a Copy toolbar outside its wrapper by document order
+  ---
+  duration_ms: 2.598656
+  type: 'test'
+  ...
+# Subtest: insufficient evidence diagnostic names the missing signals
+ok 9 - insufficient evidence diagnostic names the missing signals
+  ---
+  duration_ms: 1.685537
+  type: 'test'
+  ...
+# Subtest: manual operator turn becomes latest and coordinator capture waits for its reply
+ok 10 - manual operator turn becomes latest and coordinator capture waits for its reply
+  ---
+  duration_ms: 1.843799
+  type: 'test'
+  ...
+# Subtest: latest visible assistant is retained when ChatGPT leaves a hidden user node last
+ok 11 - latest visible assistant is retained when ChatGPT leaves a hidden user node last
+  ---
+  duration_ms: 1.315312
+  type: 'test'
+  ...
+# Subtest: assistant turn fallback works when ChatGPT omits message author attributes
+ok 12 - assistant turn fallback works when ChatGPT omits message author attributes
+  ---
+  duration_ms: 1.129682
+  type: 'test'
+  ...
+# Subtest: assistant action toolbar identifies the current reply after a user turn lacking author markup
+ok 13 - assistant action toolbar identifies the current reply after a user turn lacking author markup
+  ---
+  duration_ms: 1.15231
+  type: 'test'
+  ...
+# Subtest: assistant fallback does not borrow a previous reply when the latest turn is not marked assistant
+ok 14 - assistant fallback does not borrow a previous reply when the latest turn is not marked assistant
+  ---
+  duration_ms: 1.000324
+  type: 'test'
+  ...
+# Subtest: recover exactly the historical answer, not the latest unrelated answer
+ok 15 - recover exactly the historical answer, not the latest unrelated answer
+  ---
+  duration_ms: 1.992467
+  type: 'test'
+  ...
+# Subtest: same ID with different prompt does not recover
+ok 16 - same ID with different prompt does not recover
+  ---
+  duration_ms: 0.975228
+  type: 'test'
+  ...
+# Subtest: duplicate matching user turns are ambiguous
+ok 17 - duplicate matching user turns are ambiguous
+  ---
+  duration_ms: 0.869436
+  type: 'test'
+  ...
+# Subtest: no reply before next user is not associated with newer assistant
+ok 18 - no reply before next user is not associated with newer assistant
+  ---
+  duration_ms: 0.803167
+  type: 'test'
+  ...
+# Subtest: multiple assistant nodes in a turn are ambiguous
+ok 19 - multiple assistant nodes in a turn are ambiguous
+  ---
+  duration_ms: 0.519471
+  type: 'test'
+  ...
+# Subtest: visible stop and modal block recovery even if Copy is present
+ok 20 - visible stop and modal block recovery even if Copy is present
+  ---
+  duration_ms: 0.765067
+  type: 'test'
+  ...
+# Subtest: missing Copy or artifact link never auto-promotes historical result
+ok 21 - missing Copy or artifact link never auto-promotes historical result
+  ---
+  duration_ms: 1.516941
+  type: 'test'
+  ...
+# Subtest: diagnostic metadata omits Copy and composer during busy generation
+ok 22 - diagnostic metadata omits Copy and composer during busy generation
+  ---
+  duration_ms: 2.147207
+  type: 'test'
+  ...
+# Subtest: diagnostics report only signal booleans when idle
+ok 23 - diagnostics report only signal booleans when idle
+  ---
+  duration_ms: 0.810199
+  type: 'test'
+  ...
+# Subtest: partial preview requires current exact visible reply and active generation
+ok 24 - partial preview requires current exact visible reply and active generation
+  ---
+  duration_ms: 1.04482
+  type: 'test'
+  ...
+# Subtest: partial preview excludes hidden and reasoning regions and blocks modal
+ok 25 - partial preview excludes hidden and reasoning regions and blocks modal
+  ---
+  duration_ms: 0.978109
+  type: 'test'
+  ...
+# Subtest: operator stop requires unique active control and exact latest visible delivery
+ok 26 - operator stop requires unique active control and exact latest visible delivery
+  ---
+  duration_ms: 1.051962
+  type: 'test'
+  ...
+# Subtest: operator stop refuses modal, hidden, disabled, or multiple controls
+ok 27 - operator stop refuses modal, hidden, disabled, or multiple controls
+  ---
+  duration_ms: 0.927115
+  type: 'test'
+  ...
+# Subtest: one operator-authorized simulated stop reports observation, never completion
+ok 28 - one operator-authorized simulated stop reports observation, never completion
+  ---
+  duration_ms: 2.100007
+  type: 'test'
+  ...
+# Subtest: lost stop authorization response cannot click
+ok 29 - lost stop authorization response cannot click
+  ---
+  duration_ms: 1.109676
+  type: 'test'
+  ...
+# Subtest: browser detector recognizes varied ZIP offers and several files
+ok 30 - browser detector recognizes varied ZIP offers and several files
+  ---
+  duration_ms: 7.007406
+  type: 'test'
+  ...
+# Subtest: simultaneous agents bind by exact referrer and completed download ID
+ok 31 - simultaneous agents bind by exact referrer and completed download ID
+  ---
+  duration_ms: 3.163237
+  type: 'test'
+  ...
+# Subtest: interrupted and incomplete downloads never count as transferred
+ok 32 - interrupted and incomplete downloads never count as transferred
+  ---
+  duration_ms: 3.461668
+  type: 'test'
+  ...
+# Subtest: missing referrer and another agent download are not accepted
+ok 33 - missing referrer and another agent download are not accepted
+  ---
+  duration_ms: 1.313649
+  type: 'test'
+  ...
+# Subtest: resume label reports missing mission without suggesting a dispatch
+ok 34 - resume label reports missing mission without suggesting a dispatch
+  ---
+  duration_ms: 0.704148
+  type: 'test'
+  ...
+# Subtest: duplicate receipt is explicit
+ok 35 - duplicate receipt is explicit
+  ---
+  duration_ms: 0.308182
+  type: 'test'
+  ...
+# Subtest: old bridge fallback uses actual additions, not parsed count
+ok 36 - old bridge fallback uses actual additions, not parsed count
+  ---
+  duration_ms: 0.173672
+  type: 'test'
+  ...
+# Subtest: errors are not displayed as successful receipts
+ok 37 - errors are not displayed as successful receipts
+  ---
+  duration_ms: 0.088331
+  type: 'test'
+  ...
+# Subtest: ChatGPT send button is recognized by current and alternate selectors
+ok 38 - ChatGPT send button is recognized by current and alternate selectors
+  ---
+  duration_ms: 0.37935
+  type: 'test'
+  ...
+# Subtest: ChatGPT non-send controls are not mistaken for the send button
+ok 39 - ChatGPT non-send controls are not mistaken for the send button
+  ---
+  duration_ms: 0.103518
+  type: 'test'
+  ...
+# Subtest: detects modern 2026 ChatGPT DOM messages, IDs, clean text, Copy and Feedback controls
+ok 40 - detects modern 2026 ChatGPT DOM messages, IDs, clean text, Copy and Feedback controls
+  ---
+  duration_ms: 5.737447
+  type: 'test'
+  ...
+# Subtest: recognizes modern submit button and display:contents containers
+ok 41 - recognizes modern submit button and display:contents containers
+  ---
+  duration_ms: 1.553678
+  type: 'test'
+  ...
+# Subtest: recovery requires the whole prompt and only accepts a following assistant turn
+ok 42 - recovery requires the whole prompt and only accepts a following assistant turn
+  ---
+  duration_ms: 4.837136
+  type: 'test'
+  ...
+# Subtest: interrupted ingest prevents ack, and retry saves the reply before ack
+ok 43 - interrupted ingest prevents ack, and retry saves the reply before ack
+  ---
+  duration_ms: 2.582002
+  type: 'test'
+  ...
+# Subtest: a negative acknowledgement cannot be treated as delivery
+ok 44 - a negative acknowledgement cannot be treated as delivery
+  ---
+  duration_ms: 1.099869
+  type: 'test'
+  ...
+# Subtest: visible stop button wins over copy, hidden stop is ignored
+ok 45 - visible stop button wins over copy, hidden stop is ignored
+  ---
+  duration_ms: 3.854429
+  type: 'test'
+  ...
+# Subtest: copy inside code and disabled copy are not completion evidence
+ok 46 - copy inside code and disabled copy are not completion evidence
+  ---
+  duration_ms: 0.726952
+  type: 'test'
+  ...
+# Subtest: feedback plus ready composer can replace Copy, with longer stabilization
+ok 47 - feedback plus ready composer can replace Copy, with longer stabilization
+  ---
+  duration_ms: 2.229516
+  type: 'test'
+  ...
+# Subtest: quoted reconnection text does not block; real status does
+ok 48 - quoted reconnection text does not block; real status does
+  ---
+  duration_ms: 1.001243
+  type: 'test'
+  ...
+# Subtest: new user turn prevents historical assistant capture and marks delivery superseded
+ok 49 - new user turn prevents historical assistant capture and marks delivery superseded
+  ---
+  duration_ms: 1.285845
+  type: 'test'
+  ...
+# Subtest: delivery identifier quoted inside a longer prompt is not a match
+ok 50 - delivery identifier quoted inside a longer prompt is not a match
+  ---
+  duration_ms: 0.600007
+  type: 'test'
+  ...
+# Subtest: generic new chat action is not a limit
+ok 51 - generic new chat action is not a limit
+  ---
+  duration_ms: 3.671985
+  type: 'test'
+  ...
+# Subtest: explicit notice on established chat is recognized
+ok 52 - explicit notice on established chat is recognized
+  ---
+  duration_ms: 0.789399
+  type: 'test'
+  ...
+# Subtest: project page is not a conversation limit
+ok 53 - project page is not a conversation limit
+  ---
+  duration_ms: 0.576301
+  type: 'test'
+  ...
+# Subtest: draft and hidden notices cannot trigger a limit
+ok 54 - draft and hidden notices cannot trigger a limit
+  ---
+  duration_ms: 1.419745
+  type: 'test'
+  ...
+# Subtest: rotation record remains on hold even after expiry
+ok 55 - rotation record remains on hold even after expiry
+  ---
+  duration_ms: 0.873807
+  type: 'test'
+  ...
+# Subtest: project landing stays manual; ordinary conversation is unaffected
+ok 56 - project landing stays manual; ordinary conversation is unaffected
+  ---
+  duration_ms: 0.618002
+  type: 'test'
+  ...
+# Subtest: send diagnostic gives precise flags without prompt contents
+ok 57 - send diagnostic gives precise flags without prompt contents
+  ---
+  duration_ms: 2.901724
+  type: 'test'
+  ...
+# Subtest: extension no longer navigates or remaps automatically on chat rotation
+ok 58 - extension no longer navigates or remaps automatically on chat rotation
+  ---
+  duration_ms: 0.360983
+  type: 'test'
+  ...
+1..58
+# tests 58
+# suites 0
+# pass 58
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 200.510969

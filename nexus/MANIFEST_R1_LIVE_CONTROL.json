@@ -1,0 +1,65 @@
+{
+  "name": "NEXUS v0.11.2 R1 — Live Control & Static UI",
+  "base": "Stabilization R1; cumulative with UI Responsiveness patch",
+  "files": {
+    "nexus_ui/brain_stream.py": {
+      "base_sha256": "3ee67bcf933acf1dd9266cdfc5fb3fc117d503230f2904c428431823b295fce8",
+      "previous_ui_patch_sha256": "8af6843f3788e9988f3e9295e0cb8c5d4f3090372c81ec8ea974db498be62a43",
+      "after_sha256": "76b733794e34d86974a3d12c72023f4fdaa0ec9e65e25c03c2a1d9c245ea55ca"
+    },
+    "nexus_ui/backend.py": {
+      "base_sha256": "cb8727f36bd9d8ef05a41ab5ccb87485fe2edf2d64d620e0de9dfd1660cf1453",
+      "previous_ui_patch_sha256": "0fac2cb799892c8ce35302cb3f746a1836a3a084ba1f5dc1330888f406967752",
+      "after_sha256": "198ca0d199f07cf475c6802afb8b5611e761cb1ca5b2f563446ae77c4c1013c5"
+    },
+    "nexus_ui/neural_flow.py": {
+      "base_sha256": "0b3697d151e493c3cd3b54e40b2a7f22282cfb8d2d42118fcb5f58e1e4d61062",
+      "previous_ui_patch_sha256": "0b3697d151e493c3cd3b54e40b2a7f22282cfb8d2d42118fcb5f58e1e4d61062",
+      "after_sha256": "0dee54454f51dca846011f8f3e62a8e4dca7c16b1af18c883d1063db1b6fed14"
+    },
+    "nexus_ui/feed_layout.py": {
+      "base_sha256": null,
+      "previous_ui_patch_sha256": "39df71bc5996981cc0ffe56aceb4f6edd8e36b723ae889492d337b63cc0e184e",
+      "after_sha256": "8868158b8b4ae1c5e40b77858b0b27c833e4e89d75defb325858879ba9a8fee8"
+    },
+    "nexus_ui/report_diagnostic.py": {
+      "base_sha256": null,
+      "previous_ui_patch_sha256": null,
+      "after_sha256": "318227a77c7acb9273757c484457240ae32c24b6a63ce7f1388daf5a60c7a7f0"
+    },
+    "nexus_ui/diagnostic_widget.py": {
+      "base_sha256": "d855d0ef44a3ed3703415e9a83a548f003347f222d818c46a25e8089ef3d315f",
+      "previous_ui_patch_sha256": "8dd4fd10e0b6b0de8fff00b500437932876b513d8bafc48efc21152442088fb9",
+      "after_sha256": "8dd4fd10e0b6b0de8fff00b500437932876b513d8bafc48efc21152442088fb9"
+    },
+    "nexus_observability.py": {
+      "base_sha256": "14f486c736040f1cb0eba7759569dc7b17fc049145043332af6c3d7ba3658968",
+      "previous_ui_patch_sha256": "72aed4897ee263de7f186cfdf65cc4ec44f787baf46df87d62a1ac25405e692a",
+      "after_sha256": "72aed4897ee263de7f186cfdf65cc4ec44f787baf46df87d62a1ac25405e692a"
+    },
+    "test_r1_feed_presentation.py": {
+      "base_sha256": null,
+      "previous_ui_patch_sha256": "a9f80a8e7c6be2d0e36000a4a177200937c64c3ac6889185c4380aa759d062a1",
+      "after_sha256": "a9f80a8e7c6be2d0e36000a4a177200937c64c3ac6889185c4380aa759d062a1"
+    },
+    "test_r1_ui_control.py": {
+      "base_sha256": null,
+      "previous_ui_patch_sha256": null,
+      "after_sha256": "206b396a7b7e08c653e6f4825523efb7bcad3e844ff62fc7d432e48b0fb6462b"
+    },
+    "test_cloud_first_strategy.py": {
+      "base_sha256": "155eda7d8a6afdca931ede612f73bc0aed7fb205ae6317c520073fb45ca103ed",
+      "previous_ui_patch_sha256": "155eda7d8a6afdca931ede612f73bc0aed7fb205ae6317c520073fb45ca103ed",
+      "after_sha256": "c9598e8e17af7204ed3935a007fb14b69d061e8d45015972062e17d5354fe7c9"
+    }
+  },
+  "validation": {
+    "selected_tests_passed": 57,
+    "skipped_missing_pyside6": 1,
+    "qt_runtime": "NOT_RUN",
+    "cloud_first_qt_test": "NOT_RUN",
+    "live_ollama": "NOT_RUN",
+    "live_browser": "NOT_RUN"
+  },
+  "scope": "Local UI, history view preferences, read-only report diagnosis; no new execution authority, no Browser Bridge or orchestrator changes."
+}

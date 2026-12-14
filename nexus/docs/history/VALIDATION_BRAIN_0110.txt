@@ -1,0 +1,236 @@
+NEXUS v0.11.0 RC1 — VALIDATION OFFLINE
+Mediu: Python 3.13.5; Node v22.16.0; Linux; fără PySide6, fără browser/Ollama Windows.
+
+Comandă Python:
+python -m unittest test_acceptance_20 test_adaptive_0912 test_brain_actions test_brain_operational test_brain_session test_brain_ui test_brain_final_integration test_chat_continuity test_coordinator_decision_update test_recovery_0911 test_v09
+..............................................................................sss.....................................................
+----------------------------------------------------------------------
+Ran 134 tests in 20.735s
+
+OK (skipped=3)
+
+Comandă JavaScript:
+node --test test_adaptive_0912_browser.cjs test_coordinator_decision_browser.cjs test_r3_browser_bridge.cjs test_recovery_0911_browser.cjs
+TAP version 13
+# Subtest: decision priority: active guard overrides positive signals
+ok 1 - decision priority: active guard overrides positive signals
+  ---
+  duration_ms: 2.787162
+  type: 'test'
+  ...
+# Subtest: Copy and feedback use distinct stabilization thresholds
+ok 2 - Copy and feedback use distinct stabilization thresholds
+  ---
+  duration_ms: 0.564702
+  type: 'test'
+  ...
+# Subtest: one visible combined Feedback control plus ready composer is supported
+ok 3 - one visible combined Feedback control plus ready composer is supported
+  ---
+  duration_ms: 0.91062
+  type: 'test'
+  ...
+# Subtest: final response Copy evidence is accepted only with no active generation guard
+ok 4 - final response Copy evidence is accepted only with no active generation guard
+  ---
+  duration_ms: 1.23656
+  type: 'test'
+  ...
+# Subtest: code block Copy is excluded while response Copy in a sibling toolbar is detected
+ok 5 - code block Copy is excluded while response Copy in a sibling toolbar is detected
+  ---
+  duration_ms: 0.591621
+  type: 'test'
+  ...
+# Subtest: insufficient evidence diagnostic names the missing signals
+ok 6 - insufficient evidence diagnostic names the missing signals
+  ---
+  duration_ms: 0.609587
+  type: 'test'
+  ...
+# Subtest: manual operator turn becomes latest and coordinator capture waits for its reply
+ok 7 - manual operator turn becomes latest and coordinator capture waits for its reply
+  ---
+  duration_ms: 0.576058
+  type: 'test'
+  ...
+# Subtest: recover exactly the historical answer, not the latest unrelated answer
+ok 8 - recover exactly the historical answer, not the latest unrelated answer
+  ---
+  duration_ms: 0.960123
+  type: 'test'
+  ...
+# Subtest: same ID with different prompt does not recover
+ok 9 - same ID with different prompt does not recover
+  ---
+  duration_ms: 0.691157
+  type: 'test'
+  ...
+# Subtest: duplicate matching user turns are ambiguous
+ok 10 - duplicate matching user turns are ambiguous
+  ---
+  duration_ms: 0.779097
+  type: 'test'
+  ...
+# Subtest: no reply before next user is not associated with newer assistant
+ok 11 - no reply before next user is not associated with newer assistant
+  ---
+  duration_ms: 0.477182
+  type: 'test'
+  ...
+# Subtest: multiple assistant nodes in a turn are ambiguous
+ok 12 - multiple assistant nodes in a turn are ambiguous
+  ---
+  duration_ms: 0.541497
+  type: 'test'
+  ...
+# Subtest: visible stop and modal block recovery even if Copy is present
+ok 13 - visible stop and modal block recovery even if Copy is present
+  ---
+  duration_ms: 0.582157
+  type: 'test'
+  ...
+# Subtest: missing Copy or artifact link never auto-promotes historical result
+ok 14 - missing Copy or artifact link never auto-promotes historical result
+  ---
+  duration_ms: 0.851162
+  type: 'test'
+  ...
+# Subtest: diagnostic metadata omits Copy and composer during busy generation
+ok 15 - diagnostic metadata omits Copy and composer during busy generation
+  ---
+  duration_ms: 0.5367
+  type: 'test'
+  ...
+# Subtest: diagnostics report only signal booleans when idle
+ok 16 - diagnostics report only signal booleans when idle
+  ---
+  duration_ms: 0.477513
+  type: 'test'
+  ...
+# Subtest: partial preview requires current exact visible reply and active generation
+ok 17 - partial preview requires current exact visible reply and active generation
+  ---
+  duration_ms: 1.75977
+  type: 'test'
+  ...
+# Subtest: partial preview excludes hidden and reasoning regions and blocks modal
+ok 18 - partial preview excludes hidden and reasoning regions and blocks modal
+  ---
+  duration_ms: 0.799687
+  type: 'test'
+  ...
+# Subtest: operator stop requires unique active control and exact latest visible delivery
+ok 19 - operator stop requires unique active control and exact latest visible delivery
+  ---
+  duration_ms: 0.753679
+  type: 'test'
+  ...
+# Subtest: operator stop refuses modal, hidden, disabled, or multiple controls
+ok 20 - operator stop refuses modal, hidden, disabled, or multiple controls
+  ---
+  duration_ms: 0.840006
+  type: 'test'
+  ...
+# Subtest: one operator-authorized simulated stop reports observation, never completion
+ok 21 - one operator-authorized simulated stop reports observation, never completion
+  ---
+  duration_ms: 1.935739
+  type: 'test'
+  ...
+# Subtest: lost stop authorization response cannot click
+ok 22 - lost stop authorization response cannot click
+  ---
+  duration_ms: 0.814899
+  type: 'test'
+  ...
+# Subtest: resume label reports missing mission without suggesting a dispatch
+ok 23 - resume label reports missing mission without suggesting a dispatch
+  ---
+  duration_ms: 1.045239
+  type: 'test'
+  ...
+# Subtest: duplicate receipt is explicit
+ok 24 - duplicate receipt is explicit
+  ---
+  duration_ms: 0.188808
+  type: 'test'
+  ...
+# Subtest: old bridge fallback uses actual additions, not parsed count
+ok 25 - old bridge fallback uses actual additions, not parsed count
+  ---
+  duration_ms: 0.180505
+  type: 'test'
+  ...
+# Subtest: errors are not displayed as successful receipts
+ok 26 - errors are not displayed as successful receipts
+  ---
+  duration_ms: 0.127808
+  type: 'test'
+  ...
+# Subtest: recovery requires the whole prompt and only accepts a following assistant turn
+ok 27 - recovery requires the whole prompt and only accepts a following assistant turn
+  ---
+  duration_ms: 4.90578
+  type: 'test'
+  ...
+# Subtest: interrupted ingest prevents ack, and retry saves the reply before ack
+ok 28 - interrupted ingest prevents ack, and retry saves the reply before ack
+  ---
+  duration_ms: 2.889553
+  type: 'test'
+  ...
+# Subtest: a negative acknowledgement cannot be treated as delivery
+ok 29 - a negative acknowledgement cannot be treated as delivery
+  ---
+  duration_ms: 0.893816
+  type: 'test'
+  ...
+# Subtest: visible stop button wins over copy, hidden stop is ignored
+ok 30 - visible stop button wins over copy, hidden stop is ignored
+  ---
+  duration_ms: 5.360269
+  type: 'test'
+  ...
+# Subtest: copy inside code and disabled copy are not completion evidence
+ok 31 - copy inside code and disabled copy are not completion evidence
+  ---
+  duration_ms: 0.798535
+  type: 'test'
+  ...
+# Subtest: feedback plus ready composer can replace Copy, with longer stabilization
+ok 32 - feedback plus ready composer can replace Copy, with longer stabilization
+  ---
+  duration_ms: 0.924361
+  type: 'test'
+  ...
+# Subtest: quoted reconnection text does not block; real status does
+ok 33 - quoted reconnection text does not block; real status does
+  ---
+  duration_ms: 1.090705
+  type: 'test'
+  ...
+# Subtest: new user turn prevents historical assistant capture and marks delivery superseded
+ok 34 - new user turn prevents historical assistant capture and marks delivery superseded
+  ---
+  duration_ms: 1.931823
+  type: 'test'
+  ...
+# Subtest: delivery identifier quoted inside a longer prompt is not a match
+ok 35 - delivery identifier quoted inside a longer prompt is not a match
+  ---
+  duration_ms: 0.477623
+  type: 'test'
+  ...
+1..35
+# tests 35
+# suites 0
+# pass 35
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 140.252117
+
+Rezultat: 131 Python PASS + 35 JavaScript PASS = 166; 3 Qt SKIP. Verificare sintactică fișiere Python modificate și content.js: PASS.
+Limitare observată la rularea anterioară: test_aml_integration_004 nu se importă fără PySide6. Suitele Qt complete și testele reale nu au fost rulate.

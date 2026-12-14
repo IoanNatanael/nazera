@@ -1,0 +1,245 @@
+From 95c6e8a8058e2cb7757a6262950bf5eca1f5cee4 Mon Sep 17 00:00:00 2001
+From: NEXUS Qualification <nx@example.invalid>
+Date: Mon, 14 Dec 2026 11:47:05 +0200
+Subject: [PATCH] Implement Conjured item behavior and replace placeholder
+ tests
+
+---
+ REPORT.md                        |  54 ++++++++++++++++
+ python/gilded_rose.py            |  28 ++++----
+ python/tests/test_gilded_rose.py | 107 +++++++++++++++++++++++++++++--
+ 3 files changed, 174 insertions(+), 15 deletions(-)
+ create mode 100644 REPORT.md
+
+diff --git a/REPORT.md b/REPORT.md
+new file mode 100644
+index 0000000..6660b2e
+--- /dev/null
++++ b/REPORT.md
+@@ -0,0 +1,54 @@
++# REPORT: Gilded Rose Kata Inspection and Repair
++
++## Findings
++1. **Missing Behavior ("Conjured" items):** According to `GildedRoseRequirements.md`, "Conjured" items degrade in `Quality` twice as fast as normal items (i.e. decreases by 2 before the sell-by date, and by 4 after the sell-by date). The original `python/gilded_rose.py` implementation lacked handling for "Conjured" items entirely.
++2. **Placeholder Test:** `python/tests/test_gilded_rose.py` contained only a placeholder `test_foo` asserting `"fixme"` against `items[0].name`, which failed when executed.
++3. **Preservation:** The `Item` class and public interfaces (`GildedRose`, `update_quality`, `Item` fields) were strictly preserved without modification.
++
++## Plan
++- Refactor `GildedRose.update_quality()` in `python/gilded_rose.py` to correctly handle:
++  - Normal items (degrade by 1 normally, 2 after sell-by date, quality $\ge 0$).
++  - "Aged Brie" (increases in quality, twice as fast after sell-by date, quality $\le 50$).
++  - "Sulfuras, Hand of Ragnaros" (legendary item, never changes, quality remains 80).
++  - "Backstage passes" (increases in quality by 1, 2 when $\le 10$ days, 3 when $\le 5$ days, drops to 0 after concert, quality $\le 50$).
++  - "Conjured" items (degrade by 2 normally, 4 after sell-by date, quality $\ge 0$).
++- Replace the placeholder test suite in `python/tests/test_gilded_rose.py` with 15 comprehensive unit tests covering all item types, boundaries, and edge cases.
++
++## Test Counts and Evidence
++- **Total test methods:** 15 test cases covering normal items, Aged Brie, Sulfuras, Backstage passes, and Conjured items across various sell-in and quality boundary conditions.
++- **Execution Evidence (`cd python && python3 -m unittest discover -s tests -v`):**
++  ```
++  test_aged_brie_increases_quality (test_gilded_rose.GildedRoseTest.test_aged_brie_increases_quality) ... ok
++  test_aged_brie_increases_twice_after_sell_date (test_gilded_rose.GildedRoseTest.test_aged_brie_increases_twice_after_sell_date) ... ok
++  test_aged_brie_quality_never_exceeds_50 (test_gilded_rose.GildedRoseTest.test_aged_brie_quality_never_exceeds_50) ... ok
++  test_backstage_passes_drop_to_zero_after_concert (test_gilded_rose.GildedRoseTest.test_backstage_passes_drop_to_zero_after_concert) ... ok
++  test_backstage_passes_increase_by_2_near_concert (test_gilded_rose.GildedRoseTest.test_backstage_passes_increase_by_2_near_concert) ... ok
++  test_backstage_passes_increase_by_3_very_near_concert (test_gilded_rose.GildedRoseTest.test_backstage_passes_increase_by_3_very_near_concert) ... ok
++  test_backstage_passes_increase_normal (test_gilded_rose.GildedRoseTest.test_backstage_passes_increase_normal) ... ok
++  test_backstage_passes_quality_cap_50 (test_gilded_rose.GildedRoseTest.test_backstage_passes_quality_cap_50) ... ok
++  test_conjured_item_degrades_four_times_after_sell_date (test_gilded_rose.GildedRoseTest.test_conjured_item_degrades_four_times_after_sell_date) ... ok
++  test_conjured_item_degrades_twice_as_fast (test_gilded_rose.GildedRoseTest.test_conjured_item_degrades_twice_as_fast) ... ok
++  test_conjured_item_quality_never_negative (test_gilded_rose.GildedRoseTest.test_conjured_item_quality_never_negative) ... ok
++  test_normal_item_before_sell_date (test_gilded_rose.GildedRoseTest.test_normal_item_before_sell_date) ... ok
++  test_normal_item_on_sell_date (test_gilded_rose.GildedRoseTest.test_normal_item_on_sell_date) ... ok
++  test_normal_item_quality_never_negative (test_gilded_rose.GildedRoseTest.test_normal_item_quality_never_negative) ... ok
++  test_sulfuras_never_changes (test_gilded_rose.GildedRoseTest.test_sulfuras_never_changes) ... ok
++
++  ----------------------------------------------------------------------
++  Ran 15 tests in 0.000s
++
++  OK
++  ```
++
++## Limitations
++- No external dependencies were installed.
++- No changes were made to the `Item` class as requested.
++
++## Proposed Commit Message
++```text
++feat(gilded-rose): implement conjured items and comprehensive unit tests
++
++- Add support for "Conjured" items degrading twice as fast as normal items.
++- Replace placeholder test with 15 comprehensive unit tests covering all categories and boundary conditions.
++- Preserve all existing specified behavior, public interfaces, and Item class.
++```
+diff --git a/python/gilded_rose.py b/python/gilded_rose.py
+index 4f21ea6..57e44bd 100755
+--- a/python/gilded_rose.py
++++ b/python/gilded_rose.py
+@@ -7,10 +7,16 @@ class GildedRose(object):
+ 
+     def update_quality(self):
+         for item in self.items:
++            if item.name == "Sulfuras, Hand of Ragnaros":
++                continue
++
++            # Determine if it's a conjured item (starts with "Conjured" case-insensitively or exact match)
++            is_conjured = item.name.lower().startswith("conjured")
++
+             if item.name != "Aged Brie" and item.name != "Backstage passes to a TAFKAL80ETC concert":
+                 if item.quality > 0:
+-                    if item.name != "Sulfuras, Hand of Ragnaros":
+-                        item.quality = item.quality - 1
++                    decrease = 2 if is_conjured else 1
++                    item.quality = max(0, item.quality - decrease)
+             else:
+                 if item.quality < 50:
+                     item.quality = item.quality + 1
+@@ -21,16 +27,16 @@ class GildedRose(object):
+                         if item.sell_in < 6:
+                             if item.quality < 50:
+                                 item.quality = item.quality + 1
+-            if item.name != "Sulfuras, Hand of Ragnaros":
+-                item.sell_in = item.sell_in - 1
++
++            item.sell_in = item.sell_in - 1
++
+             if item.sell_in < 0:
+-                if item.name != "Aged Brie":
+-                    if item.name != "Backstage passes to a TAFKAL80ETC concert":
+-                        if item.quality > 0:
+-                            if item.name != "Sulfuras, Hand of Ragnaros":
+-                                item.quality = item.quality - 1
+-                    else:
+-                        item.quality = item.quality - item.quality
++                if item.name != "Aged Brie" and item.name != "Backstage passes to a TAFKAL80ETC concert":
++                    decrease = 2 if is_conjured else 1
++                    if item.quality > 0:
++                        item.quality = max(0, item.quality - decrease)
++                elif item.name == "Backstage passes to a TAFKAL80ETC concert":
++                    item.quality = 0
+                 else:
+                     if item.quality < 50:
+                         item.quality = item.quality + 1
+diff --git a/python/tests/test_gilded_rose.py b/python/tests/test_gilded_rose.py
+index 1c92f63..18d84cd 100644
+--- a/python/tests/test_gilded_rose.py
++++ b/python/tests/test_gilded_rose.py
+@@ -5,12 +5,111 @@ from gilded_rose import Item, GildedRose
+ 
+ 
+ class GildedRoseTest(unittest.TestCase):
+-    def test_foo(self):
+-        items = [Item("foo", 0, 0)]
++    def test_normal_item_before_sell_date(self):
++        items = [Item("normal item", 10, 20)]
+         gilded_rose = GildedRose(items)
+         gilded_rose.update_quality()
+-        self.assertEqual("fixme", items[0].name)
++        self.assertEqual(9, items[0].sell_in)
++        self.assertEqual(19, items[0].quality)
++
++    def test_normal_item_on_sell_date(self):
++        items = [Item("normal item", 0, 20)]
++        gilded_rose = GildedRose(items)
++        gilded_rose.update_quality()
++        self.assertEqual(-1, items[0].sell_in)
++        self.assertEqual(18, items[0].quality)
++
++    def test_normal_item_quality_never_negative(self):
++        items = [Item("normal item", 5, 0)]
++        gilded_rose = GildedRose(items)
++        gilded_rose.update_quality()
++        self.assertEqual(4, items[0].sell_in)
++        self.assertEqual(0, items[0].quality)
++
++    def test_aged_brie_increases_quality(self):
++        items = [Item("Aged Brie", 2, 0)]
++        gilded_rose = GildedRose(items)
++        gilded_rose.update_quality()
++        self.assertEqual(1, items[0].sell_in)
++        self.assertEqual(1, items[0].quality)
++
++    def test_aged_brie_increases_twice_after_sell_date(self):
++        items = [Item("Aged Brie", 0, 10)]
++        gilded_rose = GildedRose(items)
++        gilded_rose.update_quality()
++        self.assertEqual(-1, items[0].sell_in)
++        self.assertEqual(12, items[0].quality)
++
++    def test_aged_brie_quality_never_exceeds_50(self):
++        items = [Item("Aged Brie", 5, 50)]
++        gilded_rose = GildedRose(items)
++        gilded_rose.update_quality()
++        self.assertEqual(4, items[0].sell_in)
++        self.assertEqual(50, items[0].quality)
++
++    def test_sulfuras_never_changes(self):
++        items = [Item("Sulfuras, Hand of Ragnaros", 0, 80)]
++        gilded_rose = GildedRose(items)
++        gilded_rose.update_quality()
++        self.assertEqual(0, items[0].sell_in)
++        self.assertEqual(80, items[0].quality)
++
++    def test_backstage_passes_increase_normal(self):
++        items = [Item("Backstage passes to a TAFKAL80ETC concert", 15, 20)]
++        gilded_rose = GildedRose(items)
++        gilded_rose.update_quality()
++        self.assertEqual(14, items[0].sell_in)
++        self.assertEqual(21, items[0].quality)
++
++    def test_backstage_passes_increase_by_2_near_concert(self):
++        items = [Item("Backstage passes to a TAFKAL80ETC concert", 10, 20)]
++        gilded_rose = GildedRose(items)
++        gilded_rose.update_quality()
++        self.assertEqual(9, items[0].sell_in)
++        self.assertEqual(22, items[0].quality)
++
++    def test_backstage_passes_increase_by_3_very_near_concert(self):
++        items = [Item("Backstage passes to a TAFKAL80ETC concert", 5, 20)]
++        gilded_rose = GildedRose(items)
++        gilded_rose.update_quality()
++        self.assertEqual(4, items[0].sell_in)
++        self.assertEqual(23, items[0].quality)
++
++    def test_backstage_passes_drop_to_zero_after_concert(self):
++        items = [Item("Backstage passes to a TAFKAL80ETC concert", 0, 20)]
++        gilded_rose = GildedRose(items)
++        gilded_rose.update_quality()
++        self.assertEqual(-1, items[0].sell_in)
++        self.assertEqual(0, items[0].quality)
++
++    def test_backstage_passes_quality_cap_50(self):
++        items = [Item("Backstage passes to a TAFKAL80ETC concert", 5, 49)]
++        gilded_rose = GildedRose(items)
++        gilded_rose.update_quality()
++        self.assertEqual(4, items[0].sell_in)
++        self.assertEqual(50, items[0].quality)
++
++    def test_conjured_item_degrades_twice_as_fast(self):
++        items = [Item("Conjured Mana Cake", 3, 6)]
++        gilded_rose = GildedRose(items)
++        gilded_rose.update_quality()
++        self.assertEqual(2, items[0].sell_in)
++        self.assertEqual(4, items[0].quality)
++
++    def test_conjured_item_degrades_four_times_after_sell_date(self):
++        items = [Item("Conjured Mana Cake", 0, 6)]
++        gilded_rose = GildedRose(items)
++        gilded_rose.update_quality()
++        self.assertEqual(-1, items[0].sell_in)
++        self.assertEqual(2, items[0].quality)
++
++    def test_conjured_item_quality_never_negative(self):
++        items = [Item("Conjured Mana Cake", 1, 1)]
++        gilded_rose = GildedRose(items)
++        gilded_rose.update_quality()
++        self.assertEqual(0, items[0].sell_in)
++        self.assertEqual(0, items[0].quality)
++
+ 
+-        
+ if __name__ == '__main__':
+     unittest.main()
+-- 
+2.45.1.windows.1
+

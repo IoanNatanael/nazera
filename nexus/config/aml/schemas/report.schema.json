@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "declared_outcome", "claims", "limitations", "unresolved_items"],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "declared_outcome": { "enum": ["COMPLETED", "BLOCKED", "FAILED", "PARTIAL"] },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["subject", "statement", "evidence_refs"],
+        "properties": {
+          "subject": { "type": "string", "minLength": 1 },
+          "statement": { "type": "string", "minLength": 1 },
+          "evidence_refs": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "limitations": { "type": "array", "items": { "type": "string" } },
+    "unresolved_items": { "type": "array", "items": { "type": "string" } }
+  }
+}

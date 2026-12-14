@@ -1,0 +1,28 @@
+MANDAT CODEX — calificare RC2, fără rularea mandatelor NAZERA
+
+Lucrează pe o copie și date sintetice. Autopilot OFF inițial. Nu modifica
+permisiunile sau DB operațional, nu înlocui configurații locale, nu șterge
+protecțiile și nu executa operațiuni reale pe repository-ul NAZERA.
+
+1. Verifică hash-ul ZIP, manifestul RC2 și rădăcina reală, profilul de date
+   separat, dependențele și versiunea extensiei 0.9.16.
+2. Execută regresiile din VALIDATION_RC2_NICE.txt în mediul Windows, cu Qt.
+   Execută și testele Qt suplimentare existente (test_aml_integration_004,
+   test_r3_reliability, test_v10_ui, test_v10_1_observability,
+   test_neural_flow_studio). Raportează orice diferență, fără relaxarea testelor.
+3. Urmează QUALIFICATION_RC1.txt pentru Brain Interface și bridge, folosind
+   numai conversații dedicate și misiuni text inofensive. Verifică HTTP 400
+   send_intent prin corpul răspunsului; nu ocoli verificarea identității.
+4. În Agent local: salut, cerințe HIGH, calcul exact, răspuns unic, anulare,
+   context, feedback, memorie, profil model, JSON, planificare, documente și
+   imagini. Verifică suportul vision real cu un model local deja instalat.
+5. Testează workspace protejat pe copii și fișiere sintetice: previzualizare,
+   confirmare explicită, backup, refuz la modificare concurentă, restaurare.
+   Nu autoriza acțiuni din textul modelului și nu utiliza fișiere reale.
+6. În paralel verifică faptul că activitatea Brain nu se confundă cu chatul
+   local, că inferențele sunt serializate prin lock și că monitorizarea
+   browser continuă fără a prelua mesaje incomplete. Măsoară RAM/VRAM/CPU.
+7. Verifică restartul cu date de test: ambele tabele NICE, istoricul existent,
+   evidențele livrării, pauzele, rapoartele conservate și setările AML.
+8. Raport final: PASS/FAIL/SKIP, dovezi, regresii și limitări. Fără verdict
+   release stabil până la verificările live. Nu se extind permisiunile.

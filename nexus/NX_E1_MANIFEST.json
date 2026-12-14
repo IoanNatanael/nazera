@@ -1,0 +1,137 @@
+{
+  "increment": "CCO-01 through CCO-08 + NX-E1 qualification preview",
+  "baseline": "nexus-v0.1(20261214-003655).zip",
+  "baseline_sha256": "f5e63e89dca616dce0817af2017d23ba5f77c4b5a857f6ec7f2a174625528b8c",
+  "previous_patch": "NEXUS_CCO_08_Local_Recovery_CUMULATIVE_PATCH.zip",
+  "previous_patch_sha256": "f5fbcc56b173b43c7d30543782bbd123b3467b78a59cf63a9c8e3d6902173612",
+  "files": {
+    "aml/continuity_status.py": {
+      "baseline_sha256": null,
+      "cco08_sha256": "a70c0cb5b941e294c3da4b52d499e05c2b9dbea0ee05b7e01ad7ca709379e7b6",
+      "new_sha256": "a70c0cb5b941e294c3da4b52d499e05c2b9dbea0ee05b7e01ad7ca709379e7b6",
+      "bytes": 7988
+    },
+    "nexus_ui/backend.py": {
+      "baseline_sha256": "839e465cbb21a31535a4f427a3023707db2d9c608c962ca94e22b94568ccf37f",
+      "cco08_sha256": "e15349f6b74906ad5c877a6f5921ebce67708324aae64181d83ffc7c556b6b6f",
+      "new_sha256": "e15349f6b74906ad5c877a6f5921ebce67708324aae64181d83ffc7c556b6b6f",
+      "bytes": 176831
+    },
+    "nexus_ui/brain_stream.py": {
+      "baseline_sha256": "5e7b4f9079c120083378ae63275d96151e509be0649982da81ed0725dff559ce",
+      "cco08_sha256": "b9b9eb4f827499b2c1e0aeacdf22dc5f8be76dc6c652da8b8ab8bdbd36574a9c",
+      "new_sha256": "b9b9eb4f827499b2c1e0aeacdf22dc5f8be76dc6c652da8b8ab8bdbd36574a9c",
+      "bytes": 100987
+    },
+    "nexus_ui/report_diagnostic.py": {
+      "baseline_sha256": "9c47532e2adaba03047fdb26379c502da6348f534e1014efacbcb4531ba2621f",
+      "cco08_sha256": "2c9c7449ea402b12e27dad83a373dee1b4a7c98d656b789708eea17335e7d644",
+      "new_sha256": "2c9c7449ea402b12e27dad83a373dee1b4a7c98d656b789708eea17335e7d644",
+      "bytes": 17748
+    },
+    "nexus_ui/report_review.py": {
+      "baseline_sha256": "3eb92ab0ea0475511023add8334769ebe38c1a27f581f75995f9b9bb753b0785",
+      "cco08_sha256": "1e140a755e43f57fe31e4e1426ac8341834dae206ab7fa85aea8ebafa0fbcf12",
+      "new_sha256": "1e140a755e43f57fe31e4e1426ac8341834dae206ab7fa85aea8ebafa0fbcf12",
+      "bytes": 15443
+    },
+    "test_cco_continuity.py": {
+      "baseline_sha256": null,
+      "cco08_sha256": "f439fb7343efaecdaab1182e4df43f8e2af009ebff0508c664436ed6f7402958",
+      "new_sha256": "f439fb7343efaecdaab1182e4df43f8e2af009ebff0508c664436ed6f7402958",
+      "bytes": 6387
+    },
+    "test_cco_evidence.py": {
+      "baseline_sha256": null,
+      "cco08_sha256": "cf3e6b4ee9428123389025af821b7e12276a1106b72e98a04bfa89307da89d5f",
+      "new_sha256": "cf3e6b4ee9428123389025af821b7e12276a1106b72e98a04bfa89307da89d5f",
+      "bytes": 6894
+    },
+    "test_cco_review.py": {
+      "baseline_sha256": null,
+      "cco08_sha256": "eb84ba9a39f2e3479c834179f0f9c959b98fddde671514310ac97d6ae19cc82b",
+      "new_sha256": "eb84ba9a39f2e3479c834179f0f9c959b98fddde671514310ac97d6ae19cc82b",
+      "bytes": 5472
+    },
+    "test_cco_outcomes.py": {
+      "baseline_sha256": null,
+      "cco08_sha256": "c5911a7de6e628b7038dfb6d99b0f7a85232ac3cdb6cad16fd1867ffa97e1fdf",
+      "new_sha256": "c5911a7de6e628b7038dfb6d99b0f7a85232ac3cdb6cad16fd1867ffa97e1fdf",
+      "bytes": 2552
+    },
+    "nexus_ui/ops_helpers.py": {
+      "baseline_sha256": "486e52820fc698fe1c367997bc4ad5dc8d399ead50bb663e947612891799abf9",
+      "cco08_sha256": "b6235916d0c57b29bf7be7276aae1ea1bce604492c6ab137fff0e2a65edd0e44",
+      "new_sha256": "b6235916d0c57b29bf7be7276aae1ea1bce604492c6ab137fff0e2a65edd0e44",
+      "bytes": 21605
+    },
+    "nexus_ui/overview_page.py": {
+      "baseline_sha256": "2cde932caf853283e94f87b96ab15eb6e13714b6ef220ddef255cfe3c846e9d7",
+      "cco08_sha256": "13f830eb1c9f6fc544ef70fef90f1139e2fffd203934362a5211495f66599441",
+      "new_sha256": "13f830eb1c9f6fc544ef70fef90f1139e2fffd203934362a5211495f66599441",
+      "bytes": 35827
+    },
+    "test_cco_deferred_integrity.py": {
+      "baseline_sha256": null,
+      "cco08_sha256": "a16f1f133e350349072fd6e37c8ee9ba8843b8467e9772d6a78333c9b0ccd036",
+      "new_sha256": "a16f1f133e350349072fd6e37c8ee9ba8843b8467e9772d6a78333c9b0ccd036",
+      "bytes": 4810
+    },
+    "test_cco_archive_reopen.py": {
+      "baseline_sha256": null,
+      "cco08_sha256": "0b2732f1700fff2ce763d27b50104f9e354dcc43a542c88485dd2d64d81cf44a",
+      "new_sha256": "0b2732f1700fff2ce763d27b50104f9e354dcc43a542c88485dd2d64d81cf44a",
+      "bytes": 3623
+    },
+    "test_cco_local_inspection.py": {
+      "baseline_sha256": null,
+      "cco08_sha256": "388a7a906e7cb0e85ead032167ff448a9d0e1219cca7ce65c0b2f486ad3f9f8c",
+      "new_sha256": "388a7a906e7cb0e85ead032167ff448a9d0e1219cca7ce65c0b2f486ad3f9f8c",
+      "bytes": 5343
+    },
+    "test_cco_local_recovery.py": {
+      "baseline_sha256": null,
+      "cco08_sha256": "3b2aa299c0e33ee93f0c13848c968214732756d2885aaa7aad9ef4012f4310e0",
+      "new_sha256": "3b2aa299c0e33ee93f0c13848c968214732756d2885aaa7aad9ef4012f4310e0",
+      "bytes": 5129
+    },
+    "aml/provider_qualification.py": {
+      "baseline_sha256": null,
+      "cco08_sha256": null,
+      "new_sha256": "df951dae677c7c11162bf3507eced686116d4c771c91e29de39318a974e8eb62",
+      "bytes": 1589
+    },
+    "nexus_provider_probe.py": {
+      "baseline_sha256": null,
+      "cco08_sha256": null,
+      "new_sha256": "f4f0b6be93f3af4a9078f6ba7b4c0a51c2affc59c447413b47dca9f4868054cf",
+      "bytes": 4887
+    },
+    "nexus_ui/settings_page.py": {
+      "baseline_sha256": "f7ac0c25ca9855e8615bfe599c537d4e8b0ea2e6fb0238e3be2dd81f12b2e1e9",
+      "cco08_sha256": "f7ac0c25ca9855e8615bfe599c537d4e8b0ea2e6fb0238e3be2dd81f12b2e1e9",
+      "new_sha256": "2e595e7c57a0f74a7c28e6ba6437030fcb54975c26c87e13e00288d65fc4574e",
+      "bytes": 40477
+    },
+    "test_provider_qualification.py": {
+      "baseline_sha256": null,
+      "cco08_sha256": null,
+      "new_sha256": "a1bebf814d31532429b254e94e1b0f1902a5d142e869781dfd2524e701d1b4e4",
+      "bytes": 4168
+    },
+    "NX_E1_README.txt": {
+      "baseline_sha256": null,
+      "cco08_sha256": null,
+      "new_sha256": "4089b4efe3f5c4aa1b7fc28b90eccf7c75c88166dcdc2f8a71ddf5d76f175afc",
+      "bytes": 2891
+    }
+  },
+  "operational_routing_changed": false,
+  "external_calls_made": 0,
+  "tests": {
+    "selected_pass": 76,
+    "new_pass": 11,
+    "qt": "NOT_RUN",
+    "live_api": "NOT_RUN"
+  }
+}

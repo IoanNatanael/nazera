@@ -13,6 +13,7 @@ class RepetitionGuard:
     def __init__(self, max_identical_no_progress: int = 1) -> None:
         self.max_identical_no_progress = max(0, int(max_identical_no_progress))
         self._executed: dict[tuple[str, str, int, int], tuple[str, str]] = {}  # key -> (evidence_id, obs_text)
+        self._conflicting_snapshots: set[tuple[str, str, int, int]] = set()
         self._repeat_counts: dict[tuple[str, str, int, int], int] = {}
         self._permanent_refusals: set[tuple[str, str]] = set()
 
@@ -30,7 +31,13 @@ class RepetitionGuard:
         observation: str,
     ) -> None:
         key = (tool, canonical_json(arguments), state_version, evidence_version)
-        self._executed[key] = (evidence_id, observation)
+        entry = (evidence_id, observation)
+        if key in self._executed and self._executed[key] != entry:
+            # Keep the original cache entry; a contradictory registration cannot
+            # safely supply a reused observation for this exact snapshot.
+            self._conflicting_snapshots.add(key)
+            return
+        self._executed[key] = entry
 
     def check(
         self,
@@ -50,6 +57,12 @@ class RepetitionGuard:
 
         # Look for an identical call executed at the same state/evidence snapshot
         key = (tool, canon_args, state_version, evidence_version)
+        if key in self._conflicting_snapshots:
+            return RepetitionDecision(
+                allowed=False,
+                action_mode="STOP_LOOP",
+                reason_code="CONFLICTING_SNAPSHOT_EVIDENCE",
+            )
         if key in self._executed:
             cnt = self._repeat_counts.get(key, 0) + 1
             self._repeat_counts[key] = cnt

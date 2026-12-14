@@ -144,12 +144,27 @@ def finish(folder,job,ok,cancel):
 
 def evidence(folder,spec):
     rows=[json.loads(line) for line in (folder/'audit.jsonl').read_text().splitlines()]
+    if not all(isinstance(row, dict) for row in rows):
+        raise ValueError('Invalid audit record')
     marks=[r['checkpoint'] for r in rows if 'checkpoint' in r]
     raw=(folder/'checkpoint.json').read_bytes()
     if not marks or sha(raw)!=marks[-1] or any('violations' in r for r in rows):
         raise ValueError('Checkpoint invalid')
-    files=json.loads(raw)
+    def unique_object(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:
+                raise ValueError('Duplicate checkpoint key')
+            result[key]=value
+        return result
+    files=json.loads(raw, object_pairs_hook=unique_object)
+    if not isinstance(files, dict):
+        raise ValueError('Invalid checkpoint object')
     if not set(files)<=set(spec['write']): raise ValueError('Unauthorized file')
+    for value in files.values():
+        if not isinstance(value, str):
+            raise ValueError('Invalid checkpoint content')
+        base64.b64decode(value, validate=True)
     return rows,files
 
 def diff_against(spec,files):

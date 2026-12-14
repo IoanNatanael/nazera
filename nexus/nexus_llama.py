@@ -10,6 +10,10 @@ ORNITH_MODEL = ORNITH_BRAIN.model
 MAX_OUTPUT_TOKENS = ORNITH_BRAIN.max_output_tokens
 
 
+class LocalInferenceBusy(RuntimeError):
+    """The process-local inference lock is held by another thread."""
+
+
 def operational_advice(model, messages, schema):
     """One bounded Brain call; no tools or fallback."""
     return _request_json(model, messages, schema, role='brain')
@@ -33,7 +37,7 @@ def _request_json(model, messages, schema, *, role, evidence=None):
     if not isinstance(schema, dict) or schema.get('type') != 'object':
         raise ValueError('Schema de diagnostic invalidă.')
     if not LOCAL_INFERENCE_LOCK.acquire(blocking=False):
-        raise RuntimeError('Inferența locală este ocupată; monitorizarea continuă.')
+        raise LocalInferenceBusy('Inferența locală este ocupată; monitorizarea continuă.')
     try:
         payload = {'model': model, 'messages': messages, 'stream': False,
                    'temperature': 0, 'seed': 42, 'max_tokens': max_tokens,

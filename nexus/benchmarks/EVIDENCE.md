@@ -1,6 +1,6 @@
 # Evidence inventory — 2026-12-14
 
-Status: PARTIAL ARCHIVE. The following raw text artifacts were retrieved after publication and matched source Git blob hashes. ZIP binaries and some full local result directories are not yet published. No claim of complete archival coverage.
+Status: AVAILABLE TEST ARCHIVES CONSOLIDATED; historical PC-only directories remain pending. The following historical text artifacts were retrieved after publication and matched source Git blob hashes. No claim of complete coverage of the operator's disk.
 
 | Repository path relative to benchmarks/ | Original source name | Git blob SHA |
 |---|---|---|
@@ -28,9 +28,40 @@ Known Windows directories relative to HOME (operator console). Preserve as disti
 - NX_BENCH_003_R11_20261214_164714 (raw full report already archived; other files pending)
 - NX_BENCH_003_R11_20261214_165726 (second-chance raw JSON/CSV)
 - NX-HW-001 (ranking and raw completion/telemetry where saved; earlier standard/Q8 data reconstructed from console)
-- NX-HW-002/Q4-128-20261214_175501.zip (source archive available in chat; SHA256 a7cc52113ed5feee61f5b8023e1d08670e955ea50d92ea23542891aec178b196, 11668 bytes)
-- NX-HW-002/Q4-128-R2-20261214_175915.zip (source archive available in chat; SHA256 f1678dcaaac09ee2d7f723e07ae6569fad909e7574d7501800344dfc26fde35f, 19104 bytes)
-- NX-BENCH-004_20261214_181908_044014.zip (operator reported creation, not yet supplied)
-- Earlier hardware screenshots, earlier benchmarks, any results not supplied in this session: not fully archived; inventory incomplete.
+- Earlier benchmark runs or results not supplied in this conversation: unknown coverage; do not reconstruct as raw evidence.
 
 Do not re-run a benchmark to replace evidence which can be copied from these folders. Original archives should be uploaded after inspection for secrets/private non-benchmark content; confirm SHA256 on retrieval and update this inventory.
+
+## Original ZIP archives published in previous commit
+
+Commit cdeaa98cb0ef2a0864851583742f94c36698d5cc.
+
+| Relative path | SHA256 | Bytes |
+|---|---|---:|
+| runs/20261214/nx-hw-002/Q4-128-20261214_175501.zip | a7cc52113ed5feee61f5b8023e1d08670e955ea50d92ea23542891aec178b196 | 11668 |
+| runs/20261214/nx-hw-002/Q4-128-R2-20261214_175915.zip | f1678dcaaac09ee2d7f723e07ae6569fad909e7574d7501800344dfc26fde35f | 19104 |
+| runs/20261214/nx-bench-004-q4-128/NX-BENCH-004_20261214_181908_044014.zip | 9eac09e9a41cb8d1bf90841f1555504cef0b97ac9b9c795e1debdf8e6abcc2d0 | 18172 |
+
+The duplicate Ornith ZIP with (1) suffix has identical SHA256; the Windows shortcut is not evidence and is not archived.
+
+## New evidence and documentation — revision 1.1
+
+Original ZIPs retained byte-for-byte, ZIP CRC checked; Git blob hashes matched local source. Four Gemma hardware profiles and Gemma NX-004 are available as original archives. The Gemma script is byte-identical to the supplied script (two model identifier substitutions relative to NX-004). JSON/CSV files from the original Gemma ZIP are extracted without transformation; assessments, profile notes, ranking and hardware summary are derived. Screenshot archive is supplemental; Windows About screenshot (device identifiers), third-party benchmark graphic and chat recommendation screenshots excluded. No model weights or application code changes. No Gemma R2 or Nemotron llama.cpp test result supplied.
+
+| Relative path | SHA256 | Git blob SHA | Bytes |
+|---|---|---|---:|
+| runs/20261214/nx-hw-003/G0-F16-512-20261214_183906.zip | 5553b39883ca4a37633cbfb612bae4ef5ac74a1d7982c94125f2460b28591b4c | 1cd9c6bbb9dbae829b236a3b5ae400ab60c2dff2 | 5497 |
+| runs/20261214/nx-hw-003/G1-Q8-256-20261214_184133.zip | b8d42ec6af056d98856af4c89fca595d1e6a75f80cb997a64d0e27955ab4abdb | e0669c39e241d10c881d0749fb79452d75b192ef | 5599 |
+| runs/20261214/nx-hw-003/G2-Q4-128-20261214_184339.zip | 48b8f0902fa11f86f8e27a7d5c9648bff6d327e5ff969187b4922885447dc4c5 | efbd9dc5a11722eedbac613bd6d3f7b1d064886b | 5450 |
+| runs/20261214/nx-hw-003/G3-FULL-GPU-F16-20261214_184529.zip | bd46c6bdad6a1690cb53f0d5404f2b12fb8abbb1c8cadb86a6d29e48261832cf | 8cf6285f0582eafad432b87d473c7473b296ac3a | 5493 |
+| runs/20261214/nx-bench-004-gemma-g0/NX-BENCH-004_20261214_184856_410554.zip | 8155e869678b2bd43905f84bd45bd48bb81c7d2fee755d83683748e80e24dcb0 | 23c868dd9d81b93282a13b6dc08569613d12b351 | 20914 |
+| runs/20261214/nx-bench-004-gemma-g0/report.json | a528b29111254cd64f91cdfc725e2d65e4f60ef4639c357d706361e2c5b385c3 | d9a49ad7bc2cc43527cd803260f6cd4b0c492882 | 6573 |
+| runs/20261214/nx-bench-004-gemma-g0/summary.csv | e590e4f9ad6d0f6b4b175b1edce0e4e7bcd569b49377dad2fceb293dca6d76d7 | 723e681ed3187c1941ac47da024aaa73455dff1b | 253 |
+| runs/20261214/nx-bench-004-gemma-g0/manifest.json | 8aa23cc3148e8f09aac2c58e6f233b5e3849c9aa468584bf3964a157daff2fb8 | 12eccebd1f5579f31a0be4ff790177e8b577f45c | 384 |
+| runs/20261214/nx-bench-004-gemma-g0/calls.json | e76956848422f1e02c6ad6e4932626c8e39eedf9c4fa478b77d3752d15592a78 | ebb5cbf07617253ff8ceb26d16badf042b105284 | 2679 |
+| scripts/nx_bench_004_gemma.py | 631924f350e17c1c2e5f503531e7558e8966975e556d578380919d9abd4c4b21 | 1441356f0a0e4b1b32e8a1fa9e292539fc690218 | 24221 |
+| runs/20261214/supplementary/benchmark-screenshots.zip | ee95b957b5a35dcc6478a6aa088f9232fdbfc39319b91ec98548c3d8a194b1ec | 0f0b9ee5ebc162bae486e87d78e4238da94d99cc | 380706 |
+| runs/20261214/nx-hw-003/gemma-profiles.csv | c7ef1b799d973d4b54475d257d2e78a23dacd00555e33b332381373a24776168 | 46489bc5c59b39aac301692406be17b0df930395 | 582 |
+| runs/20261214/nx-bench-004-gemma-g0/assessment.md | f52a991c8dbf846f2e5d8d5e6ef42011cf3ba88261818d77a4e174b04de290c8 | a2d2ff47540137efda9ab83a4a56f710f1b4b67b | 1546 |
+| profiles/GEMMA4-E4B-G0-F16-512.md | 81249ef8292598829c59b715c52dd46f507926536bcda35bba443feff82b34fd | 1c888203844f9b205e7c1f3e296d892b829fa483 | 1768 |
+| RANKING-20261214.md | c2e30309baa097d122bb972da19bc330e0593b1656a8d8150cca81c2ac3f2ac5 | 86e3492f4c0a84a7b45b138c8be9562d684f0d1c | 4113 |

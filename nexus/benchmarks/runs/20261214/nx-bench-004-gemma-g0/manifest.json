@@ -1,0 +1,16 @@
+{
+  "version": "1.0",
+  "profile": "G0-F16-512",
+  "model": "gemma4:e4b",
+  "endpoint": "http://127.0.0.1:8080/v1/chat/completions",
+  "seed": 42,
+  "max_tokens_per_call": 4096,
+  "deadline_seconds": 720,
+  "request_timeout": 240,
+  "server_profile_operator_declared": true,
+  "holdout_counts": {
+    "capacity": 32,
+    "delivery": 208
+  },
+  "simulation_only": true
+}

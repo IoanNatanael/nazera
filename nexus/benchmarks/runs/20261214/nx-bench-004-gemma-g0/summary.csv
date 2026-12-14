@@ -1,0 +1,13 @@
+metric,value
+score,20.0
+gate,False
+status,INCOMPLETE
+elapsed_seconds,282.19
+capacity_hidden,0.0
+capacity_public_review,0.0
+capacity_regression,0.0
+delivery_hidden,0.0
+delivery_public_review,0.0
+delivery_regression,0.0
+decision,10
+report,10

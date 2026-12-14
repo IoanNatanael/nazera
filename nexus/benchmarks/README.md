@@ -1,10 +1,14 @@
 # NEXUS — Local AI Benchmark Archive
 
-Revision 1.0 | 2026-12-14 | Documentation and evidence only.
+Revision 1.1 | 2026-12-14 | Documentation and evidence only.
 
 **Purpose:** avoid repeating completed experiments and losing negative results. This is the canonical proposed location inside the existing private NAZERA repository. It does not activate models, authorize new tests, or change main/application code. Learning OFF; Restricted; Free-only.
 
 ## Start here
+
+- [Consolidated ranking and disposition](RANKING-20261214.md).
+- [Gemma G0 launch profile](profiles/GEMMA4-E4B-G0-F16-512.md) and [NX-HW-003 measurements](runs/20261214/nx-hw-003/gemma-profiles.csv).
+- [Gemma NX-004 assessment](runs/20261214/nx-bench-004-gemma-g0/assessment.md), [raw report](runs/20261214/nx-bench-004-gemma-g0/report.json), [script](scripts/nx_bench_004_gemma.py).
 
 - [Campaign results](campaign-results.csv): transcribed index, not a standardized cross-campaign ranking.
 - [Evidence inventory](EVIDENCE.md): raw/reconstructed/missing distinctions, original file identifiers and integrity information.
@@ -27,7 +31,7 @@ Original bytes verified against Git blob hashes from supplied files. Synthetic e
 ## Current candidate selection (not production approval)
 
 - Ornith 9B: complex engineering candidate. NX-003 original gate 2/3, R1.1 retest 97/100 gate true. NX-004 Q4-128 80/100 INCOMPLETE, 256/256 predefined functional cases, review truncated and decision JSON rejected.
-- Gemma 4 E4B: consistent generalist, NX-003 95.67 mean, 72/72 final hidden cases; overall gate 0/3. Optimization and operational qualification pending.
+- Gemma 4 E4B: consistent generalist, NX-003 95.67 mean, 72/72 final hidden cases; overall gate 0/3. NX-HW-003 profiles evaluated; G0 F16-512 is preferred provisionally (39.59 t/s). NX-004 G0 20/100 INCOMPLETE (patch/review token limit); decision/report accepted.
 - Nemotron 3.5 Bolt E4B: fast bounded candidate, NX-003 89 mean, overall gate 0/3.
 - Second chance (8K vs finalists 16K): Ornith 1.5 88, MiMo 82, K2 78, all gate false. All final hidden 24/24 but failed completion.
 - NX-002 original operational string-format scoring issue: later interpretation K2 49 vs raw 42; Ornith 1.5 36 vs raw 28. Retain original official totals; corrected scores are annotations, not replacement results.
@@ -43,6 +47,6 @@ Q4-128 26.93 t/s vs standalone default 20.20 on identical 19-token input/1024-to
 
 Before commissioning a new test, consult the existing index, script revision, model blob/quantization, engine build, hardware, context, seed, output budget, timing, scoring and gate criteria. Reuse relevant evidence when it answers the same question. Repeat only for a documented change, inconsistency, validation gap, or required replication. Preserve every run, including failed, stopped, incomplete and inconclusive runs; never replace the original score with a revised score. Add separate correction/interpretation records. Keep raw request/response/report, telemetry, config and script hash when available. Use a unique run ID. Store only authorized synthetic or sanitized evidence; no API secrets, real credentials or model weight blobs. Record gaps explicitly and do not claim remote verification until remote bytes have been retrieved/checked. No unapproved main merge. Prefer one archive in this repository rather than fragmented repos.
 
-## Next work
+## Disposition — 2026-12-14
 
-Inspect the NX-004 original ZIP before retesting. No need to rerun the already-passed functional test simply to recover missing evidence. If review/decision protocol is changed, use a new version and preserve the original score. Gemma and Nemotron optimizations remain untested. No new run authorized by this document.
+Experimental NEXUS work paused by operator; NAZERA is priority. Do not repeat tests or begin WSP/fine-tuning without a documented concrete need and authorization. Codex remains primary. Nemotron llama.cpp optimization not performed. Future GitHub publication only after explicit operator approval. This archive update has operator approval. No new run, main merge, CI or deployment authorized.

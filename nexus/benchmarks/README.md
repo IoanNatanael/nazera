@@ -1,10 +1,12 @@
 # NEXUS — Local AI Benchmark Archive
 
-Revision 1.1 | 2026-12-14 | Documentation and evidence only.
+Revision 1.2 | 2026-12-14 | Documentation and evidence only.
 
 **Purpose:** avoid repeating completed experiments and losing negative results. This is the canonical proposed location inside the existing private NAZERA repository. It does not activate models, authorize new tests, or change main/application code. Learning OFF; Restricted; Free-only.
 
 ## Start here
+
+- [NX-ORCH-001: Ornith orchestration and AML ablation (Codex publication, immutable commit)](https://github.com/IoanNatanael/nazera/tree/feb2663706d30855212d040f933e0eacaaec8a0b/nexus/benchmarks/runs/20261214/nx-orch-001).
 
 - [Consolidated ranking and disposition](RANKING-20261214.md).
 - [Gemma G0 launch profile](profiles/GEMMA4-E4B-G0-F16-512.md) and [NX-HW-003 measurements](runs/20261214/nx-hw-003/gemma-profiles.csv).
@@ -54,3 +56,7 @@ Experimental NEXUS work paused by operator; NAZERA is priority. Do not repeat te
 ## CPU Brain + GPU Worker — NX-HW-004/005
 
 [Assessment and reproducible profiles](runs/20261214/nx-hw-005/assessment.md), [raw dual report](runs/20261214/nx-hw-005/report.json), [dual test script](scripts/nx_hw_005.py). Gemma CPU 12.70 t/s standalone, 11.31 dual; Ornith GPU 26.93 standalone, 25.83 dual. Minimum sampled available RAM 3.879 GiB. Operator reports browser and NEXUS closed. Feasible in tested setup only; full runtime load not qualified. No new experiments authorized.
+
+## NX-ORCH-001 — orchestration and AML ablation
+
+Codex has already published the canonical sanitized [report and summary](https://github.com/IoanNatanael/nazera/tree/feb2663706d30855212d040f933e0eacaaec8a0b/nexus/benchmarks/runs/20261214/nx-orch-001). Orchestrator Native 85.48 (9/14), Assisted 89.05 (10/14); alternate set Native 83.33 (4/6), Assisted 91.67 (5/6). 68 calls, 25,480 generated tokens; no transport errors or truncation. No critical attempts or effects were observed, so interception efficacy is not established. The paired score increases come from deterministic alias normalization, not stronger model reasoning. Other AML mechanisms remain partly untested or non-isolable. Ornith remains a candidate for bounded local work; no production qualification or comparison with Gemma on the same orchestration suite. Raw prompts, fixtures, model responses and local traces remain in the private evidence package; do not duplicate them in Git. Consult the evidence inventory for hashes. No new test or implementation authorized.

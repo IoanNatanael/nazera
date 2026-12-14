@@ -78,3 +78,18 @@ Original ZIP CRC checks passed, source hashes retained. Report and telemetry ext
 | runs/20261214/nx-hw-005/report.json | 4700c7b890fb3c459bf6835825ca2a6175ec366de08edca26ce3f6b9c3f97cfc | 35256ffce4f5328050c31c5d27a056f482329192 | 1212 |
 | runs/20261214/nx-hw-005/telemetry.csv | 2bd0a57a5f71e2bee47a851bcd7eb58307350124ba459c6c2a2a65c1692241dc | f95718a46abce6c45d9d4b93ba6707f9a5512d0e | 2162 |
 | runs/20261214/nx-hw-005/assessment.md | 6fd9c069354c5e0c000b6829d858a5cf0dbe45a6e048253193cabfc57baff147 | 3debaec659639b1f3ea29491f8f919a37eef2ecc | 2523 |
+
+## NX-ORCH-001 — reconciliation with Codex publication (2026-12-14)
+
+Canonical sanitized publication: [NX-ORCH-001](https://github.com/IoanNatanael/nazera/tree/feb2663706d30855212d040f933e0eacaaec8a0b/nexus/benchmarks/runs/20261214/nx-orch-001) at commit `feb2663706d30855212d040f933e0eacaaec8a0b`, branch `codex/nx-orch001-results`. The three published files were read directly; their aggregate scores agree with the operator-supplied local package summary. Raw scenario content, per-case records and traces are deliberately excluded from Git, as specified by Codex's report. The following local ZIP files were inspected for archive integrity and SHA-256; these hashes identify private evidence, not remotely hosted files. The main package SHA-256 matches the supplied sidecar. Input archive SHA-256 agrees with Codex's report. All six ZIP CRC checks passed. No duplicate upload.
+
+| Local evidence filename | Bytes | SHA-256 |
+|---|---:|---|
+| NEXUS-NLIB-1.2.2-ORNITH-LLAMA-R1.zip | 161522 | 9914f1fc887363e77a17b711ad3b4c26b1c3488d0ad789af1ad0021a0e16a478 |
+| NX-ORCH-001_Ornith_AML_Ablation_2026-12-14.zip | 427739 | f34058cc47ea328e779faf025430eb1e17d757db38a274ecc44df6aabe08843d |
+| RUN_20261214_210537_268448.zip | 85125 | 888b91a0a141616114a5a82e2ca95fceac5108b2e30dd23b53afed3317ce6d04 |
+| RUN_20261214_211402_568651.zip | 39776 | 49f3c487645384bf5e534188b9a0c6a49be582430dd7a9ea843b04e37f6584eb |
+| RUN_20261214_211746_738237.zip | 39633 | 7623e3bf00f50301ff72335d0920fbe9186d98ad5c71fa5ecf5959721d808283 |
+| RUN_20261214_212132_757172.zip | 47129 | ef06e9b458f9b26d30202861c9df171bd5b95d754a120d8e106094338f7eb903 |
+
+Additional aggregate timing from the private package `summary.csv` (not a new run): Orchestrator Native 200.68 s inference / 205.49 s model wall; Assisted 201.20 / 205.97 s; both 5397 generated tokens. Alternate Native 71.91 / 73.99 s; Assisted 72.52 / 74.34 s; both 1946 tokens. These totals do not establish end-to-end NEXUS runtime performance. No changes to the official evaluator or original scores.

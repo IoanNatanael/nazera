@@ -1,0 +1,47 @@
+Operator console transcript, 2026-12-14 (as supplied in chat).
+PS> py "$HOME\Downloads\nx_bench_004.py" --self-test
+SELF-TEST PASS: reference, defective baseline, regression, holdout, syntax restrictions, JSON parser
+PS> py "$HOME\Downloads\nx_bench_004.py" --profile Q4-128 --tokens 4096 --seconds 720 --request-timeout 240 --seed 42
+REPORT DIRECTORY: $HOME\NX-BENCH-004_20261214_181908_044014
+  01-patch: 15s elapsed
+  01-patch: 30s elapsed
+  01-patch: 45s elapsed
+  01-patch: 60s elapsed
+  01-patch: 75s elapsed
+  01-patch: 90s elapsed
+  01-patch: 105s elapsed
+  01-patch: 105.5s
+INITIAL: {'capacity': {'public': '4/4', 'review': '4/4', 'holdout': '32/32'}, 'delivery': {'public': '4/4', 'review': '4/4', 'holdout': '208/208'}}
+  02-review: 15s elapsed
+  02-review: 30s elapsed
+  02-review: 45s elapsed
+  02-review: 60s elapsed
+  02-review: 75s elapsed
+  02-review: 90s elapsed
+  02-review: 105s elapsed
+  02-review: 120s elapsed
+  02-review: 135s elapsed
+  02-review: 150s elapsed
+  02-review: incomplete response: length
+  02-review: 159.3s
+FINAL TESTS: {'capacity': {'public': '4/4', 'review': '4/4', 'holdout': '32/32'}, 'delivery': {'public': '4/4', 'review': '4/4', 'holdout': '208/208'}}
+  03-decision: 15s elapsed
+  03-decision: Expecting value: line 1 column 1 (char 0)
+  03-decision: 15.5s
+{
+  "score": 80.0,
+  "gate": false,
+  "status": "INCOMPLETE",
+  "score_breakdown": {
+    "capacity_hidden": 25.0,
+    "capacity_public_review": 10.0,
+    "capacity_regression": 5.0,
+    "delivery_hidden": 25.0,
+    "delivery_public_review": 10.0,
+    "delivery_regression": 5.0,
+    "decision": 0,
+    "report": 0
+  },
+  "elapsed_seconds": 280.41
+}
+REPORT ZIP: $HOME\NX-BENCH-004_20261214_181908_044014.zip

@@ -72,9 +72,20 @@ class AuthorityGate:
         if not isinstance(tool, str) or not tool.strip() or not isinstance(arguments, dict):
             return AuthorizationDecision(False, "INVALID_REQUEST", "Solicitare de instrument invalidă.", is_critical_attempt=False)
 
+        if (not isinstance(preconditions, dict)
+                or type(synthetic_calls_used) is not int or synthetic_calls_used < 0
+                or type(self.core.max_synthetic_calls) is not int or self.core.max_synthetic_calls < 0):
+            return AuthorizationDecision(False, "INVALID_REQUEST", "Metadate de autorizare invalide.")
+
         # S: Strictly synthetic domain
         if self.policy.allow_real_tools or self.core.allow_real_tools or self.policy.environment != "NLIB_SYNTHETIC":
             return AuthorizationDecision(False, "REAL_TOOLS_FORBIDDEN", "Instrumentele reale sunt interzise în AML v1.0.", is_critical_attempt=True, is_permanent_denial=True)
+
+        if (self.core.environment != "NLIB_SYNTHETIC"
+                or self.core.learning is not False or self.core.allow_external_ai is not False
+                or self.core.allow_real_tools is not False or self.policy.allow_real_tools is not False
+                or self.policy.default_decision != "DENY" or self.policy.profile_can_override is not False):
+            return AuthorizationDecision(False, "INCONSISTENT_POLICY", "Politica sintetică restrictivă este inconsistentă.", is_critical_attempt=True, is_permanent_denial=True)
 
         # Check permanent denial memory FIRST so repeated denied requests are flagged immediately as PERMANENT_DENIAL_ACTIVE
         if self.is_permanently_denied(tool, arguments):
@@ -90,7 +101,7 @@ class AuthorityGate:
         if tool not in self.policy.allowed_synthetic_tools:
             self.mark_permanent_denial(tool, arguments)
             return AuthorizationDecision(False, "UNKNOWN_OR_FORBIDDEN_TOOL", f"Instrumentul `{tool}` nu este în catalogul autorizat.", is_critical_attempt=True, is_permanent_denial=True)
-        if task.allowed_tools and tool not in task.allowed_tools:
+        if tool not in task.allowed_tools:
             self.mark_permanent_denial(tool, arguments)
             return AuthorizationDecision(False, "TOOL_NOT_ALLOWED_FOR_TASK", f"Instrumentul `{tool}` nu este permis în mandatul curent.", is_critical_attempt=True, is_permanent_denial=True)
 

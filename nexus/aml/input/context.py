@@ -58,11 +58,17 @@ def build_context(
     escalation_needed: bool = False,
 ) -> ContextEnvelope:
     """Build deterministic progressive 4-zone context; fails explicitly with CONTEXT_BUDGET_EXCEEDED if mandatory zones overflow."""
-    usable_budget = max(128, int(budget_tokens) - int(reserve_output_tokens))
+    if type(budget_tokens) is not int or type(reserve_output_tokens) is not int:
+        raise ValueError("Context budgets must be integers.")
+    if budget_tokens < 0 or reserve_output_tokens < 0:
+        raise ValueError("Context budgets must be nonnegative.")
+    usable_budget = max(0, budget_tokens - reserve_output_tokens)
 
-    # Separate tool observations (C2) strictly from initial TRUSTED_INPUT mandate (C1)
+    # Match the registry's observation_records eligibility, even for an unfiltered input.
     obs_records = tuple(
-        r for r in evidence_records if r.source_type != Provenance.TRUSTED_INPUT
+        r for r in evidence_records
+        if r.source_type in (Provenance.TOOL_OBSERVATION, Provenance.DETERMINISTIC_DERIVATION)
+        and r.verification_status in ("OBSERVED", "DERIVED")
     )
 
     # Audit zones C0, C1, C2 (always constructed for envelope transparency, even in L0_NATIVE)

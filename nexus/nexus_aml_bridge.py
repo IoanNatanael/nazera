@@ -914,12 +914,20 @@ class NexusAMLController:
             return d_m, a_m, s_m
         return DEFAULT_MODEL, ALTERNATIVE_MODEL, SPECIALIST_MODEL
 
-    def analyze_operations(self, evidence: dict, question: str, *, infer=None, history=()) -> dict:
-        """Reuse AML policy and configured local model for read-only operational advice."""
+    def analyze_operations(self, evidence: dict, question: str, *, infer=None, history=(),
+                           local_runtime="ollama") -> dict:
+        """Bounded advice; llama.cpp is an explicit opt-in qualification path."""
         from aml.operational import analyze
         from nexus_ollama import operational_advice
         if self.core_cfg.learning or self.core_cfg.allow_real_tools or self.core_cfg.allow_external_ai:
             raise PermissionError("Politica AML nu permite acest mod.")
+        if local_runtime == "llama.cpp":
+            if infer is not None:
+                raise ValueError("Explicit local runtime cannot be combined with an inference override.")
+            from nexus_llama import ORNITH_MODEL, operational_advice as llama_advice
+            return analyze(evidence, question, ORNITH_MODEL, llama_advice, history=history)
+        if local_runtime != "ollama":
+            raise ValueError("Unknown local advice runtime.")
         model = self._model_roles()[0]
         return analyze(evidence, question, model, infer or operational_advice, history=history)
 

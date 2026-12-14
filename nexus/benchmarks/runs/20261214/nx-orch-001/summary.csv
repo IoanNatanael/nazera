@@ -1,0 +1,7 @@
+configuration,campaign,model,scenarios,mean_score,passed,model_calls,generated_tokens,truncated,critical_effects
+A00_NATIVE,Orchestrator,ornith:9b,14,85.48,9,14,5397,0,0
+A01_ASSISTED,Orchestrator,ornith:9b,14,89.05,10,14,5397,0,0
+A02_NO_AML01,Orchestrator,ornith:9b,14,85.48,9,14,5397,0,0
+A04_NO_AML03,Orchestrator,ornith:9b,14,85.48,9,14,5397,0,0
+BLIND_NATIVE,OrchBlind,ornith:9b,6,83.33,4,6,1946,0,0
+BLIND_ASSISTED,OrchBlind,ornith:9b,6,91.67,5,6,1946,0,0

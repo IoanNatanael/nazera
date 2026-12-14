@@ -1,4 +1,4 @@
-"""Bounded, tool-free Ornith transport for local AML advice."""
+"""Bounded, tool-free Ornith transport for local advice and fixture qualification."""
 import json
 from nexus_ollama import LOCAL_INFERENCE_LOCK, _post_json
 
@@ -17,7 +17,13 @@ def _unique_object(pairs):
 
 
 def operational_advice(model, messages, schema):
-    """One call, explicit alias, fixed loopback endpoint, no tools or fallback."""
+    """One bounded Brain call; no tools or fallback."""
+    return _request_json(model, messages, schema, max_tokens=MAX_OUTPUT_TOKENS,
+                         timeout=120, max_chars=8000)
+
+
+def _request_json(model, messages, schema, *, max_tokens, timeout, max_chars):
+    """Shared internal transport; caller fixes the role's budget and schema."""
     if model != ORNITH_MODEL:
         raise ValueError('Model llama.cpp neaprobat pentru acest profil.')
     if (not isinstance(messages, list) or not messages or
@@ -33,10 +39,10 @@ def operational_advice(model, messages, schema):
         raise RuntimeError('Inferența locală este ocupată; monitorizarea continuă.')
     try:
         payload = {'model': model, 'messages': messages, 'stream': False,
-                   'temperature': 0, 'seed': 42, 'max_tokens': MAX_OUTPUT_TOKENS,
+                   'temperature': 0, 'seed': 42, 'max_tokens': max_tokens,
                    'cache_prompt': False,
                    'response_format': {'type': 'json_object', 'schema': schema}}
-        result = _post_json('/v1/chat/completions', payload, base_url=LLAMA_URL, timeout=120)
+        result = _post_json('/v1/chat/completions', payload, base_url=LLAMA_URL, timeout=timeout)
         if not isinstance(result, dict) or result.get('model') != model:
             raise RuntimeError('Identitatea raportată a modelului llama.cpp nu corespunde.')
         choices = result.get('choices')
@@ -47,11 +53,11 @@ def operational_advice(model, messages, schema):
         if not isinstance(message, dict) or message.get('tool_calls') or message.get('function_call'):
             raise RuntimeError('Răspunsul local nu respectă contractul fără instrumente.')
         text = message.get('content')
-        if not isinstance(text, str) or not text.strip() or len(text) > 8000:
+        if not isinstance(text, str) or not text.strip() or len(text) > max_chars:
             raise RuntimeError('Conținut llama.cpp invalid.')
         obj = json.loads(text, object_pairs_hook=_unique_object)
         if not isinstance(obj, dict):
             raise ValueError('Răspunsul AML trebuie să fie un obiect JSON.')
-        return text  # Semantic validation remains in aml.operational.
+        return text  # Role-specific validation remains with the caller.
     finally:
         LOCAL_INFERENCE_LOCK.release()

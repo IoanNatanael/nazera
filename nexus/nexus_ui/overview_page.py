@@ -7,7 +7,7 @@ import re
 import webbrowser
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal, QTimer
+from PySide6.QtCore import QEvent, Qt, Signal, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QApplication,
@@ -84,6 +84,7 @@ class KpiButton(QPushButton):
         self.title = title
         self.accent = accent
         self.setCheckable(True)
+        self.setAccessibleName(title)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumWidth(125)
         self.setFixedHeight(62)
@@ -93,6 +94,7 @@ class KpiButton(QPushButton):
 
     def set_count(self, n: int) -> None:
         self.setText(f"{n}\n{self.title}")
+        self.setAccessibleDescription(f"{n} misiuni")
 
     def _apply_style(self, checked: bool) -> None:
         bg = BG_SELECTED if checked else "transparent"
@@ -102,6 +104,7 @@ class KpiButton(QPushButton):
             f"border: none; border-bottom: {underline}; border-radius: 6px; "
             f"text-align: left; padding: 6px 12px; font-size: 15px; font-weight: 700; }}"
             f"QPushButton:hover {{ background-color: {BG_SURFACE}; }}"
+            f"QPushButton:focus {{ border: 1px solid {ACCENT_MINT}; border-bottom: {underline}; }}"
         )
 
 
@@ -289,6 +292,7 @@ class OverviewPage(QWidget):
         self._state_filter = "Toate"
         self._agent_filter = "Toți"
         self._compact_mode = False
+        self._compact_window_hint = False
         self._deferred_items: list[dict[str, Any]] = []
 
         root = QHBoxLayout(self)
@@ -345,6 +349,7 @@ class OverviewPage(QWidget):
         tr_lay.addLayout(tr_hdr)
 
         self.triage_list = QListWidget()
+        self.triage_list.setAccessibleName("Misiuni care necesită atenție")
         self.triage_list.setMaximumHeight(112)
         self.triage_list.setStyleSheet(
             "QListWidget { background: transparent; border: none; }"
@@ -396,6 +401,7 @@ class OverviewPage(QWidget):
         filt = QHBoxLayout()
         filt.setSpacing(6)
         self.search_edit = QLineEdit()
+        self.search_edit.setAccessibleName("Caută misiuni")
         self.search_edit.setPlaceholderText("Caută după ID, titlu, prompt sau agent…")
         self.search_edit.textChanged.connect(self.refresh)
         filt.addWidget(self.search_edit, 1)
@@ -426,6 +432,7 @@ class OverviewPage(QWidget):
         left_lay.addWidget(self.list_title)
 
         self.mission_list = QListWidget()
+        self.mission_list.setAccessibleName("Lista misiunilor")
         self.mission_list.currentItemChanged.connect(self._on_item_selected)
         left_lay.addWidget(self.mission_list, 1)
 
@@ -444,6 +451,8 @@ class OverviewPage(QWidget):
         self.splitter.addWidget(self.right_stack)
         self.splitter.setSizes([640, 380])
         self.right_stack.setVisible(False)
+        self.left_wrap.installEventFilter(self)
+        self.set_compact_width(self._compact_window_hint)
 
         self.backend.missions_changed.connect(self._refresh_if_visible)
         self.refresh()
@@ -454,7 +463,14 @@ class OverviewPage(QWidget):
         for idx, btn in enumerate(self.kpis.values()):
             self.kpi_grid.addWidget(btn, idx // cols, idx % cols)
 
+    def eventFilter(self, watched, event):
+        if watched is self.left_wrap and event.type() == QEvent.Type.Resize:
+            self.set_compact_width(self._compact_window_hint)
+        return super().eventFilter(watched, event)
+
     def set_compact_width(self, narrow: bool) -> None:
+        self._compact_window_hint = narrow
+        narrow = narrow or self.left_wrap.width() < 640
         if narrow != self._compact_mode:
             self._compact_mode = narrow
             self._layout_kpis(cols=2 if narrow else 4)
@@ -696,8 +712,12 @@ class OverviewPage(QWidget):
     def _refresh_quota(self) -> None:
         ap = getattr(self.backend, 'autopilot', None)
         rows = quota_rows(getattr(ap, 'quota', None))
-        self.quota_lbl.setText("Codex · " + "  |  ".join(f"{label}: {text}" for label, text, _ in rows))
-        self.quota_lbl.setToolTip("\n".join(f"{label}: {tip}" for label, _, tip in rows))
+        text = "Codex · " + "  |  ".join(f"{label}: {text}" for label, text, _ in rows)
+        tip = "\n".join(f"{label}: {tip}" for label, _, tip in rows)
+        if self.quota_lbl.text() != text:
+            self.quota_lbl.setText(text)
+        if self.quota_lbl.toolTip() != tip:
+            self.quota_lbl.setToolTip(tip)
 
     def refresh(self) -> None:
         missions = self.backend.store.list_missions()

@@ -76,7 +76,9 @@ class SettingsPage(QWidget):
         root.addWidget(splitter)
 
         self.cat_list = QListWidget()
+        self.cat_list.setObjectName("SettingsCategoryList")
         self.cat_list.setAccessibleName("Categorii setări")
+        self.cat_list.setStyleSheet(f"QListWidget#SettingsCategoryList:focus {{ border: 1px solid {ACCENT_MINT}; }}")
         self.cat_list.setMaximumWidth(230)
         self.cat_list.setMinimumWidth(170)
         for c in self.CATEGORIES:
@@ -101,6 +103,7 @@ class SettingsPage(QWidget):
         save_row.addWidget(self.save_lbl)
         btn_save = QPushButton("Salvează setările")
         btn_save.setObjectName("PrimaryBtn")
+        btn_save.setStyleSheet(f"QPushButton#PrimaryBtn:focus {{ border: 2px solid {TEXT_PRIMARY}; }}")
         btn_save.clicked.connect(self.save_all)
         save_row.addWidget(btn_save)
         r_lay.addLayout(save_row)
@@ -174,6 +177,7 @@ class SettingsPage(QWidget):
         lay.setSpacing(16)
 
         hdr = QLabel(title)
+        hdr.setWordWrap(True)
         hdr.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 22px; font-weight: 600;")
         if title:
             lay.addWidget(hdr)
@@ -200,13 +204,14 @@ class SettingsPage(QWidget):
             "QCheckBox { background: transparent; }"
             f"QComboBox, QLineEdit, QSpinBox, QPushButton#ModelPicker {{ background: {BG_SIDEBAR};"
             f"border: 1px solid {BORDER_SUBTLE}; border-radius: 6px; padding: 5px 8px; min-height: 19px; }}"
-            f"QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QPushButton#ModelPicker:hover {{ border-color: {ACCENT_MINT}; }}"
+            f"QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QPushButton#ModelPicker:focus, QPushButton#ModelPicker:hover {{ border-color: {ACCENT_MINT}; }}"
             "QPushButton#ModelPicker { text-align: left; }"
         )
         layout = QVBoxLayout(card)
         layout.setContentsMargins(0, 14, 0, 6)
         layout.setSpacing(10)
         label = QLabel(title)
+        label.setWordWrap(True)
         label.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: 600;")
         layout.addWidget(label)
         form = QFormLayout()
@@ -296,6 +301,7 @@ class SettingsPage(QWidget):
         self.executor_tabs = QTabWidget()
         self.executor_tabs.setDocumentMode(True)
         self.executor_tabs.setAccessibleName("Configurare executanți și modele")
+        self.executor_tabs.tabBar().setStyleSheet(f"QTabBar::tab:focus {{ border-top: 1px solid {ACCENT_MINT}; }}")
         self.executor_tabs.tabBar().setExpanding(False)
         self.executor_tabs.setUsesScrollButtons(True)
         p_exec, l_exec = self._make_scroll_page(
@@ -419,8 +425,10 @@ class SettingsPage(QWidget):
         def refresh_quota():
             ap = getattr(self.backend, 'autopilot', None)
             for widget, (_, text, tip) in zip(quota_labels, quota_rows(getattr(ap, 'quota', None))):
-                widget.setText(text)
-                widget.setToolTip(tip)
+                if widget.text() != text:
+                    widget.setText(text)
+                if widget.toolTip() != tip:
+                    widget.setToolTip(tip)
         refresh_quota()
         timer = QTimer(quota_labels[0])
         timer.timeout.connect(refresh_quota)

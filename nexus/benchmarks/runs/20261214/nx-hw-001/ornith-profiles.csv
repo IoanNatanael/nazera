@@ -1,0 +1,5 @@
+model,engine,profile,context,kv_k,kv_v,fit_target_mib,gpu_snapshot_mib,generation_tps,prompt_tps,prompt_tokens,output_tokens,comparison
+ornith:9b,Ollama,NX-BENCH-003-R11,16384,unknown,unknown,,4213,16.56,,,,different_workload
+ornith:9b,llama.cpp,Standard,16384,default,default,512,4717,20.198219362099955,30.165146237453683,19,1024,same_raw_prompt
+ornith:9b,llama.cpp,Q8-256,16384,q8_0,q8_0,256,5051,24.167503335552507,53.32061122258549,19,1024,same_raw_prompt
+ornith:9b,llama.cpp,Q4-128,16384,q4_0,q4_0,128,5200,26.929817578521348,52.17185959728816,19,1024,same_raw_prompt

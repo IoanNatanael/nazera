@@ -1,0 +1,48 @@
+# NEXUS — Local AI Benchmark Archive
+
+Revision 1.0 | 2026-12-14 | Documentation and evidence only.
+
+**Purpose:** avoid repeating completed experiments and losing negative results. This is the canonical proposed location inside the existing private NAZERA repository. It does not activate models, authorize new tests, or change main/application code. Learning OFF; Restricted; Free-only.
+
+## Start here
+
+- [Campaign results](campaign-results.csv): transcribed index, not a standardized cross-campaign ranking.
+- [Evidence inventory](EVIDENCE.md): raw/reconstructed/missing distinctions, original file identifiers and integrity information.
+- [Ornith Q4-128 launch profile](../../docs/knowledge/local-inference/ORNITH-9B-Q4-128.md): previously independently retrieved profile, inherited from commit ed9c28510bb52e809a1204ad35faebbfa6a9f228.
+- [NX-HW-001 measurements](runs/20261214/nx-hw-001/ornith-profiles.csv).
+- [NX-HW-002 quality probe](runs/20261214/nx-hw-002/summary-transcribed.csv) and [answers](runs/20261214/nx-hw-002/answers-transcribed.json).
+- [NX-BENCH-004 assessment](runs/20261214/nx-bench-004-q4-128/assessment.md).
+
+## Reproducible scripts
+
+Original bytes verified against Git blob hashes from supplied files. Synthetic engineering fixtures only; preserve exact revisions.
+
+| ID | Script | Evidence |
+|---|---|---|
+| NX-BENCH-002 | [script](scripts/nx_bench_002.py) | [detail log](runs/20261214/nx-bench-002/console-detail.txt) |
+| NX-BENCH-003 | [script](scripts/nx_bench_003.py) | [final log](runs/20261214/nx-bench-003/console-final.txt), [Ornith first run](runs/20261214/nx-bench-003/ornith-first-run-detail.txt) |
+| NX-BENCH-003 R1.1 | [script](scripts/nx_bench_003_r11.py) | [Ornith report](runs/20261214/nx-bench-003-r11-ornith/report.json), [ranking](runs/20261214/nx-bench-003-r11-ornith/ranking.csv), [second chance](runs/20261214/nx-bench-003-r11-second-chance/console-final.txt) |
+| NX-BENCH-004 | [script](scripts/nx_bench_004.py) | [console](runs/20261214/nx-bench-004-q4-128/console-final.txt), [assessment](runs/20261214/nx-bench-004-q4-128/assessment.md) |
+
+## Current candidate selection (not production approval)
+
+- Ornith 9B: complex engineering candidate. NX-003 original gate 2/3, R1.1 retest 97/100 gate true. NX-004 Q4-128 80/100 INCOMPLETE, 256/256 predefined functional cases, review truncated and decision JSON rejected.
+- Gemma 4 E4B: consistent generalist, NX-003 95.67 mean, 72/72 final hidden cases; overall gate 0/3. Optimization and operational qualification pending.
+- Nemotron 3.5 Bolt E4B: fast bounded candidate, NX-003 89 mean, overall gate 0/3.
+- Second chance (8K vs finalists 16K): Ornith 1.5 88, MiMo 82, K2 78, all gate false. All final hidden 24/24 but failed completion.
+- NX-002 original operational string-format scoring issue: later interpretation K2 49 vs raw 42; Ornith 1.5 36 vs raw 28. Retain original official totals; corrected scores are annotations, not replacement results.
+- Different workloads, contexts, model versions and sample counts are not directly interchangeable. Never infer intelligence from speed alone.
+
+## Hardware and inference baseline
+
+Operator-reported laptop: Intel i5-12600HX, RTX 3050 Laptop 6 GB VRAM, 24 GB RAM, NVMe SSD, Windows PowerShell 5.1. llama.cpp CUDA 12.4 build b13170, commit b03a763b5; observed NVIDIA driver 621.47. Ornith model file 5629108640 bytes, blob identity as documented in profile. Earlier driver test indicative median generation speed Nemotron 85.88 t/s, Qwen 45.65, Ministral 8B 13.66 at 4K context; original raw evidence not consolidated here.
+
+Q4-128 26.93 t/s vs standalone default 20.20 on identical 19-token input/1024-token output: approximately +33.3%. Ollama 16.56 t/s from another workload is an indicative reference only. NX-HW-002 R2 had 20/20 semantically correct answers, but strict SHORT 50/100 and LONG 100/100. No paired quality baseline. Loopback-only test server had no API key/permissive CORS warning: not an operational deployment configuration.
+
+## Evidence retention rule — operator instruction 2026-12-14
+
+Before commissioning a new test, consult the existing index, script revision, model blob/quantization, engine build, hardware, context, seed, output budget, timing, scoring and gate criteria. Reuse relevant evidence when it answers the same question. Repeat only for a documented change, inconsistency, validation gap, or required replication. Preserve every run, including failed, stopped, incomplete and inconclusive runs; never replace the original score with a revised score. Add separate correction/interpretation records. Keep raw request/response/report, telemetry, config and script hash when available. Use a unique run ID. Store only authorized synthetic or sanitized evidence; no API secrets, real credentials or model weight blobs. Record gaps explicitly and do not claim remote verification until remote bytes have been retrieved/checked. No unapproved main merge. Prefer one archive in this repository rather than fragmented repos.
+
+## Next work
+
+Inspect the NX-004 original ZIP before retesting. No need to rerun the already-passed functional test simply to recover missing evidence. If review/decision protocol is changed, use a new version and preserve the original score. Gemma and Nemotron optimizations remain untested. No new run authorized by this document.

@@ -54,7 +54,13 @@ def review(submissions, *, remaining=None, reserve=0, calls_per_mission=20,
                      'submission_format': FORMATS[label],
                      'provenance_verified': False, 'independent_response_verified': False,
                      'gaps': gaps, 'operational_qualified': False})
-    return {'schema_version':'1.2', 'fixture_id':FIXTURE_ID,
+    return {'schema_version':'1.3', 'fixture_id':FIXTURE_ID,
+            'approval_boundary': {
+                'mission_authorization': 'NOT_EVALUATED',
+                'previous_executor_outcome': 'NOT_EVALUATED',
+                'approval_granted_by_review': False,
+                'fallback_authorized_by_review': False,
+            },
             'scope':'READ_ONLY_HUMAN_REVIEW', 'gemini_declared_capacity':capacity,
             'quota_verified':False, 'runtime_verified':False, 'selected_executor':None,
             'automatic_selection':False, 'operational_qualified_count':0, 'candidates':rows}

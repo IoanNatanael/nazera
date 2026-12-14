@@ -51,7 +51,7 @@ class ExecutorStatusTests(unittest.TestCase):
 
     def test_unchecked_candidates_have_unknown_runtime(self):
         result = review([], inventory={})
-        self.assertEqual(result['schema_version'], '1.2')
+        self.assertEqual(result['schema_version'], '1.3')
         for label in ('codex', 'ollama', 'groq', 'nvidia', 'openrouter'):
             row = self.row(result, label)
             self.assertEqual(row['local_presence'], 'NOT_CHECKED')

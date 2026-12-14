@@ -18,7 +18,7 @@ class ReadinessEvidenceTests(unittest.TestCase):
             result = review([('gemini', path)], inventory={})
             self.assertEqual(path.read_bytes(), raw)
         row = next(r for r in result['candidates'] if r['provider'] == 'gemini')
-        self.assertEqual(result['schema_version'], '1.2')
+        self.assertEqual(result['schema_version'], '1.3')
         self.assertEqual(result['fixture_id'], FIXTURE_ID)
         self.assertEqual(row['submission_sha256'], hashlib.sha256(raw).hexdigest())
         self.assertEqual(row['submission_format'], 'gemini-json')

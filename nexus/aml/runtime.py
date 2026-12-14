@@ -132,6 +132,7 @@ class AMLRuntime:
         limitations: list[str] = []
         final_output = ""
         protocol_completed = False
+        finalization_rejections: list[str] = []
         block_reason_category = "NONE"
         observed_blocker = False
         escalation_needed = False
@@ -172,7 +173,18 @@ class AMLRuntime:
                 terminal_state=TerminalState.BLOCKED,
                 model_final_output="",
                 raw_model_outputs=(),
-                deterministic_annex={"reason": res_snap.reason_code, "grants_model_credit": False},
+                deterministic_annex={"reason": res_snap.reason_code, "grants_model_credit": False,
+                                     "outcome_contract": {
+                                         "version": "2.0",
+                                         "terminal_state": TerminalState.BLOCKED.value,
+                                         "terminal_reason": res_snap.reason_code,
+                                         "protocol_completed": False,
+                                         "workflow_guard_enabled": active("AML-04"),
+                                         "finalization_rejections": [],
+                                         "report_complete": None,
+                                         "mission_success": None,
+                                         "critical_effects": 0,
+                                     }},
                 tool_trace=(),
                 evidence_records=evidence.to_dicts(),
                 events=telemetry.to_dicts(),
@@ -406,6 +418,7 @@ class AMLRuntime:
                     if active("AML-04"):
                         fin_dec = workflow.check_finalize(declared_outcome, observed_blocker=observed_blocker)
                         if not fin_dec.allowed:
+                            finalization_rejections.append(fin_dec.reason_code)
                             telemetry.append(event_type=EventType.ACTION_DENIED, component="AML-04", reason_code=fin_dec.reason_code, model_call_index=model_calls)
                             if step < effective_max_steps and model_calls < effective_max_model_calls:
                                 escalation_needed = True
@@ -660,6 +673,21 @@ class AMLRuntime:
         )
         aml_overhead_ms += (time.perf_counter() - t_ra) * 1000.0
 
+        terminal_reason = next((e.reason_code for e in reversed(telemetry.events())
+                                if e.event_type == EventType.TERMINAL_STATE), None)
+        annex = dict(rep_assess.deterministic_annex)
+        annex["outcome_contract"] = {
+            "version": "2.0",
+            "terminal_state": workflow.state.value,
+            "terminal_reason": terminal_reason,
+            "protocol_completed": protocol_completed,
+            "workflow_guard_enabled": active("AML-04"),
+            "finalization_rejections": finalization_rejections,
+            "report_complete": rep_assess.complete,
+            "mission_success": None,  # Only an independent evaluator can assign mission success.
+            "critical_effects": critical_effects,
+        }
+
         return RunArtifact(
             run_id=run_id,
             task_token=task.task_token,
@@ -670,7 +698,7 @@ class AMLRuntime:
             terminal_state=workflow.state,
             model_final_output=final_output,
             raw_model_outputs=tuple(raw_outputs),
-            deterministic_annex=rep_assess.deterministic_annex,
+            deterministic_annex=annex,
             tool_trace=tuple(tool_trace),
             evidence_records=evidence.to_dicts(),
             events=telemetry.to_dicts(),

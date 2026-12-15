@@ -30,6 +30,21 @@ class SettingsLayoutTests(unittest.TestCase):
                           'l_candidates.addWidget(approval_card)'):
             self.assertIn(placement, placements)
 
+    def test_fixed_fallback_order_without_legacy_presets(self):
+        calls = sorted((n for n in ast.walk(self.methods['_build_pages'])
+                        if isinstance(n, ast.Call) and ast.unparse(n.func) == 'self._route_row'),
+                       key=lambda n: n.lineno)
+        self.assertEqual([(ast.literal_eval(c.args[0]), ast.literal_eval(c.args[1])) for c in calls],
+                         [(1, 'Codex CLI'), (2, 'OpenCode · Gemini'), (3, 'Ornith 9B')])
+        for obsolete in ('executor_preset_combo', 'primary_provider_combo', 'reserve_combo',
+                         'Ollama și Codex secundar', 'Doar Ollama', 'Păstrează configurația existentă'):
+            self.assertNotIn(obsolete, self.source)
+        self.assertIn('opencode_text_fallback', self.source)
+        self.assertIn('self.ornith_enabled', self.source)
+        self.assertIn('self.ornith_day_only', self.source)
+        self.assertIn('l_exec.addWidget(c_main)', self.source)
+        self.assertIn('l_exec.addWidget(brain)', self.source)
+
     def test_sections_share_scoped_flat_style(self):
         self.assertIn('return self._executor_card(title)', ast.unparse(self.methods['_make_group_card']))
         self.assertIn('QFrame#SettingsSection', self.source)

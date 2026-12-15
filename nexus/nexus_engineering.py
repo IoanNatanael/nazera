@@ -126,7 +126,12 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
                  supports_stop=True,supports_intervention=False,terminal_pause=True)
     with ap._lock:
         ap._local_mission_controls[mid]=control
-    combined=CombinedCancel(cancel.is_set,fenced,control['cancel_event'].is_set,control['pause_event'].is_set)
+    def attempt_lost():
+        row=store.get(mid)
+        return (not row or row.get('attempt_id')!=attempt
+                or row.get('actual_executor')!='OPENCODE'
+                or row.get('state') not in ('DISPATCHED','RUNNING'))
+    combined=CombinedCancel(cancel.is_set,fenced,attempt_lost,control['cancel_event'].is_set,control['pause_event'].is_set)
     result=blocked('ENGINEERING_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
     try:
         # Dependencies that are not in the authorized source tree cannot be
@@ -453,7 +458,7 @@ def main():
     import argparse
     from nexus_paths import resolve_user_data_root
     from nexus_orchestrator import OrchestratorStore
-    parser=argparse.ArgumentParser(description='NEXUS · OpenCode · aprobare locală')
+    parser=argparse.ArgumentParser(description='NEXUS · OpenCode · historical snapshot evidence only')
     parser.add_argument('--registry',type=Path)
     parser.add_argument('mission')
     actions=parser.add_mutually_exclusive_group(required=True)
@@ -464,28 +469,22 @@ def main():
     parser.add_argument('--destination',type=Path)
     parser.add_argument('--message')
     args=parser.parse_args()
+    if args.approve_public or args.resume_reviewed:
+        parser.error('Snapshot approval/replay retired. Use a validated project mandate; reconcile old evidence without replay.')
     root=args.registry or resolve_user_data_root()/'orchestrator-data'
     if not (root/'nexus_v09.sqlite3').is_file(): parser.error('Registru inexistent')
     store=OrchestratorStore(root)
     try:
         mid=args.mission
-        if args.approve_public:
-            data=json.loads(args.approve_public.read_text(encoding='utf8'))
-            if data.pop('prompt_hash',None)!=store.get(mid)['prompt_hash']:
-                raise ValueError('Verifică mandatul înainte de aprobare')
-            print(authorize(store,mid,**data)['key'])
-        elif args.resume_reviewed:
-            resume_reviewed(store,mid,checkpoint_sha256=args.resume_reviewed,completed_and_next=args.message or '')
-        else:
-            spec=json.loads(store.get_setting('engineering:'+mid))
-            folder=LAB/(spec['key']+'-'+str(spec['attempt']))
-            if store.get(mid)['state'] not in ('RESULT_READY','REPORTED'):
-                raise ValueError('Rezultat neverificat')
-            if args.prepare_branch:
-                print(prepare_branch(spec,folder,args.prepare_branch))
-            elif args.destination and args.message:
-                print(commit_reviewed(spec,folder,args.destination,args.commit_reviewed,args.message))
-            else: parser.error('Specify --destination and --message')
+        spec=json.loads(store.get_setting('engineering:'+mid))
+        folder=LAB/(spec['key']+'-'+str(spec['attempt']))
+        if store.get(mid)['state'] not in ('RESULT_READY','REPORTED'):
+            raise ValueError('Rezultat neverificat')
+        if args.prepare_branch:
+            print(prepare_branch(spec,folder,args.prepare_branch))
+        elif args.destination and args.message:
+            print(commit_reviewed(spec,folder,args.destination,args.commit_reviewed,args.message))
+        else: parser.error('Specify --destination and --message')
     finally:
         store.close()
 

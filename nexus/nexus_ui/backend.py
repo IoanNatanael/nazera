@@ -907,18 +907,8 @@ class BackendAdapter(QObject):
         if not self.autopilot.enabled:
             self.status_message.emit("Pornește mai întâi Autopilotul pentru a întreba Coordonatorul.")
             return False
-        try:
-            last_receipt = json.loads(self.store.get_setting("coordinator_last_receipt", "{}"))
-        except (ValueError, TypeError):
-            last_receipt = {}
-        if isinstance(last_receipt, dict) and self.autopilot.maybe_queue_coordinator_sync(
-            last_receipt,
-            operator_requested=True,
-        ):
-            self.missions_changed.emit()
-            return True
-        self.autopilot.reset_empty_nudge()
-        queued = self.autopilot.maybe_queue_standby_nudge("")
+        from nexus_continuity_supervisor import queue_operational_continuity
+        queued=queue_operational_continuity(self.autopilot,operator_requested=True)
         self.missions_changed.emit()
         self.status_message.emit("Solicitare pusă în coadă către COORDONATOR; livrarea nu este confirmată." if queued else "Solicitarea nu a fost pusă în coadă.")
         return bool(queued)

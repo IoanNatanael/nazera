@@ -24,11 +24,12 @@ def _read(store, key):
 
 def mission_retired(store, mid):
     """IDs are never reused after explicit administrative closure or deletion."""
-    if store.get_setting('coordinator_disposition:' + mid):
-        return True
     with store._lock:
         return bool(store.db.execute(
-            "SELECT 1 FROM events WHERE mission=? AND event='DELETED' LIMIT 1", (mid,)).fetchone())
+            "SELECT 1 FROM settings WHERE lower(key) IN (lower(?),lower(?),lower(?)) LIMIT 1",
+            ('coordinator_disposition:'+mid, 'mission_replaced_by:'+mid, 'mission_deleted:'+mid)).fetchone()
+            or store.db.execute(
+            "SELECT 1 FROM events WHERE lower(mission)=lower(?) AND event='DELETED' LIMIT 1", (mid,)).fetchone())
 
 
 def is_held(store, row):

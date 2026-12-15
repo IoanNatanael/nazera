@@ -38,12 +38,14 @@ def apply_dispositions(store, decision, digest, origin, now):
         mid = item['id']
         record = dict(item, digest=digest, origin=origin, at=now)
         key = 'coordinator_disposition:' + mid
-        if store.get_setting(key):
+        if mission_retired(store,mid):
             continue
+        row = store.get(mid)
+        if row and row['source'] in ('ui:local_chat','chat_ui'):
+            raise ValueError('Dispoziția nu poate modifica o sesiune locală.')
         store.db.execute('INSERT INTO settings(key,value) VALUES(?,?)',
                          (key,json.dumps(record,ensure_ascii=False)))
-        row = store.get(mid)
-        if row and row['source'] not in ('ui:local_chat','chat_ui') and row['state'] in (
+        if row and row['state'] in (
                 'APPROVED','PENDING_APPROVAL','QUEUED'):
             store.db.execute("UPDATE missions SET state='CANCELLED',error=?,updated=? WHERE id=?",
                              ('Dispoziție administrativă Coordonator: '+item['status'],now,mid))
@@ -86,8 +88,16 @@ def blocked_delegations(store, last, by_id):
             continue
         if isinstance(record,dict) and record.get('id') == mid:
             result[mid] = record
-    return {mid:r for mid,r in result.items() if mid not in by_id
-            and not mission_retired(store,mid) and not store.get_setting('mission_replaced_by:'+mid)}
+    # A rejected delegation remains actionable across newer Coordinator turns.
+    for key, raw in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'blocked_delegation:%'").fetchall():
+        try:
+            record=json.loads(raw)
+        except (ValueError,TypeError):
+            continue
+        mid=key.removeprefix('blocked_delegation:')
+        if isinstance(record,dict) and record.get('id')==mid:
+            result[mid]=record
+    return {mid:r for mid,r in result.items() if mid not in by_id and not mission_retired(store,mid)}
 
 
 def consultation_due(previous, fingerprint, now):
@@ -119,7 +129,7 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                 return {}
         last=read('coordinator_last_receipt')
         status=str(last.get('status') or '').upper()
-        if (ap.roadmap_completed or last.get('outcome')=='ROADMAP_COMPLET'
+        if (last.get('outcome')=='ROADMAP_COMPLET'
                 or status in ('STOP','PAUSE','BLOCKED_REQUIRES_OPERATOR','OPERATOR_REQUIRED')):
             return False
         rows=store.list_missions(include_local_chat=False)
@@ -145,10 +155,11 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                 continue
             if not isinstance(rep,dict) or not store.held_report_current(rep,followup=True):
                 continue
-            mids=[mid for mid in rep['mission_ids'] if eligible(mid) and not stop_fenced(store,by_id[mid])]
+            mids=[mid for mid in rep['mission_ids'] if mid in by_id and eligible(mid) and not stop_fenced(store,by_id[mid])]
             if mids:
                 held[rid]=mids
-        unresolved={}
+        unresolved={m['id']:m['state'] for m in rows if m['state']=='UNCERTAIN'
+                    and eligible(m['id']) and not stop_fenced(store,m)}
         for item in last.get('pending_existing') or []:
             if not isinstance(item,dict):
                 continue
@@ -180,6 +191,32 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
             sorted(unresolved.items()),sorted(held.items()),artifact],ensure_ascii=False))
         previous=read('continuity_last_query')
         if not operator_requested and not consultation_due(previous,fingerprint,now):
+            # Retry one time under the SAME ID only if no delivery intent exists.
+            # Ambiguous transport is never replayed without exact-turn evidence.
+            rid=previous.get('report_id')
+            deferred=read('deferred_report:'+str(rid))
+            if (previous.get('fingerprint')==fingerprint and rid and deferred
+                    and not report_archived(store,rid) and not store.get_setting('report_reply:'+rid)
+                    and not store.get_setting('delivery_intent:'+rid)
+                    and not previous.get('retried') and now-float(previous.get('at',0))>=120):
+                report=dict(id=rid,text=deferred['text'],mission_ids=[],ts=now)
+                previous.update(at=now,retried=True)
+                with store.db:
+                    store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                        [('pending_report_json',json.dumps(report,ensure_ascii=False)),
+                         ('continuity_last_query',json.dumps(previous))])
+                ap.pending_report=report
+                ap.pending_report_ts=now
+                return True
+            if (previous.get('fingerprint')==fingerprint and rid and deferred
+                    and not report_archived(store,rid) and not store.get_setting('report_reply:'+rid)
+                    and (previous.get('retried') or store.get_setting('delivery_intent:'+rid))
+                    and not store.get_setting('continuity_blocker:'+rid)):
+                with store.db:
+                    store.db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
+                                     ('continuity_blocker:'+rid,'DELIVERY_UNCONFIRMED'))
+                    store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
+                                     (now,None,'CONTINUITY_BLOCKED',rid+': livrare neconfirmată; fără retransmitere oarbă.'))
             return False
         lines=['NEXUS — continuare / reconciliere. Nicio relansare implicită.']
         if missing:
@@ -197,7 +234,7 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
         if idle:
             lines.append('Nu există execuții eligibile active. Emite următoarele misiuni independente sau confirmă motivul așteptării.')
         else:
-            lines.append('Activități active: '+', '.join(m['id'] for m in active)+'.')
+            lines.append('Activități active: '+', '.join(m['id']+'/'+m['state'] for m in active)+'.')
         lines.append('Emite un singur JSON cu missions, pending_missions și status. '
                      'Închide explicit incidentele rezolvate în mission_dispositions: '
                      '[{"id":"M-...","status":"CLOSED" sau "WITHDRAWN","reason":"..."}]. '
@@ -232,7 +269,8 @@ def recover_current_historical(ap, desk):
         if (not ap.enabled or ap.report_load_error or ap.pending_report is not None
                 or store.get_setting('auto_sync_coordinator', '1') != '1'):
             return False
-        origin = _norm_url(desk.mapping().get('COORDONATOR'))
+        from nexus_orchestrator import _read_team_mapping
+        origin = _norm_url(_read_team_mapping(desk).get('COORDONATOR'))
         if not origin:
             return False
         # The exact-turn marker is written only by the validated historical

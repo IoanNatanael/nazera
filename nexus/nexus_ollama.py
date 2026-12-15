@@ -529,19 +529,19 @@ def coordinator_dispositions(obj):
             if (not isinstance(item, dict) or set(item) - {'id','status','reason'}
                     or not isinstance(item.get('id'), str)
                     or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,69}', item['id'])
-                    or item['id'] in seen
+                    or item['id'].casefold() in seen
                     or not isinstance(item.get('status'), str) or item['status'] not in allowed
                     or not isinstance(item.get('reason'), str) or not item['reason'].strip()
                     or len(item['reason']) > 500):
                 raise ValueError('Dispoziție incompletă, duplicată sau nevalidă.')
-            seen.add(item['id'])
+            seen.add(item['id'].casefold())
             result[key].append(dict(item))
-    closed = {r['id'] for r in result['mission_dispositions']}
+    closed = {r['id'].casefold() for r in result['mission_dispositions']}
     pending = obj.get('pending_missions', [])
     missions = obj.get('missions', [])
     for values in (pending, missions):
         if isinstance(values, list) and any(
-                (r.get('id') if isinstance(r,dict) else r) in closed
+                (r.get('id') if isinstance(r,dict) else r).casefold() in closed
                 for r in values if isinstance(r,str) or isinstance(r,dict) and isinstance(r.get('id'),str)):
             raise ValueError('Același ID este retras/închis și solicitat din nou.')
     return result
@@ -556,6 +556,11 @@ def coordinator_metadata(obj, *, explicit_done=False):
     conflict = invalid_flags or (True in flags and False in flags)
     done_marker = explicit_done or status in ('ROADMAP_COMPLET', 'ROADMAP_COMPLETE', 'ROADMAP_COMPLETED')
     pending = obj.get('pending_missions', [])
+    if not isinstance(pending,list) or len(pending)>100 or any(
+            not isinstance((mid := entry.get('id') if isinstance(entry,dict) else entry),str)
+            or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,47}',mid)
+            for entry in pending):
+        conflict=True
     ids = []
     if isinstance(pending, list):
         for entry in pending[:100]:
@@ -589,7 +594,7 @@ def coordinator_metadata(obj, *, explicit_done=False):
         }
     claimed_done = done_marker or True in flags
     pending_present = bool(pending)
-    if conflict or (claimed_done and (False in flags or obj.get('missions') or pending_present or
+    if conflict or (status in ('STOP','PAUSE') and obj.get('missions')) or (claimed_done and (False in flags or obj.get('missions') or pending_present or
                                      status.startswith(('BLOCKED', 'WAITING', 'RESUME')))):
         outcome = 'UNCERTAIN'
     elif claimed_done:
@@ -670,7 +675,7 @@ def try_parse_json_missions(raw_text, valid_agents=None):
                     for original, normalized in zip(obj['missions'], parsed))):
                 meta['outcome'] = 'UNCERTAIN'
                 meta['reason'] = 'Lista conține mandate incomplete, duplicate sau cu domeniu modificat. Verifică întregul grup.'
-            return {'missions': parsed, 'source': 'json_direct', 'decision': meta}
+            return {'missions': parsed if meta['outcome'] != 'UNCERTAIN' else [], 'source': 'json_direct', 'decision': meta}
     return None
 
 

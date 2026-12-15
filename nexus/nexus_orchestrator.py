@@ -23,7 +23,7 @@ from urllib.request import urlopen
 
 import nexus_rotation
 from aml.operational import normalize_screen_signals
-from aml.operation_actions import is_held, HOLD_PREFIX, REVIEW_PREFIX, review_requested, pending_review_notice, NOTICE_QUEUED_PREFIX, _version
+from aml.operation_actions import mission_retired, is_held, HOLD_PREFIX, REVIEW_PREFIX, review_requested, pending_review_notice, NOTICE_QUEUED_PREFIX, _version
 from aml.stop_control import OperatorStop, stop_fenced
 
 from nexus_governance import (
@@ -564,7 +564,7 @@ class OrchestratorStore:
                     self.db.execute('UPDATE missions SET title=? WHERE id=?', (str(title)[:120], mission_id))
 
     def add_missions(self, missions, source='coordinator', auto_approve=False, *, report_reply=None,
-                     verified_deferred=False, reply_text=None):
+                     verified_deferred=False, reply_text=None, decision=None, decision_origin=None, decision_digest=None):
         if not is_coordinator_source(source):
             raise ValueError(
                 f'NX-02: Sursa "{source}" nu este autorizată să emită misiuni. Doar Coordonatorul poate autoriza misiuni.'
@@ -585,8 +585,19 @@ class OrchestratorStore:
                     rid = receipt_key.removeprefix('report_reply:')
                     if self.get_setting('deferred_report:' + rid) and not verified_deferred:
                         raise ValueError('Raport amânat: răspunsul tardiv necesită verificare, fără import automat.')
-                # Serialize cross-executor duplicate checks with the insertion.
                 missions = list(missions)
+                # One transaction for live dispositions, new mandates and receipt.
+                if decision is not None:
+                    if decision.get('outcome') == 'UNCERTAIN':
+                        raise ValueError('Decizie contradictorie; grup respins.')
+                    if not decision_origin or not decision_digest or not reply_text or sha256_text(reply_text) != decision_digest:
+                        raise ValueError('Decizie fără proveniență și hash verificabile.')
+                    from nexus_continuity_supervisor import apply_dispositions
+                    apply_dispositions(self, decision, decision_digest, decision_origin, now)
+                ids = [m['id'].casefold() for m in missions]
+                if len(ids) != len(set(ids)) or any(mission_retired(self,m['id']) for m in missions):
+                    raise ValueError('Grup duplicat sau ID retras; emite ID nou cu supersedes.')
+                # Serialize cross-executor duplicate checks with the insertion.
                 if any(m.get('delegated_by') == 'NEXUS' for m in missions):
                     previous = self.db.execute("SELECT id,prompt FROM missions WHERE source NOT IN ('ui:local_chat','chat_ui')")
                     known = [(row['id'].casefold(), ' '.join(row['prompt'].split())) for row in previous]
@@ -625,7 +636,9 @@ class OrchestratorStore:
 
                     # NX-08: unchanged ID dedup; identical prompts are allowed
                     # only for a new, explicit and safe replacement lineage.
-                    old = self.db.execute('SELECT * FROM missions WHERE id=?', (mid,)).fetchone()
+                    old = self.db.execute('SELECT * FROM missions WHERE lower(id)=lower(?)', (mid,)).fetchone()
+                    if old and (old['id'] != mid or old['prompt_hash'] != p_hash):
+                        raise ValueError('ID existent cu identitate diferită; grup respins.')
                     previous = m.get('supersedes')
                     ancestors = set()
                     if previous is not None and not old:
@@ -762,6 +775,8 @@ class OrchestratorStore:
                     raise ValueError('Misiune inexistentă.')
                 if row['source'] in ('ui:local_chat', 'chat_ui'):
                     raise ValueError('Sesiunea locală nu este o misiune Autopilot.')
+                if mission_retired(self,mission_id) or stop_fenced(self,row):
+                    raise ValueError('Misiunea este retrasă, înlocuită sau oprită.')
                 if row['agent'] == 'UNKNOWN':
                     raise ValueError('Atribuie un agent valid înainte de aprobare.')
                 if row['agent']=='OPENCODE':
@@ -804,7 +819,7 @@ class OrchestratorStore:
                     raise ValueError('Misiune inexistentă.')
                 if row['source'] in ('ui:local_chat', 'chat_ui'):
                     raise ValueError('Sesiunea locală se pornește numai din Chat.')
-                if is_held(self, row):
+                if mission_retired(self,mission_id) or stop_fenced(self,row) or is_held(self,row):
                     return None
                 allowed = ('APPROVED', 'QUEUED')
                 if allow_manual and row['agent'] != 'UNKNOWN':
@@ -1122,6 +1137,7 @@ class OrchestratorStore:
             for key, raw in rows:
                 rid = key.removeprefix('deferred_report:')
                 if (not rid.startswith('REP-') or self.get_setting('report_reply:' + rid)
+                        or self.get_setting('coordinator_report_archive:'+rid)
                         or not self.get_setting('delivery_intent:' + rid)
                         or self.get_setting('delivery_origin:' + rid) != origin):
                     continue
@@ -1159,7 +1175,7 @@ class OrchestratorStore:
         # Do not repeat report text or imply receipt. This is context only.
         lines = []
         for report in reports[:limit]:
-            if self.get_setting('report_reply:' + report['id']):
+            if self.get_setting('report_reply:' + report['id']) or self.get_setting('coordinator_report_archive:'+report['id']):
                 continue
             held = [mid for mid in report['mission_ids'] if (m := self.get(mid)) and self.report_held(m) and m['state'] != 'REPORTED']
             if held:
@@ -1180,7 +1196,7 @@ class OrchestratorStore:
                 "SELECT * FROM missions WHERE agent=? AND state='APPROVED' AND source NOT IN ('ui:local_chat','chat_ui') ORDER BY created ASC, id ASC",
                 (agent,),
             ).fetchall()
-            row = next((r for r in row if not is_held(self, r)), None)
+            row = next((r for r in row if not mission_retired(self,r['id']) and not is_held(self,r)), None)
             if not row:
                 return None
             item = dict(row)
@@ -1199,9 +1215,13 @@ class OrchestratorStore:
     def delete_mission(self, mission_id):
         with self._lock:
             with self.db:
-                row = self.db.execute('SELECT state FROM missions WHERE id=?', (mission_id,)).fetchone()
-                if row and row['state'] in ('DISPATCHED','RUNNING','VALIDATING'):
+                self.db.execute('BEGIN IMMEDIATE')
+                row = self.db.execute('SELECT * FROM missions WHERE id=?', (mission_id,)).fetchone()
+                if row and row['state'] in ('DISPATCHED','RUNNING','VALIDATING','UNCERTAIN'):
                     raise ValueError('Nu poți șterge o execuție activă sau incertă.')
+                if row and row['source'] not in ('ui:local_chat','chat_ui'):
+                    self.db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
+                                    ('mission_deleted:'+mission_id,json.dumps(dict(row),ensure_ascii=False)))
                 self.db.execute('DELETE FROM local_chat_feedback WHERE mission_id=?', (mission_id,))
                 self.db.execute('DELETE FROM missions WHERE id=?', (mission_id,))
                 self.db.execute('DELETE FROM settings WHERE key IN (?,?)', (HOLD_PREFIX + mission_id, REVIEW_PREFIX + mission_id))
@@ -2232,6 +2252,7 @@ class AutopilotController:
                 old = rep['id']
                 key = 'followed:' + old
                 if (self.store.get_setting(key) or self.store.get_setting('report_reply:'+old)
+                        or self.store.get_setting('coordinator_report_archive:'+old)
                         or not self.store.held_report_current(rep, followup=True) or not rep.get('result_versions')):
                     continue
                 rid = 'REP-' + uuid.uuid4().hex
@@ -2542,7 +2563,7 @@ class AutopilotController:
         approved = self.store.list_missions('APPROVED', include_local_chat=False)
         local_missions = []
         for m in approved:
-            if is_held(self.store, m):
+            if mission_retired(self.store,m['id']) or stop_fenced(self.store,m) or is_held(self.store,m):
                 continue
             dynamic = self.store.dynamic_agents().get(m['agent'])
             dynamic_local = isinstance(dynamic, dict) and dynamic.get('type') in ('Codex CLI', 'Ollama')
@@ -2919,7 +2940,8 @@ class AutopilotController:
             + self.store.list_missions('CANCELLED', include_local_chat=False)
             + self.store.list_missions('UNCERTAIN', include_local_chat=False)
         )
-        ready = [m for m in ready if not self.store.report_held(m)]
+        ready = [m for m in ready if not self.store.report_held(m)
+                 and not (m['state']=='CANCELLED' and mission_retired(self.store,m['id']) and not m.get('attempt_id'))]
         in_progress = []
         for st in ACTIVE_STATES:
             in_progress.extend(self.store.list_missions(st, include_local_chat=False))
@@ -2996,63 +3018,12 @@ class AutopilotController:
                     ) else None
                 except (ValueError, TypeError, AttributeError):
                     msg = None
-                if not last and self.maybe_queue_standby_nudge(''):
-                    return
-                if last and self.maybe_queue_coordinator_sync(last):
-                    return
                 self._set_status(msg or 'Autopilot ACTIV — STANDBY (aștept decizia Coordonatorului)...')
 
     def maybe_queue_standby_nudge(self, raw_text):
-        """NX-04: Only nudge Coordinator if idle, not waiting on pending work, and roadmap not complete."""
-        if not self.enabled or self.roadmap_completed:
-            return False
-        in_progress = []
-        for st in (*ACTIVE_STATES, 'RESULT_READY', 'UNCERTAIN', 'CANCELLED'):
-            in_progress.extend(self.store.list_missions(st, include_local_chat=False))
-        if in_progress:
-            return False
-        txt = raw_text or ''
-        direct = try_parse_json_missions(txt)
-        if direct:
-            decision = direct.get('decision', {})
-            outcome = decision.get('outcome')
-            if outcome == 'ROADMAP_COMPLET':
-                self.roadmap_completed = True
-                self.store.log(None, 'COORD_DONE', 'Coordonatorul a confirmat finalizarea roadmapului.')
-                self._set_status('ROADMAP COMPLET — sistem în STANDBY.')
-                return False
-            if outcome in ('BLOCKED', 'WAITING', 'RESUME_EXISTING_WORK', 'STANDBY', 'UNCERTAIN'):
-                return False
-        elif 'awaiting_active_mission_results' in txt.lower() or 'pending_missions' in txt.lower():
-            return False
-        with self._lock:
-            if self.pending_report is not None or self.empty_nudge_count >= self.max_empty_nudges:
-                return False
-            n = self.empty_nudge_count + 1
-            rep_id = 'NUDGE-' + uuid.uuid4().hex
-            lead = (
-                'Autopilot NEXUS a pornit fără o misiune activă sau o decizie recentă de la tine.\n'
-                if not txt.strip()
-                else 'Verificare NEXUS: Ai returnat 0 misiuni noi (STANDBY).\n'
-            )
-            text = (
-                lead
-                + 'Este gata tot roadmapul / proiectul, sau de ce te-ai oprit fără misiuni?\n'
-                + 'Dacă mai sunt pași sau verificări de făcut de către echipă '
-                + '(WORKER_GPT_I, WORKER_GPT_II, ARHITECT_I, ARHITECT_II, SECURITY, DESIGNER, OLLAMA_LOCAL, NEMOTRON), '
-                + 'emite următorul set de misiuni în JSON.\n'
-                + 'Dacă tot roadmapul este complet finalizat, răspunde cu "ROADMAP_COMPLET" și {"missions": []}.'
-            )
-            self._queue_report(rep_id, text, [])
-            self.empty_nudge_count = n
-        self.store.log(None, 'COORD_NUDGE', f'Întrebare automată către Coordonator ({n}/{self.max_empty_nudges})')
-        reason = (
-            'Nu există încă o misiune de la Coordonator — îl întreb ce urmează'
-            if not txt.strip()
-            else 'Coordonatorul a dat 0 misiuni — îl întreb dacă e gata roadmapul'
-        )
-        self._set_status(f'{reason} ({n}/{self.max_empty_nudges})...')
-        return True
+        """Compatibility entry point; no independent operational decision."""
+        from nexus_continuity_supervisor import queue_operational_continuity
+        return queue_operational_continuity(self)
 
     def _verified_resolved_artifact_blocker(self, last_receipt):
         blocker = last_receipt.get('blocker') if isinstance(last_receipt, dict) else None
@@ -3150,191 +3121,9 @@ class AutopilotController:
         return None
 
     def maybe_queue_coordinator_sync(self, last_receipt, *, operator_requested=False):
-        """Bounded Coordinator sync for missing, uncertain, duplicate, or resolved blocker states."""
-        if not self.enabled or self.roadmap_completed:
-            return False
-        if not isinstance(last_receipt, dict) or not last_receipt:
-            return False
-        in_progress = []
-        for st in (*ACTIVE_STATES, 'RESULT_READY', 'UNCERTAIN', 'CANCELLED'):
-            in_progress.extend(self.store.list_missions(st, include_local_chat=False))
-        if in_progress:
-            return False
-
-        outcome = str(last_receipt.get('outcome') or '').strip().upper()
-        raw_missing = [str(x).strip() for x in (last_receipt.get('pending_missing') or []) if str(x).strip()]
-        missing = [mid for mid in raw_missing if self.store.get(mid) is None
-                   and not ((replacement := self.store.get_setting('mission_replaced_by:' + mid))
-                            and self.store.get(replacement))]
-        receipt_hash = str(last_receipt.get('receipt_hash') or '').strip()
-
-        recent = self.store.list_missions(include_local_chat=False)[:6]
-        recent_lines = [
-            f"- {m['id']} ({m.get('actual_executor') or m['agent']}): {m['state']}"
-            for m in recent
-        ]
-        recent_block = (
-            'Ultimele misiuni din registrul local NEXUS:\n' + '\n'.join(recent_lines)
-            if recent_lines
-            else 'Registrul local NEXUS nu conține misiuni anterioare.'
-        )
-        deferred_ctx = self.store.deferred_report_context()
-        deferred_block = (
-            '\n\nRapoarte amânate anterior (neconfirmate):\n' + deferred_ctx
-            if deferred_ctx
-            else ''
-        )
-
-        event_name = ''
-        sync_key = ''
-        text = ''
-        status_msg = ''
-
-        resolved_blocker = self._verified_resolved_artifact_blocker(last_receipt) if outcome == 'BLOCKED' else None
-        if resolved_blocker:
-            blocker = resolved_blocker['blocker']
-            next_mission = resolved_blocker['next_mission']
-            artifact = resolved_blocker['artifact']
-            incident_key = hashlib.sha256(
-                f"{blocker['id']}|{blocker['sha256']}|{artifact['artifact_id']}".encode('utf-8')
-            ).hexdigest()[:32]
-            sync_key = 'blocker_cleared:' + incident_key
-            event_name = 'COORD_SYNC_BLOCKER_CLEARED'
-            retry_note = (
-                'Coordonatorul a indicat automatic_retry=false. NEXUS nu a reluat și nu a creat nicio misiune.'
-                if blocker.get('automatic_retry') is False
-                else 'Receipt-ul istoric nu păstrează setarea automatic_retry. NEXUS nu a reluat și nu a creat nicio misiune.'
-            )
-            next_mission_id = str(next_mission.get('id') or '').strip()
-            next_mission_context = (
-                f'next_mission este doar o referință, nu un mandat importat: {next_mission_id} '
-                f'({next_mission.get("agent") or "—"} / {next_mission.get("scope") or "—"}), '
-                f'obiectiv: {next_mission.get("objective") or "nespecificat"}.'
-                if next_mission_id
-                else 'Receipt-ul istoric nu păstrează detaliile next_mission; NEXUS nu va deduce sau crea un mandat din această referință.'
-            )
-            ref_context = (
-                f"ID-ul din blocker ({blocker.get('artifact_id') or 'absent'}) diferă de ID-ul artefactului verificat; "
-                "identitatea a fost stabilită după nume, dimensiune și SHA-256."
-                if blocker.get('artifact_id') != artifact.get('artifact_id')
-                else f"ID-ul artefactului din blocker corespunde: {artifact['artifact_id']}."
-            )
-            text = (
-                f'Sincronizare contextuală NEXUS — condiția blocajului {blocker["id"]} s-a schimbat:\n'
-                f'{retry_note}\n'
-                f'Artefactul a fost verificat local prin ArtifactStore: {artifact["name"]}, '
-                f'{artifact["size_bytes"]} bytes, SHA-256 {artifact["sha256"]}, '
-                f'{artifact["artifact_id"]}, transfer către {artifact["recipient"]} = DELIVERED_VERIFIED.\n'
-                f'{ref_context}\n'
-                f'{next_mission_context}\n\n'
-                f'Te rog să reevaluezi blocajul acum că precondiția este verificată. Dacă autorizezi continuarea, '
-                f'emite mandatul complet ca obiect în "missions" (ID, agent, scope și prompt); altfel, '
-                f'confirmă următoarea acțiune. Nu considera acest mesaj o autorizare de execuție.'
-            )
-            status_msg = (
-                f"Blocajul {blocker.get('id')}: artefact verificat; solicit o nouă decizie Coordonatorului, "
-                "fără retry sau mandat automat."
-            )
-
-            marker_key = 'coord_blocker_cleared_seen:' + incident_key
-            if not self.store.get_setting(marker_key):
-                self.store.set_setting(marker_key, str(time.time()))
-                self.store.log(None, 'COORD_BLOCKER_CLEARED', status_msg)
-
-            if (self.store.get_setting('auto_sync_coordinator', '1') == '0'
-                    and not operator_requested):
-                self._set_status(
-                    status_msg + ' Sincronizarea automată este dezactivată; folosește cererea manuală către Coordonator.'
-                )
-                return True
-
-            sent_key = 'coord_blocker_sync_sent:' + incident_key
-            if self.store.get_setting(sent_key):
-                self._set_status(status_msg + ' Cererea contextuală a fost deja trimisă.')
-                return True
-            with self._lock:
-                pending = self.pending_report is not None
-                rep_id = 'SYNC-' + uuid.uuid4().hex if not pending else ''
-                queued = bool(rep_id and self._queue_report(rep_id, text, []))
-                if queued:
-                    self.store.set_setting(sent_key, rep_id)
-            if pending:
-                self._set_status(status_msg + ' Există deja un raport în coadă.')
-                return True
-            if not queued:
-                return True
-            self.store.log(None, event_name, f'{rep_id}: {status_msg}')
-            self._set_status(status_msg)
-            self.on_change()
-            return True
-
-        if self.store.get_setting('auto_sync_coordinator', '1') == '0' and not operator_requested:
-            return False
-
-        if missing and outcome in ('WAITING', 'RESUME_EXISTING_WORK', 'STANDBY', 'NO_NEW_MISSIONS', 'UNCERTAIN'):
-            event_name = 'COORD_SYNC_MISSING'
-            sync_key = 'missing:' + ','.join(sorted(missing))
-            missing_str = ', '.join(missing)
-            text = (
-                f'Sincronizare NEXUS către COORDONATOR:\n'
-                f'Ai indicat în pending_missions misiunile [{missing_str}], dar acestea NU există în registrul local NEXUS '
-                f'(0 misiuni active în coadă).\n\n'
-                f'{recent_block}{deferred_block}\n\n'
-                f'Te rog să emiți misiunile care trebuie executate ca obiecte complete în câmpul "missions": '
-                f'[{{"id": "...", "agent": "...", "scope": "...", "prompt": "..."}}] (nu doar în "pending_missions"), '
-                f'sau răspunde cu "ROADMAP_COMPLET" și {{"missions": []}} dacă totul este finalizat.'
-            )
-            status_msg = f'Lipsesc din registru ({missing_str}) — notific Coordonatorul pentru sincronizare...'
-        elif outcome == 'UNCERTAIN':
-            reason = str(last_receipt.get('reason') or last_receipt.get('message') or 'Răspuns fără JSON valid sau decizie contradictorie.').strip()
-            event_name = 'COORD_SYNC_UNCERTAIN'
-            sync_key = 'uncertain:' + (receipt_hash or sha256_text(reason)[:16])
-            text = (
-                f'Eroare de interpretare NEXUS către COORDONATOR:\n'
-                f'Ultimul tău răspuns nu a putut fi procesat automat ({reason}).\n'
-                f'În acest moment există 0 misiuni active în NEXUS.\n\n'
-                f'{recent_block}{deferred_block}\n\n'
-                f'Te rog să re-emiți decizia într-un bloc JSON valid cu câmpul "missions": '
-                f'[{{"id": "...", "agent": "...", "scope": "...", "prompt": "..."}}] '
-                f'(sau {{"missions": [], "status": "STANDBY", "roadmap_complete": false}} dacă nu există sarcini noi).'
-            )
-            status_msg = 'Răspuns Coordonator neclar/fără JSON — solicit clarificare JSON...'
-        elif outcome == 'ALREADY_REGISTERED':
-            event_name = 'COORD_SYNC_DUPLICATE'
-            sync_key = 'already_registered:' + (receipt_hash or sha256_text(str(last_receipt.get('message') or ''))[:16])
-            text = (
-                f'Sincronizare NEXUS către COORDONATOR:\n'
-                f'Misiunile emise anterior sunt deja înregistrate și finalizate în registrul local NEXUS '
-                f'(0 misiuni noi adăugate, 0 misiuni active).\n\n'
-                f'{recent_block}{deferred_block}\n\n'
-                f'Dacă mai există pași de executat, emite următorul set cu ID-uri distincte în "missions": [...], '
-                f'sau confirmă "ROADMAP_COMPLET" cu {{"missions": []}}.'
-            )
-            status_msg = 'Misiunile anterioare sunt deja finalizate — întreb Coordonatorul ce urmează...'
-        else:
-            return False
-
-        with self._lock:
-            if self.pending_report is not None:
-                return False
-            if self.store.get_setting('last_coord_sync_key', '') == sync_key:
-                return False
-            try:
-                streak = int(self.store.get_setting('coord_sync_streak', '0') or '0')
-            except ValueError:
-                streak = 0
-            if streak >= 1:
-                return False
-            rep_id = 'SYNC-' + uuid.uuid4().hex
-            if not self._queue_report(rep_id, text, []):
-                return False
-            self.store.set_setting('last_coord_sync_key', sync_key)
-            self.store.set_setting('coord_sync_streak', str(streak + 1))
-
-        self.store.log(None, event_name, f'{rep_id}: {status_msg}')
-        self._set_status(status_msg)
-        self.on_change()
-        return True
+        """Compatibility entry point; the durable receipt is authoritative."""
+        from nexus_continuity_supervisor import queue_operational_continuity
+        return queue_operational_continuity(self, operator_requested=operator_requested)
 
     def queue_operator_coordinator_message(self, message: str):
         """Queue an explicit operator directive directly to the Coordinator tab without altering active missions."""
@@ -3495,6 +3284,8 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
         raw = store.get_setting('deferred_report:' + report_id)
         key = 'deferred_reply:' + report_id + ':' + response_hash
         text = store.get_setting(key)
+        if store.get_setting('coordinator_report_archive:'+report_id):
+            raise ValueError('Raport arhivat; dovezi conservate, fără import.')
         if not raw or not text or hashlib.sha256(text.encode('utf-8')).hexdigest() != response_hash:
             raise ValueError('Raportul sau răspunsul conservat nu corespunde hash-ului.')
         report = json.loads(raw)
@@ -3550,7 +3341,7 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
                 and last.get('status') in ('CONTINUE', 'WAITING', 'RESUME_EXISTING_WORK')
                 and last.get('outcome') not in ('UNCERTAIN', 'BLOCKED', 'ROADMAP_COMPLET')
                 and ids <= set(last.get('pending_missing') or [])
-                and all(store.get(mid) is None and not store.get_setting('mission_replaced_by:' + mid)
+                and all(store.get(mid) is None and not mission_retired(store,mid)
                         for mid in ids))
             if not current_historical:
                 raise ValueError('Mandate istorice conservate. Relevanța actuală nu este confirmată; solicită înlocuire.')
@@ -4144,11 +3935,12 @@ class LocalBridgeServer:
                                     extracted['decision'] = {'outcome': 'REPLY_RECEIVED', 'structured': False,
                                                               'reason': 'Text liber păstrat. Nicio decizie executabilă.'}
                         else:
-                            extracted = extract_missions(
-                                text,
-                                model=bridge.get_model(),
-                                valid_agents=set(bridge.store.dynamic_agents()),
-                            )
+                            extracted = try_parse_json_missions(text, valid_agents=set(bridge.store.dynamic_agents()))
+                            if extracted is None:
+                                bridge.store.set_setting('coordinator_unstructured:'+h,text)
+                                extracted = {'missions': [], 'source': 'json_direct', 'decision': {
+                                    'outcome': 'UNCERTAIN', 'structured': False,
+                                    'reason': 'Răspuns fără mandat JSON valid.'}}
                         # Retain a rejected delegated mandate independently of its
                         # receipt and subsequent Coordinator turns. This is evidence,
                         # never a dispatch or authorization to change executors.
@@ -4178,6 +3970,8 @@ class LocalBridgeServer:
                                         bridge.on_change()
                                 self._send_json(200, {'ok': False, 'deferred_reply': True, 'error': reason})
                                 return
+                        if extracted.get('decision',{}).get('outcome') == 'UNCERTAIN':
+                            extracted['missions'] = []
                         # Persist a read-only direct request before the receipt/import commit.
                         # A crash after the receipt must not erase a separate question to NEXUS.
                         if live and extracted.get('decision', {}).get('outcome') != 'UNCERTAIN':
@@ -4190,6 +3984,11 @@ class LocalBridgeServer:
                             source=f"bridge:{extracted['source']}",
                             auto_approve=auto_approve,
                             report_reply=(receipt_key, h) if receipt_key else None, reply_text=text,
+                            decision=(extracted.get('decision') if
+                                      origin_url and _norm_url(origin_url)==_norm_url(coord_url)
+                                      and not historical and extracted.get('decision',{}).get('structured')
+                                      and extracted.get('decision',{}).get('outcome')!='UNCERTAIN' else None),
+                            decision_origin=_norm_url(origin_url), decision_digest=h,
                         )
                         info = coordinator_receipt(bridge.store, extracted, res)
                         if res.get('deduplicated'):
@@ -4206,11 +4005,8 @@ class LocalBridgeServer:
                                              ((' · ' + info['reason']) if info['reason'] else ''))
                             if bridge.autopilot and bridge.autopilot.enabled:
                                 if info['outcome'] == 'ROADMAP_COMPLET':
-                                    bridge.autopilot.maybe_queue_standby_nudge(text)
-                                elif info['outcome'] == 'NO_NEW_MISSIONS' and not extracted.get('decision', {}).get('structured'):
-                                    bridge.autopilot.maybe_queue_standby_nudge(text)
-                                else:
-                                    bridge.autopilot._set_status(info['message'])
+                                    bridge.autopilot.roadmap_completed = True
+                                bridge.autopilot._set_status(info['message'])
                         else:
                             if res['added']:
                                 if bridge.autopilot:

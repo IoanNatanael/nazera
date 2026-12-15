@@ -86,9 +86,15 @@ def queue_operational_continuity(ap, now=None):
             # Give a queued direct read-only question precedence over an idle
             # nudge. An unresolved mission can still trigger consultation.
             for key, raw in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'operational_request:%'").fetchall():
+                try:
+                    record = json.loads(raw)
+                    recent = 0 <= now - float(record.get('at', 0)) <= 180
+                except (TypeError, ValueError, AttributeError):
+                    recent = False
                 request_id = key.removeprefix('operational_request:')
                 reply_id = store.get_setting('dialogue_seen:op:' + request_id)
-                if not reply_id or not store.get_setting('report_reply:' + reply_id):
+                if (recent and store.get_setting('nexus_dialog_mode', 'local') in ('local', 'rules')
+                        and (not reply_id or not store.get_setting('report_reply:' + reply_id))):
                     idle_continue = False
                     break
         if not missing and not unresolved and not idle_continue:

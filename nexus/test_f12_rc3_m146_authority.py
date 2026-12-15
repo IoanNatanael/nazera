@@ -90,6 +90,24 @@ class AuthorityTests(unittest.TestCase):
         self.decision(status='CONTINUE')
         self.assertIsNotNone(self.store.mark_dispatched(mid))
 
+    def test_late_partial_preserves_attempt_and_uncertainty(self):
+        from nexus_orchestrator import browser_delivery_prompt
+        mid='M-X6'
+        self.store.add_missions([self.mission(mid)],auto_approve=True)
+        aid=self.store.mark_dispatched(mid)
+        origin='https://chatgpt.com/c/worker'
+        self.store.claim_send_intent(aid,origin)
+        self.store.record_result(mid,'partial',state='UNCERTAIN',result_msg_id='msg2')
+        prompt=browser_delivery_prompt(self.store.get(mid),self.store)
+        self.assertTrue(self.store.reconcile_browser_result(mid,aid,prompt,'late text',
+            msg_id='msg2',prev_msg_id='msg1',conversation_url=origin,expected_url=origin,
+            artifact_pending=True))
+        self.assertEqual(self.store.get(mid)['state'],'UNCERTAIN')
+        self.assertEqual(self.store.get(mid)['attempt_id'],aid)
+        self.assertFalse(self.store.reconcile_browser_result(mid,aid,prompt,'late text',
+            msg_id='msg2',prev_msg_id='msg1',conversation_url=origin,expected_url=origin,
+            artifact_pending=True))
+
     def test_archive_not_ack(self):
         rid='REP-fixture'
         self.store.set_setting('deferred_report:'+rid,json.dumps(dict(id=rid)))

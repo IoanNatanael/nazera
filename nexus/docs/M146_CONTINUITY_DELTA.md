@@ -11,3 +11,8 @@ Base 8b1a6218f896ed98c056119c1359025b67c14a90; branch candidate/f12-rc3-m146-con
 - Restart treats interrupted execution without verified result as UNCERTAIN; generic approval/claim no longer admits UNCERTAIN. Duplicate ACK may consult conserved confirmation. Confirmation summary keeps observed outcome/attempt/hash distinct from REPORTED.
 - Removed _follow_superseded/_publish_status and automatic call creating a new report ID for same deferred result. Existing continuity consultation handles held versions.
 - Checkout attempt in isolated runtime failed: GIT_TERMINAL_PROMPT=0 timeout 12 git ls-remote https://github.com/IoanNatanael/nazera.git refs/heads/candidate/f12-rc3-m146-continuity => exit 128, Could not resolve host: github.com. GitHub connector read/write/readback succeeds. Integrated Python suite NOT_RUN. No CI dispatch.
+
+## Recovery delta
+- Existing exact-turn worker recovery now accepts partial capture upgrades and preserves previous evidence. File-bearing historical text is forwarded as UNCERTAIN rather than discarded or falsely delivered; no historical file download or live provider action. Actual artifact retrieval and rotated original conversations remain open.
+- Existing history scan includes deferred SYNC and pages candidates every 60s; current decision import from late exact-turn response requires unchanged authority baseline (legacy missing-ID rule retained). A non-exact deferred bridge reply is conserved for read-only exact-turn verification. Existing local history reconciliation runs independent of pending report slot. No new transport engine.
+- Added partial recovery fixture. Tests NOT_RUN pending available source checkout; browser JS and Python integration require independent qualification.

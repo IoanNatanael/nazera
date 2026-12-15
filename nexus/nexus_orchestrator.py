@@ -749,9 +749,10 @@ class OrchestratorStore:
                         if (not isinstance(verified_deferred, dict) or
                                 json.loads(self.get_setting('deferred_report:' + rid, '{}')) != verified_deferred or
                                 self.get_setting('deferred_reply:' + rid + ':' + response_hash) != reply_text or
-                                not self.held_report_current(verified_deferred, followup=True)):
+                                not (self.held_report_current(verified_deferred,followup=True)
+                                     or (rid.startswith('SYNC-') and verified_deferred.get('mission_ids')==[]))):
                             raise ValueError('Raportul sau dovezile s-au schimbat. Verifică din nou.')
-                        for mid, version in verified_deferred['result_versions'].items():
+                        for mid,version in (verified_deferred.get('result_versions') or {}).items():
                             current = self.get(mid)
                             if current and current['state'] == 'UNCERTAIN' and current['updated'] == version:
                                 # Receipt is not execution proof. Keep uncertainty
@@ -940,12 +941,10 @@ class OrchestratorStore:
                     and mission.get('actual_executor') == agent and mission.get('attempt_id')
                     and mission.get('source') not in ('ui:local_chat', 'chat_ui')
                     and not stop_fenced(self, mission)
-                    and not mission.get('result_msg_id')
-                    and not str(mission.get('response') or '').strip()
                     and self.get_setting('delivery_intent:' + mission['attempt_id'])
                     and self.get_setting('delivery_origin:' + mission['attempt_id']))
 
-    def reconcile_browser_result(self, mission_id, attempt_id, prompt, response, *, msg_id, prev_msg_id, conversation_url, expected_url):
+    def reconcile_browser_result(self, mission_id, attempt_id, prompt, response, *, msg_id, prev_msg_id, conversation_url, expected_url, artifact_pending=False):
         """Reconcile a late text result only; never execute or approve another attempt."""
         with self._lock:
             row = self.get(mission_id)
@@ -964,10 +963,28 @@ class OrchestratorStore:
                 raise ValueError('Recuperare: conversația originală nu corespunde.')
             if row.get('result_msg_id') and row['result_msg_id'] != msg_id:
                 raise ValueError('Recuperare: alt mesaj era deja asociat încercării.')
-            self.accept_browser_result(mission_id, response, msg_id=msg_id, prev_msg_id=prev_msg_id,
-                                       conversation_url=conversation_url, expected_url=expected_url,
-                                       reconciliation_attempt=attempt_id)
-            self.log(mission_id, 'LATE_RESULT_RECONCILED', f'{attempt_id}: rezultat text recuperat fără retransmitere.')
+            response=str(response).strip()
+            missing=missing_promised_zips(self.artifacts,mission_id,response)
+            error=None
+            if artifact_pending or missing:
+                error='Recuperare parțială; transfer de artefact neconfirmat.'
+                if missing:
+                    error+=' '+', '.join(missing[:3])
+                if row.get('result_hash')==sha256_text(response) and row.get('error')==error:
+                    return False
+            # Preserve the previous observed version even if the late result
+            # replaces an incomplete capture. This does not reopen execution.
+            if row.get('response') or row.get('error'):
+                self.set_setting('late_evidence:'+attempt_id+':'+str(row['updated']),
+                                 json.dumps(row,ensure_ascii=False))
+            if error:
+                self.record_result(mission_id,response,state='UNCERTAIN',error=error,result_msg_id=msg_id)
+                self.log(mission_id,'LATE_PARTIAL_RESULT',attempt_id+': text recuperat; transfer neconfirmat.')
+            else:
+                self.accept_browser_result(mission_id,response,msg_id=msg_id,prev_msg_id=prev_msg_id,
+                                           conversation_url=conversation_url,expected_url=expected_url,
+                                           reconciliation_attempt=attempt_id)
+                self.log(mission_id,'LATE_RESULT_RECONCILED',attempt_id+': text recuperat fără retransmitere.')
             return True
 
     def record_result(self, mission_id, response, session_id=None, state='RESULT_READY', error=None, result_msg_id=None):
@@ -1169,7 +1186,7 @@ class OrchestratorStore:
             rows = self.db.execute("SELECT key,value FROM settings WHERE key LIKE 'deferred_report:%' ORDER BY rowid DESC")
             for key, raw in rows:
                 rid = key.removeprefix('deferred_report:')
-                if (not rid.startswith('REP-') or self.get_setting('report_reply:' + rid)
+                if (not rid.startswith(('REP-','SYNC-')) or self.get_setting('report_reply:'+rid)
                         or self.get_setting('coordinator_report_archive:'+rid)
                         or not self.get_setting('delivery_intent:' + rid)
                         or self.get_setting('delivery_origin:' + rid) != origin):
@@ -1179,18 +1196,29 @@ class OrchestratorStore:
                 except (TypeError, ValueError):
                     continue
                 if (not isinstance(rep, dict) or rep.get('id') != rid or not isinstance(rep.get('text'), str)
-                        or not rep['text'].strip() or not self.held_report_current(rep, followup=True)
+                        or not rep['text'].strip() or not (self.held_report_current(rep,followup=True)
+                            or (rid.startswith('SYNC-') and rep.get('mission_ids')==[]))
                         or self.saved_reply_exists(rid, dismissed=True)):
                     continue
                 # A watch-only observation may already have conserved the same answer
                 # without proof of which report it followed. Verify via the exact turn.
-                prefix = 'deferred_reply_origin:' + rid + ':'
+                prefix = 'historical_reply:' + rid + ':'
                 if self.db.execute("SELECT 1 FROM settings WHERE substr(key,1,?)=? LIMIT 1",
                                    (len(prefix), prefix)).fetchone():
                     continue
                 items.append(dict(id=rid, prompt=rep['text']))
-                if len(items) >= limit:
-                    break
+            # Keep each page stable long enough for the bridge's two-sample
+            # check, but rotate absent turns so older reports cannot starve.
+            pages=getattr(self,'_history_pages',{})
+            self._history_pages=pages
+            now=time.monotonic()
+            at,offset=pages.get(origin,(now,0))
+            if items and now-at>=60:
+                at,offset=now,(offset+limit)%len(items)
+            pages[origin]=(at,offset)
+            if items:
+                offset%=len(items)
+                items=(items[offset:]+items[:offset])[:limit]
         return items
 
     def deferred_report_context(self, limit=5):
@@ -2323,7 +2351,8 @@ class AutopilotController:
                     self.store, dict(self.quota), self.codex_blocked_until, stamp)
             except Exception:
                 text += '\n\nCote executori: UNKNOWN (telemetrie indisponibilă).'
-        report = {'id': report_id, 'text': text, 'mission_ids': mission_ids, 'ts': stamp}
+        report = {'id':report_id,'text':text,'mission_ids':mission_ids,'ts':stamp,
+                  'authority_hash':self.store.get_setting('coordinator_last_hash','')}
         if result_versions is not None:
             report['result_versions'] = result_versions
         if quota_attached:
@@ -3291,7 +3320,8 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
         if not raw or not text or hashlib.sha256(text.encode('utf-8')).hexdigest() != response_hash:
             raise ValueError('Raportul sau răspunsul conservat nu corespunde hash-ului.')
         report = json.loads(raw)
-        if not isinstance(report, dict) or report.get('id') != report_id or not report.get('mission_ids'):
+        if not isinstance(report,dict) or report.get('id')!=report_id or not (
+                report.get('mission_ids') or report_id.startswith('SYNC-') and report.get('mission_ids')==[]):
             raise ValueError('Raportul nu oferă context suficient pentru reconciliere.')
         if not store.get_setting('delivery_intent:' + report_id) or store.get_setting('delivery_origin:' + report_id) != origin:
             raise ValueError('Proveniența livrării raportului nu poate fi verificată.')
@@ -3304,7 +3334,8 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
             if receipt != response_hash:
                 raise ValueError('Raportul are deja un alt răspuns înregistrat.')
             return {'added': [], 'skipped': [], 'deduplicated': True}
-        if not store.held_report_current(report, followup=True):
+        if not (store.held_report_current(report,followup=True) or
+                report_id.startswith('SYNC-') and report.get('mission_ids')==[]):
             raise ValueError('Rezultatul raportat s-a schimbat sau grupul nu mai este reținut integral.')
         if not operator_verified and store.saved_reply_exists(report_id, dismissed=True):
             raise ValueError('Există un răspuns închis anterior. Verifică manual istoricul.')
@@ -3325,8 +3356,14 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
         if extracted.get('decision', {}).get('outcome') == 'UNCERTAIN':
             raise ValueError('Decizia Coordonatorului este contradictorie sau incertă.')
         historical = historical or bool(store.get_setting('historical_reply:' + report_id + ':' + response_hash))
-        current_historical = False
-        if historical and extracted['missions'] and not operator_verified:
+        # Original turn plus unchanged authority baseline makes a late
+        # decision current. Without it, existing missing-ID checks still apply.
+        baseline_current=bool(historical and saved_origin==origin
+            and store.get_setting('historical_reply:'+report_id+':'+response_hash)
+            and 'authority_hash' in report
+            and report['authority_hash']==store.get_setting('coordinator_last_hash',''))
+        current_historical=baseline_current
+        if historical and extracted['missions'] and not operator_verified and not baseline_current:
             # Exact historical DOM turn proof alone is not enough: the latest
             # Coordinator decision must explicitly still request these IDs.
             try:
@@ -3349,7 +3386,9 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
                 raise ValueError('Mandate istorice conservate. Relevanța actuală nu este confirmată; solicită înlocuire.')
         result = store.add_missions(extracted['missions'], source='bridge:json_direct',
                                     auto_approve=auto_approve and bool(saved_origin) and (not historical or current_historical),
-                                    report_reply=(receipt_key, response_hash), verified_deferred=report, reply_text=text)
+                                    report_reply=(receipt_key,response_hash),verified_deferred=report,reply_text=text,
+                                    decision=(extracted['decision'] if baseline_current and extracted['decision'].get('structured') else None),
+                                    decision_origin=origin,decision_digest=response_hash)
         result['decision'] = coordinator_receipt(store, extracted, result)
         return result
 
@@ -3463,7 +3502,7 @@ class LocalBridgeServer:
             raw = qs.get('report_checks', [''])[0]
             for part in raw[:420].split(',')[:4]:
                 rid, _, reason = part.partition(':')
-                if (re.fullmatch(r'REP-[a-zA-Z0-9_-]{1,64}', rid)
+                if (re.fullmatch(r'(?:REP|SYNC)-[a-zA-Z0-9_-]{1,64}',rid)
                         and reason in {'NOT_VISIBLE', 'PROMPT_MISMATCH', 'DUPLICATE', 'NO_REPLY',
                                        'MULTIPLE_REPLIES', 'NO_ID', 'NO_COPY', 'FILES', 'BUSY',
                                        'STABILIZING', 'REJECTED'}
@@ -3810,7 +3849,7 @@ class LocalBridgeServer:
                         if historical:
                             raw = bridge.store.get_setting('deferred_report:' + report_id)
                             if (not bridge.autopilot or not bridge.autopilot.enabled or not origin_url
-                                    or not raw or not report_id.startswith('REP-')
+                                    or not raw or not report_id.startswith(('REP-','SYNC-'))
                                     or not body.get('msg_id') or body['msg_id'] == body.get('prev_msg_id')
                                     or not body.get('prompt') or json.loads(raw).get('text') != body['prompt']
                                     or bridge.store.get_setting('delivery_origin:' + report_id) != _norm_url(origin_url)
@@ -3830,8 +3869,8 @@ class LocalBridgeServer:
                             if report_id == source_delivery and origin_url and coord_url and _norm_url(origin_url) == _norm_url(coord_url):
                                 bridge.store.set_setting('deferred_reply_origin:' + source_delivery + ':' + h, _norm_url(origin_url))
                             try:
-                                if not report_id:
-                                    raise ValueError('Răspuns observat fără verificarea turei exacte.')
+                                if not report_id or not historical:
+                                    raise ValueError('Răspuns conservat; aștept verificarea automată a turei exacte.')
                                 result = reconcile_deferred_reply(bridge.store, bridge.desk, source_delivery, h,
                                     origin_url, auto_approve=bool(bridge.autopilot and bridge.autopilot.enabled), historical=historical)
                             except (ValueError, KeyError, TypeError) as exc:
@@ -4189,10 +4228,12 @@ class LocalBridgeServer:
                             expected = _read_team_mapping(bridge.desk).get(mission['agent']) if mission else None
                             changed = bridge.store.reconcile_browser_result(mid, attempt, body.get('prompt'),
                                 body.get('response'), msg_id=body.get('msg_id'), prev_msg_id=body.get('prev_msg_id'),
-                                conversation_url=body.get('conversation_url'), expected_url=expected)
+                                conversation_url=body.get('conversation_url'),expected_url=expected,
+                                artifact_pending=body.get('artifact_pending') is True)
                         if changed and bridge.on_change:
                             bridge.on_change()
-                        self._send_json(200, {'ok': True, 'id': mid, 'deduplicated': not changed})
+                        self._send_json(200,{'ok':True,'id':mid,'deduplicated':not changed,
+                                             'uncertain':bridge.store.get(mid)['state']=='UNCERTAIN'})
                         return
                     if parsed.path == '/api/worker/result':
                         mid = str(body.get('id', '')).strip()

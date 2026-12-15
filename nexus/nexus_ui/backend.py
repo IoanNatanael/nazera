@@ -492,7 +492,7 @@ class BackendAdapter(QObject):
                 ap = self.autopilot
                 if not (self.dialogue and self.dialogue.busy):
                     now = time.monotonic()
-                    if not ap.pending_report and now >= getattr(ap, '_rc3_history_next', 0):
+                    if now>=getattr(ap,'_rc3_history_next',0):
                         ap._rc3_history_next = now + 60
                         recover_current_historical(ap, self.desk)
                     if ap._step_cancel is not None:

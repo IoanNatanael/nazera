@@ -200,7 +200,8 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                     and not report_archived(store,rid) and not store.get_setting('report_reply:'+rid)
                     and not store.get_setting('delivery_intent:'+rid)
                     and not previous.get('retried') and now-float(previous.get('at',0))>=120):
-                report=dict(id=rid,text=deferred['text'],mission_ids=[],ts=now)
+                report=dict(id=rid,text=deferred['text'],mission_ids=[],ts=now,
+                            authority_hash=deferred.get('authority_hash',''))
                 previous.update(at=now,retried=True)
                 with store.db:
                     store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -244,7 +245,8 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                      'Arhivarea nu confirmă primirea. Reemiterea necesită ID nou și supersedes. '
                      'Dacă proiectul este terminat, roadmap_complete: true.')
         rid='SYNC-'+uuid.uuid4().hex
-        report=dict(id=rid,text='\n'.join(lines),mission_ids=[],ts=now)
+        report=dict(id=rid,text='\n'.join(lines),mission_ids=[],ts=now,
+                    authority_hash=store.get_setting('coordinator_last_hash',''))
         marker=json.dumps(dict(at=now,fingerprint=fingerprint,report_id=rid))
         with store.db:
             store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -267,8 +269,8 @@ def recover_current_historical(ap, desk):
     from nexus_orchestrator import reconcile_deferred_reply, _norm_url
     store = ap.store
     with ap._lock, store._lock:
-        if (not ap.enabled or ap.report_load_error or ap.pending_report is not None
-                or store.get_setting('auto_sync_coordinator', '1') != '1'):
+        if (not ap.enabled or ap.report_load_error
+                or store.get_setting('auto_sync_coordinator','1')!='1'):
             return False
         from nexus_orchestrator import _read_team_mapping
         origin = _norm_url(_read_team_mapping(desk).get('COORDONATOR'))

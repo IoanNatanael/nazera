@@ -765,13 +765,15 @@
     const turn = historicalTurn(prompt, deliveryId, check);
     if (!turn) return null;
     if (!lastTurnHasCopyButton(turn.reply)) { check.reason = "NO_COPY"; return null; }
-    // Do not download files or click on historical controls. File-bearing
-    // responses need separate artifact reconciliation by the operator.
-    if ([...turn.reply.querySelectorAll("a, button")].some(el => {
+    // Historical recovery is read-only. Forward file-bearing worker text
+    // as partial evidence; never infer that a local artifact was transferred.
+    const filesPending = [...turn.reply.querySelectorAll("a, button")].some(el => {
       const href = el.getAttribute("href") || "";
       const label = (el.innerText || el.textContent || "").trim();
       return (el.tagName === "A" && Boolean(el.hasAttribute?.("download"))) || /^(blob:|sandbox:)|oaiusercontent|\/estuary\/content|\.(zip|tar\.gz|tgz|json|patch|diff|pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|txt|md)(?:$|[?#])/i.test(href) || /^(descarcă|download)\b/i.test(label);
-    })) { check.reason = "FILES"; return null; }
+    });
+    if (filesPending && check.report) { check.reason = "FILES"; return null; }
+    turn.filesPending = filesPending;
     return turn;
   }
 
@@ -1596,10 +1598,12 @@
           statusLbl.textContent = "Asociere neconfirmată: " + item.id;
           continue;
         }
-        const response = await apiJson("/api/worker/recover_result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id, attempt_id: item.attempt_id, prompt: item.prompt, response: turn.text, msg_id: turn.msgId, prev_msg_id: turn.prevMsgId, conversation_url: location.href }) });
+        const response = await apiJson("/api/worker/recover_result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id, attempt_id: item.attempt_id, prompt: item.prompt, response: turn.text, msg_id: turn.msgId, prev_msg_id: turn.prevMsgId, conversation_url: location.href, artifact_pending: turn.filesPending === true }) });
         if (response?.ok) {
-          lateCandidates.delete(item.attempt_id);
-          statusLbl.textContent = `Rezultat recuperat fără retrimitere: ${item.id}`;
+          if (!response.uncertain) lateCandidates.delete(item.attempt_id);
+          statusLbl.textContent = response.uncertain
+            ? `Rezultat parțial recuperat; transfer neconfirmat: ${item.id}`
+            : `Rezultat recuperat fără retrimitere: ${item.id}`;
           return true;
         }
         statusLbl.textContent = `Recuperare neconfirmată: ${item.id}`;

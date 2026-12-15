@@ -2,22 +2,20 @@
 
 No fake recover_host export, no fake journal, no external model or Git service.
 """
-from dataclasses import asdict
 import json
 import os
 from pathlib import Path
-import tempfile
-import threading
+import sys
 import time
 import unittest
 from unittest.mock import Mock, patch
 
 import test_m151_host as fixture
+from test_m153_pilot import SOURCE, BLOB, ORIGINAL, CHECK
 from nexus_engineering import job_digest
 from nexus_operational_directives import apply, quiet
 from nexus_governance import sha256_text
 from nexus_opencode_host import execute_host
-from nexus_opencode_project import Result
 from nexus_orchestrator import AutopilotController, OrchestratorStore
 
 ORIGIN = 'https://chatgpt.com/c/fixture-coordinator'
@@ -128,13 +126,34 @@ class HostCoreTests(unittest.TestCase):
         self.assertEqual(self.opener.open.call_count,1)
 
     def test_cooldown_actual_host_local_task_then_report(self):
-        job=self.job(155)
+        # Same exact sample and independent oracle as M153, but route through
+        # the full controller with Codex already in cooldown.
+        path=self.src/SOURCE
+        path.parent.mkdir(parents=True)
+        path.write_text(ORIGINAL)
+        self.assertEqual(self.git(self.src,'hash-object',str(path)),BLOB)
+        self.git(self.src,'add',SOURCE)
+        self.git(self.src,'commit','-m','exact NAZERA sample fixture')
+        head=self.git(self.src,'rev-parse','HEAD')
+        self.git(self.src,'push',str(self.remote),'feature/example')
+        text=self.worker.read_text()
+        old="Path('value.py').write_text('value = 3\\n')"
+        self.assertIn(old,text)
+        text=text.replace(old,f"p=Path({SOURCE!r}); p.write_text(p.read_text().replace('sum(values) + 1','sum(values)'))")
+        self.worker.write_text(text)
+        job=self.job(155,source_commit=head,source_path=SOURCE,source_blob=BLOB,
+                     tests=[[sys.executable,'-B','-c',CHECK]])
         self.add(job,'CODEX_1')
         self.ap.step_once()
         row=self.store.get(job['mission_id'])
         self.assertEqual((row['state'],row['actual_executor']),('RESULT_READY','OPENCODE'),row)
-        self.assertIn('"final"',row['response'])
-        self.assertIn('"baseline"',row['response'])
+        data=json.loads(row['response'].split('\n',1)[1])
+        self.assertEqual(data['evidence']['tests'],{'baseline':[1],'final':[0]})
+        self.assertEqual(data['evidence']['source']['requested_file']['blob'],BLOB)
+        work=Path(data['evidence']['workspace_path'])
+        self.assertEqual((work/SOURCE).read_text(),ORIGINAL.replace('sum(values) + 1','sum(values)'))
+        self.assertEqual(self.git(work,'rev-parse','HEAD'),head)
+        self.assertEqual((self.src/SOURCE).read_text(),ORIGINAL)
         self.assertEqual(self.launch.call_count,1)
         self.assertEqual(self.opener.open.call_count,1)
         self.codex.assert_not_called()

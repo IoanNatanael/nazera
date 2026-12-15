@@ -1,0 +1,126 @@
+"""Deterministic F12 RC3 continuity supervisor; no model, dispatch or approval."""
+import hashlib
+import json
+import time
+import uuid
+
+from aml.stop_control import stop_fenced
+from nexus_governance import ACTIVE_STATES, sha256_text
+from nexus_ollama import try_parse_json_missions
+
+
+def queue_operational_continuity(ap, now=None):
+    """Consult Project Control without claiming a result or retrying a worker."""
+    now = time.time() if now is None else float(now)
+    store = ap.store
+    with ap._lock, store._lock:
+        if (not ap.enabled or ap.report_load_error or ap.pending_report is not None
+                or store.get_setting('auto_sync_coordinator', '1') != '1'):
+            return False
+        try:
+            last = json.loads(store.get_setting('coordinator_last_receipt', '{}'))
+            if not isinstance(last, dict):
+                last = {}
+        except (TypeError, ValueError):
+            last = {}
+        rows = store.list_missions(include_local_chat=False)
+        by_id = {m['id']: m for m in rows}
+        missing = {mid for mid in last.get('pending_missing', []) or []
+                   if isinstance(mid, str) and mid and mid not in by_id}
+
+        # Conserved replies are evidence, not execution authority. M-126 can
+        # disappear from the latest receipt while still present in a late turn.
+        conserved = {}
+        for key, body in store.db.execute(
+                "SELECT key,value FROM settings WHERE key LIKE 'deferred_reply:%'").fetchall():
+            rid, sep, digest = key.removeprefix('deferred_reply:').partition(':')
+            if (not sep or not rid or not digest
+                    or store.get_setting('report_reply:' + rid)
+                    or store.saved_reply_exists(rid, dismissed=True)
+                    or not store.get_setting('delivery_intent:' + rid)
+                    or not store.get_setting('deferred_report:' + rid)):
+                continue
+            origin = store.get_setting('deferred_reply_origin:' + rid + ':' + digest)
+            if (not origin or origin != store.get_setting('delivery_origin:' + rid)
+                    or hashlib.sha256(body.encode('utf-8')).hexdigest() != digest):
+                continue
+            parsed = try_parse_json_missions(body, valid_agents=set(store.dynamic_agents()))
+            if not parsed or parsed.get('decision', {}).get('outcome') == 'UNCERTAIN':
+                continue
+            for item in parsed['missions']:
+                if item['id'] not in by_id:
+                    conserved[item['id']] = rid
+        missing.update(conserved)
+
+        unresolved = {}
+        for m in rows:
+            if m['state'] == 'UNCERTAIN' and not stop_fenced(store, m):
+                unresolved[m['id']] = 'UNCERTAIN: rezultat/execuție neconfirmată'
+            elif store.report_held(m) and m['state'] != 'REPORTED':
+                unresolved[m['id']] = m['state'] + ': raport neconfirmat'
+        for item in last.get('pending_existing', []) or []:
+            if not isinstance(item, dict):
+                continue
+            m = by_id.get(item.get('id'))
+            if (m and m['state'] in ('REPORTED', 'FAILED', 'BLOCKED', 'CANCELLED')
+                    and not stop_fenced(store, m)):
+                unresolved.setdefault(m['id'], m['state'] + ': încă indicată restantă')
+        if not missing and not unresolved:
+            return False
+
+        # A stale completion indication cannot hide unresolved evidence.
+        ap.roadmap_completed = False
+        fingerprint = sha256_text(json.dumps(
+            [sorted(missing), sorted(unresolved.items())], ensure_ascii=False))
+        try:
+            previous = json.loads(store.get_setting('continuity_last_query', '{}'))
+            if not isinstance(previous, dict):
+                previous = {}
+            elapsed = now - float(previous.get('at', 0))
+        except (TypeError, ValueError):
+            previous, elapsed = {}, float('inf')
+        interval = 300 if previous.get('fingerprint') == fingerprint else 60
+        if previous and 0 <= elapsed < interval:
+            ap._set_status('Continuitate: incidente urmărite; consultare în ' +
+                           str(max(1, int(interval - elapsed))) + ' s.')
+            return True
+
+        lines = ['NEXUS — reconciliere operațională. Nu există autorizare implicită de relansare.']
+        for mid in sorted(missing):
+            detail = ('; mandat conservat în ' + conserved[mid] if mid in conserved else '')
+            lines.append('- ' + mid + ': lipsește din registrul local' + detail)
+        for mid, detail in sorted(unresolved.items()):
+            lines.append('- ' + mid + ': ' + detail)
+        active = [m for m in rows if m['state'] in ACTIVE_STATES]
+        if active:
+            lines.append('Misiuni active (nu duplica): ' + ', '.join(
+                m['id'] + '/' + m['state'] for m in active))
+        if rows:
+            lines.append('Ultimele misiuni: ' + ', '.join(
+                m['id'] + '/' + m['state'] for m in rows[:6]))
+        held = store.deferred_report_context()
+        if held:
+            lines.append('Dovezi conservate (primire neconfirmată):\n' + held)
+        lines.append('Pentru fiecare incident: confirmă explicit închiderea dacă nu mai este necesar; '
+                     'altfel emite un mandat complet în "missions", cu ID nou unic și supersedes '
+                     'către ID-ul anterior, păstrând progresul. Dacă o execuție veche poate fi activă, '
+                     'alege activități independente sau verificarea ei înainte de relansare. '
+                     'Nu trata acest mesaj ca ACK al raportului anterior. '
+                     'Dacă există alte activități eligibile, emite-le acum. '
+                     'Nu răspunde numai cu pending_missions. Respectă STOP, aprobările și politicile existente.')
+        rid = 'SYNC-' + uuid.uuid4().hex
+        report = dict(id=rid, text='\n'.join(lines), mission_ids=[], ts=now)
+        marker = json.dumps(dict(at=now, fingerprint=fingerprint, report_id=rid))
+        # Persist consultation and cooldown together, including after restart.
+        with store.db:
+            store.db.executemany(
+                'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                [('pending_report_json', json.dumps(report, ensure_ascii=False)),
+                 ('continuity_last_query', marker)])
+            store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
+                             (now, None, 'COORD_CONTINUITY_QUERY', rid))
+        ap.pending_report = report
+        ap.pending_report_ts = now
+    ap._set_status('Continuitate: solicit decizia Coordonatorului pentru misiunile nerezolvate.')
+    ap.on_change()
+    return True

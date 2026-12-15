@@ -604,7 +604,7 @@ def main():
     p=argparse.ArgumentParser(description='Engineering benchmark; no automatic API execution.');s=p.add_subparsers(dest='cmd',required=True)
     s.add_parser('suite');s.add_parser('status')
     a=s.add_parser('run');a.add_argument('--provider',choices=['gemini','ollama','codex',*xp.PROVIDERS],required=True);a.add_argument('--model',required=True);a.add_argument('--tests',nargs='+',choices=list(TESTS),required=True);a.add_argument('--execute',action='store_true');a.add_argument('--repeat',action='store_true',help='Explicitly repeat completed/blocked tests');a.add_argument('--pause',type=float,default=13)
-    a=s.add_parser('classic-run');a.add_argument('--model',required=True);a.add_argument('--test',choices=['E03','E04'],required=True);a.add_argument('--context',required=True);a.add_argument('--execute',action='store_true',required=True)
+    a=s.add_parser('classic-run');a.add_argument('--model',required=True);a.add_argument('--test',choices=['E03','E04'],action='append',required=True);a.add_argument('--context',required=True);a.add_argument('--execute',action='store_true',required=True)
     a=s.add_parser('import');a.add_argument('--provider',default='manual',choices=['manual','gemini','ollama','codex',*xp.PROVIDERS]);a.add_argument('--model',required=True);a.add_argument('--test',choices=list(TESTS),required=True);a.add_argument('--file',required=True)
     a=s.add_parser('grade');a.add_argument('id');a.add_argument('points',type=float);a.add_argument('--notes',required=True)
     a=s.add_parser('approve');a.add_argument('id');a=s.add_parser('export');a.add_argument('--format',choices=['json','csv','md','blind'],default='json');a.add_argument('--file')
@@ -624,8 +624,9 @@ def main():
                 if r['outcome'] not in bp.DELIVERED:break
             return
     elif a.cmd=='classic-run':
+        if len(a.test)!=1:p.error('classic-run requires exactly one --test option')
         context=parse(Path(a.context).read_text(encoding='utf-8'))
-        r=run('gemini',a.model,a.test,authorized=a.execute,mode=gemini_api.CLASSIC_MODE,context=context)
+        r=run('gemini',a.model,a.test[0],authorized=a.execute,mode=gemini_api.CLASSIC_MODE,context=context)
         o={k:v for k,v in r.items() if k!='answer'}
     elif a.cmd=='import':o=store(a.provider,a.model,a.test,Path(a.file).read_text(encoding='utf-8'),settings={'source':'external/manual','parameters':'unreported'})
     elif a.cmd in ('grade','approve'):

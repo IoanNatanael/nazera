@@ -436,3 +436,129 @@ class ClassicQualification(unittest.TestCase):
         r=il.store('gemini',MODEL,'E03',json.dumps(F03))
         self.assertEqual(r['evaluation']['automatic'],85)
         self.assertIsNone(il.get(r['id'])['score'])
+
+    def test_m126_a_repeated_cli_test_refused(self):
+        import sys
+        args=['lab','classic-run','--model',MODEL,'--test','E03',
+              '--context','unused.json','--execute']
+        with patch.object(il,'run') as dispatch,patch.object(Path,'read_text') as read:
+            for extra in (['--test','E03'],['--test','E04'],['--test=E03'],['--test=E04']):
+                with self.subTest(extra=extra):
+                    with patch.object(sys,'argv',args+extra),self.assertRaises(SystemExit) as exc:
+                        il.main()
+                    self.assertEqual(exc.exception.code,2)
+            dispatch.assert_not_called()
+            read.assert_not_called()
+
+    def test_m126_b_identity_and_temperature_refusal(self):
+        import execution_authority as a
+        import secure_http as net
+        cases=[]
+        for key in ('expected_model_version','catalog_version','config_ref','adapter_revision',
+                    'method_revision','authorization_ref','request_form','defaults'):
+            c=context();del c[key];cases.append((key+' missing',c))
+            for value in ('','   '):
+                c=context();c[key]=value;cases.append((key+' empty',c))
+        c=context();c['expected_effective']['temperature']=.1;cases.append(('legacy temperature',c))
+        with patch.object(a,'operator_call',wraps=a.operator_call) as authority,patch.object(net,'_build_opener') as wire:
+            for name,c in cases:
+                with self.subTest(name=name),self.assertRaises(ValueError):
+                    il.run('gemini',MODEL,'E03',authorized=True,mode=g.CLASSIC_MODE,context=c)
+            authority.assert_not_called()
+            wire.assert_not_called()
+        self.assertEqual(il.records(),[])
+
+    def test_m126_c_boundary_exact_checks(self):
+        for label,tid,answer,key,value,score,bad in [
+            ('F05-01','E03',F03_A,'energy_kwh',4.44,85,None),
+            ('F05-02','E03',F03_A,'valid_min',59.5,85,None),
+            ('F05-03','E03',F03_A,'valid_min',59,68,'valid_min'),
+            ('F05-04-string','E04',F04_A,'gross_mean_kw','350',30,'gross_mean_kw'),
+            ('F05-04-bool','E04',F04_A,'gross_mean_kw',True,30,'gross_mean_kw'),
+            ('F05-05','E04',F04_A,'net_mwh',None,30,'net_mwh')]:
+            with self.subTest(label=label):
+                obj=json.loads(answer)
+                if label=='F05-05':del obj[key]
+                else:obj[key]=value
+                keys=('energy_kwh','capped_kwh','valid_min','missing_min','mean_kw') if tid=='E03' else (
+                    'agl_m','gross_mean_kw','net_mwh','net_test_cf_pct')
+                expected=dict(state='scored',automatic=score,automatic_max=85 if tid=='E03' else 40,
+                    manual_max=15 if tid=='E03' else 60,checks={k:k!=bad for k in keys})
+                r=il.store('gemini',MODEL,tid,json.dumps(obj))
+                self.assertEqual(r['evaluation'],expected)
+                self.assertEqual(r['outcome'],'scored')
+                self.assertIsNone(il.get(r['id'])['score'])
+
+    def test_m126_d_real_classic_and_forecast(self):
+        import engine
+        import execution_authority as a
+        import secure_http as net
+        import capacity
+        fake=Mock();fake.gettimeout.return_value=120
+        observed=[]
+        payload={'candidates':[{'content':{'parts':[{'text':F03_A}]},'finishReason':'STOP'}],
+            'modelVersion':'fixture-v1','usageMetadata':{'promptTokenCount':120,'candidatesTokenCount':80,'totalTokenCount':200}}
+        prompt=il.TESTS['E03']['prompt']
+        def wire(request,timeout):
+            active=a.current()
+            expected_temp,expected_timeout=(.2,120) if active.mission_id==mission['id'] else (.1,180)
+            self.assertEqual(timeout,expected_timeout)
+            self.assertEqual(active.route,'gemini:'+MODEL)
+            body=json.loads(request.data)
+            self.assertEqual(body,{'contents':[{'parts':[{'text':prompt}]}],
+                'generationConfig':{'maxOutputTokens':4096,'temperature':expected_temp}})
+            bound=a.effect_payload()['settings']
+            self.assertEqual(bound['temperature'],expected_temp)
+            self.assertEqual(bound['max_output_tokens'],4096)
+            self.assertEqual(bound['timeout_seconds'],expected_timeout)
+            receipt=a.control().quota_receipt(active.execution_id)
+            self.assertTrue(g.quotas.reservation_matches(active.execution_id,MODEL,int(receipt.split(':')[1])))
+            conn=net._HTTPS('generativelanguage.googleapis.com');conn._metadata=False;conn.sock=fake
+            try:
+                conn.send(request.data)
+                self.assertTrue(active.transport_claimed)
+            finally:conn.sock=None
+            observed.append((active.execution_id,expected_temp))
+            response=Mock();response.read1.side_effect=[json.dumps(payload).encode(),b'']
+            return response
+        mission=dict(id='0123456789ab',mode='live',providers=['gemini'],models=[MODEL],
+                     budget=2,status='running',profile='balanced')
+        row=dict(provider='gemini',model=MODEL,limits={'rpm':15,'tpm':250000,'rpd':500},
+                 shared={},usage={},shared_usage={},neurons=0,reason='',context=8192,
+                 telemetry={},output=4096)
+        with ExitStack() as stack:
+            for name,value in [('KEY','synthetic-key'),('FREE',True),('ENABLED',{MODEL}),
+                               ('USAGE',dict(g.USAGE)),('VERIFIED',set()),('TESTED',False)]:
+                stack.enter_context(patch.object(g,name,value))
+            stack.enter_context(patch.object(g.registry,'load',return_value=catalog(4096)))
+            opener=Mock();opener.open.side_effect=wire
+            stack.enter_context(patch.object(net,'_build_opener',return_value=opener))
+            engine.save(mission,admit=True)
+            try:
+                self.assertEqual(g.routed(prompt,'general','balanced',mission=mission['id'],
+                                          cap=2,allowed={MODEL}),(F03_A,MODEL,[]))
+                self.assertEqual(len(observed),1)
+                self.assertEqual(a.control().state(observed[0][0]),'succeeded')
+            finally:
+                mission['status']='completed';engine.save(mission)
+            before=capacity.forecast(rows=[row],tests=['E03','E04'],headroom=0)
+            self.assertEqual(before['planned'],2)
+            self.assertEqual(before['rows'][0]['output_tokens_reserved'],4096)
+            self.assertEqual(before['rows'][0]['timeout_seconds'],180)
+            self.assertEqual(before['jobs'][0]['cost']['tpm'],g.quotas.estimate_input(prompt))
+            plan=il.plan_run('gemini',MODEL,['E03','E04'])
+            self.assertEqual(plan['settings']['temperature'],.1)
+            rec=il.run('gemini',MODEL,'E03',authorized=True)
+            self.assertEqual(rec['outcome'],'scored')
+            self.assertEqual(rec['settings'],plan['settings'])
+            self.assertEqual(rec['usage']['requests'],1)
+            self.assertEqual(rec['evaluation']['automatic'],85)
+            self.assertNotIn('qualification',rec)
+            after=capacity.forecast(rows=[row],tests=['E03','E04'],headroom=0)
+            self.assertEqual(after['planned'],1)
+            self.assertEqual([j['test'] for j in after['jobs']],['E04'])
+            self.assertEqual(il.plan_run('gemini',MODEL,['E03','E04'])['completed'],['E03'])
+            self.assertEqual(opener.open.call_count,2)
+            self.assertEqual(fake.sendall.call_count,2)
+            self.assertEqual([v for _,v in observed],[.2,.1])
+            self.assertNotEqual(observed[0][0],observed[1][0])

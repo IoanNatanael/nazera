@@ -131,7 +131,7 @@ class ContinuityTests(unittest.TestCase):
         self.assertIn('serviciu Ollama accesibil', report['text'])
         self.assertNotIn('\nOLLAMA_LOCAL:', report['text'])
         self.assertNotIn('\nNEMOTRON:', report['text'])
-        self.assertIn('neconfirmată', report['text'])
+        self.assertIn('UNKNOWN', report['text'])
         self.assertFalse(self.store.list_missions())
         infer.assert_not_called()
         self.assertTrue(d.current(report, origin))
@@ -153,6 +153,9 @@ class RequestRecognitionTests(unittest.TestCase):
         self.assertFalse(executor_availability_request(json.dumps(dict(
             missions=[dict(id='M-1', prompt='Raportează disponibilitatea executorilor locali.')]))))
         self.assertFalse(executor_availability_request('Am primit raportul.'))
+        self.assertFalse(executor_availability_request(json.dumps(dict(
+            missions=[], reason='Confirmă disponibilitatea executorilor și cota Codex.',
+            next_mission='Verifică disponibilitatea OpenCode.'))))
         self.assertFalse(executor_availability_request('{"missions": ['))
 
     def test_unknown_stale_data_is_not_available(self):

@@ -45,11 +45,8 @@ class AccessibilityContracts(unittest.TestCase):
 
     def test_cached_quota_repaints_only_on_change(self):
         rows = object()
-        update = method(self.overview, '_refresh_quota', 'OverviewPage', {'quota_details': lambda _: rows})
-        panel = Mock()
-        page = SimpleNamespace(backend=SimpleNamespace(autopilot=None), quota_panel=panel)
-        update(page)
-        panel.set_rows.assert_called_once_with(rows)
+        self.assertNotIn('QuotaPanel', self.overview)
+        self.assertNotIn('_refresh_quota', self.overview)
         widget = (UI / 'quota_widget.py').read_text(encoding='utf-8')
         update_panel = method(widget, 'set_rows', 'QuotaPanel')
         view = SimpleNamespace(_last=rows, _widgets=[(Mock(), Mock(), Mock(), Mock())])

@@ -45,7 +45,6 @@ from nexus_ollama import (
     WORKER_AGENTS,
     extract_missions,
     try_parse_json_missions,
-    notify_codex_unavailable,
     synthesize_coordinator_report,
 )
 
@@ -1097,7 +1096,7 @@ class OrchestratorStore:
             return True
 
     def local_fallback_allowed(self):
-        if self.get_setting('ollama_fallback', '1') != '1' or self.get_setting('secondary_provider', 'ollama') != 'ollama':
+        if self.get_setting('ollama_fallback', '1') != '1':
             return False
         return self.get_setting('local_fallback_night_off', '1') != '1' or 7 <= time.localtime().tm_hour < 22
 
@@ -2115,26 +2114,18 @@ class AutopilotController:
                     (not limited and not self.quota.get('limited') and self.codex_blocked_until > time.time())):
                 return
             now = time.time()
-            previous = self.quota.get('limited')
             until = max((reset or now + self.codex_cooldown_seconds
                          for left, reset in (windows or {}).values() if not left),
                         default=now + self.codex_cooldown_seconds) if limited else 0
             self.codex_blocked_until = until
             self.codex_block_reason = 'Cotă Codex epuizată' if limited else ''
-            state = dict(limited=limited, windows=windows or {}, at=now, until=until,
-                         notice=self.quota.get('notice'))
-            def exhausted(data):
-                return {k for k, pair in data.items() if pair[0] == 0}
-            changed = limited and windows and previous and exhausted(windows) != exhausted(self.quota.get('windows', {}))
-            if changed or (previous != limited and (limited or previous is True)):
-                state['notice'] = 'CODEX-QUOTA-' + uuid.uuid4().hex
+            # Quota is local telemetry, not a standalone Coordinator message.
+            state = dict(limited=limited, windows=windows or {}, at=now, until=until)
             self.store.set_setting('codex_limits_v1', json.dumps(state))
             self.quota = state
 
     def limits_due(self):
-        return not self._limits_guard.locked() and (
-            time.monotonic() >= self._next_limits or
-            (self.enabled and self.quota.get('notice') and not self.pending_report))
+        return not self._limits_guard.locked() and time.monotonic() >= self._next_limits
 
     def _check_limits(self):
         if not self._limits_guard.acquire(False):
@@ -2163,20 +2154,6 @@ class AutopilotController:
                     self._next_limits = time.monotonic() + interval
             except Exception as exc:
                 self.store.log(None, 'CODEX_LIMITS_UNKNOWN', type(exc).__name__)
-        with self._lock:
-            rid = self.quota.get('notice')
-            if not self.enabled or not rid or self.pending_report or self.report_load_error or time.time() - self.quota.get('at',0) > 660:
-                return
-            if self.store.get_setting('codex_mode','primary') == 'disabled':
-                self.quota['notice'] = None
-                self.store.set_setting('codex_limits_v1', json.dumps(self.quota))
-                return
-            msg = ('Cotă Codex epuizată. Decide alternativele.' if self.quota['limited']
-                   else 'Codex disponibil din nou. Poți delega misiuni noi.')
-            msg += ' ' + self.quota_label() + ' Nu relansa automat misiuni. Răspunde JSON cu missions.'
-            self._publish_status(rid, msg, {}, 'codex_limits_v1', json.dumps(dict(self.quota, notice=None)))
-            self.quota['notice'] = None
-
     def quota_label(self):
         q = self.quota
         if time.time() - q.get('at',0) > 660:
@@ -2532,7 +2509,9 @@ class AutopilotController:
             mid = m['id']
             # Legacy executor identities remain readable for historical evidence,
             # but are no longer independent execution routes.
-            if m['agent'] in ('NEMOTRON', 'OLLAMA_LOCAL'):
+            dynamic_agent = self.store.dynamic_agents().get(m['agent'])
+            if m['agent'] in ('NEMOTRON', 'OLLAMA_LOCAL') or (
+                    isinstance(dynamic_agent, dict) and dynamic_agent.get('type') == 'Ollama'):
                 reason = ('EXECUTOR_RETIRED: ' + m['agent'] +
                           ' nu mai este executant independent. Ordine: Codex → OpenCode → Ornith. '
                           'Solicită mandat nou eligibil; nu realoca implicit.')
@@ -2546,32 +2525,14 @@ class AutopilotController:
                 if not cancel_event.is_set():
                     dispatch(self,m,cancel_event)
                 return
-            dynamic_agent = self.store.dynamic_agents().get(m['agent'])
-            dynamic_ollama = isinstance(dynamic_agent, dict) and dynamic_agent.get('type') == 'Ollama'
-            dynamic_codex = isinstance(dynamic_agent, dict) and dynamic_agent.get('type') == 'Codex CLI'
-            ollama_model = ORCHESTRATOR_MODEL
+            # One mission route: Codex → OpenCode → Ornith. Legacy primary/
+            # secondary provider presets do not participate in dispatch.
+            ollama_model = 'ornith:9b'
             ws = self.store.get_setting('codex_workspace', str(Path.cwd().resolve()))
             sb = self.store.get_setting('codex_sandbox', 'workspace-write')
-            if m['agent'] == 'NEMOTRON':
-                sb = nemotron_mission_sandbox(m.get('scope'), sb)
-
             if cancel_event.is_set():
                 return
-            if m['agent'] == 'NEMOTRON':
-                authorization_error = nemotron_authorization_error(self.store)
-                if authorization_error:
-                    self.store.log(mid, 'NEMOTRON_AUTHORIZATION_BLOCKED', authorization_error)
-                    self.store.record_result(mid, '', state='BLOCKED', error=authorization_error)
-                    self._set_status(f'Blocat NEMOTRON [{mid}]: autorizarea datelor/costului lipsește.')
-                    self.on_change()
-                    return
             delegated = m.get('requested_agent') == 'NEXUS'
-            if delegated and ((m['agent'].startswith('CODEX') and self.store.get_setting('codex_mode') == 'disabled')
-                              or (m['agent'] == 'OLLAMA_LOCAL' and self.store.get_setting('primary_provider') != 'ollama'
-                                  and not self.store.local_fallback_allowed())):
-                self.store.record_result(mid, '', state='BLOCKED', error='Politica executantului ales s-a schimbat.')
-                self.on_change()
-                return
             ready, artifact_reason, required = required_artifacts_preflight(self.store.artifacts, m)
             if not ready:
                 self.store.log(mid, 'PREFLIGHT_FAILED', artifact_reason)
@@ -2609,21 +2570,20 @@ class AutopilotController:
                 self.on_change()
                 return
 
-            def _run_with_ollama(label, reallocation_reason=None):
+            def _run_ornith(reallocation_reason):
                 if cancel_event.is_set():
                     self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
                     self.on_change()
                     return
-                if m['agent'] != 'OLLAMA_LOCAL' and not dynamic_ollama:
-                    reassigned = self.store.mark_dispatched(
-                        mid, label, actual_executor='OLLAMA_LOCAL',
-                        reallocation_reason=reallocation_reason, replaces_attempt=attempt_id,
-                    )
-                    if not reassigned:
-                        return
-                    self._step_claim = (mid, reassigned)
+                reassigned = self.store.mark_dispatched(
+                    mid, 'Ornith 9B · ultima rezervă', actual_executor='OLLAMA_LOCAL',
+                    reallocation_reason=reallocation_reason, replaces_attempt=attempt_id,
+                )
+                if not reassigned:
+                    return
+                self._step_claim = (mid, reassigned)
                 self.store.add_chat_msg(mid, 'coord', execution_prompt)
-                self._set_status(f'{label}: {mid} ({ollama_model})...')
+                self._set_status(f'Ornith 9B: {mid} ({ollama_model})...')
                 self.on_change()
                 dispatched = self.store.get(mid) or {}
                 run_attempt_id = str(dispatched.get('attempt_id') or '')
@@ -2680,7 +2640,7 @@ class AutopilotController:
                             pause_event=mission_control['pause_event'],
                             operator_message_provider=operator_message_provider,
                             on_step=lambda st, tl, arg: self._set_status(
-                                f'Ollama AML [{mid}] pas {st}: {tl} {str(arg)[:40]}'
+                                f'Ornith AML [{mid}] pas {st}: {tl} {str(arg)[:40]}'
                             ),
                             on_trace=_trace,
                             on_telemetry=_telemetry,
@@ -2698,7 +2658,7 @@ class AutopilotController:
                             'max_duration_seconds': mission_timeout,
                             'max_context_tokens': mission_context_cap,
                             'on_step': lambda st, tl, arg: self._set_status(
-                                f'Ollama Local [{mid}] pas {st}: {tl} {str(arg)[:40]}'
+                                f'Ornith [{mid}] pas {st}: {tl} {str(arg)[:40]}'
                             ),
                             'pause_event': mission_control['pause_event'],
                             'operator_message_provider': operator_message_provider,
@@ -2729,8 +2689,7 @@ class AutopilotController:
                 self._finish_local_mission_control(mid, mission_control)
 
             def _try_codex_fallback(reason_msg):
-                nonlocal attempt_id, ollama_model
-                ollama_model = 'ornith:9b'
+                nonlocal attempt_id
                 if cancel_event.is_set():
                     self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
                     self.on_change()
@@ -2738,7 +2697,6 @@ class AutopilotController:
                 if delegated:
                     self.store.log(mid, 'FALLBACK_INELIGIBLE', 'Schimbarea executantului delegat necesită o nouă decizie.')
                     self.store.record_result(mid, '', state='BLOCKED', error=reason_msg)
-                    self._queue_codex_notice(m, reason_msg, ollama_model)
                     self.on_change()
                     return
                 # OpenCode has its own eligibility and authorization. Do not
@@ -2797,7 +2755,6 @@ class AutopilotController:
                 if not self.store.local_fallback_allowed():
                     full_error = chain + ' | Ornith: rezervă locală dezactivată prin politică.'
                     self.store.record_result(mid, '', state='BLOCKED', error=full_error)
-                    self._queue_codex_notice(m, full_error, ollama_model)
                     self.on_change()
                     return
                 elig, elig_reason = check_ollama_fallback_eligibility(
@@ -2807,127 +2764,13 @@ class AutopilotController:
                     self.store.log(mid, 'FALLBACK_INELIGIBLE', elig_reason)
                     full_error = chain + ' | Ornith: ' + elig_reason
                     self.store.record_result(mid, '', state='BLOCKED', error=full_error)
-                    self._queue_codex_notice(m, full_error, ollama_model)
                     self.on_change()
                     return
                 self.store.log(mid, 'CODEX_FALLBACK_OLLAMA', chain)
-                _run_with_ollama('Ornith 9B', reallocation_reason=chain)
+                _run_ornith(chain)
 
-            if m['agent'] == 'NEMOTRON':
-                nemo_model = (
-                    m.get('model') if m.get('model') not in (None, '', 'default')
-                    else self.store.get_setting('nemotron_model', DEFAULT_NEMOTRON_MODEL)
-                )
-                nemo_reasoning = (
-                    m.get('reasoning') if m.get('reasoning') not in (None, '', 'default')
-                    else self.store.get_setting('nemotron_reasoning', 'default')
-                )
-                self.store.log(mid, 'NEMOTRON_STARTED', f'Codex CLI profile=nvidia model={nemo_model} reasoning={nemo_reasoning}')
-                self.store.add_chat_msg(mid, 'telemetry', json.dumps({
-                    'executor': 'NEMOTRON',
-                    'provider': 'NVIDIA',
-                    'profile': 'nvidia',
-                    'configured_model': nemo_model,
-                    'reasoning': nemo_reasoning,
-                    'configured_sandbox': sb,
-                    'model_source': 'CLI profile or explicit mission override',
-                }, ensure_ascii=False))
-                self._set_status(f'NEMOTRON execută {mid} ({nemo_model}, reasoning={nemo_reasoning})...')
-                self.on_change()
-                mission = self.store.get(mid) or {}
-                mission_control = {
-                    'attempt_id': str(mission.get('attempt_id') or ''),
-                    'pause_event': threading.Event(),
-                    'cancel_event': cancel_event,
-                    'interventions': [],
-                    'started_at': time.time(),
-                    'supports_pause': False,
-                    'supports_intervention': False,
-                }
-                with self._lock:
-                    self._local_mission_controls[mid] = mission_control
-
-                def _trace_nemotron_event(event):
-                    persist_nemotron_event(self.store, mid, event, self.on_change)
-
-                try:
-                    runner_kwargs = {
-                        'workspace': ws,
-                        'sandbox': sb,
-                        'model': nemo_model,
-                        'reasoning': nemo_reasoning,
-                        'profile': 'nvidia',
-                        'event_callback': _trace_nemotron_event,
-                        'timeout': max(60, min(
-                            int(self.store.get_setting('nemotron_timeout_seconds', '3600')), 28800
-                        )),
-                        'cancel_event': cancel_event,
-                    }
-                    runner_params = inspect.signature(self.codex_runner).parameters
-                    if not any(param.kind == inspect.Parameter.VAR_KEYWORD for param in runner_params.values()):
-                        runner_kwargs = {key: value for key, value in runner_kwargs.items() if key in runner_params}
-                    result = self.codex_runner(execution_prompt, **runner_kwargs)
-                    persist_nemotron_final_telemetry(self.store, mid, result)
-                    if result.get('trace_error'):
-                        trace_error = redact_secrets(result['trace_error'])[:500]
-                        self.store.add_chat_msg(mid, 'err', f'Persistarea unor evenimente CLI a eșuat: {trace_error}')
-                        self.store.log(mid, 'NEMOTRON_TRACE_PERSISTENCE_ERROR', trace_error)
-                    if result.get('cancelled') or cancel_event.is_set():
-                        self.store.record_result(
-                            mid, result.get('response', ''), session_id=result.get('session_id'),
-                            state='CANCELLED', error=result.get('error') or 'Misiune oprită de operator.',
-                        )
-                    elif result.get('ok'):
-                        self.store.record_result(
-                            mid, result.get('response', ''), session_id=result.get('session_id'),
-                            state='RESULT_READY',
-                        )
-                    else:
-                        error = redact_secrets(result.get('error') or 'Codex CLI/NVIDIA a returnat o eroare.')[:1500]
-                        self.store.add_chat_msg(mid, 'err', error)
-                        self.store.record_result(
-                            mid, result.get('response', ''), session_id=result.get('session_id'),
-                            state='FAILED', error=error,
-                        )
-                except Exception as exc:
-                    error = redact_secrets(str(exc))[:1500]
-                    self.store.add_chat_msg(mid, 'err', error)
-                    self.store.record_result(mid, '', state='FAILED', error=error)
-                finally:
-                    self._finish_local_mission_control(mid, mission_control)
-                self.on_change()
-                return
-
-            if m['agent'] == 'OLLAMA_LOCAL' or dynamic_ollama:
-                _run_with_ollama('Ollama Local Agent')
-                return
-
-            codex_mode = self.store.get_setting('codex_mode', 'primary')
-            if delegated and codex_mode == 'disabled':
-                self.store.record_result(mid, '', state='BLOCKED', error='Codex dezactivat după delegare.')
-                self.on_change()
-                return
-            if m['agent'] != 'NEMOTRON' and codex_mode == 'disabled':
-                _try_codex_fallback('Codex dezactivat în setări')
-                return
-            if (m['agent'] != 'NEMOTRON' and not m['agent'].startswith('CODEX') and
-                    codex_mode == 'secondary' and not dynamic_codex and not delegated):
-                elig, _elig_reason = check_ollama_fallback_eligibility(
-                    m,
-                    ws,
-                    sb,
-                    initial_state_uncertain=False,
-                    available_tools=self.available_tools,
-                    artifact_store=self.store.artifacts,
-                )
-                if elig:
-                    self.store.log(mid, 'OLLAMA_PRIMARY', 'Codex secundar; executat prioritar cu OLLAMA_LOCAL.')
-                    _run_with_ollama('Ollama Local (Principal)', reallocation_reason='Codex configurat ca secundar')
-                    return
-
-            if m['agent'] != 'NEMOTRON' and time.time() < self.codex_blocked_until:
-                reason = self.codex_block_reason or 'Codex fără credite / limită de utilizare atinsă'
-                _try_codex_fallback(reason)
+            if time.time() < self.codex_blocked_until:
+                _try_codex_fallback(self.codex_block_reason or 'Codex fără credite / limită de utilizare atinsă')
                 return
 
             default_cm = self.store.get_setting('codex_model', 'default')
@@ -2947,8 +2790,8 @@ class AutopilotController:
                     reasoning=m_reason,
                     cancel_event=cancel_event,
                 )
-                if res.get('cancelled'):
-                    self.store.record_result(mid, '', state='CANCELLED', error=res.get('error'))
+                if cancel_event.is_set() or res.get('cancelled'):
+                    self.store.record_result(mid, res.get('response', ''), state='CANCELLED', error=res.get('error'))
                 elif res['ok']:
                     self.store.record_result(mid, res['response'], session_id=res['session_id'], state='RESULT_READY')
                     if self.quota.get('limited'):
@@ -2956,19 +2799,27 @@ class AutopilotController:
                 elif is_codex_quota_error(res['error']):
                     self._quota_update(True)
                     self._next_limits = time.monotonic() + 60
-                    _try_codex_fallback(res['error'])
-                    return
+                    # A quota error after a partial answer/session may have
+                    # followed real operations; never replay an uncertain attempt.
+                    if res.get('response') or res.get('session_id'):
+                        self.store.record_result(mid, res.get('response', ''), session_id=res.get('session_id'),
+                                                 state='UNCERTAIN', error='Cotă Codex epuizată după începerea execuției; ' + str(res['error']))
+                    else:
+                        _try_codex_fallback(res['error'])
+                        return
                 else:
                     self.store.record_result(
                         mid, res['response'], session_id=res['session_id'], state='FAILED', error=res['error']
                     )
             except Exception as exc:
                 err_str = str(exc)
-                if is_codex_quota_error(err_str):
+                if cancel_event.is_set():
+                    self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator.')
+                elif is_codex_quota_error(err_str):
                     self._quota_update(True)
                     self._next_limits = time.monotonic() + 60
-                    _try_codex_fallback(err_str)
-                    return
+                    # Exceptions lack a reliable completion/side-effect boundary.
+                    self.store.record_result(mid, '', state='UNCERTAIN', error=redact_secrets(err_str))
                 elif err_str == 'Codex CLI nu a fost găsit pe sistem.':
                     # Proven pre-launch failure; unlike arbitrary execution
                     # errors, it cannot have modified the workspace.
@@ -3090,22 +2941,6 @@ class AutopilotController:
                 if last and self.maybe_queue_coordinator_sync(last):
                     return
                 self._set_status(msg or 'Autopilot ACTIV — STANDBY (aștept decizia Coordonatorului)...')
-
-    def _queue_codex_notice(self, mission, error_text, ollama_model):
-        if self.quota.get('limited'):
-            self._check_limits()
-            return
-        self._set_status('Limită Codex. Pregătesc notificarea pentru Coordonator.')
-        result = self.store.get(mission['id'])
-        notice = notify_codex_unavailable(mission, error_text, model=ollama_model,
-                                          allow_inference=True)
-        rep_id = 'CODEX-QUOTA-' + uuid.uuid4().hex
-        with self._lock:
-            versions = {mission['id']: result['updated']} if result else {}
-            if not self._queue_report(rep_id, notice, [mission['id']], result_versions=versions):
-                return
-        self.store.log(mission['id'], 'CODEX_QUOTA_NOTICE', f'{rep_id}: Coordonator întrebat de alternative')
-        self._set_status('Codex în pauză. Notificare în coadă, livrare neconfirmată.')
 
     def maybe_queue_standby_nudge(self, raw_text):
         """NX-04: Only nudge Coordinator if idle, not waiting on pending work, and roadmap not complete."""

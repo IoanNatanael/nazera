@@ -155,17 +155,23 @@ class CoordinatorAutoSyncTests(unittest.TestCase):
         self.assertTrue(rep["id"].startswith("SYNC-"))
         self.assertIn("deja înregistrate", rep["text"])
 
-    def test_clean_standby_or_operator_blocked_does_not_auto_sync(self):
-        for obj in (
-            {"missions": [], "status": "STANDBY", "roadmap_complete": False},
-            {"missions": [], "status": "BLOCKED_REQUIRES_OPERATOR", "roadmap_complete": False},
-        ):
-            self.post(
-                "/api/coordinator/ingest",
-                {"text": json.dumps(obj), "dedup": True, "structured_only": True, "conversation_url": self.coord},
-            )
-            self.ap.step_once()
-            self.assertIsNone(self.ap.pending_report)
+    def test_incomplete_standby_consults_but_operator_blocked_does_not_auto_sync(self):
+        # RC3 changes the old clean STANDBY policy: incomplete roadmap is
+        # reconciled at a bounded cadence; explicit operator block remains.
+        obj = {"missions": [], "status": "STANDBY", "roadmap_complete": False}
+        self.post("/api/coordinator/ingest", {"text": json.dumps(obj), "dedup": True,
+                  "structured_only": True, "conversation_url": self.coord})
+        self.ap.step_once()
+        rep = self.ap.pending_report
+        self.assertIsNotNone(rep)
+        self.assertIn('misiuni nerezolvate', rep['text'])
+        self.store.set_setting('report_reply:' + rep['id'], 'fixture')
+        self.ap.ack_report(rep['id'])
+        obj = {"missions": [], "status": "BLOCKED_REQUIRES_OPERATOR", "roadmap_complete": False}
+        self.post("/api/coordinator/ingest", {"text": json.dumps(obj), "dedup": True,
+                  "structured_only": True, "conversation_url": self.coord})
+        self.ap.step_once()
+        self.assertIsNone(self.ap.pending_report)
 
     def test_verified_blocked_artifact_contextually_syncs_without_importing_next_mission(self):
         content = b"verified M-052 transfer archive"

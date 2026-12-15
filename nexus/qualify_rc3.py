@@ -112,7 +112,8 @@ def run_group(name, argv, cwd, out, timeout, kind):
 
 def worker(args, out, summary):
     # Fail closed if the namespace has any interface other than its own loopback.
-    if {p.name for p in Path('/sys/class/net').iterdir()}!={'lo'}:
+    links=json.loads(command(['ip','-j','link','show']))
+    if {link['ifname'] for link in links}!={'lo'}:
         raise RuntimeError('Offline network namespace not isolated')
     subprocess.run(['ip','link','set','lo','up'],check=True,timeout=10)
     nexus=Path(__file__).resolve().parent

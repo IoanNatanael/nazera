@@ -37,7 +37,7 @@ class IntegratedCoreTests(unittest.TestCase):
         self.host=Mock(side_effect=AssertionError('execution must not start'))
         self.codex=Mock(side_effect=AssertionError('Codex must not start'))
         self.ornith=Mock(side_effect=AssertionError('Ornith must not start'))
-        self.lookup=Mock(return_value=None)
+        self.lookup=Mock(return_value=Result('UNCERTAIN','UNKNOWN',False,'RECOVERY_ATTEMPT_NOT_FOUND'))
         self.directive_turn=0
         for target,fn,create in [
             ('nexus_opencode_host.run_host',self.host,False),
@@ -108,7 +108,8 @@ class IntegratedCoreTests(unittest.TestCase):
         self.assertEqual(self.ap.recover_saved_engineering(now=100),1)
         row=self.store.get('M-152-X')
         self.assertEqual((row['state'],row['attempt_id']),('UNCERTAIN',aid))
-        self.assertIn('fără reexecuție',row['error'])
+        self.assertEqual(row['error'],'RECOVERY_ATTEMPT_NOT_FOUND')
+        self.assertIn('RECOVERY_ATTEMPT_NOT_FOUND',row['response'])
         self.assertEqual(self.ap.recover_saved_engineering(now=161),0)
         self.assertEqual(self.store.get(row['id'])['updated'],row['updated'])
         self.add('M-152-INDEPENDENT','ARHITECT_II','REVIEW','Review independent')
@@ -124,7 +125,12 @@ class IntegratedCoreTests(unittest.TestCase):
         self.lookup.assert_not_called()
         self.assertEqual(self.store.get('M-152-X')['state'],'UNCERTAIN')
         self.store.set_setting('engineering_job_digest:'+aid,job_digest(job))
-        self.assertEqual(self.ap.recover_saved_engineering(now=161),1)
+        verified=self.lookup.return_value
+        self.lookup.return_value=Result('SUCCESS','CONFIRMED',False,'LOCAL_EXECUTION_OBSERVED')
+        self.assertEqual(self.ap.recover_saved_engineering(now=161),0)
+        self.assertEqual(self.store.get('M-152-X')['state'],'UNCERTAIN')
+        self.lookup.return_value=verified
+        self.assertEqual(self.ap.recover_saved_engineering(now=222),1)
         self.assertEqual(self.lookup.call_args.args[0],job)
         self.assertEqual(self.store.get('M-152-X')['state'],'RESULT_READY')
         self.no_execution()

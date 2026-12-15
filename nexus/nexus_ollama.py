@@ -515,6 +515,38 @@ def _normalize_mission(item, idx, seen_ids, valid_agents=None):
     return result
 
 
+def coordinator_dispositions(obj):
+    """Explicit administrative decisions, never inferred from free text."""
+    result = {}
+    for key, allowed in (('mission_dispositions', {'CLOSED', 'WITHDRAWN'}),
+                         ('report_dispositions', {'ARCHIVED'})):
+        values = obj.get(key, [])
+        if not isinstance(values, list) or len(values) > 100:
+            raise ValueError('Dispoziții invalide.')
+        seen = set()
+        result[key] = []
+        for item in values:
+            if (not isinstance(item, dict) or set(item) - {'id','status','reason'}
+                    or not isinstance(item.get('id'), str)
+                    or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,69}', item['id'])
+                    or item['id'] in seen
+                    or not isinstance(item.get('status'), str) or item['status'] not in allowed
+                    or not isinstance(item.get('reason'), str) or not item['reason'].strip()
+                    or len(item['reason']) > 500):
+                raise ValueError('Dispoziție incompletă, duplicată sau nevalidă.')
+            seen.add(item['id'])
+            result[key].append(dict(item))
+    closed = {r['id'] for r in result['mission_dispositions']}
+    pending = obj.get('pending_missions', [])
+    missions = obj.get('missions', [])
+    for values in (pending, missions):
+        if isinstance(values, list) and any(
+                (r.get('id') if isinstance(r,dict) else r) in closed
+                for r in values if isinstance(r,str) or isinstance(r,dict) and isinstance(r.get('id'),str)):
+            raise ValueError('Același ID este retras/închis și solicitat din nou.')
+    return result
+
+
 def coordinator_metadata(obj, *, explicit_done=False):
     """Metadata is informational; only the missions array can authorize import."""
     status = obj.get('status')
@@ -576,9 +608,13 @@ def coordinator_metadata(obj, *, explicit_done=False):
         outcome = 'WAITING'
     else:
         outcome = 'NO_NEW_MISSIONS'
+    try:
+        dispositions = coordinator_dispositions(obj)
+    except ValueError as exc:
+        outcome, reason, dispositions = 'UNCERTAIN', str(exc), {}
     return {'status': status, 'outcome': outcome, 'reason': reason,
             'pending_ids': ids, 'blocker': blocker, 'next_mission': next_mission,
-            'structured': True}
+            'structured': True, **dispositions}
 
 
 def try_parse_json_missions(raw_text, valid_agents=None):
@@ -609,7 +645,7 @@ def try_parse_json_missions(raw_text, valid_agents=None):
         except ValueError:
             continue
         if isinstance(obj, dict) and not isinstance(obj.get('missions'), list):
-            decision_fields = ('status', 'roadmap_complete', 'roadmap_completed', 'pending_missions')
+            decision_fields = ('status', 'roadmap_complete', 'roadmap_completed', 'pending_missions', 'mission_dispositions', 'report_dispositions')
             if any(field in obj for field in decision_fields):
                 meta = coordinator_metadata(obj)
                 if 'missions' in obj:

@@ -103,6 +103,10 @@ class Attempt:
 
     def finish(self, result):
         self._write("final.json", asdict(result))
+        self._write("final.seal.json", {
+            "identity_sha256": hashlib.sha256((self.path / "identity.json").read_bytes()).hexdigest(),
+            "final_sha256": hashlib.sha256((self.path / "final.json").read_bytes()).hexdigest(),
+        })
 
     def evidence(self):
         path = self.path / "events.jsonl"

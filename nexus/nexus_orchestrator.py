@@ -3554,10 +3554,30 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
         if extracted.get('decision', {}).get('outcome') == 'UNCERTAIN':
             raise ValueError('Decizia Coordonatorului este contradictorie sau incertă.')
         historical = historical or bool(store.get_setting('historical_reply:' + report_id + ':' + response_hash))
+        current_historical = False
         if historical and extracted['missions'] and not operator_verified:
-            raise ValueError('Mandate istorice conservate. Verifică relevanța înainte de import.')
+            # Exact historical DOM turn proof alone is not enough: the latest
+            # Coordinator decision must explicitly still request these IDs.
+            try:
+                last = json.loads(store.get_setting('coordinator_last_receipt', '{}'))
+            except (TypeError, ValueError):
+                last = {}
+            ids = {m['id'] for m in extracted['missions']}
+            current_historical = bool(
+                auto_approve and saved_origin == origin
+                and store.get_setting('historical_reply:' + report_id + ':' + response_hash)
+                and isinstance(last, dict)
+                and last.get('receipt_hash') == store.get_setting('coordinator_last_hash')
+                and last.get('receipt_hash')
+                and last.get('status') in ('CONTINUE', 'WAITING', 'RESUME_EXISTING_WORK')
+                and last.get('outcome') not in ('UNCERTAIN', 'BLOCKED', 'ROADMAP_COMPLET')
+                and ids <= set(last.get('pending_missing') or [])
+                and all(store.get(mid) is None and not store.get_setting('mission_replaced_by:' + mid)
+                        for mid in ids))
+            if not current_historical:
+                raise ValueError('Mandate istorice conservate. Relevanța actuală nu este confirmată; solicită înlocuire.')
         result = store.add_missions(extracted['missions'], source='bridge:json_direct',
-                                    auto_approve=auto_approve and bool(saved_origin) and not historical,
+                                    auto_approve=auto_approve and bool(saved_origin) and (not historical or current_historical),
                                     report_reply=(receipt_key, response_hash), verified_deferred=report, reply_text=text)
         result['decision'] = coordinator_receipt(store, extracted, result)
         return result

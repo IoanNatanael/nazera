@@ -1,0 +1,152 @@
+"""Deterministic operational directives on the existing SQLite authority."""
+import hashlib
+import json
+import re
+import unicodedata
+
+KEY = 'coordinator_communication_directive'
+COMMANDS = {'WAIT_FOR_REPORT','RESUME_COMMUNICATION','CONTINUE_INDEPENDENT','REFRESH_CODEX'}
+OUTCOMES = {'RESULT_READY','FAILED','BLOCKED','CANCELLED','UNCERTAIN'}
+
+
+def read(store, key):
+    try:
+        obj=json.loads(store.get_setting(key,'{}'))
+        return obj if isinstance(obj,dict) else {}
+    except (ValueError,TypeError):
+        return {}
+
+
+def write(store,key,obj):
+    store.db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                     (key,json.dumps(obj,ensure_ascii=False)))
+
+
+def parse(text):
+    """Entire direct sentence or explicit top-level field; never worker prompts."""
+    if not isinstance(text,str):
+        return (),False
+    v=text.strip()
+    if v.startswith('\x60'*3):
+        v=re.sub(r'^\x60{3}(?:json)?\s*|\s*\x60{3}$','',v,flags=re.I)
+    if v.startswith('{'):
+        try:
+            obj=json.loads(v)
+        except ValueError:
+            return (),'operational_directives' in v
+        if not isinstance(obj,dict) or 'operational_directives' not in obj:
+            return (),False
+        items=obj['operational_directives']
+        if (not isinstance(items,list) or not items or len(items)>4
+                or any(not isinstance(x,str) or x not in COMMANDS for x in items)
+                or len(set(items))!=len(items)
+                or {'WAIT_FOR_REPORT','RESUME_COMMUNICATION'}<=set(items)):
+            return (),True
+        return tuple(items),False
+    v=''.join(c for c in unicodedata.normalize('NFKD',v.lower()) if not unicodedata.combining(c))
+    v=v.strip().rstrip('.!')
+    addressed=bool(re.match(r'^nexus[, :]',v))
+    v=re.sub(r'^(?:nexus[, :]\s*)?(?:te rog\s+|please\s+)?','',v)
+    patterns=(
+        ('WAIT_FOR_REPORT',r"(?:nu(?:-mi| imi)? (?:trimite|transmite) nimic pana (?:cand )?nu ai un raport gata|do not send anything until (?:a )?(?:result )?report is ready|don't send anything until (?:a )?(?:result )?report is ready)"),
+        ('RESUME_COMMUNICATION',r'(?:reia comunicarea normala|resume normal communication)'),
+        ('CONTINUE_INDEPENDENT',r'(?:continua activitatile independente|continue independent (?:work|activities))'),
+        ('REFRESH_CODEX',r'(?:actualizeaza disponibilitatea codex|refresh codex availability|update codex availability)'),
+    )
+    for command,pattern in patterns:
+        if re.fullmatch(pattern,v):
+            return (command,),False
+    return (),bool(addressed or re.match(r'^(?:nu(?:-mi| imi)? (?:trimite|transmite)|do not send|resume communication|actualizeaza|refresh codex)\b',v))
+
+
+def apply(store,text,digest,origin,now,*,valid_group=True):
+    """Caller owns live mapped Coordinator import transaction."""
+    commands,unclear=parse(text)
+    if not commands and not unclear:
+        return
+    if not origin or hashlib.sha256(text.encode()).hexdigest()!=digest:
+        raise ValueError('Directivă fără origine/hash.')
+    key='coordinator_directive_evidence:'+digest
+    if store.get_setting(key):
+        return
+    record=dict(commands=list(commands),origin=origin,digest=digest,at=now,text=text,state='APPLIED')
+    if unclear or not valid_group:
+        record.update(commands=[],state='CLARIFICATION_REQUIRED')
+        write(store,key,record)
+        return
+    write(store,key,record)
+    for command in commands:
+        if command in ('WAIT_FOR_REPORT','RESUME_COMMUNICATION'):
+            old=read(store,KEY)
+            waiting=command=='WAIT_FOR_REPORT'
+            write(store,KEY,dict(version=int(old.get('version',0))+1,
+                mode='WAIT_FOR_REPORT' if waiting else 'NORMAL',
+                condition='CORRELATED_RESULT_RECEIPT' if waiting else None,
+                scope='COORDINATOR_OUTBOUND',origin=origin,digest=digest,at=now,
+                state='ACTIVE' if waiting else 'REVOKED'))
+        elif command=='REFRESH_CODEX':
+            write(store,'operational_request:'+digest,dict(digest=digest,request_id=digest,
+                origin=origin,at=now,kinds=['executor_status'],executor_explicit=True,
+                durable_refresh=True,text=text))
+        # CONTINUE_INDEPENDENT never overrides external STOP/PAUSE.
+    store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
+                     (now,None,'COORD_DIRECTIVE',digest+': '+','.join(commands)))
+
+
+def quiet(store):
+    return read(store,KEY).get('mode')=='WAIT_FOR_REPORT'
+
+
+def qualifying_result(store,report):
+    if not isinstance(report,dict) or not str(report.get('id','')).startswith('REP-'):
+        return False
+    ids=report.get('mission_ids')
+    versions=report.get('result_versions')
+    return bool(isinstance(ids,list) and ids and isinstance(versions,dict)
+        and len(ids)==len(set(ids)) and set(ids)==set(versions)
+        and all((m:=store.get(mid)) and m['state'] in OUTCOMES
+                and m['updated']==versions[mid] for mid in ids))
+
+
+def outbound_allowed(store,report=None):
+    return not quiet(store) or qualifying_result(store,report)
+
+
+def bind(store,report,origin):
+    """Called with the one-shot send permit, in its transaction."""
+    if quiet(store):
+        if not qualifying_result(store,report):
+            raise ValueError('Comunicare suspendată până la raport.')
+        d=read(store,KEY)
+        write(store,'directive_delivery:'+report['id'],
+              dict(version=d['version'],origin=origin,versions=report['result_versions']))
+
+
+def release(store,report,now):
+    """Called only inside a correlated result receipt transaction."""
+    d=read(store,KEY)
+    rid=report.get('id','')
+    b=read(store,'directive_delivery:'+rid)
+    if (d.get('mode')!='WAIT_FOR_REPORT' or not b or b.get('version')!=d.get('version')
+            or b.get('versions')!=report.get('result_versions')
+            or not report.get('mission_ids') or not store.get_setting('report_reply:'+rid)
+            or not store.get_setting('delivery_intent:'+rid)
+            or b.get('origin')!=store.get_setting('delivery_origin:'+rid)):
+        return False
+    d.update(mode='NORMAL',state='SATISFIED',satisfied_by=rid,satisfied_at=now)
+    write(store,KEY,d)
+    return True
+
+
+def clarification_ids(store):
+    ids=[]
+    for key,raw in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'coordinator_directive_evidence:%'"):
+        try:
+            obj=json.loads(raw)
+        except (ValueError,TypeError):
+            continue
+        if isinstance(obj,dict) and obj.get('state')=='CLARIFICATION_REQUIRED':
+            digest=key.rsplit(':',1)[-1]
+            if not store.get_setting('directive_clarification:'+digest):
+                ids.append(digest)
+    return sorted(ids)

@@ -617,16 +617,30 @@
     for (const cand of candidates.slice(0, 20)) {
       try {
         if (!validTurn()) throw new Error("Tura originală s-a schimbat");
+        if (historical && Array.isArray(historical.verifiedFiles)) {
+          const hint=cand.dlAttr || cand.txt.match(/([\w.-]+\.(?:zip|tar\.gz|tgz|json|patch|diff|pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|txt|md))\b/i)?.[1];
+          const prior=hint && historical.verifiedFiles.find(a=>a.name===sanitizeFilename(hint));
+          if (prior) {
+            uploaded.push(prior.id); uploadedNames.add(prior.name.toLowerCase());
+            continue;
+          }
+        }
         if (historical && cand.href && !/^(?:blob:https:\/\/chatgpt\.com\/|sandbox:|https:\/\/(?:[A-Za-z0-9-]+\.)*oaiusercontent\.com\/|https:\/\/chatgpt\.com\/(?:backend-api\/)?estuary\/content)/i.test(cand.href))
           throw new Error("URL de artefact istoric neacceptat");
         let bytes = null;
         let fname = cand.dlAttr || "";
         let downloadError = "";
         if (cand.href && (cand.href.startsWith("blob:") || cand.href.startsWith("https://"))) {
-          const r = await fetch(cand.href, { credentials: "include", signal: AbortSignal.timeout(30000) });
-          if (r.ok) {
-            bytes = new Uint8Array(await r.arrayBuffer());
-            if (!fname) fname = cand.href.split("?")[0].split("/").pop();
+          try {
+            const r = await fetch(cand.href, { credentials: "include", signal: AbortSignal.timeout(30000) });
+            if (r.ok && !(historical && /text\/html/i.test(r.headers?.get("content-type")||"") &&
+                !/\.html?(?:$|[?#])/i.test(cand.href))) {
+              bytes = new Uint8Array(await r.arrayBuffer());
+              if (!fname) fname = cand.href.split("?")[0].split("/").pop();
+            }
+          } catch (err) {
+            if (!historical) throw err;
+            downloadError="Fișierul nu poate fi citit direct";
           }
         }
         if (!bytes) {
@@ -781,8 +795,8 @@
     const turn = historicalTurn(prompt, deliveryId, check);
     if (!turn) return null;
     if (!lastTurnHasCopyButton(turn.reply)) { check.reason = "NO_COPY"; return null; }
-    // Historical recovery is read-only. Forward file-bearing worker text
-    // as partial evidence; never infer that a local artifact was transferred.
+    // Read exact historical text first. The worker recovery path can then
+    // retrieve verified files from this turn without sending another prompt.
     const filesPending = [...turn.reply.querySelectorAll("a, button")].some(el => {
       const href = el.getAttribute("href") || "";
       const label = (el.innerText || el.textContent || "").trim();
@@ -1625,7 +1639,8 @@
         if (response?.ok && response.uncertain && turn.filesPending && !old.artifactTried &&
             (item.result_msg_id!==turn.msgId || (item.file_attempts||0)<2)) {
           old.artifactTried=true;
-          const art=await captureAssistantArtifacts(item.id,item.agent,statusLbl,turn.msgId,item.attempt_id,{prompt:item.prompt});
+          const art=await captureAssistantArtifacts(item.id,item.agent,statusLbl,turn.msgId,item.attempt_id,{prompt:item.prompt,
+            verifiedFiles:item.result_msg_id===turn.msgId?item.verified_files:[]});
           if (location.href===evidence.conversation_url && !screenBusy())
             response=await post(Boolean(art.failedErrors.length || !art.uploaded.length),art.uploaded,art.failedErrors);
         }

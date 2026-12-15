@@ -345,7 +345,8 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                      'Pentru rapoarte istorice care nu mai necesită reconciliere: report_dispositions: '
                      '[{"id":"REP-...","status":"ARCHIVED","reason":"..."}]. '
                      'Arhivarea nu confirmă primirea. Reemiterea necesită ID nou și supersedes. '
-                     'Dacă proiectul este terminat, roadmap_complete: true.')
+                     'Directive operaționale disponibile: operational_directives cu WAIT_FOR_REPORT, RESUME_COMMUNICATION, '
+                     'CONTINUE_INDEPENDENT, REFRESH_CODEX. Dacă proiectul este terminat, roadmap_complete: true.')
         rid='SYNC-'+uuid.uuid4().hex
         report=dict(id=rid,text='\n'.join(lines),mission_ids=[],ts=now,
                     authority_hash=store.get_setting('coordinator_last_hash',''))

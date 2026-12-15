@@ -44,7 +44,7 @@ async function openRecoveryOrigin(msg,sender) {
   const opened=(await session.get(key))[key]||{};
   const tabs=await chrome.tabs.query({url:["https://chatgpt.com/*"]});
   const visible=new Set((tabs||[]).map(t=>rotationUrl(t.pendingUrl||t.url)));
-  for (const raw of msg.urls.slice(0,8)) {
+  for (const raw of msg.urls.slice(0,32)) {
     const url=rotationUrl(raw);
     const target=PROJECT_CHAT.exec(url);
     if (!target || target[1]!==source[1] || url===rotationUrl(tab.url) || visible.has(url) || opened[url]) continue;

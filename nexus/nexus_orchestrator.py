@@ -950,8 +950,11 @@ class OrchestratorStore:
             if dup_hash:
                 self.log(mission_id, 'HISTORICAL_RESPONSE_REJECTED', f'Conținut identic cu misiunea anterioară {dup_hash["id"]}')
                 raise ValueError(f'NX-05: Răspuns identic cu raportul istoric din {dup_hash["id"]}.')
-            self.record_result(mission_id,resp_text,state='RESULT_READY',result_msg_id=msg_id,
-                               recovered_artifact_ids=recovered_artifact_ids)
+            if recovered_artifact_ids is None:
+                self.record_result(mission_id,resp_text,state='RESULT_READY',result_msg_id=msg_id)
+            else:
+                self.record_result(mission_id,resp_text,state='RESULT_READY',result_msg_id=msg_id,
+                                   recovered_artifact_ids=recovered_artifact_ids)
 
     def can_reconcile_browser(self, mission):
         if not mission or mission['state'] != 'UNCERTAIN':
@@ -989,7 +992,8 @@ class OrchestratorStore:
                 capture=read(self,'recovery_file_attempt:'+m['attempt_id'])
                 items.append(dict(id=m['id'],agent=m['agent'],attempt_id=m['attempt_id'],
                     prompt=browser_delivery_prompt(m,self),result_msg_id=m.get('result_msg_id'),
-                    file_attempts=capture.get('count',0) if capture.get('msg_id')==m.get('result_msg_id') else 0))
+                    file_attempts=capture.get('count',0) if capture.get('msg_id')==m.get('result_msg_id') else 0,
+                    verified_files=[dict(id=a['artifact_id'],name=a['name']) for a in self.recovered_artifacts(m,m.get('result_msg_id'))]))
             return items
 
     def original_recovery_origins(self, current_urls):
@@ -1022,7 +1026,7 @@ class OrchestratorStore:
                         candidates.append(u)
                 except (ValueError,TypeError):
                     continue
-            return candidates[:8]
+            return candidates[:32]
 
     def recovered_artifacts(self, row, msg_id):
         """Only verified bytes bound to this attempt and exact assistant turn."""
@@ -1070,7 +1074,7 @@ class OrchestratorStore:
             return art
 
     def reconcile_browser_result(self, mission_id, attempt_id, prompt, response, *, msg_id, prev_msg_id, conversation_url, expected_url, artifact_pending=False, artifact_ids=None, artifact_errors=None, capture_finished=False):
-        """Reconcile a late text result only; never execute or approve another attempt."""
+        """Reconcile a late result and its verified local files; never execute another attempt."""
         with self._lock:
             row = self.get(mission_id)
             if not row or not attempt_id or row.get('attempt_id') != attempt_id:

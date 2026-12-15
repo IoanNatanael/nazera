@@ -495,7 +495,7 @@ def _normalize_mission(item, idx, seen_ids, valid_agents=None):
         suffix += 1
     seen_ids.add(mid)
 
-    return {
+    result = {
         'id': mid,
         'agent': agent,
         'scope': scope,
@@ -504,6 +504,15 @@ def _normalize_mission(item, idx, seen_ids, valid_agents=None):
         'prompt': prompt,
         'reason': str(item.get('reason', '')).strip()[:300],
     }
+    # Preserve explicit replacement lineage, never infer it from prompt prose.
+    if 'supersedes' in item:
+        previous = item['supersedes']
+        if (not isinstance(previous, str) or
+                not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,47}', previous) or
+                previous.casefold() == mid.casefold()):
+            return None
+        result['supersedes'] = previous
+    return result
 
 
 def coordinator_metadata(obj, *, explicit_done=False):

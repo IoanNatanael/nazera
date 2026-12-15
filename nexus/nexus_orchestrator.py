@@ -625,11 +625,37 @@ class OrchestratorStore:
 
                     p_hash = sha256_text(f'{agent}|{scope}|{prompt.strip()}')
 
-                    # NX-08: Prevent duplicate executions by ID or identical prompt_hash
+                    # NX-08: unchanged ID dedup; identical prompts are allowed
+                    # only for a new, explicit and safe replacement lineage.
                     old = self.db.execute('SELECT * FROM missions WHERE id=?', (mid,)).fetchone()
-                    dup = old or self.db.execute(
+                    previous = m.get('supersedes')
+                    ancestors = set()
+                    if previous is not None and not old:
+                        if (not isinstance(previous, str) or
+                                not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,47}', previous) or
+                                previous.casefold() == mid.casefold() or
+                                (source.startswith('bridge:') and source != 'bridge:json_direct')):
+                            raise ValueError('Înlocuirea necesită un mandat explicit, ID nou și supersedes valid.')
+                        if self.get_setting('mission_replaced_by:' + previous):
+                            raise ValueError('Misiunea anterioară are deja un mandat înlocuitor.')
+                        # No replacement while a previous execution might still
+                        # be active. A missing predecessor is recoverable, but
+                        # never used as evidence that external effects stopped.
+                        cursor = previous
+                        while cursor:
+                            if cursor in ancestors or cursor.casefold() == mid.casefold():
+                                raise ValueError('Lanț de înlocuire circular.')
+                            ancestors.add(cursor)
+                            prior = self.get(cursor)
+                            if prior and (prior['source'] in ('ui:local_chat', 'chat_ui') or
+                                          prior['state'] not in ('REPORTED', 'FAILED', 'BLOCKED', 'ACCEPTED', 'COMPLETED', 'DELIVERED', 'RESULT_READY') or
+                                          stop_fenced(self, prior)):
+                                raise ValueError('Misiunea anterioară poate fi activă sau oprită explicit; nu relansa fără reconciliere.')
+                            cursor = self.get_setting('mission_supersedes:' + cursor)
+                    duplicates = self.db.execute(
                         'SELECT * FROM missions WHERE prompt_hash=? AND agent=?', (p_hash, agent)
-                    ).fetchone()
+                    ).fetchall()
+                    dup = old or next((r for r in duplicates if r['id'] not in ancestors), None)
                     if dup:
                         self.db.execute(
                             'INSERT INTO events(at, mission, event, detail) VALUES(?,?,?,?)',
@@ -666,6 +692,14 @@ class OrchestratorStore:
                         'INSERT INTO events(at, mission, event, detail) VALUES(?,?,?,?)',
                         (now, mid, 'IMPORTED', reason if m.get('delegated_by') == 'NEXUS' else f'{agent} ({source})'),
                     )
+                    if previous is not None:
+                        # Keep lineage separate from result receipt and preserve
+                        # the original mission, state, evidence and attempt.
+                        self.db.executemany('INSERT INTO settings(key,value) VALUES(?,?)',
+                            [('mission_supersedes:' + mid, previous),
+                             ('mission_replaced_by:' + previous, mid)])
+                        self.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
+                            (now, mid, 'MISSION_REPLACEMENT_IMPORTED', 'supersedes=' + previous))
                     added.append(mid)
                 if report_reply:
                     if verified_deferred:

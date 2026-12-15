@@ -15,8 +15,9 @@ from nexus_operational_requests import (
 
 CODE = re.compile(r'[A-Za-z0-9_-]{1,70}')
 PLAN = ('Pentru discuții răspunde în text liber. Pentru sarcini noi emite un singur JSON cu missions, '
-        'id, agent, scope și prompt. Pentru a-mi delega alegerea, indică agent NEXUS, scope LOCAL_AND_GIT '
-        'și executors cu opțiunile autorizate, în ordinea preferinței.')
+        'id, agent, scope și prompt. Pentru misiuni locale obișnuite folosește CODEX_1 sau CODEX_2. '
+        'NEXUS aplică automat ordinea fixă Codex → OpenCode → Ornith, în limitele mandatului. '
+        'Folosește delegare NEXUS cu executors doar pentru o restricție explicită, nu pentru rutarea obișnuită.')
 CAP = 4
 
 

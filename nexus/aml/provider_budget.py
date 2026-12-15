@@ -68,6 +68,64 @@ def usage(path, now):
         return totals, exhausted
 
 
+
+def gemini_quota_snapshot(path, now):
+    """Read the same configured limits and ledger used by reserve_route.
+
+    Counts are local reserved attempts, not Google's remaining project quota.
+    No database creation, reservation, pruning or provider request.
+    """
+    from datetime import timedelta
+    policy = limits()['gemini']
+    start = day_start(now)
+    reset = datetime.fromtimestamp(now, PACIFIC).date() + timedelta(days=1)
+    reset_at = datetime.combine(reset, datetime.min.time(), tzinfo=PACIFIC).timestamp()
+    totals, exhausted, minute = {}, set(), {}
+    ledger = 'MISSING'
+    if Path(path).exists():
+        with closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro', uri=True, timeout=.2)) as db:
+            db.execute('BEGIN')
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if 'local_attempts' in tables:
+                totals = dict(db.execute(
+                    "SELECT model,count(*) FROM local_attempts WHERE provider='gemini' AND ts>=? AND ts<=? GROUP BY model",
+                    (start, now)))
+                minute = {model: (calls, tokens) for model, calls, tokens in db.execute(
+                    "SELECT model,count(*),coalesce(sum(tokens),0) FROM local_attempts WHERE provider='gemini' AND ts>? AND ts<=? GROUP BY model",
+                    (now-60, now))}
+                ledger = 'OBSERVED'
+            else:
+                ledger = 'NO_ATTEMPT_TABLE'
+            if 'gemini_exhausted' in tables:
+                exhausted = {row[0] for row in db.execute(
+                    'SELECT model FROM gemini_exhausted WHERE ts>=? AND ts<=?', (start, now))}
+    rows = []
+    for model, name in PROBE_NAMES.items():
+        cap = policy[name]
+        used = totals.get(model, 0) if ledger == 'OBSERVED' else None
+        calls, tokens = minute.get(model, (0, 0)) if ledger == 'OBSERVED' else (None, None)
+        remaining = max(0, cap['rpd'] - used) if used is not None else None
+        if not cap['rpd'] or not cap['rpm'] or not cap['tpm']:
+            state = 'DISABLED'
+        elif model in exhausted:
+            state = 'DAILY_LIMIT_OBSERVED'
+        elif remaining == 0:
+            state = 'LOCAL_DAILY_LIMIT'
+        elif calls is not None and calls >= cap['rpm']:
+            state = 'LOCAL_RPM_LIMIT'
+        elif tokens is not None and tokens >= cap['tpm']:
+            state = 'LOCAL_TPM_LIMIT'
+        elif used is None:
+            state = 'UNKNOWN'
+        else:
+            state = 'LOCAL_HEADROOM'
+        rows.append(dict(model=model, name=name, used=used, remaining=remaining,
+                         rpd=cap['rpd'], rpm=cap['rpm'], tpm=cap['tpm'],
+                         calls_60s=calls, estimated_tokens_60s=tokens, state=state))
+    return dict(models=rows, ledger=ledger, reset_at=reset_at,
+                provider_quota_verified=False)
+
+
 def mark_daily_limit(budget, model):
     with closing(budget._connect()) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS gemini_exhausted(model TEXT PRIMARY KEY, ts REAL)')

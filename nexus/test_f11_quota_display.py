@@ -109,13 +109,13 @@ class OverviewPresentationTests(unittest.TestCase):
         self.assertIn('counts[mission_bucket(m.get("state"))]', self.source)
         self.assertIn('mission_bucket(m.get("state")) != self._active_bucket', self.source)
 
-    def test_shared_cached_quota_and_scoped_attention_style(self):
-        for source in (self.source, self.settings):
-            self.assertIn('from nexus_ui.quota_display import quota_details', source)
-            self.assertIn("quota_details(getattr(ap, 'quota', None))", source)
-        self.assertIn('QFrame#OverviewAttention', self.source)
-        self.assertIn('self._quota_timer.start(1000)', self.source)
+    def test_cached_quota_only_in_settings_and_scoped_attention_style(self):
+        self.assertIn('from nexus_ui.quota_display import quota_details', self.settings)
+        self.assertIn("quota_details(getattr(ap, 'quota', None))", self.settings)
         self.assertIn('timer.start(1000)', self.settings)
+        self.assertIn('QFrame#OverviewAttention', self.source)
+        self.assertNotIn('QuotaPanel', self.source)
+        self.assertNotIn('_quota_timer', self.source)
 
 
 if __name__ == '__main__':

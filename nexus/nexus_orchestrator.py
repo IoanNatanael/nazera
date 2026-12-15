@@ -2727,8 +2727,8 @@ class AutopilotController:
                     self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
                     self.on_change()
                     return
-                if delegated:
-                    self.store.log(mid, 'FALLBACK_INELIGIBLE', 'Schimbarea executantului delegat necesită o nouă decizie.')
+                if delegated or re.search(r'(?i)\b(?:only\s+codex|exclusiv\s+codex|doar\s+codex)\b', m['prompt']):
+                    self.store.log(mid, 'FALLBACK_INELIGIBLE', 'Mandatul restricționează explicit executanții; schimbarea necesită o nouă decizie.')
                     self.store.record_result(mid, '', state='BLOCKED', error=reason_msg)
                     self.on_change()
                     return
@@ -2745,9 +2745,27 @@ class AutopilotController:
                 elif (required or mission_required_tools(m['prompt'])
                         or m.get('depends_on') not in (None, '', '[]', [])
                         or re.search(r'(?i)\b(?:git|workspace|fișier\w*|fisier\w*|files?|folder\w*|repo\w*|terminal|shell|commit|push|deploy|instaleaz[ăa]|ruleaz[ăa]|execut[ăa]|execute|run|modific[ăa]|editeaz[ăa]|șterge|salveaz[ăa])\b', m['prompt'])):
-                    op_reason = ('LOCAL_RESOURCES_REQUIRED: mandatul necesită acces local/Git/instrumente; '
-                                 'OpenCode text-only nu poate prelua. Pentru execuție izolată sunt necesare '
-                                 'autorizarea fișierelor și bugetului în fluxul engineering.')
+                    # Use the same engineering executor as an explicit OPENCODE
+                    # mission, if a local snapshot approval is already bound to
+                    # the original Codex attempt. Never export arbitrary files.
+                    from nexus_opencode import fallback_preflight
+                    from nexus_engineering import dispatch as dispatch_engineering
+                    if redact_secrets(m['prompt']) != m['prompt']:
+                        op_reason = 'SENSITIVE_TEXT: transferul extern al mandatului a fost refuzat.'
+                    elif self.store.get_setting('engineering:'+mid):
+                        rejected = fallback_preflight(self.store, cancel_event)
+                        if rejected:
+                            op_reason = rejected['code'] + ': ' + rejected['detail']
+                        elif dispatch_engineering(self, m, cancel_event, replaces_attempt=attempt_id,
+                                                  reallocation_reason='Codex indisponibil: ' + reason_msg):
+                            # The engineering executor claimed the attempt and
+                            # owns its result. Do not replay an uncertain effect.
+                            return
+                        else:
+                            op_reason = 'ENGINEERING_AUTHORIZATION_INVALID: snapshot, mandat sau încercare neconforme.'
+                    else:
+                        op_reason = ('LOCAL_RESOURCES_REQUIRED: OpenCode engineering necesită snapshotul local '
+                                     'autorizat pentru acest mandat; nu transfer implicit fișierele.')
                 elif redact_secrets(m['prompt']) != m['prompt']:
                     op_reason = 'SENSITIVE_TEXT: transferul extern al textului a fost refuzat.'
                 elif not cancel_event.is_set():
@@ -2785,8 +2803,9 @@ class AutopilotController:
                 self._set_status(f'OpenCode indisponibil [{mid}]: {op_reason}')
                 self.on_change()
                 chain = 'Codex: ' + reason_msg + ' | OpenCode: ' + op_reason
-                if not self.store.local_fallback_allowed():
-                    full_error = chain + ' | Ornith: rezervă locală dezactivată prin politică.'
+                if not self.store.local_fallback_allowed() or re.search(
+                        r'(?i)\b(?:no\s+(?:ollama|ornith)|f[aă]r[aă]\s+(?:ollama|ornith)|nu\s+realoca\s+(?:spre|la)\s+(?:ollama|ornith))\b', m['prompt']):
+                    full_error = chain + ' | Ornith: rezervă locală dezactivată sau interzisă prin mandat.'
                     self.store.record_result(mid, '', state='BLOCKED', error=full_error)
                     self.on_change()
                     return

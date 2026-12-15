@@ -1342,7 +1342,7 @@
           receipt = await deliverReportReply(apiJson, poll.report_id, text);
           sessionStorage.removeItem(`nexus_sent:${location.pathname}:${poll.report_id}`);
         } else {
-          receipt = await apiJson("/api/coordinator/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, dedup: true, conversation_url: location.href, source_delivery: latestUserDelivery() }) });
+          receipt = await apiJson("/api/coordinator/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, dedup: true, conversation_url: location.href, source_delivery: latestUserDelivery(), msg_id: messageId(assistant) }) });
         }
         if (!receipt?.ok) throw new Error(receipt?.error || "Mesaj respins");
         lastHash = simpleHash(text);
@@ -1519,7 +1519,7 @@
       const finalEvidence = completionEvidence(assistant);
       if (screenBusy() || assistant !== latestAssistant() || cur !== lastAssistantText() ||
           !(stableFallback ? manualCoordinatorFallback(finalEvidence, assistant, cur) : finalEvidence.complete)) return true;
-      const j = await apiJson("/api/coordinator/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: cur, dedup: true, structured_only: true, conversation_url: location.href, source_delivery: latestUserDelivery() }) });
+      const j = await apiJson("/api/coordinator/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: cur, dedup: true, structured_only: true, conversation_url: location.href, source_delivery: latestUserDelivery(), msg_id: messageId(assistant) }) });
       if (j?.deferred_reply) {
         lastHash = h; sessionStorage.setItem(storageKey, h); candidateHash = ""; candidateStableTicks = 0;
         lastReceiptLabel = "Răspuns tardiv păstrat · verificare necesară";
@@ -1641,6 +1641,11 @@
         if (isConversationLimitReached()) {
           if (!data.role) {
             statusLbl.textContent = "Limită · fila veche nu mai este asociată.";
+            return;
+          }
+          if (data.role === "COORDONATOR" && data.coordinator_quiet) {
+            statusLbl.textContent = "Comunicare suspendată · limita conversației împiedică livrarea; verificarea locală continuă.";
+            if (!screenBusy()) await watchCoordinator();
             return;
           }
           await transfer.open(data.role, currentMissionId);

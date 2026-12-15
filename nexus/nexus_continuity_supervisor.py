@@ -310,7 +310,7 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
             store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
                 [('pending_report_json',json.dumps(report,ensure_ascii=False)),('continuity_last_query',marker)])
             for digest in clarifications:
-                store.db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
+                store.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
                                  ('directive_clarification:'+digest,rid))
             store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
                              (now,None,'COORD_CONTINUITY_QUERY',rid))

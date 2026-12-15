@@ -355,6 +355,8 @@ class OrchestratorStore:
             if granted and origin:
                 self.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)', ('delivery_origin:' + delivery_id, origin))
             if granted and report is not None:
+                if report.get('id')!=delivery_id:
+                    raise ValueError('Identitate raport diferită.')
                 from nexus_operational_directives import bind
                 bind(self,report,origin)
             return granted
@@ -564,7 +566,7 @@ class OrchestratorStore:
                     self.db.execute('UPDATE missions SET title=? WHERE id=?', (str(title)[:120], mission_id))
 
     def add_missions(self, missions, source='coordinator', auto_approve=False, *, report_reply=None,
-                     verified_deferred=False, reply_text=None, decision=None, decision_origin=None, decision_digest=None, live_directives=False):
+                     verified_deferred=False, reply_text=None, decision=None, decision_origin=None, decision_digest=None, live_directives=False, directive_turn=None):
         if not is_coordinator_source(source):
             raise ValueError(
                 f'NX-02: Sursa "{source}" nu este autorizată să emită misiuni. Doar Coordonatorul poate autoriza misiuni.'
@@ -595,7 +597,7 @@ class OrchestratorStore:
                     if live_directives and not verified_deferred and source=='bridge:json_direct':
                         from nexus_operational_directives import apply
                         apply(self,reply_text,decision_digest,decision_origin,now,
-                              valid_group=decision.get('outcome')!='UNCERTAIN')
+                              valid_group=decision.get('outcome')!='UNCERTAIN',turn_id=directive_turn)
                     from nexus_continuity_supervisor import apply_dispositions
                     if decision.get('structured') and decision.get('outcome') != 'UNCERTAIN':
                         apply_dispositions(self,decision,decision_digest,decision_origin,now)
@@ -3692,6 +3694,7 @@ class LocalBridgeServer:
                             payload['dispatched_attempt_id'] = active[0]['attempt_id']
                     rotating = (qs.get('chat_limit') == ['1'] or nexus_rotation.pending(bridge.store, role, tab_url))
                     from nexus_operational_directives import quiet, outbound_allowed
+                    payload['coordinator_quiet']=bool(role=='COORDONATOR' and quiet(bridge.store))
                     if rotating and not (role=='COORDONATOR' and quiet(bridge.store)):
                         payload['action'] = 'rotation_pending'
                     elif is_hb:
@@ -3959,7 +3962,7 @@ class LocalBridgeServer:
                             active_report = getattr(bridge.autopilot, 'pending_report', None) or {}
                             if active_report.get('id') != report_id:
                                 raise ValueError('Raportul nu este în așteptare.')
-                            if active_report.get('mission_ids') or report_id.startswith(('OPMSG-', 'DLG-')):
+                            if active_report.get('mission_ids') or report_id.startswith(('OPMSG-', 'DLG-', 'SYNC-')):
                                 if (not origin_url or not bridge.store.get_setting('delivery_intent:' + report_id)
                                         or bridge.store.get_setting('delivery_origin:' + report_id) != _norm_url(origin_url)):
                                     raise ValueError('Lipsește legătura cu tura raportului. Nu confirm livrarea.')
@@ -4016,9 +4019,14 @@ class LocalBridgeServer:
                                     'reason': 'Răspuns fără mandat JSON valid.'}}
                         from nexus_operational_directives import parse
                         commands, unclear_directive = parse(text)
+                        msgid=body.get('msg_id')
+                        directive_turn=('report:'+report_id if report_id else
+                            'msg:'+msgid if isinstance(msgid,str) and re.fullmatch(r'[A-Za-z0-9_-]{1,180}',msgid) else None)
                         directive_live = bool(origin_url and coord_url and
                             _norm_url(origin_url)==_norm_url(coord_url) and not historical
-                            and (not source_delivery or report_id))
+                            and (not source_delivery or (report_id and
+                                bridge.store.get_setting('delivery_intent:'+report_id)
+                                and bridge.store.get_setting('delivery_origin:'+report_id)==_norm_url(origin_url))))
                         if directive_live and (commands or unclear_directive) and not extracted['missions']:
                             if not extracted.get('decision',{}).get('structured') and not text.lstrip().startswith(('{','```')):
                                 extracted['decision'] = dict(outcome='REPLY_RECEIVED',structured=False,
@@ -4077,7 +4085,7 @@ class LocalBridgeServer:
                             decision=(extracted.get('decision') if
                                       origin_url and _norm_url(origin_url)==_norm_url(coord_url)
                                       and not historical else None),
-                            decision_origin=_norm_url(origin_url), decision_digest=h, live_directives=directive_live,
+                            decision_origin=_norm_url(origin_url), decision_digest=h, live_directives=directive_live, directive_turn=directive_turn,
                         )
                         info = coordinator_receipt(bridge.store, extracted, res)
                         if res.get('deduplicated'):

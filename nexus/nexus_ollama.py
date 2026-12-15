@@ -650,7 +650,7 @@ def try_parse_json_missions(raw_text, valid_agents=None):
         except ValueError:
             continue
         if isinstance(obj, dict) and not isinstance(obj.get('missions'), list):
-            decision_fields = ('status', 'roadmap_complete', 'roadmap_completed', 'pending_missions', 'mission_dispositions', 'report_dispositions')
+            decision_fields = ('status', 'roadmap_complete', 'roadmap_completed', 'pending_missions', 'mission_dispositions', 'report_dispositions', 'operational_directives')
             if any(field in obj for field in decision_fields):
                 meta = coordinator_metadata(obj)
                 if 'missions' in obj:

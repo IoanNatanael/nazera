@@ -106,9 +106,12 @@ def _check(req, auth):
             or len(req.prompt.encode()) > 180000):
         return "AUTHORITY_MISMATCH"
     root = auth.worktree.resolve(strict=True)
-    if req.worktree.resolve(strict=True) != root or root == Path(root.anchor):
+    if (req.worktree.resolve(strict=True) != root or root == Path(root.anchor)
+            or Path(__file__).resolve().is_relative_to(root)
+            or auth.cli.resolve().is_relative_to(root)):
         return "PROJECT_SCOPE"
-    if not (root / ".git").is_dir() or (root / ".git").is_symlink():
+    if (not (root / ".git").is_dir() or (root / ".git").is_symlink()
+            or (root / ".git/objects/info/alternates").exists()):
         return "ISOLATED_CLONE_REQUIRED"
     # The trusted provisioner must exclude confidential data/history, mount
     # aliases, external alternates and shared hardlinks before granting ready().

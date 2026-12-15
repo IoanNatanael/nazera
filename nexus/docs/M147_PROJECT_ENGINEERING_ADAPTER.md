@@ -23,7 +23,10 @@ The provisioner must create a dedicated clone with the exact branch/base, no sha
 Git objects/alternates, no external mounts, secrets, secret-bearing history or
 unapproved private material. A normal existing checkout is NOT safe merely because
 it passes superficial checks. The model sees the entire cleared project including
-NEXUS. Workspace provisioning and verification are NOT implemented in this candidate.
+NEXUS. nexus_opencode_workspace.prepare_clone provisions a fresh full clone from a trusted
+local mirror, exact branch/base, no shared Git object store, no local dirty files,
+no remote credential config, and standing data-clearance callback. The external
+mirror provenance, data/history clearance and mount policy remain integration gates.
 
 relay must independently check current authorization and free-tier proof, exact
 Gemini endpoint/model and body/data policy, reserve each request transactionally
@@ -31,8 +34,9 @@ using existing provider budget, and return status/body (base64 SSE). It must nev
 return credentials, raw diagnostic logs or allow direct network from sandbox.
 nexus_opencode_gemini_relay.gemini_relay implements the host-side fixed endpoint,
 local transactional agent_call reservation, data-policy check and bounded transport.
-The external readiness/data-clearance/credential provisioners are mandatory integration
-blockers. A caller must not substitute permissive callbacks. No live call.
+The external readiness/data-clearance/credential services are mandatory integration
+blockers. The existing agent_call reservation was moved unchanged to aml/provider_budget.py
+and re-exported by legacy nexus_opencode; the direct/no-redirect guard is shared. A caller must not substitute permissive callbacks. No live call.
 publish must import the candidate bundle into a clean quarantine Git repo, check
 base ancestry and exact branch, enforce no force/no protected refs, scope remote
 credentials and independently verify remote SHA. It must honor deadline/cancel.
@@ -67,9 +71,11 @@ requests, local installation, CI dispatch, or real remote fixture push authorize
 ## Tests
 
 Run from nexus:
-    python -m unittest -v test_m147_project_adapter
+    python -m unittest -v test_m147_project_adapter test_m147_provider_workspace
 
 Tests authored for prelaunch cancellation, authority/CLI integrity, missing isolation,
+full-clone provisioning from a local mirror, clearance denial, transactional provider
+quota, credential/body exclusion, free-only gating, and cancellation before send,
 and local bare Git bundle publication with branch rejection and stale-base rejection.
 Not a real OpenCode engineering pilot. Fake CLI is used as integrity fixture; a separate fake subprocess exercises
 host protocol, local edit, syntax test, commit and bare remote publication, postlaunch

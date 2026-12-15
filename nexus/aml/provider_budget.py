@@ -180,6 +180,20 @@ def _claim(conn, now, provider, model='', tokens=0):
     return None
 
 
+def agent_call(budget,job,model,tokens,remaining,reserve,cap=20):
+    with closing(budget._connect(create=True)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('CREATE TABLE IF NOT EXISTS nx_agent_calls(job TEXT,model TEXT,ts REAL)')
+        used=db.execute('SELECT count(*) FROM nx_agent_calls WHERE job=?',(job,)).fetchone()[0]
+        if used>=cap or (model!='nemotron' and (remaining-used<=reserve or reserve<0)):
+            return 'AGENT_LIMIT'
+        now=budget.clock()
+        blocked=_claim(db,now,'nvidia' if model=='nemotron' else 'gemini',model,tokens)
+        if blocked: return blocked
+        db.execute('INSERT INTO nx_agent_calls VALUES(?,?,?)',(job,model,now))
+        return 'ATTEMPT_RESERVED'
+
+
 class ProbeBudget:
     """One shared local allowance. Reservations count even on ambiguous failures."""
 

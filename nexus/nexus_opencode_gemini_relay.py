@@ -9,8 +9,8 @@ import time
 import urllib.error
 import urllib.request
 
-from aml.provider_budget import PROBE_NAMES, mark_daily_limit
-from nexus_opencode import agent_call, Direct
+from aml.provider_budget import PROBE_NAMES, mark_daily_limit, agent_call
+from nexus_provider_transport import Direct
 from nexus_opencode_project import RelayFailure
 from nexus_redaction import redact_secrets
 
@@ -81,6 +81,8 @@ def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
                 if not ready():
                     raise RelayFailure("STOP_DURING_PROVIDER")
                 content = b"".join(parts)
+                if key.encode() in content:
+                    raise RelayFailure("PROVIDER_RESPONSE_REJECTED")
         except urllib.error.HTTPError as exc:
             with exc:
                 if exc.code == 429:

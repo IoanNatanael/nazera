@@ -45,7 +45,6 @@ from nexus_ollama import (
     WORKER_AGENTS,
     extract_missions,
     try_parse_json_missions,
-    synthesize_coordinator_report,
 )
 
 
@@ -1761,8 +1760,10 @@ ROLE_BRIEFS = {
     'ARHITECT_I': 'Arhitect principal — proiectare tehnică, specificații și contracte de integrare.',
     'ARHITECT_II': 'Arhitect de calificare și review independent — evaluează implementările față de cerințe și identifică deficiențe.',
     'DESIGNER': 'Designer UI/UX — arhitectură vizuală, layout și specificații de interfață.',
-    'OLLAMA_LOCAL': 'Executor local determinist/AI pentru verificări locale, hash-uri și fallback controlat.',
-    'NEMOTRON': 'Executant NVIDIA Nemotron prin Codex CLI, numai pentru misiuni atribuite explicit și autorizate.',
+    'OLLAMA_LOCAL': 'Identitate istorică/runtime intern Ornith; nu este executant independent.',
+    'NEMOTRON': 'Executant retras; identitate conservată exclusiv pentru istoricul misiunilor.',
+    'OPENCODE': 'Prima rezervă Codex, în limitele autorizării locale OpenCode.',
+    'ORNITH': 'Ultima rezervă locală după OpenCode.',
 }
 
 
@@ -2919,19 +2920,15 @@ class AutopilotController:
                 ready = [m for m in ready if m['state'] in ('UNCERTAIN', 'BLOCKED', 'FAILED') or now - float(m['updated']) >= 120]
             # Waiting for approval or an unclaimed worker does not prevent delivery of available results.
         if ready:
-            ollama_model = ORCHESTRATOR_MODEL
             self._set_status('Pregătesc raportul către Coordonator...')
+            # One deterministic report for every executor. Do not spend a
+            # second inference call rewriting or duplicating mission evidence.
+            from nexus_ollama import format_raw_report
+            report_text = format_raw_report(ready)
             if any(m['state'] == 'UNCERTAIN' for m in ready):
-                from nexus_ollama import format_raw_report
                 report_text = ('ATENȚIE: UNCERTAIN = rezultat nevalidat. Nu considera misiunea finalizată; '
                                'decide verificarea sau o misiune distinctă, fără retransmitere oarbă.\n\n'
-                               + format_raw_report(ready))
-            else:
-                if not any(r['agent']=='OPENCODE' for r in ready):
-                    report_text = synthesize_coordinator_report(ready, model=ollama_model)
-                else:
-                    from nexus_ollama import format_raw_report
-                    report_text = format_raw_report(ready)
+                               + report_text)
             routes = [f"- {r['id']} / {r.get('actual_executor') or r['agent']}: "
                       + redact_secrets(str(r['reallocation_reason']))
                       for r in ready if r.get('reallocation_reason')]

@@ -93,6 +93,13 @@ class FallbackOrderTests(unittest.TestCase):
         self.run_with(dict(ok=True, response='OpenCode answer', code='OK'))
         self.assertEqual(self.calls, ['OPENCODE'])
 
+    def test_pre_execution_login_failure_uses_open_code(self):
+        self.ap.codex_runner = Mock(return_value=dict(ok=False, response='', session_id='fixture',
+            execution_started=False, error='Authentication required'))
+        self.add()
+        self.run_with(dict(ok=True, response='OpenCode answer', code='OK'))
+        self.assertEqual(self.calls, ['OPENCODE'])
+
     def test_quota_after_work_is_not_replayed(self):
         self.ap.codex_runner = Mock(return_value=dict(ok=False, response='', session_id='fixture',
             execution_started=True, error='Usage limit reached for Codex'))

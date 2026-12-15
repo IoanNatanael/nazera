@@ -256,7 +256,7 @@ class TestOrchestratorAndBridge(unittest.TestCase):
                 store.close()
                 desk.close()
 
-    def test_codex_quota_exhaustion_notifies_coordinator(self):
+    def test_codex_quota_exhaustion_reports_with_mission_not_separate_notice(self):
         self.assertTrue(is_codex_quota_error('Error 429: insufficient_quota / exceeded your current quota'))
         self.assertTrue(is_codex_quota_error('Usage limit reached for Codex'))
         self.assertFalse(is_codex_quota_error('SyntaxError in file.py'))
@@ -288,13 +288,18 @@ class TestOrchestratorAndBridge(unittest.TestCase):
                 auto.step_once()
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(store.get('Q-1')['state'], 'BLOCKED')
-                self.assertIsNotNone(auto.pending_report)
-                self.assertTrue(auto.pending_report['id'].startswith('CODEX-QUOTA-'))
+                self.assertIsNone(auto.pending_report)
 
-                # Second Codex task should be blocked immediately without invoking codex_runner again
+                # Second task sees the same cooldown. Report real results
+                # together; the quota transition never occupies its own turn.
                 auto.step_once()
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(store.get('Q-2')['state'], 'BLOCKED')
+                auto.step_once()
+                self.assertIsNotNone(auto.pending_report)
+                self.assertTrue(auto.pending_report['id'].startswith('REP-'))
+                self.assertEqual(set(auto.pending_report['mission_ids']), {'Q-1','Q-2'})
+                self.assertIn('Cote executori', auto.pending_report['text'])
             finally:
                 store.close()
 
@@ -331,6 +336,7 @@ class TestOrchestratorAndBridge(unittest.TestCase):
             store = OrchestratorStore(Path(tmp) / 'orch')
             try:
                 store.set_setting('ollama_fallback', '1')
+                store.set_setting('local_fallback_night_off', '0')
                 auto = AutopilotController(
                     store,
                     codex_runner=lambda *a, **kw: {'ok': False, 'response': '', 'session_id': None, 'error': '429 insufficient_quota'},

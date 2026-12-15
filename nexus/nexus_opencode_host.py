@@ -1,0 +1,459 @@
+"""Host bridge for the existing M149 runtime. No independent executor or router."""
+from dataclasses import asdict, replace
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import threading
+import time
+
+from aml.provider_budget import default_budget_path, PROBE_NAMES
+from nexus_opencode_attempt import Attempt
+from nexus_opencode_project import REPO, HEX, ID, Request, Result, _valid_branch
+from nexus_opencode_runtime import HostConfig, ProviderState, run_task, readiness
+from nexus_opencode_workspace import valid_source_branch, validate_path
+from nexus_opencode_local_publish import github_publisher
+from nexus_opencode_mirror import refresh_mirror
+from nexus_redaction import redact_obj, redact_secrets
+
+# A single supported metadata form embedded in the already validated mandate.
+# It is not a permission grant. Host configuration independently authorizes it.
+MARKER = "NEXUS_ENGINEERING:"
+FIELDS = {"source_ref", "source_commit", "source_path", "source_blob",
+          "work_branch", "delivery", "tests", "refresh_source"}
+MAX_REPORT = 32000
+
+
+class HostBlocked(ValueError):
+    def __init__(self, code, fallback=False):
+        super().__init__(code)
+        self.code, self.fallback = code, fallback
+
+
+def blocked(code, fallback=False, *, effect="NONE", status="BLOCKED", **evidence):
+    return Result(status, effect, fallback, code, evidence=evidence, version="2.0")
+
+
+def mandate(m):
+    """Parse only one explicit JSON line, not arbitrary instructions or URLs."""
+    if m.get("scope") != "LOCAL_AND_GIT":
+        raise HostBlocked("SCOPE_NOT_LOCAL_ENGINEERING")
+    prompt = m.get("prompt", "")
+    rows = [s[len(MARKER):].strip() for s in prompt.splitlines()
+            if s.startswith(MARKER)]
+    if len(rows) != 1:
+        raise HostBlocked("COORDINATOR_SOURCE_CONTRACT_REQUIRED")
+    def unique(pairs):
+        out = {}
+        for k, v in pairs:
+            if k in out:
+                raise ValueError("duplicate key")
+            out[k] = v
+        return out
+    try:
+        data = json.loads(rows[0], object_pairs_hook=unique)
+        if not isinstance(data, dict) or set(data) - FIELDS:
+            raise ValueError("fields")
+        ref = data.get("source_ref")
+        commit = data.get("source_commit", "")
+        path = data.get("source_path", "")
+        blob = data.get("source_blob", "")
+        delivery = data.get("delivery", "LOCAL")
+        work = data.get("work_branch", "")
+        tests = data.get("tests", [])
+        refresh = data.get("refresh_source", False)
+        if (not valid_source_branch(ref) or (commit and not HEX.fullmatch(commit))
+                or (blob and (not path or not HEX.fullmatch(blob)))
+                or delivery not in ("LOCAL", "GIT") or type(refresh) is not bool
+                or (refresh and not commit) or (delivery == "GIT" and not work)
+                or not isinstance(tests, list) or len(tests) > 16
+                or any(not isinstance(cmd, list) or not cmd or len(cmd)>32
+                       or any(not isinstance(a,str) or not a or "\0" in a or len(a)>4096
+                              for a in cmd) for cmd in tests)):
+            raise ValueError("invalid mandate")
+        if path:
+            validate_path(path)
+        # LOCAL uses an isolated destination, never an implicit remote ref.
+        if not work:
+            mid = m.get("id", "")
+            if not ID.fullmatch(mid):
+                raise ValueError("mission id")
+            work = "candidate/nexus-local/" + mid.lower()
+        if not _valid_branch(work):
+            raise ValueError("protected destination")
+        return dict(source_ref=ref, source_commit=commit, source_path=path,
+                    source_blob=blob, work_branch=work, delivery=delivery,
+                    tests=tests, refresh_source=refresh)
+    except (ValueError, TypeError, KeyError):
+        raise HostBlocked("COORDINATOR_SOURCE_CONTRACT_INVALID") from None
+
+
+def _private_file(path):
+    path = Path(path)
+    if not path.is_absolute() or path.is_symlink() or not path.is_file():
+        raise HostBlocked("HOST_TRUST_FILE_MISSING")
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022:
+        raise HostBlocked("HOST_TRUST_FILE_WRITABLE")
+    if hasattr(os,"getuid") and info.st_uid not in (0, os.getuid()):
+        raise HostBlocked("HOST_TRUST_FILE_OWNER")
+    return path.resolve(strict=True)
+
+
+def _json_file(path):
+    p = _private_file(path)
+    if p.stat().st_size > 65536:
+        raise HostBlocked("HOST_CONFIG_INVALID")
+    return p, json.loads(p.read_text(encoding="utf-8"))
+
+
+def _digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+class CombinedCancel:
+    def __init__(self, *checks):
+        self.checks = checks
+    def is_set(self):
+        try:
+            return any(check() for check in self.checks)
+        except Exception:
+            return True
+
+
+def _under(path, root):
+    return path == root or path.is_relative_to(root)
+
+
+def _host_config(config_path, spec, job, cancel):
+    """Build concrete M149 HostConfig from external, host-owned config.
+
+    The external policy executable and readiness observation are trust inputs,
+    not model-generated booleans. No automatic installation or provider probe.
+    """
+    path, raw = _json_file(config_path)
+    if (not isinstance(raw,dict) or raw.get("repo") != REPO
+            or raw.get("standing_project_authority") is not True
+            or raw.get("free_only") is not True):
+        raise HostBlocked("PROJECT_AUTHORITY_OR_FREE_ONLY_UNVERIFIED")
+    initial = _digest(path)
+    roots = {k: Path(raw[k]).resolve(strict=True)
+             for k in ("mirror", "workspace_root", "evidence_root")}
+    if any(not p.is_dir() for p in roots.values()):
+        raise HostBlocked("HOST_PROJECT_PATHS_MISSING")
+    if any(_under(a,b) or _under(b,a) for k,a in roots.items()
+           for j,b in roots.items() if k != j):
+        raise HostBlocked("HOST_PROJECT_PATHS_OVERLAP")
+    def outside(p):
+        return not any(_under(p, root) for root in roots.values())
+    cli = _private_file(raw["cli"])
+    policy = _private_file(raw["policy_program"])
+    observation = _private_file(raw["provider_observation"])
+    stop = Path(raw["stop_file"])
+    pause = Path(raw["pause_file"])
+    if not stop.is_absolute() or not pause.is_absolute():
+        raise HostBlocked("EXTERNAL_STOP_CONFIG_INVALID")
+    stop,pause=stop.resolve(),pause.resolve()
+    keyfile = _private_file(raw["gemini_key_file"]) if raw.get("gemini_key_file") else None
+    budget = Path(raw.get("budget_db") or default_budget_path()).resolve()
+    if (not all(outside(p) for p in (path,cli,policy,observation,stop,pause,budget))
+            or (keyfile and not outside(keyfile))):
+        raise HostBlocked("HOST_TRUST_BOUNDARY")
+    if (_digest(cli) != raw["cli_sha256"] or _digest(policy) != raw["policy_sha256"]
+            or not os.access(cli,os.X_OK) or not os.access(policy,os.X_OK)):
+        raise HostBlocked("HOST_CLI_OR_POLICY_INTEGRITY")
+    if not Path("/usr/bin/bwrap").is_file() or os.name != "posix":
+        raise HostBlocked("ISOLATION_UNAVAILABLE", True)
+    model = raw["model"]
+    cap = raw["max_calls"]
+    expiry = min(float(raw["authority_expires"]), float(job["deadline"]))
+    if (model not in PROBE_NAMES or type(cap) is not int or not 1<=cap<=40
+            or not math.isfinite(expiry) or expiry<=time.time()):
+        raise HostBlocked("HOST_CONFIG_INVALID")
+    if job.get("model") not in (None,"","default",model):
+        raise HostBlocked("EXPLICIT_MODEL_MISMATCH")
+    sources = raw.get("source_refs", ["*"])
+    if not isinstance(sources,list) or ("*" not in sources and spec["source_ref"] not in sources):
+        raise HostBlocked("SOURCE_NOT_AUTHORIZED")
+    work_branch = spec["work_branch"]
+    prefixes = raw.get("work_branch_prefixes", [])
+    if not isinstance(prefixes,list) or not any(
+            isinstance(p,str) and p.startswith("candidate/") and p.endswith("/")
+            and work_branch.startswith(p) for p in prefixes):
+        raise HostBlocked("WORK_BRANCH_NOT_AUTHORIZED")
+    combined = CombinedCancel(cancel.is_set, stop.exists, pause.exists)
+    def authorized():
+        try:
+            return (not combined.is_set() and time.time()<expiry
+                    and _digest(_private_file(path))==initial
+                    and _digest(_private_file(policy))==raw["policy_sha256"])
+        except Exception:
+            return False
+    def checked_policy(action, *args, data=None):
+        if not authorized():
+            return False
+        try:
+            res = subprocess.run([str(policy), action, *map(str,args)],
+                                 input=data, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, env={"PATH":os.defpath},
+                                 cwd=policy.parent, timeout=5)
+            return res.returncode==0 and authorized()
+        except (OSError,subprocess.SubprocessError):
+            return False
+    if not checked_policy("project",REPO,spec["source_ref"],work_branch,spec["delivery"]):
+        raise HostBlocked("PROJECT_POLICY_DENIED")
+    def credential():
+        if keyfile:
+            p = _private_file(keyfile)
+            if p.stat().st_mode & 0o077:
+                return ""
+            return p.read_text(encoding="utf-8").strip()
+        return os.environ.get("GEMINI_API_KEY","").strip()
+    if not credential():
+        raise HostBlocked("MISSING_API_KEY")
+    def provider_state():
+        try:
+            _, obs = _json_file(observation)
+            if obs.get("repo") != REPO or obs.get("model") != model:
+                raise ValueError("observation scope")
+            # Must be supplied by an independent trusted service, not by NEXUS
+            # local token counts or a user/model assertion in the mandate.
+            return ProviderState(obs["free_only"], obs["authenticated"],
+                                 obs["model_verified"], obs["reachable"],
+                                 obs["remaining"],obs["reserve"],float(obs["expires"]),
+                                 float(obs.get("cooldown_until",0)))
+        except Exception:
+            return ProviderState(False,False,False,False,None,0,0)
+    def askpass(name):
+        p = _private_file(raw[name])
+        if not outside(p) or not os.access(p,os.X_OK):
+            raise HostBlocked("HOST_CREDENTIAL_SCOPE")
+        return p
+    if spec["refresh_source"]:
+        if raw.get("allow_refresh") is not True:
+            raise HostBlocked("SOURCE_REFRESH_NOT_AUTHORIZED")
+        refresh_mirror(roots["mirror"],spec["source_ref"],spec["source_commit"],
+                       askpass=askpass("read_askpass"),
+                       ready=lambda: checked_policy("refresh",REPO,spec["source_ref"]),
+                       deadline=expiry,cancel=combined)
+    publish = None
+    if spec["delivery"]=="GIT":
+        if raw.get("allow_git_delivery") is not True:
+            raise HostBlocked("GIT_DELIVERY_NOT_AUTHORIZED")
+        publish = github_publisher(
+            work_branch, askpass=askpass("write_askpass"),
+            ready=lambda: checked_policy("publish",REPO,work_branch),
+            candidate_allowed=lambda root,base,head: checked_policy("candidate",root,base,head),
+            allow_create=raw.get("allow_create_branch") is True)
+    conf = HostConfig(roots["mirror"],roots["workspace_root"],roots["evidence_root"],
+                      budget,cli,raw["cli_sha256"],raw["cli_version"],model,cap,expiry,
+                      authorized,provider_state,
+                      lambda root,base: checked_policy("clone",root,base),
+                      lambda text: checked_policy("data",data=text.encode()),
+                      credential,publish,work_branch,tuple(sources))
+    return conf, combined
+
+
+def _source_pin(conf,spec,cancel):
+    if cancel.is_set():
+        raise HostBlocked("STOP_OR_PAUSE")
+    ref = "refs/heads/" + spec["source_ref"]
+    try:
+        actual = subprocess.check_output(
+            ["git","-c","core.hooksPath="+os.devnull,"--git-dir",str(conf.mirror),
+             "show-ref","--verify","--hash",ref],env={"PATH":os.defpath,
+             "GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":os.devnull},
+            stderr=subprocess.DEVNULL,timeout=10).decode().strip()
+    except (OSError,subprocess.SubprocessError):
+        raise HostBlocked("SOURCE_REF_NOT_FOUND") from None
+    if not HEX.fullmatch(actual) or (spec["source_commit"] and actual!=spec["source_commit"]):
+        raise HostBlocked("SOURCE_MOVED")
+    return actual
+
+
+def _summary(conf,journal,result,workspace):
+    """Bounded actual sanitized journal excerpts, not generated test assertions."""
+    evidence = dict(result.evidence,attempt_key=journal.key,
+                    evidence_path=str(journal.path),workspace_path=str(workspace))
+    events = journal.path/"events.jsonl"
+    snippets=[]
+    if events.is_file():
+        if events.stat().st_size > 8_000_000:
+            evidence["report_excerpt"]="EVIDENCE_SIZE_LIMIT"
+        else:
+            raw=events.read_bytes()
+            expected=result.evidence.get("events_sha256")
+            if expected and hashlib.sha256(raw).hexdigest()!=expected:
+                return blocked("EVIDENCE_HASH_MISMATCH",effect="UNKNOWN",status="UNCERTAIN",
+                               attempt_key=journal.key,evidence_path=str(journal.path),
+                               workspace_path=str(workspace))
+            for line in raw.splitlines():
+                event=json.loads(line)
+                if event.get("kind") in ("source","test","cli_exit","cli_output","delta","withheld"):
+                    snippets.append(event)
+            # Keep metadata for all tests, bounded text excerpts; exact full
+            # sanitized journal remains available to the evidence consumer.
+            out=[]
+            remaining=MAX_REPORT
+            for event in snippets:
+                e=dict(event)
+                body=e.pop("output",None)
+                if isinstance(body,str):
+                    cap=min(1500 if e.get("kind")=="cli_output" else 3500,max(0,remaining))
+                    e["output_excerpt"]=body[:cap]
+                    e["report_truncated"]=len(body)>cap
+                    remaining-=cap
+                out.append(e)
+            evidence["observations"]=out
+    return replace(result,evidence=evidence)
+
+
+def execute_host(job,config_path,cancel):
+    """Native Linux/WSL trusted runtime. Never infer readiness from model text."""
+    try:
+        if not ID.fullmatch(job["mission_id"]) or not ID.fullmatch(job["attempt_id"]):
+            raise HostBlocked("INVALID_ATTEMPT")
+        spec=mandate(dict(id=job["mission_id"],scope=job["scope"],prompt=job["prompt"]))
+        conf,combined=_host_config(config_path,spec,job,cancel)
+        if combined.is_set():
+            return blocked("STOP_OR_PAUSE",status="CANCELLED")
+        journal=Attempt(conf.evidence_root,job["mission_id"],job["attempt_id"])
+        workspace=conf.workspace_root/journal.key
+        # The saved exact request is host evidence. Never re-run a duplicate;
+        # use its durable final result only when the complete mandate matches.
+        binding=journal.path/"host_binding.json"
+        identity=hashlib.sha256(json.dumps(job,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+        if journal.path.exists():
+            try:
+                bound=json.loads(binding.read_text(encoding="utf-8"))
+                saved=journal.prior()
+                if bound.get("job_sha256")!=identity or not saved:
+                    raise ValueError("incomplete or conflicting attempt")
+                return _summary(conf,journal,Result(**saved),workspace)
+            except Exception:
+                return blocked("ATTEMPT_RECONCILIATION_REQUIRED",effect="UNKNOWN",status="UNCERTAIN",
+                               attempt_key=journal.key,evidence_path=str(journal.path),
+                               workspace_path=str(workspace))
+        state=conf.provider_state()
+        reason=readiness(conf,state)
+        if reason:
+            return blocked(reason,reason in {"PROVIDER_UNAVAILABLE","QUOTA_COOLDOWN",
+                                             "DAILY_LIMIT","RPM_LIMIT","TPM_LIMIT"})
+        pin=_source_pin(conf,spec,combined)
+        req=Request(job["mission_id"],job["attempt_id"],REPO,workspace,spec["work_branch"],
+                    job["prompt"],job["deadline"],conf.max_calls,
+                    source_ref=spec["source_ref"],source_commit=pin,
+                    source_path=spec["source_path"],source_blob=spec["source_blob"],
+                    delivery=spec["delivery"],tests=tuple(tuple(c) for c in spec["tests"]))
+    except HostBlocked as exc:
+        return blocked(exc.code,exc.fallback)
+    except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
+        return blocked("HOST_CONFIG_OR_SOURCE_UNAVAILABLE")
+    try:
+        result=run_task(req,conf,combined)
+        # Binding only for an already journaled exact attempt; if crash before
+        # binding, outcome remains uncertain, never repeated.
+        if journal.path.exists() and not binding.exists():
+            with binding.open("x",encoding="utf-8") as f:
+                os.chmod(binding,0o600)
+                json.dump({"job_sha256":identity},f)
+                f.flush()
+                os.fsync(f.fileno())
+        return _summary(conf,journal,result,workspace)
+    except Exception:
+        return blocked("HOST_EXECUTION_OR_EVIDENCE_UNKNOWN",effect="UNKNOWN",status="UNCERTAIN",
+                       attempt_key=journal.key,evidence_path=str(journal.path),
+                       workspace_path=str(workspace))
+
+
+def _wsl(job,config_path,cancel):
+    distro=os.environ.get("NEXUS_OPENCODE_WSL_DISTRO","")
+    entry=os.environ.get("NEXUS_OPENCODE_WSL_ENTRY","")
+    wsl=shutil.which("wsl.exe")
+    if not wsl or not distro or not entry.startswith("/") or not config_path.startswith("/"):
+        return blocked("WSL_HOST_NOT_CONFIGURED",True)
+    if cancel.is_set():
+        return blocked("STOP_OR_PAUSE",status="CANCELLED")
+    # Entry is a trusted host deployment path, never a path from the mission.
+    # No shell interpolation, no credentials in job JSON or command line.
+    try:
+        proc=subprocess.Popen([wsl,"--distribution",distro,"--exec","/usr/bin/python3",
+                               "-B",entry,"--host",config_path],
+                              stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+    except OSError:
+        return blocked("WSL_LAUNCH_UNAVAILABLE",True)
+    output=[]
+    def read():
+        try:
+            output.append(proc.stdout.read(4_000_001))
+        except OSError:
+            pass
+    reader=threading.Thread(target=read,daemon=True)
+    reader.start()
+    try:
+        proc.stdin.write((json.dumps(job,ensure_ascii=False)+"\n").encode())
+        proc.stdin.flush()
+        stop_at=None
+        while proc.poll() is None:
+            if cancel.is_set() or time.time()>=job["deadline"]:
+                if stop_at is None:
+                    proc.stdin.close()  # WSL host EOF watcher triggers cancel.
+                    stop_at=time.monotonic()+10
+                elif time.monotonic()>=stop_at:
+                    proc.kill()
+                    return blocked("WSL_STOP_UNCONFIRMED",effect="UNKNOWN",status="UNCERTAIN")
+            time.sleep(.1)
+        reader.join(timeout=3)
+        if proc.returncode or not output or len(output[0])>4_000_000:
+            return blocked("WSL_RESULT_UNVERIFIED",effect="UNKNOWN",status="UNCERTAIN")
+        return Result(**json.loads(output[0]))
+    except Exception:
+        return blocked("WSL_TRANSPORT_UNKNOWN",effect="UNKNOWN",status="UNCERTAIN")
+    finally:
+        if proc.stdin and not proc.stdin.closed:
+            proc.stdin.close()
+        if proc.poll() is None:
+            proc.kill()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.SubprocessError:
+            pass
+        proc.stdout.close()
+
+
+def run_host(job,cancel):
+    config=os.environ.get("NEXUS_OPENCODE_PROJECT_CONFIG","")
+    if not config:
+        return blocked("PROJECT_HOST_CONFIG_MISSING")
+    if os.name=="nt":
+        return _wsl(job,config,cancel)
+    return execute_host(job,config,cancel)
+
+
+def main():
+    if len(sys.argv)!=3 or sys.argv[1]!="--host":
+        raise SystemExit(2)
+    raw=sys.stdin.buffer.readline(500001)
+    if not raw or len(raw)>500000:
+        raise SystemExit(2)
+    job=json.loads(raw)
+    cancel=threading.Event()
+    def watch():
+        # Windows parent keeps pipe open for lifetime of the attempt.
+        # EOF (including host crash) cancels; no execution is restarted.
+        sys.stdin.buffer.read(1)
+        cancel.set()
+    threading.Thread(target=watch,daemon=True).start()
+    result=execute_host(job,sys.argv[2],cancel)
+    print(json.dumps(asdict(result),ensure_ascii=False),flush=True)
+
+
+if __name__=="__main__":
+    main()

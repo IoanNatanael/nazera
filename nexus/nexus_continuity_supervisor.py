@@ -210,7 +210,7 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                 continue
             if not isinstance(rep,dict) or not store.held_report_current(rep,followup=True):
                 continue
-            mids=[mid for mid in rep['mission_ids'] if mid in by_id and (eligible(mid) or by_id[mid].get('attempt_id')) and not stop_fenced(store,by_id[mid])]
+            mids=[mid for mid in rep['mission_ids'] if mid in by_id and eligible(mid) and not stop_fenced(store,by_id[mid])]
             if mids:
                 held[rid]=mids
                 try:

@@ -2515,6 +2515,21 @@ class AutopilotController:
         # holds the non-reentrant controller lock, so use the cached quota directly.
         quota_attached = bool(mission_ids and result_versions is not None)
         if quota_attached:
+            # Report local file verification separately from receipt and Git
+            # publication. No claim that bytes reached the Coordinator.
+            recovered_lines=[]
+            for mid in mission_ids:
+                row=self.store.get(mid)
+                if not row or not row.get('attempt_id') or not row.get('result_msg_id'):
+                    continue
+                try:
+                    for art in self.store.recovered_artifacts(row,row['result_msg_id']):
+                        recovered_lines.append(f"- {mid} / {row['attempt_id']} / {art['name']} / {art['artifact_id']} / "
+                                               f"{art['size_bytes']} B / SHA-256 {art['sha256']}")
+                except (OSError,ValueError,TypeError):
+                    recovered_lines.append(f"- {mid}: verificarea locală a artefactelor recuperate este incompletă.")
+            if recovered_lines:
+                text+='\n\nArtefacte recuperate — bytes verificați local; transferul la Coordonator/Git nu este confirmat:\n'+'\n'.join(recovered_lines)
             try:
                 from nexus_operational_requests import compact_quota_summary
                 text += '\n\n' + compact_quota_summary(
@@ -3205,7 +3220,8 @@ class AutopilotController:
             from nexus_continuity_supervisor import queue_operational_continuity
             if queue_operational_continuity(self, now):
                 return
-            uncertain_missions = self.store.list_missions('UNCERTAIN', include_local_chat=False)
+            uncertain_missions = [m for m in self.store.list_missions('UNCERTAIN',include_local_chat=False)
+                                  if not mission_retired(self.store,m['id'])]
             from nexus_operational_directives import quiet
             if quiet(self.store):
                 self._set_status('Comunicare suspendată: aștept raport cu primire confirmată. '

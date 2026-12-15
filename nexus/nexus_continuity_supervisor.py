@@ -54,7 +54,10 @@ def queue_operational_continuity(ap, now=None):
 
         unresolved = {}
         for m in rows:
-            if m['state'] == 'UNCERTAIN' and not stop_fenced(store, m):
+            # Explicit operator STOP is not a request for a replacement mandate.
+            if stop_fenced(store, m):
+                continue
+            if m['state'] == 'UNCERTAIN':
                 unresolved[m['id']] = 'UNCERTAIN: rezultat/execuție neconfirmată'
             elif store.report_held(m) and m['state'] != 'REPORTED':
                 unresolved[m['id']] = m['state'] + ': raport neconfirmat'

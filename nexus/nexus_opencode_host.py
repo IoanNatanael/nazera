@@ -220,8 +220,9 @@ def _host_config(config_path, spec, job, cancel):
     model = raw["model"]
     cap = raw["max_calls"]
     expiry = min(float(raw["authority_expires"]), float(job["deadline"]))
-    if (model not in PROBE_NAMES or type(cap) is not int or not 1<=cap<=40
-            or not math.isfinite(expiry) or expiry<=time.time()):
+    if not math.isfinite(expiry) or expiry<=time.time():
+        raise HostBlocked("PROJECT_AUTHORITY_OR_DEADLINE_EXPIRED")
+    if (model not in PROBE_NAMES or type(cap) is not int or not 1<=cap<=40):
         raise HostBlocked("HOST_CONFIG_INVALID")
     if job.get("model") not in (None,"","default",model):
         raise HostBlocked("EXPLICIT_MODEL_MISMATCH")
@@ -285,13 +286,16 @@ def _host_config(config_path, spec, job, cancel):
         if not outside(p) or not os.access(p,os.X_OK):
             raise HostBlocked("HOST_CREDENTIAL_SCOPE")
         return p
-    def refresh():
-        if spec is None or not spec["refresh_source"]:
-            return
+    read_askpass = None
+    if spec is not None and spec["refresh_source"]:
         if raw.get("allow_refresh") is not True:
             raise HostBlocked("SOURCE_REFRESH_NOT_AUTHORIZED")
+        read_askpass = askpass("read_askpass")
+    def refresh():
+        if read_askpass is None:
+            return
         refresh_mirror(roots["mirror"],spec["source_ref"],spec["source_commit"],
-                       askpass=askpass("read_askpass"),
+                       askpass=read_askpass,
                        ready=lambda: checked_policy("refresh",REPO,spec["source_ref"]),
                        deadline=expiry,cancel=combined)
     publish = None
@@ -383,25 +387,6 @@ def _request(job,conf,spec,workspace,pin):
                    delivery=spec["delivery"],tests=tuple(tuple(c) for c in spec["tests"]))
 
 
-def _prior_engineering(job,conf,spec,journal,workspace):
-    try:
-        identity=journal.identity()
-        pin=identity["source_commit"]
-        if not HEX.fullmatch(pin) or (spec["source_commit"] and pin!=spec["source_commit"]):
-            raise ValueError("source mismatch")
-        req=_request(job,conf,spec,workspace,pin)
-        if identity["request_sha256"]!=hashlib.sha256(repr(req).encode()).hexdigest():
-            raise ValueError("identity mismatch")
-        saved=journal.prior()
-        if not saved:
-            raise ValueError("incomplete")
-        return _summary(conf,journal,Result(**saved),workspace)
-    except Exception:
-        return blocked("ATTEMPT_RECONCILIATION_REQUIRED",effect="UNKNOWN",status="UNCERTAIN",
-                       attempt_key=journal.key,evidence_path=str(journal.path),
-                       workspace_path=str(workspace))
-
-
 def _text_response(reply):
     raw=base64.b64decode(reply["body"],validate=True)
     parts=[]
@@ -427,7 +412,7 @@ def _text_response(reply):
     return answer
 
 
-def _execute_text(job,conf,combined):
+def _execute_text(job,conf,combined,config_path):
     """Same Gemini transport and quota guard, without CLI/tools or repo access."""
     journal=Attempt(conf.evidence_root,job["mission_id"],job["attempt_id"])
     ident={"mode":"TEXT","request_sha256":hashlib.sha256(json.dumps(
@@ -435,11 +420,8 @@ def _execute_text(job,conf,combined):
     evidence={"attempt_key":journal.key,"evidence_path":str(journal.path),
               "delivery":"TEXT_ONLY","engineering_executed":False}
     if not journal.claim(ident):
-        prior=journal.prior()
-        if journal.identity()==ident and prior:
-            return Result(**prior)
-        return blocked("ATTEMPT_RECONCILIATION_REQUIRED",effect="UNKNOWN",
-                       status="UNCERTAIN",**evidence)
+        from nexus_opencode_recovery import recover
+        return recover(job,config_path)
     state=conf.provider_state()
     reason=readiness(conf,state)
     if combined.is_set():
@@ -505,15 +487,21 @@ def execute_host(job,config_path,cancel):
             spec=None
         else:
             spec=mandate(dict(id=job["mission_id"],scope=job["scope"],prompt=job["prompt"]))
+        from nexus_opencode_recovery import recover
+        # A durable existing attempt is historical evidence, not a new job.
+        _, raw = _json_file(config_path)
+        existing = Attempt(Path(raw["evidence_root"]),job["mission_id"],job["attempt_id"])
+        if existing.path.exists() or existing.path.is_symlink():
+            return recover(job,config_path)
         conf,combined,refresh=_host_config(config_path,spec,job,cancel)
         if combined.is_set():
             return blocked("STOP_OR_PAUSE",status="CANCELLED")
         if mode=="TEXT":
-            return _execute_text(job,conf,combined)
+            return _execute_text(job,conf,combined,config_path)
         journal=Attempt(conf.evidence_root,job["mission_id"],job["attempt_id"])
         workspace=conf.workspace_root/journal.key
         if journal.path.exists():
-            return _prior_engineering(job,conf,spec,journal,workspace)
+            return recover(job,config_path)
         state=conf.provider_state()
         reason=readiness(conf,state)
         if reason:
@@ -530,7 +518,7 @@ def execute_host(job,config_path,cancel):
     try:
         result=run_task(req,conf,combined)
         if result.reason_code=="ATTEMPT_ALREADY_RECORDED":
-            return _prior_engineering(job,conf,spec,journal,workspace)
+            return recover(job,config_path)
         return _summary(conf,journal,result,workspace)
     except Exception:
         return blocked("HOST_EXECUTION_OR_EVIDENCE_UNKNOWN",effect="UNKNOWN",status="UNCERTAIN",
@@ -538,11 +526,11 @@ def execute_host(job,config_path,cancel):
                        workspace_path=str(workspace))
 
 
-def _wsl(job,config_path,cancel):
-    distro=os.environ.get("NEXUS_OPENCODE_WSL_DISTRO","")
+def _wsl(job,config_path,cancel,*,recover_only=False):
+    distro=os.environ.get("NEXUS_OPENCODE_WSL_DISTRO","Ubuntu")
     entry=os.environ.get("NEXUS_OPENCODE_WSL_ENTRY","")
     wsl=shutil.which("wsl.exe")
-    if not wsl or not distro or not entry.startswith("/") or not config_path.startswith("/"):
+    if not wsl or not distro or not entry.startswith("/") or (config_path and not config_path.startswith("/")):
         return blocked("WSL_HOST_NOT_CONFIGURED",True)
     if cancel.is_set():
         return blocked("STOP_OR_PAUSE",status="CANCELLED")
@@ -550,10 +538,11 @@ def _wsl(job,config_path,cancel):
     # No shell interpolation, no credentials in job JSON or command line.
     try:
         proc=subprocess.Popen([wsl,"--distribution",distro,"--exec","/usr/bin/python3",
-                               "-B",entry,"--host",config_path],
+                               "-B",entry,"--recover" if recover_only else "--host",config_path],
                               stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
     except OSError:
         return blocked("WSL_LAUNCH_UNAVAILABLE",True)
+    transport_deadline=time.time()+20 if recover_only else job["deadline"]
     output=[]
     def read():
         try:
@@ -567,7 +556,7 @@ def _wsl(job,config_path,cancel):
         proc.stdin.flush()
         stop_at=None
         while proc.poll() is None:
-            if cancel.is_set() or time.time()>=job["deadline"]:
+            if cancel.is_set() or time.time()>=transport_deadline:
                 if stop_at is None:
                     proc.stdin.close()  # WSL host EOF watcher triggers cancel.
                     stop_at=time.monotonic()+10
@@ -593,22 +582,46 @@ def _wsl(job,config_path,cancel):
         proc.stdout.close()
 
 
+def default_config():
+    return str(Path.home()/".config"/"nexus"/"opencode-project.json")
+
+
 def run_host(job,cancel):
-    config=os.environ.get("NEXUS_OPENCODE_PROJECT_CONFIG","")
-    if not config:
-        return blocked("PROJECT_HOST_CONFIG_MISSING")
+    config=os.environ.get("NEXUS_OPENCODE_PROJECT_CONFIG", "")
     if os.name=="nt":
         return _wsl(job,config,cancel)
+    config=config or default_config()
+    if not Path(config).is_file():
+        return blocked("PROJECT_HOST_CONFIG_MISSING")
     return execute_host(job,config,cancel)
 
 
+def recover_host(job,cancel):
+    """M152 entrypoint: read-only historical evidence; never dispatch or replay."""
+    from nexus_opencode_recovery import recover
+    if cancel.is_set():
+        return blocked("RECOVERY_CANCELLED",effect="UNKNOWN",status="UNCERTAIN")
+    config=os.environ.get("NEXUS_OPENCODE_PROJECT_CONFIG", "")
+    if os.name=="nt":
+        result=_wsl(job,config,cancel,recover_only=True)
+        if result.fallback_safe or (result.effect=="NONE" and result.evidence.get("recovery")!="VERIFIED"):
+            return blocked(result.reason_code,effect="UNKNOWN",status="UNCERTAIN")
+        return result
+    return recover(job,config or default_config())
+
+
 def main():
-    if len(sys.argv)!=3 or sys.argv[1]!="--host":
+    if len(sys.argv)!=3 or sys.argv[1] not in ("--host","--recover"):
         raise SystemExit(2)
     raw=sys.stdin.buffer.readline(500001)
     if not raw or len(raw)>500000:
         raise SystemExit(2)
     job=json.loads(raw)
+    config=sys.argv[2] or default_config()
+    if sys.argv[1]=="--recover":
+        from nexus_opencode_recovery import recover
+        print(json.dumps(asdict(recover(job,config)),ensure_ascii=False),flush=True)
+        return
     cancel=threading.Event()
     def watch():
         # Windows parent keeps pipe open for lifetime of the attempt.
@@ -616,7 +629,7 @@ def main():
         sys.stdin.buffer.read(1)
         cancel.set()
     threading.Thread(target=watch,daemon=True).start()
-    result=execute_host(job,sys.argv[2],cancel)
+    result=execute_host(job,config,cancel)
     print(json.dumps(asdict(result),ensure_ascii=False),flush=True)
 
 

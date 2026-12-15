@@ -2943,6 +2943,9 @@ class AutopilotController:
             self._set_status('Raport pregătit pentru Coordonator. Aștept browserul...')
             self.on_change()
         else:
+            from nexus_continuity_supervisor import queue_operational_continuity
+            if queue_operational_continuity(self, now):
+                return
             uncertain_missions = self.store.list_missions('UNCERTAIN', include_local_chat=False)
             if in_progress:
                 self._set_status(f'Autopilot ACTIV — {len(in_progress)} misiuni în desfășurare...')

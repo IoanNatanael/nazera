@@ -1,4 +1,5 @@
 """Operational dialogue over the existing Coordinator channel. No model tools or dispatch."""
+import hashlib
 import json
 import re
 import threading
@@ -7,7 +8,7 @@ import uuid
 
 import nexus_ollama
 from nexus_redaction import redact_secrets
-from nexus_operational_requests import executor_availability_request, availability_report
+from nexus_operational_requests import operational_request_types, operational_report
 
 CODE = re.compile(r'[A-Za-z0-9_-]{1,70}')
 PLAN = ('Pentru discuții răspunde în text liber. Pentru sarcini noi emite un singur JSON cu missions, '
@@ -81,19 +82,22 @@ class CoordinatorDialogue:
     def observe(self, text, digest, origin, report, outcome):
         if not origin or not self.enabled():
             return
-        if outcome != 'UNCERTAIN' and executor_availability_request(text):
+        kinds = operational_request_types(text) if outcome != 'UNCERTAIN' else []
+        if kinds:
             # A request to NEXUS is not a worker mission. Persist it independently
             # of the latest Coordinator receipt, which may change before delivery.
-            record = dict(digest=digest, origin=origin, at=self.clock(),
-                          text=redact_secrets(text)[:2400])
+            delivery = str((report or {}).get('id') or '')
+            request_id = hashlib.sha256((delivery + ':' + digest).encode()).hexdigest() if delivery else digest
+            record = dict(digest=digest, request_id=request_id, origin=origin, at=self.clock(),
+                          kinds=kinds, text=redact_secrets(text)[:2400])
             with self.store._lock, self.store.db:
                 inserted = self.store.db.execute(
                     'INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
-                    ('operational_request:' + digest, json.dumps(record, ensure_ascii=False)))
+                    ('operational_request:' + request_id, json.dumps(record, ensure_ascii=False)))
                 if inserted.rowcount:
                     self.store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
                                           (self.clock(), None, 'DIALOGUE_RECEIVED',
-                                           'Solicitare operațională de stare executori: ' + digest))
+                                           'Solicitare operațională ' + ','.join(kinds) + ': ' + request_id))
             return
         if outcome != 'REPLY_RECEIVED':
             return
@@ -167,7 +171,10 @@ class CoordinatorDialogue:
                 if not isinstance(record, dict) or record.get('origin') != origin:
                     continue
                 digest = key.removeprefix('operational_request:')
-                if record.get('digest') != digest:
+                if record.get('request_id', record.get('digest')) != digest:
+                    continue
+                kinds = record.get('kinds') or operational_request_types(record.get('text', ''))
+                if not kinds:
                     continue
                 previous = self.store.get_setting('dialogue_seen:op:' + digest)
                 if previous:
@@ -176,7 +183,8 @@ class CoordinatorDialogue:
                     deferred = read_dict(self.store, 'deferred_report:' + previous)
                     if not deferred or now - float(deferred.get('deferred_at') or now) < 60:
                         continue
-                return dict(kind='executor_status', keys=['op:' + digest], depth=0,
+                return dict(kind='executor_status' if kinds == ['executor_status'] else 'operational_status',
+                            keys=['op:' + digest], depth=0, kinds=kinds,
                             question=record.get('text', ''), request_digest=digest)
         incoming = read_dict(self.store, 'dialogue_incoming')
         if (incoming.get('ask') and incoming.get('origin') == origin and incoming.get('depth', 0) < 2
@@ -208,10 +216,10 @@ class CoordinatorDialogue:
     def current(self, report, origin):
         if (not self.enabled() or report.get('dialog_origin') != origin
                 or self.clock() - report['ts'] > 180
-                or (report.get('dialog_kind') != 'executor_status' and
+                or (report.get('dialog_kind') not in ('executor_status', 'operational_status') and
                     report.get('dialog_context') != self.store.get_setting('coordinator_last_hash', ''))):
             return False
-        if report['dialog_kind'] == 'executor_status':
+        if report['dialog_kind'] in ('executor_status', 'operational_status'):
             # Read-only answer: no new execution authority and no dependence on
             # the latest Coordinator turn, but still the same registered origin.
             return True
@@ -243,7 +251,7 @@ class CoordinatorDialogue:
         case = self.case(origin)
         if not case:
             return None
-        direct = case['kind'] == 'executor_status'
+        direct = case['kind'] in ('executor_status', 'operational_status')
         budget_key = 'dialogue_status_budget' if direct else 'dialogue_budget'
         last = read_dict(self.store, budget_key)
         stamps = [s for s in last.get('times', []) if now - s < 3600]
@@ -252,8 +260,8 @@ class CoordinatorDialogue:
         return origin, case, self.store.get_setting('coordinator_last_hash', ''), stamps
 
     def compose(self, case):
-        if case['kind'] == 'executor_status':
-            return availability_report(self.b), ''
+        if case['kind'] in ('executor_status', 'operational_status'):
+            return operational_report(self.b, case.get('kinds', ['executor_status'])), ''
         available = sorted(self.b.dialogue_executors())
         context = {k: v for k, v in case.items() if k not in ('keys','depth')}
         context['executors'] = available
@@ -295,7 +303,7 @@ class CoordinatorDialogue:
     def run(self, plan):
         origin, case, context, stamps = plan
         text, model = self.compose(case)
-        direct = case['kind'] == 'executor_status'
+        direct = case['kind'] in ('executor_status', 'operational_status')
         budget_key = 'dialogue_status_budget' if direct else 'dialogue_budget'
         now = self.clock()
         if self.ready_origin() != origin:

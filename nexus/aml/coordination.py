@@ -10,7 +10,7 @@ import nexus_ollama
 from nexus_redaction import redact_secrets
 from nexus_operational_requests import (
     operational_request_types, operational_report, explicit_executor_request,
-    quota_work_pending, compact_quota_summary,
+    quota_work_pending,
 )
 
 CODE = re.compile(r'[A-Za-z0-9_-]{1,70}')
@@ -309,14 +309,9 @@ class CoordinatorDialogue:
 
     def compose(self, case):
         if case['kind'] in ('executor_status', 'operational_status'):
-            kinds = case.get('kinds', ['executor_status'])
-            other = [k for k in kinds if k != 'executor_status']
-            parts = [operational_report(self.b, other)] if other else []
-            if 'executor_status' in kinds:
-                with self.ap._lock:
-                    quota, cooldown = dict(self.ap.quota), self.ap.codex_blocked_until
-                parts.append(compact_quota_summary(self.store, quota, cooldown, self.clock()))
-            return '\n\n'.join(parts), ''
+            # Full availability evidence is useful for a genuine idle request;
+            # routine quota updates use the much shorter mission-report appendix.
+            return operational_report(self.b, case.get('kinds', ['executor_status'])), ''
         available = sorted(self.b.dialogue_executors())
         context = {k: v for k, v in case.items() if k not in ('keys','depth')}
         context['executors'] = available

@@ -38,9 +38,18 @@ def authorize(store,mid,*,root,read,write,criteria,restrictions,remaining,reserv
               public_files_confirmed=False,free_confirmed=False,branch=None,commit=False,tests='python3 -m unittest discover -v'):
     """Only invoked locally. Never accept this object from a browser message."""
     m=store.get(mid)
+    # The same local authorization can cover the first OpenCode fallback of
+    # a normal Codex mission. It is not created by a Coordinator JSON or by
+    # the text-transfer checkbox. Bind it to the exact original first attempt.
+    codex_fallback=bool(m and m['agent'] in ('CODEX_1','CODEX_2')
+                        and m.get('requested_agent')!='NEXUS'
+                        and m['state'] in ('APPROVED','PENDING_APPROVAL')
+                        and int(m['attempts'] or 0)==0)
+    explicit_opencode=bool(m and m['agent']=='OPENCODE' and m['state']=='PENDING_APPROVAL'
+                           and m['model'] in ('default',MODEL))
     if not (public_files_confirmed is True and free_confirmed is True and m and
-            m['agent']=='OPENCODE' and m['state']=='PENDING_APPROVAL' and m['scope']=='LOCAL_AND_GIT'
-            and m['model'] in ('default',MODEL) and read and write and criteria and restrictions
+            (explicit_opencode or codex_fallback) and m['scope']=='LOCAL_AND_GIT'
+            and read and write and criteria and restrictions
             and tests in COMMANDS and 'unittest' in tests and 0<calls<=40 and 30<=seconds<=900
             and remaining>=reserve+calls and reserve>=0):
         raise ValueError('Mandat sau buget neautorizat')
@@ -54,22 +63,51 @@ def authorize(store,mid,*,root,read,write,criteria,restrictions,remaining,reserv
     names=set(read+write)
     if len(set(n.lower() for n in names))!=len(names): raise ValueError('ambiguous paths')
     source=snapshot(root,read)
-    data=dict(auto_gemini=m['model']=='default',root=str(root),read=read,write=write,criteria=criteria,restrictions=restrictions,
+    data=dict(auto_gemini=codex_fallback or m['model']=='default',root=str(root),read=read,write=write,criteria=criteria,restrictions=restrictions,
               remaining=remaining,reserve=reserve,calls=calls,seconds=seconds,branch=branch,commit=commit,
               tests=tests,key='engineering-'+uuid.uuid4().hex,identity=m['prompt_hash'],
-              digest=sha(json.dumps(source,sort_keys=True).encode()),attempt=1)
+              digest=sha(json.dumps(source,sort_keys=True).encode()),attempt=2 if codex_fallback else 1)
+    if codex_fallback:
+        data['fallback_from_attempt']=mid+'-ATT-1'
     if branch:
         data['head']=git(root,'rev-parse','HEAD').decode().strip()
         data['source_branch']=git(root,'branch','--show-current').decode().strip()
     store.set_setting('engineering:'+mid,json.dumps(data))
-    store.approve(mid)
+    if m['state']=='PENDING_APPROVAL':
+        store.approve(mid)
     return data
 
-def dispatch(ap,m,cancel):
+def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None):
+    """The one engineering executor, also usable for an authorized Codex fallback.
+
+    Return False before dispatch if the fallback has no current exact snapshot
+    authorization. Once a new attempt is claimed, preserve its real outcome.
+    """
     store=ap.store
     mid=m['id']
-    attempt=store.mark_dispatched(mid,'OpenCode izolat',actual_executor='OPENCODE')
-    if not attempt: return
+    if replaces_attempt:
+        try:
+            candidate=json.loads(store.get_setting('engineering:'+mid) or '{}')
+            current=store.get(mid)
+            if (not current or current['state']!='DISPATCHED'
+                    or current['attempt_id']!=replaces_attempt
+                    or current['actual_executor'] not in ('CODEX_1','CODEX_2')
+                    or candidate.get('fallback_from_attempt')!=replaces_attempt
+                    or candidate.get('identity')!=m['prompt_hash']
+                    or candidate.get('attempt')!=int(current['attempts'] or 0)+1):
+                return False
+            from nexus_orchestrator import required_artifacts_preflight
+            ready,_,required=required_artifacts_preflight(store.artifacts,m)
+            if (not ready or required or m.get('depends_on') not in (None,'','[]',[])
+                    or sha(json.dumps(snapshot(Path(candidate['root']),candidate['read']),sort_keys=True).encode())!=candidate['digest']):
+                return False
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):
+            return False
+    if cancel.is_set():
+        return False
+    attempt=store.mark_dispatched(mid,'OpenCode izolat',actual_executor='OPENCODE',
+                                  replaces_attempt=replaces_attempt,reallocation_reason=reallocation_reason)
+    if not attempt: return False
     ap._step_claim=(mid,attempt)
     state='BLOCKED'
     detail='Solicit autorizarea locală a fișierelor și bugetului OpenCode.'
@@ -120,6 +158,7 @@ def dispatch(ap,m,cancel):
         if current and current['attempt_id']==attempt and current['state'] in ('DISPATCHED','RUNNING'):
             store.record_result(mid,detail,state=state,error=None if state=='RESULT_READY' else detail)
     ap.on_change()
+    return True
 
 def finish(folder,job,ok,cancel):
     rows=[json.loads(line) for line in (folder/'audit.jsonl').read_text().splitlines()]

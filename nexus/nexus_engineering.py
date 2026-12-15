@@ -263,6 +263,10 @@ def reconcile_saved_attempt(ap,mission,cancel):
                 or job.get('prompt')!=mission.get('prompt') or job.get('scope')!=mission.get('scope')
                 or job.get('mode') not in ('ENGINEERING','TEXT')):
             return None
+        # Match the original mandate identity as well as the dispatch job.
+        expected_prompt_hash=sha(f"{mission['agent']}|{mission['scope']}|{mission['prompt'].strip()}".encode('utf-8'))
+        if mission.get('prompt_hash')!=expected_prompt_hash:
+            return None
         digest=job_digest(job)
         bound=store.get_setting('engineering_job_digest:'+attempt)
         result_bound=store.get_setting('engineering_result_job_digest:'+attempt)
@@ -306,7 +310,8 @@ def reconcile_saved_attempt(ap,mission,cancel):
             latest=valid_result(json.loads(store.get_setting('engineering_result:'+attempt) or '{}'))
         except (ValueError,TypeError):
             latest=None
-        if latest and latest.status!='UNCERTAIN' and latest.effect!='UNKNOWN':
+        latest_digest=store.get_setting('engineering_result_job_digest:'+attempt)
+        if latest and (not latest_digest or latest_digest==digest) and latest.status!='UNCERTAIN' and latest.effect!='UNKNOWN':
             return latest
         store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
             [('engineering_result:'+attempt,json.dumps(data,ensure_ascii=False)),

@@ -118,7 +118,6 @@ class SettingsPage(QWidget):
             "auto_sync_coordinator": (self.coord_sync_chk, lambda w: "1" if w.isChecked() else "0"),
             "opencode_text_fallback": (self.opencode_text, lambda w: "1" if w.isChecked() else "0"),
             "ollama_fallback": (self.ornith_enabled, lambda w: self._reserve_value("ollama_fallback")),
-            "secondary_provider": (self.ornith_enabled, lambda w: self._reserve_value("secondary_provider")),
             "local_fallback_night_off": (self.ornith_enabled, lambda w: self._reserve_value("local_fallback_night_off")),
         }
         self._protected_initial = {k: read(w) for k, (w, read) in self._protected_widgets.items()}
@@ -261,7 +260,6 @@ class SettingsPage(QWidget):
             return self._reserve_stored[key]
         return {
             "ollama_fallback": "0" if choice == "off" else "1",
-            "secondary_provider": "dezactivat" if choice == "off" else "ollama",
             "local_fallback_night_off": "0" if choice == "always" else "1",
         }[key]
 
@@ -370,7 +368,7 @@ class SettingsPage(QWidget):
         f_main.addRow(row)
 
         self._reserve_stored = {k: self.backend.store.get_setting(k, default) for k, default in (
-            ("local_fallback_night_off", "1"), ("secondary_provider", "ollama"), ("ollama_fallback", "1"))}
+            ("local_fallback_night_off", "1"), ("ollama_fallback", "1"))}
         ornith_controls = QWidget()
         ornith_layout = QVBoxLayout(ornith_controls)
         ornith_layout.setContentsMargins(0, 0, 0, 0)

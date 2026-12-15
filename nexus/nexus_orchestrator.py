@@ -2146,7 +2146,7 @@ class AutopilotController:
         if (
             not mission
             or mission.get("state") not in ("DISPATCHED", "RUNNING")
-            or (mission.get("actual_executor") or mission.get("agent")) not in ("OLLAMA_LOCAL", "NEMOTRON")
+            or (mission.get("actual_executor") or mission.get("agent")) not in ("OLLAMA_LOCAL", "NEMOTRON", "OPENCODE")
             or (attempt_id and mission.get("attempt_id") != attempt_id)
         ):
             return None
@@ -2182,13 +2182,19 @@ class AutopilotController:
             if self._local_mission_controls.get(mission_id) is not control:
                 return {"ok": False, "status": "STALE", "message": "Execuția locală s-a încheiat; nicio modificare."}
             control["pause_event"].set()
+            if control.get("terminal_pause"):
+                control["cancel_event"].set()
         self.store.log(mission_id, "LOCAL_MISSION_PAUSE_REQUESTED", attempt_id)
+        if control.get("terminal_pause"):
+            return {"ok": True, "status": "PAUSE_REQUESTED", "message": "OpenCode: oprire sigură solicitată; dovezile se păstrează. Reluarea necesită reconciliere."}
         return {"ok": True, "status": "PAUSE_REQUESTED", "message": "Pauza va fi aplicată la următorul punct sigur."}
 
     def continue_local_mission(self, mission_id: str, attempt_id: str) -> dict[str, Any]:
         control = self._active_local_control(mission_id, attempt_id)
         if control is None:
             return {"ok": False, "status": "STALE", "message": "Execuția locală nu mai este activă; nicio modificare."}
+        if control.get("terminal_pause"):
+            return {"ok": False, "status": "UNSUPPORTED", "message": "OpenCode nu reia automat o încercare oprită; Coordonatorul reconciliază efectele."}
         if not control.get("supports_pause", True):
             return {"ok": False, "status": "UNSUPPORTED", "message": "CLI-ul Nemotron nu expune pauză sigură la punct intermediar."}
         with self._lock:
@@ -2804,84 +2810,44 @@ class AutopilotController:
                     self.store.record_result(mid, '', state='BLOCKED', error=reason_msg)
                     self.on_change()
                     return
-                # OpenCode's full project route does not depend on Codex's
-                # active checkout or the final Ornith preflight.
+                # OpenCode has its own source/authority preflight; no snapshot gate.
                 from nexus_local_agent import mission_required_tools
-                from nexus_opencode_host import MARKER, blocked
+                from nexus_opencode_host import MARKER
                 from nexus_engineering import dispatch as dispatch_engineering, record_dispatch_result
-                from nexus_opencode import text_fallback_detailed, fallback_preflight
                 reason_msg = redact_secrets(str(reason_msg))[:600]
                 self.store.log(mid, 'CODEX_UNAVAILABLE', reason_msg)
                 self.store.add_chat_msg(mid, 'err', 'Codex indisponibil: ' + reason_msg)
                 local_task = (MARKER in m['prompt'] or bool(required or mission_required_tools(m['prompt']))
                         or m.get('depends_on') not in (None, '', '[]', [])
                         or re.search(r'(?i)\b(?:git|workspace|fișier\w*|fisier\w*|files?|folder\w*|repo\w*|terminal|shell|commit|push|deploy|instaleaz[ăa]|ruleaz[ăa]|execut[ăa]|execute|run|modific[ăa]|editeaz[ăa]|șterge|salveaz[ăa])\b', m['prompt']))
-                op_reason = ''
                 if re.search(r'(?i)\b(?:no\s+(?:opencode|gemini)|f[aă]r[aă]\s+(?:opencode|gemini)|nu\s+realoca\s+(?:spre|la)\s+(?:opencode|gemini))\b',m['prompt']):
                     op_reason='OPENCODE_EXCLUDED_BY_MANDATE'
-                elif local_task:
+                elif not local_task and self.store.get_setting('opencode_text_fallback','0')!='1':
+                    op_reason='NOT_AUTHORIZED: OpenCode text-only disabled.'
+                else:
                     replacement,outcome=dispatch_engineering(
                         self,m,cancel_event,replaces_attempt=attempt_id,
-                        reallocation_reason='Codex indisponibil: '+reason_msg)
+                        reallocation_reason='Codex indisponibil: '+reason_msg,
+                        mode='ENGINEERING' if local_task else 'TEXT')
                     if not replacement:
-                        # No authority to claim a replacement is not permission
-                        # to launch another executor.
                         return
                     attempt_id=replacement
                     if not (outcome.status=='BLOCKED' and outcome.effect=='NONE' and outcome.fallback_safe):
                         record_dispatch_result(self,mid,attempt_id,outcome)
                         return
                     op_reason=outcome.reason_code
-                    # Ornith's current tool route cannot guarantee the pinned
-                    # source tree or GIT branch of this engineering mandate.
-                    # Never silently reinterpret it as a different workspace.
-                    record_dispatch_result(self,mid,attempt_id,outcome)
-                    self.store.log(mid,'FALLBACK_INELIGIBLE','ORNITH_SOURCE_CONTRACT_UNSUPPORTED: '+op_reason)
-                    return
-                elif self.store.get_setting('opencode_text_fallback','0')!='1':
-                    op_reason='NOT_AUTHORIZED: OpenCode text-only disabled.'
-                elif redact_secrets(m['prompt'])!=m['prompt']:
-                    self.store.record_result(mid,'',state='BLOCKED',error='SENSITIVE_TEXT')
+                    if local_task:
+                        # Current Ornith lacks the exact pinned-source/branch
+                        # broker. It is not a compatible replacement here.
+                        self.store.log(mid,'FALLBACK_INELIGIBLE','ORNITH_SOURCE_CONTRACT_UNSUPPORTED: '+op_reason)
+                        record_dispatch_result(self,mid,attempt_id,outcome)
+                        return
+                if local_task:
+                    self.store.record_result(mid,'',state='BLOCKED',
+                                             error='Codex: '+reason_msg+' | OpenCode: '+op_reason+
+                                                   ' | Ornith: pinned engineering scope unsupported.')
                     self.on_change()
                     return
-                else:
-                    # Explicitly text-only legacy transport, never an engineering
-                    # result. Require independent free-only readiness before it.
-                    from nexus_opencode_host import text_readiness
-                    rejected=text_readiness()
-                    if rejected:
-                        op_reason=rejected
-                        if rejected not in ('DAILY_LIMIT','RPM_LIMIT','TPM_LIMIT','QUOTA_COOLDOWN','PROVIDER_UNAVAILABLE','MISSING_WSL','MISSING_ISOLATED_CLI','WSL_HOST_NOT_CONFIGURED'):
-                            self.store.record_result(mid,'',state='BLOCKED',error=op_reason)
-                            self.on_change()
-                            return
-                    else:
-                        pre=fallback_preflight(self.store,cancel_event)
-                        if pre:
-                            op_reason=str(pre['code'])+': '+str(pre['detail'])
-                        elif not cancel_event.is_set():
-                            replacement=self.store.mark_dispatched(
-                                mid,'OpenCode · text only',actual_executor='OPENCODE',
-                                reallocation_reason='Codex indisponibil: '+reason_msg,replaces_attempt=attempt_id)
-                            if not replacement:
-                                return
-                            attempt_id=replacement
-                            self._step_claim=(mid,replacement)
-                            self.store.log(mid,'OPENCODE_FALLBACK_STARTED','Text-only; no engineering tools.')
-                            try:
-                                result=text_fallback_detailed(self.store,m['prompt'],cancel_event)
-                            except Exception:
-                                result=dict(ok=False,code='TRANSPORT_UNKNOWN')
-                            if cancel_event.is_set() or result.get('code')=='CANCELLED':
-                                self.store.record_result(mid,'',state='CANCELLED',error='Oprit de utilizator')
-                            elif result.get('ok') and result.get('response'):
-                                self.store.record_result(mid,result['response'],state='RESULT_READY')
-                            else:
-                                # Legacy text transport does not attest whether
-                                # execution began; do not infer no effect.
-                                self.store.record_result(mid,'',state='UNCERTAIN',error='OpenCode text: '+str(result.get('code') or 'UNKNOWN'))
-                            self.on_change()
-                            return
                 if cancel_event.is_set():
                     self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
                     self.on_change()

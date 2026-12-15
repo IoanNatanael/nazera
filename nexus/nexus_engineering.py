@@ -77,13 +77,14 @@ def authorize(store,mid,*,root,read,write,criteria,restrictions,remaining,reserv
         store.approve(mid)
     return data
 
-def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None):
+def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode='ENGINEERING'):
     """Claim the existing ledger attempt, run M149, and return a typed outcome.
 
     A fallback caller may continue ONLY on a proven no-effect eligible block.
     No file snapshot or per-mission approval is consumed by this route.
     """
     from dataclasses import asdict, replace
+    import threading
     from aml.operation_actions import coordinator_execution_paused, mission_retired, is_held
     from aml.stop_control import stop_fenced
     from nexus_governance import is_coordinator_source
@@ -104,6 +105,12 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None):
     if not attempt:
         return None,blocked('ATTEMPT_NOT_CLAIMED')
     ap._step_claim=(mid,attempt)
+    control=dict(attempt_id=attempt,pause_event=threading.Event(),cancel_event=threading.Event(),
+                 interventions=[],started_at=time.time(),supports_pause=True,
+                 supports_stop=True,supports_intervention=False,terminal_pause=True)
+    with ap._lock:
+        ap._local_mission_controls[mid]=control
+    combined=CombinedCancel(cancel.is_set,fenced,control['cancel_event'].is_set,control['pause_event'].is_set)
     result=blocked('ENGINEERING_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
     try:
         # Dependencies that are not in the authorized source tree cannot be
@@ -115,17 +122,20 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None):
         elif redact_secrets(m['prompt'])!=m['prompt']:
             result=blocked('SENSITIVE_MANDATE')
         else:
-            mandate(m)  # malformed source/delivery contracts are typed blocks
+            if mode=='ENGINEERING':
+                mandate(m)  # malformed source/delivery contracts are typed blocks
+            elif mode!='TEXT':
+                raise HostBlocked('INVALID_EXECUTION_MODE')
             if combined.is_set():
                 result=blocked('STOP_OR_PAUSE',status='CANCELLED')
             else:
                 job=dict(mission_id=mid,attempt_id=attempt,scope=m['scope'],prompt=m['prompt'],
                          model=m.get('model','default') if m['agent']=='OPENCODE' else 'default',
-                         deadline=time.time()+3600)
+                         deadline=time.time()+3600,mode=mode)
                 # Record the exact dispatch identity for recovery; this is
                 # metadata in the existing store, not a second authority ledger.
                 store.set_setting('engineering_job:'+attempt,json.dumps(job,ensure_ascii=False))
-                store.log(mid,'OPENCODE_STARTED',attempt)
+                store.log(mid,'OPENCODE_STARTED',attempt+' '+mode)
                 ap._set_status(f'OpenCode · Gemini execută {mid}')
                 ap.on_change()
                 result=run_host(job,combined)
@@ -144,6 +154,8 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None):
         store.set_setting('engineering_result:'+attempt,json.dumps(data,ensure_ascii=False))
     except Exception:
         result=blocked('ENGINEERING_RESULT_PERSISTENCE_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
+    finally:
+        ap._finish_local_mission_control(mid,control)
     return attempt,result
 
 
@@ -160,7 +172,8 @@ def record_dispatch_result(ap,mid,attempt,result):
     if result.status=='SUCCESS' and result.effect!='CONFIRMED':
         state='UNCERTAIN'
     data=redact_obj(asdict(result))
-    detail='OpenCode/Gemini — engineering evidence (not Coordinator acceptance)\n'+json.dumps(
+    label='Gemini text-only (no engineering)' if result.evidence.get('delivery')=='TEXT_ONLY' else 'OpenCode/Gemini — engineering evidence'
+    detail=label+' (not Coordinator acceptance)\n'+json.dumps(
         data,ensure_ascii=False,indent=2)
     if result.reason_code.startswith('COORDINATOR_'):
         detail+='\nCoordinator: supply one NEXUS_ENGINEERING: JSON line with source_ref, optional source_commit/source_path/source_blob, work_branch (required for GIT), delivery LOCAL/GIT, tests argv lists, refresh_source; or resolve required dependencies. No operator approval requested.'

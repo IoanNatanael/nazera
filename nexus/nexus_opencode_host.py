@@ -1,6 +1,7 @@
 """Host bridge for the existing M149 runtime. No independent executor or router."""
 from dataclasses import asdict, replace
 import hashlib
+import base64
 import json
 import math
 import os
@@ -13,9 +14,10 @@ import sys
 import threading
 import time
 
-from aml.provider_budget import default_budget_path, PROBE_NAMES
+from aml.provider_budget import default_budget_path, PROBE_NAMES, ProbeBudget
 from nexus_opencode_attempt import Attempt
-from nexus_opencode_project import REPO, HEX, ID, Request, Result, _valid_branch
+from nexus_opencode_project import REPO, HEX, ID, Request, Result, RelayFailure, _valid_branch
+from nexus_opencode_gemini_relay import gemini_relay
 from nexus_opencode_runtime import HostConfig, ProviderState, run_task, readiness
 from nexus_opencode_workspace import valid_source_branch, validate_path
 from nexus_opencode_local_publish import github_publisher
@@ -169,7 +171,7 @@ def _host_config(config_path, spec, job, cancel):
     if (_digest(cli) != raw["cli_sha256"] or _digest(policy) != raw["policy_sha256"]
             or not os.access(cli,os.X_OK) or not os.access(policy,os.X_OK)):
         raise HostBlocked("HOST_CLI_OR_POLICY_INTEGRITY")
-    if not Path("/usr/bin/bwrap").is_file() or os.name != "posix":
+    if spec is not None and (not Path("/usr/bin/bwrap").is_file() or os.name != "posix"):
         raise HostBlocked("ISOLATION_UNAVAILABLE", True)
     model = raw["model"]
     cap = raw["max_calls"]
@@ -180,13 +182,13 @@ def _host_config(config_path, spec, job, cancel):
     if job.get("model") not in (None,"","default",model):
         raise HostBlocked("EXPLICIT_MODEL_MISMATCH")
     sources = raw.get("source_refs", ["*"])
-    if not isinstance(sources,list) or ("*" not in sources and spec["source_ref"] not in sources):
+    if not isinstance(sources,list) or (spec is not None and "*" not in sources and spec["source_ref"] not in sources):
         raise HostBlocked("SOURCE_NOT_AUTHORIZED")
-    work_branch = spec["work_branch"]
+    work_branch = spec["work_branch"] if spec is not None else ""
     prefixes = raw.get("work_branch_prefixes", [])
-    if not isinstance(prefixes,list) or not any(
+    if spec is not None and (not isinstance(prefixes,list) or not any(
             isinstance(p,str) and p.startswith("candidate/") and p.endswith("/")
-            and work_branch.startswith(p) for p in prefixes):
+            and work_branch.startswith(p) for p in prefixes)):
         raise HostBlocked("WORK_BRANCH_NOT_AUTHORIZED")
     combined = CombinedCancel(cancel.is_set, stop.exists, pause.exists)
     def authorized():
@@ -207,7 +209,10 @@ def _host_config(config_path, spec, job, cancel):
             return res.returncode==0 and authorized()
         except (OSError,subprocess.SubprocessError):
             return False
-    if not checked_policy("project",REPO,spec["source_ref"],work_branch,spec["delivery"]):
+    if combined.is_set():
+        raise HostBlocked("STOP_OR_PAUSE")
+    if not (checked_policy("project",REPO,spec["source_ref"],work_branch,spec["delivery"])
+            if spec is not None else checked_policy("text",REPO)):
         raise HostBlocked("PROJECT_POLICY_DENIED")
     def credential():
         if keyfile:
@@ -236,7 +241,9 @@ def _host_config(config_path, spec, job, cancel):
         if not outside(p) or not os.access(p,os.X_OK):
             raise HostBlocked("HOST_CREDENTIAL_SCOPE")
         return p
-    if spec["refresh_source"]:
+    def refresh():
+        if spec is None or not spec["refresh_source"]:
+            return
         if raw.get("allow_refresh") is not True:
             raise HostBlocked("SOURCE_REFRESH_NOT_AUTHORIZED")
         refresh_mirror(roots["mirror"],spec["source_ref"],spec["source_commit"],
@@ -244,7 +251,7 @@ def _host_config(config_path, spec, job, cancel):
                        ready=lambda: checked_policy("refresh",REPO,spec["source_ref"]),
                        deadline=expiry,cancel=combined)
     publish = None
-    if spec["delivery"]=="GIT":
+    if spec is not None and spec["delivery"]=="GIT":
         if raw.get("allow_git_delivery") is not True:
             raise HostBlocked("GIT_DELIVERY_NOT_AUTHORIZED")
         publish = github_publisher(
@@ -258,7 +265,7 @@ def _host_config(config_path, spec, job, cancel):
                       lambda root,base: checked_policy("clone",root,base),
                       lambda text: checked_policy("data",data=text.encode()),
                       credential,publish,work_branch,tuple(sources))
-    return conf, combined
+    return conf, combined, refresh
 
 
 def _source_pin(conf,spec,cancel):
@@ -290,7 +297,7 @@ def _summary(conf,journal,result,workspace):
         else:
             raw=events.read_bytes()
             expected=result.evidence.get("events_sha256")
-            if expected and hashlib.sha256(raw).hexdigest()!=expected:
+            if not expected or hashlib.sha256(raw).hexdigest()!=expected:
                 return blocked("EVIDENCE_HASH_MISMATCH",effect="UNKNOWN",status="UNCERTAIN",
                                attempt_key=journal.key,evidence_path=str(journal.path),
                                workspace_path=str(workspace))
@@ -315,57 +322,161 @@ def _summary(conf,journal,result,workspace):
     return replace(result,evidence=evidence)
 
 
+ELIGIBLE_NO_EFFECT = {"PROVIDER_UNAVAILABLE","QUOTA_COOLDOWN","DAILY_LIMIT",
+                      "RPM_LIMIT","TPM_LIMIT","ISOLATION_UNAVAILABLE"}
+
+
+def _request(job,conf,spec,workspace,pin):
+    return Request(job["mission_id"],job["attempt_id"],REPO,workspace,spec["work_branch"],
+                   job["prompt"],job["deadline"],conf.max_calls,
+                   source_ref=spec["source_ref"],source_commit=pin,
+                   source_path=spec["source_path"],source_blob=spec["source_blob"],
+                   delivery=spec["delivery"],tests=tuple(tuple(c) for c in spec["tests"]))
+
+
+def _prior_engineering(job,conf,spec,journal,workspace):
+    try:
+        identity=journal.identity()
+        pin=identity["source_commit"]
+        if not HEX.fullmatch(pin) or (spec["source_commit"] and pin!=spec["source_commit"]):
+            raise ValueError("source mismatch")
+        req=_request(job,conf,spec,workspace,pin)
+        if identity["request_sha256"]!=hashlib.sha256(repr(req).encode()).hexdigest():
+            raise ValueError("identity mismatch")
+        saved=journal.prior()
+        if not saved:
+            raise ValueError("incomplete")
+        return _summary(conf,journal,Result(**saved),workspace)
+    except Exception:
+        return blocked("ATTEMPT_RECONCILIATION_REQUIRED",effect="UNKNOWN",status="UNCERTAIN",
+                       attempt_key=journal.key,evidence_path=str(journal.path),
+                       workspace_path=str(workspace))
+
+
+def _text_response(reply):
+    raw=base64.b64decode(reply["body"],validate=True)
+    parts=[]
+    done=False
+    for line in raw.splitlines():
+        if not line.startswith(b"data:"):
+            continue
+        data=line[5:].strip()
+        if data==b"[DONE]":
+            done=True
+            continue
+        obj=json.loads(data)
+        for choice in obj.get("choices",[]):
+            delta=choice.get("delta",{})
+            if delta.get("tool_calls") or delta.get("function_call"):
+                raise ValueError("unexpected tool call")
+            value=delta.get("content")
+            if isinstance(value,str):
+                parts.append(value)
+    answer="".join(parts).strip()
+    if not done or not answer:
+        raise ValueError("incomplete text stream")
+    return answer
+
+
+def _execute_text(job,conf,combined):
+    """Same Gemini transport and quota guard, without CLI/tools or repo access."""
+    journal=Attempt(conf.evidence_root,job["mission_id"],job["attempt_id"])
+    ident={"mode":"TEXT","request_sha256":hashlib.sha256(json.dumps(
+        job,sort_keys=True,ensure_ascii=False).encode()).hexdigest()}
+    evidence={"attempt_key":journal.key,"evidence_path":str(journal.path),
+              "delivery":"TEXT_ONLY","engineering_executed":False}
+    if not journal.claim(ident):
+        prior=journal.prior()
+        if journal.identity()==ident and prior:
+            return Result(**prior)
+        return blocked("ATTEMPT_RECONCILIATION_REQUIRED",effect="UNKNOWN",
+                       status="UNCERTAIN",**evidence)
+    state=conf.provider_state()
+    reason=readiness(conf,state)
+    if combined.is_set():
+        result=blocked("STOP_OR_PAUSE",status="CANCELLED",**evidence)
+    elif reason:
+        result=blocked(reason,reason in ELIGIBLE_NO_EFFECT,**evidence)
+    else:
+        def ready():
+            current=conf.provider_state()
+            return conf.authorized() and readiness(conf,current) is None
+        relay=gemini_relay(budget=ProbeBudget(conf.budget_db),mission_key=job["mission_id"],
+                           model=conf.model,remaining=state.remaining,reserve=state.reserve,
+                           cap=1,free_ready=ready,data_allowed=conf.data_allowed,
+                           credential=conf.credential,cancel=combined)
+        try:
+            response=relay({"model":conf.model,"stream":True,"messages":[
+                {"role":"system","content":"Text only. No tools, repository, or actual execution. Do not claim any."},
+                {"role":"user","content":job["prompt"]}]},conf.expires)
+            answer=redact_secrets(_text_response(response))
+            key=conf.credential()
+            if key:
+                answer=answer.replace(key,"[REDACTED]")
+            if conf.data_allowed(answer) is not True:
+                raise ValueError("response data policy")
+            if answer.upper().startswith(("BLOCKED","UNCERTAIN","CLARIFY")):
+                result=Result("FAILED","CONFIRMED",False,"TEXT_ONLY_PARTIAL",
+                              conf.model,calls=1,evidence=dict(evidence,text=answer[:MAX_REPORT],
+                              text_truncated=len(answer)>MAX_REPORT),version="2.0")
+            else:
+                result=Result("SUCCESS","CONFIRMED",False,"TEXT_ONLY_RESPONSE",
+                              conf.model,calls=1,evidence=dict(evidence,text=answer[:MAX_REPORT],
+                              text_truncated=len(answer)>MAX_REPORT),version="2.0")
+        except RelayFailure as exc:
+            # Relay may already have reserved/sent; never retry based on a
+            # provider error without independent no-effect evidence.
+            result=Result("CANCELLED" if combined.is_set() else "UNCERTAIN","UNKNOWN",False,
+                          exc.code,conf.model,calls=1,evidence=evidence,version="2.0")
+        except Exception:
+            result=blocked("TEXT_TRANSPORT_UNKNOWN",effect="UNKNOWN",status="UNCERTAIN",**evidence)
+    try:
+        journal.finish(result)
+    except Exception:
+        return blocked("ATTEMPT_RESULT_PERSISTENCE_FAILED",effect="UNKNOWN",status="UNCERTAIN",**evidence)
+    return result
+
+
 def execute_host(job,config_path,cancel):
     """Native Linux/WSL trusted runtime. Never infer readiness from model text."""
     try:
         if not ID.fullmatch(job["mission_id"]) or not ID.fullmatch(job["attempt_id"]):
             raise HostBlocked("INVALID_ATTEMPT")
-        spec=mandate(dict(id=job["mission_id"],scope=job["scope"],prompt=job["prompt"]))
-        conf,combined=_host_config(config_path,spec,job,cancel)
+        mode=job.get("mode","ENGINEERING")
+        if mode not in ("ENGINEERING","TEXT"):
+            raise HostBlocked("INVALID_EXECUTION_MODE")
+        if mode=="TEXT":
+            if MARKER in job["prompt"] or job["scope"] not in ("LOCAL_AND_GIT","REVIEW","DOCUMENTATION"):
+                raise HostBlocked("TEXT_SCOPE_MISMATCH")
+            spec=None
+        else:
+            spec=mandate(dict(id=job["mission_id"],scope=job["scope"],prompt=job["prompt"]))
+        conf,combined,refresh=_host_config(config_path,spec,job,cancel)
         if combined.is_set():
             return blocked("STOP_OR_PAUSE",status="CANCELLED")
+        if mode=="TEXT":
+            return _execute_text(job,conf,combined)
         journal=Attempt(conf.evidence_root,job["mission_id"],job["attempt_id"])
         workspace=conf.workspace_root/journal.key
-        # The saved exact request is host evidence. Never re-run a duplicate;
-        # use its durable final result only when the complete mandate matches.
-        binding=journal.path/"host_binding.json"
-        identity=hashlib.sha256(json.dumps(job,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
         if journal.path.exists():
-            try:
-                bound=json.loads(binding.read_text(encoding="utf-8"))
-                saved=journal.prior()
-                if bound.get("job_sha256")!=identity or not saved:
-                    raise ValueError("incomplete or conflicting attempt")
-                return _summary(conf,journal,Result(**saved),workspace)
-            except Exception:
-                return blocked("ATTEMPT_RECONCILIATION_REQUIRED",effect="UNKNOWN",status="UNCERTAIN",
-                               attempt_key=journal.key,evidence_path=str(journal.path),
-                               workspace_path=str(workspace))
+            return _prior_engineering(job,conf,spec,journal,workspace)
         state=conf.provider_state()
         reason=readiness(conf,state)
         if reason:
-            return blocked(reason,reason in {"PROVIDER_UNAVAILABLE","QUOTA_COOLDOWN",
-                                             "DAILY_LIMIT","RPM_LIMIT","TPM_LIMIT"})
+            return blocked(reason,reason in ELIGIBLE_NO_EFFECT)
+        # A mirror update is host-side read preparation, not a model action.
+        # It is never performed for an already journaled attempt.
+        refresh()
         pin=_source_pin(conf,spec,combined)
-        req=Request(job["mission_id"],job["attempt_id"],REPO,workspace,spec["work_branch"],
-                    job["prompt"],job["deadline"],conf.max_calls,
-                    source_ref=spec["source_ref"],source_commit=pin,
-                    source_path=spec["source_path"],source_blob=spec["source_blob"],
-                    delivery=spec["delivery"],tests=tuple(tuple(c) for c in spec["tests"]))
+        req=_request(job,conf,spec,workspace,pin)
     except HostBlocked as exc:
-        return blocked(exc.code,exc.fallback)
+        return blocked(exc.code,exc.fallback,status="CANCELLED" if exc.code=="STOP_OR_PAUSE" else "BLOCKED")
     except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
         return blocked("HOST_CONFIG_OR_SOURCE_UNAVAILABLE")
     try:
         result=run_task(req,conf,combined)
-        # Binding only for an already journaled exact attempt; if crash before
-        # binding, outcome remains uncertain, never repeated.
-        if journal.path.exists() and not binding.exists():
-            with binding.open("x",encoding="utf-8") as f:
-                os.chmod(binding,0o600)
-                json.dump({"job_sha256":identity},f)
-                f.flush()
-                os.fsync(f.fileno())
+        if result.reason_code=="ATTEMPT_ALREADY_RECORDED":
+            return _prior_engineering(job,conf,spec,journal,workspace)
         return _summary(conf,journal,result,workspace)
     except Exception:
         return blocked("HOST_EXECUTION_OR_EVIDENCE_UNKNOWN",effect="UNKNOWN",status="UNCERTAIN",

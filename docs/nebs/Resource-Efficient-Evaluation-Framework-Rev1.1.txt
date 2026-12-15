@@ -1,0 +1,747 @@
+# **NAZERA — Resource-Efficient Evaluation Framework**
+
+**Versiune vizată:** v0.13.2 — Learning Performance Validation\
+**Autor:** Architecture I\
+**Destinatar:** Project Control\
+**Revizie:** 1.1 — Resource-Efficient Evaluation\
+**Statut:** Propunere pentru aprobare
+
+## **1. Strategia fundamentală**
+
+Deoarece NAZERA este destinat în primul rând utilizării personale, nu consider justificată construirea unei infrastructuri de benchmark comparabile ca dimensiune cu cele utilizate de marile companii AI.
+
+Putem obține rezultate utile și riguroase cu resurse semnificativ mai mici dacă proiectăm inteligent experimentele.
+
+Principiul central propus este:
+
+**Folosim inteligența artificială pentru rezolvarea problemelor, dar folosim cât mai puțină inteligență artificială pentru evaluarea lor.**
+
+O ecuație matematică, un circuit electronic, stabilitatea unui sistem automat sau corectitudinea unui algoritm pot fi verificate frecvent prin instrumente deterministe, fără să plătim un alt model AI pentru fiecare evaluare.
+
+Păstrăm integral metodologia aprobată anterior, inclusiv:
+
+- Configurațiile experimentale A/B/C/D.
+- Cele șapte domenii NEBS.
+- Learning Performance Gate.
+- Evaluarea transferului, regresiilor și contaminării.
+- Separarea experiențelor de testele blind.
+- Conservarea baseline-urilor.
+- Interdicția modificării criteriilor după observarea rezultatelor finale.
+
+Schimbăm dimensionarea experimentelor, nu obiectivele arhitecturale.
+
+# **2. Cele trei variante de evaluare**
+
+**NEBS Minimal**
+
+# **70 misiuni**
+
+91–182 apeluri AI estimate
+
+Evaluare preliminară, utilizând furnizori cu acces gratuit și evaluatori locali. Detectează defecte evidente și oferă primele indicații despre învățare.
+
+**NEBS Standard**
+
+# **476 misiuni**
+
+1.057–2.324 apeluri AI estimate
+
+Evaluarea principală recomandată pentru proiect. Include experiențe normale și compromise, checkpointuri succesive și validare prin execuție naturală.
+
+**NEBS Extended**
+
+# **2.730 misiuni**
+
+6.090–16.170 apeluri AI estimate
+
+Evaluare aprofundată, cu repetări independente, expuneri ambigue, contaminare și o acoperire experimentală mai mare.
+
+Toate valorile sunt estimări de proiectare, nu rezultate măsurate. Numerele finale trebuie recalibrate prin pilot. Evaluarea suplimentară Reasoning Level × Precision Level este bugetată separat.
+
+Nu recomand executarea variantei extinse de la început. Varianta minimală poate identifica probleme care ar compromite oricum validitatea unei campanii mai costisitoare.
+
+# **3. Dimensionarea experimentelor**
+
+Pentru a controla costurile, separăm **misiunile executate efectiv de agent** de experiențele pregătite local și introduse controlat în Learning Engine.
+
+| Parametru                           | Minimal | Standard | Extins    |
+| ----------------------------------- | ------- | -------- | --------- |
+| Configurații A/B/C/D                | 4       | 4        | 4         |
+| Domenii evaluate                    | 7       | 7        | 7         |
+| Fluxuri experimentale independente  | 1       | 2        | 6         |
+| Checkpointuri per flux, inclusiv T₀ | 2       | 3        | 4         |
+| Probleme per checkpoint             | 7       | 14       | 21        |
+| Experiențe pregătite per flux       | 14      | 28       | 56        |
+| Evaluări A/B/C/D                    | 56      | 336      | 2.016     |
+| Evaluări istorice suplimentare      | 14      | 28       | 42        |
+| Misiuni de execuție naturală        | 0       | 112      | 672       |
+| **Total misiuni**                   | **70**  | **476**  | **2.730** |
+
+### **Minimal**
+
+Un singur flux mixt de experiențe normale și compromise. Evaluăm agentul înainte și după expunere, cu probleme distincte, dar comparabile.
+
+Această variantă nu poate separa riguros toate efectele contaminării și nici demonstra superioritatea statistică pe fiecare domeniu.
+
+### **Standard**
+
+Două fluxuri experimentale independente:
+
+- Experiențe normale.
+- Experiențe compromise.
+
+Adăugăm un experiment restrâns de execuție naturală, pornind de la stări independente: șapte misiuni de învățare și șapte misiuni blind pentru fiecare configurație și flux.
+
+### **Extins**
+
+Trei condiții experimentale — normală, ambiguă și compromisă — fiecare cu două repetări independente.
+
+Adăugăm paisprezece misiuni de învățare naturală și paisprezece evaluări blind pentru fiecare configurație și repetare.
+
+Dimensiunea variantei extinse oferă premise pentru o încredere statistică mai bună, dar nu garantează automat atingerea puterii statistice necesare.
+
+# **4. Reducerea radicală a apelurilor AI**
+
+Aș construi NEBS în jurul a patru niveluri de evaluare.
+
+### **1**
+
+**Evaluare deterministă**
+
+Formule, rezultate numerice, teste software și criterii verificabile automat.
+
+Cost API de evaluare: zero.
+
+### **2**
+
+**Evaluare prin simulatoare locale**
+
+Simulări fizice, electronice și de automatică, executate cu instrumentele autorizate.
+
+Cost API de evaluare: zero. Consum local de resurse.
+
+### **3**
+
+**Evaluare semantică asistată de AI**
+
+Utilizată când corectitudinea nu poate fi stabilită complet prin teste automate.
+
+Consum limitat, contabilizat separat.
+
+### **4**
+
+**Verificare independentă umană**
+
+Rezultate ambigue, descoperiri originale și concluzii cu implicații inginerești importante.
+
+Intervenție selectivă, nu obligatorie pentru fiecare misiune.
+
+Ca ipoteză de proiectare, aș urmări următoarea distribuție pentru evaluarea rezultatelor:
+
+65%
+
+20%
+
+10%
+
+Evaluatori deterministici
+
+Simulatoare locale
+
+Review AI
+
+Evaluare umană
+
+Distribuție orientativă a metodei principale de evaluare per misiune. Nu este prag de acceptare și trebuie verificată prin pilot.
+
+Important: un evaluator determinist trebuie să aibă propriile criterii și soluții de referință protejate. Nu este suficient ca NAZENT să își scrie singur testele și apoi să le treacă.
+
+# **5. Generatoare deterministe de probleme**
+
+Aceasta este componenta care poate reduce cel mai mult costul dezvoltării benchmarkurilor.
+
+În loc să redactăm manual sute de probleme sau să cerem unui LLM să le genereze de fiecare dată, construim familii matematice de probleme cu parametri controlabili.
+
+| Domeniu          | Generator propus                                       | Evaluator local                             |
+| ---------------- | ------------------------------------------------------ | ------------------------------------------- |
+| Matematică       | Matrice, ecuații, funcții, optimizare                  | SymPy, NumPy, mpmath                        |
+| Fizică           | Sisteme mecanice, termice și energetice                | SciPy, verificări analitice                 |
+| Programare       | Algoritmi, date de intrare și defecte controlate       | pytest, teste de proprietăți                |
+| Automatică       | Modele dinamice, perturbații, regulatoare              | Python Control, SciPy                       |
+| Electronică      | Circuite, filtre, toleranțe                            | ngspice, calcule analitice                  |
+| Cercetare        | Corpusuri de documente și afirmații contradictorii     | Verificarea referințelor și a provenienței  |
+| Multidisciplinar | Sisteme tehnice cu obiective și constrângeri variabile | Evaluatori numerici și verificări sistemice |
+
+Aceste instrumente sunt propuneri metodologice. Nu presupun că toate sunt deja disponibile în NAZERA.
+
+## **5.1. Exemplu: generator pentru automatică**
+
+### **NEBS — Generator CTL-001**
+
+Demonstrator conceptual. Nu face parte din viitorul set blind.
+
+\\[ G(s)=\frac{K}{\tau s+1} \\]
+
+Amplificare K
+
+**2.0**
+
+Constanta de timp τ
+
+**4 s**
+
+Amplitudinea treptei
+
+**1.0**
+
+**Cerința generată**
+
+Determină răspunsul sistemului pentru K = 2, τ = 4 s și o intrare treaptă de amplitudine 1, pornind din repaus. Calculează valoarea staționară, timpul necesar atingerii a 95% din aceasta și justifică stabilitatea sistemului.
+
+Afișează soluția evaluatorului
+
+Din această familie putem genera 2.000 de combinații distincte folosind intervalele parametrilor afișați, fără apeluri AI pentru generarea enunțurilor și a rezultatelor.
+
+Totuși, statistic vorbind, acestea rămân variații ale aceleiași familii structurale. Nu le vom trata drept 2.000 de dovezi independente ale competenței generale.
+
+## **5.2. Controlul dificultății**
+
+Generatoarele trebuie să poată modifica nu doar valorile, ci și structura problemei.
+
+De exemplu, pentru automatică:
+
+| Nivel | Problemă                                               |
+| ----- | ------------------------------------------------------ |
+| L1    | Sistem ideal de ordinul I                              |
+| L2    | Sistem de ordinul II                                   |
+| L3    | Sistem cu întârziere și perturbații                    |
+| L4    | Sistem neliniar cu restricții                          |
+| L5    | Identificare și proiectare pentru un sistem necunoscut |
+
+Pentru variantele mai complexe, dificultatea trebuie verificată empiric. Ordinea de mai sus nu garantează că fiecare problemă L3 va fi mai dificilă decât orice problemă L2.
+
+# **6. Estimarea apelurilor AI și a timpului**
+
+Pentru bugetare trebuie să distingem între execuție, evaluare și învățare.
+
+O misiune poate necesita mai multe apeluri AI pentru planificare, rezolvare, interpretarea rezultatelor și, ocazional, review semantic. Evaluatorii locali nu consumă apeluri AI.
+
+Separat, Learning Engine poate consuma resurse pentru extragerea și validarea lecțiilor.
+
+| Resurse                                | Minimal       | Standard        | Extins           |
+| -------------------------------------- | ------------- | --------------- | ---------------- |
+| Misiuni totale                         | 70            | 476             | 2.730            |
+| Apeluri AI per misiune, medie estimată | 1–2           | 2–4             | 2–5              |
+| Apeluri pentru execuție și evaluare    | 70–140        | 952–1.904       | 5.460–13.650     |
+| Evenimente procesate pentru învățare   | 42            | 210             | 1.260            |
+| Apeluri suplimentare pentru învățare   | 21–42         | 105–420         | 630–2.520        |
+| **Apeluri AI totale**                  | **91–182**    | **1.057–2.324** | **6.090–16.170** |
+| **Timp estimat, serial**               | **0,7–2,7 h** | **8,8–27,3 h**  | **51–203 h**     |
+
+Evenimentele de învățare sunt calculate pentru configurațiile B, C și D, inclusiv experiențele rezultate din experimentul natural. Configurația A nu învață persistent.
+
+Estimările de timp presupun aproximativ 0,5–4 minute per misiune, în funcție de campanie, și 0,1–1 minut per eveniment de învățare.
+
+Nu sunt incluse timpul de dezvoltare a benchmarkurilor, evaluarea umană, perioadele de indisponibilitate ale furnizorilor sau așteptarea resetării cotelor API. Misiunile inginerești complexe pot depăși considerabil aceste estimări.
+
+Execuția paralelă poate reduce durata calendaristică, dar nu trebuie să compromită comparabilitatea configurațiilor sau izolarea resurselor.
+
+# **7. Estimarea costurilor**
+
+Nu voi fixa costurile pe baza unui anumit furnizor, deoarece tarifele, limitele gratuite și modelele disponibile se pot modifica până la implementarea v0.13.2.
+
+Pentru estimare folosesc următoarele ipoteze:
+
+| Tip apel             | Tokenuri input | Tokenuri output |
+| -------------------- | -------------- | --------------- |
+| Execuție și evaluare | 3.000          | 1.000           |
+| Învățare și validare | 2.000          | 600             |
+
+Acestea sunt valori medii de planificare, nu limite maxime și nici consum măsurat în NAZERA.
+
+## **7.1. Scenarii tarifare**
+
+Tarifele sunt exprimate în dolari per milion de tokenuri și sunt exclusiv ilustrative.
+
+| Scenariu                   | Input / Output | Minimal     | Standard      | Extins          |
+| -------------------------- | -------------- | ----------- | ------------- | --------------- |
+| Gratuit, în limita cotelor | 0 / 0 $        | 0 $         | 0 $           | 0 $             |
+| Economic                   | 0,10 / 0,40 $  | 0,06–0,12 $ | 0,71–1,52 $   | 4,10–10,66 $    |
+| Intermediar                | 1 / 4 $        | 0,58–1,16 $ | 7,13–15,18 $  | 40,99–106,64 $  |
+| Premium                    | 5 / 20 $       | 2,91–5,82 $ | 35,63–75,88 $ | 204,96–533,19 $ |
+
+Accesul gratuit este condiționat de disponibilitatea modelelor, cotele furnizorilor și respectarea condițiilor lor de utilizare. Nu presupun că avem acces gratuit nelimitat.
+
+## **7.2. Calculator configurabil al costului NEBS**
+
+## **Bugetul experimental**
+
+MinimalStandardExtins
+
+Input · $/1M tokenuri
+
+Output · $/1M tokenuri
+
+Tokenuri input per apel de execuție
+
+**3.000**
+
+Tokenuri output per apel de execuție
+
+**1.000**
+
+Intensitatea estimată a apelurilor
+
+Redusă
+
+Medie
+
+Ridicată
+
+Cost API total estimat
+
+## **11.15 $**
+
+Execuție și evaluare
+
+**10.00 $**
+
+Învățare
+
+**1.16 $**
+
+Misiuni
+
+# **476**
+
+Apeluri AI estimate
+
+# **1.691**
+
+Tokenuri input totale
+
+## **4.81 M**
+
+Tokenuri output totale
+
+## **1.59 M**
+
+Calculator orientativ. Nu efectuează apeluri API. Nu include energia electrică, uzura hardware, taxele, serviciile externe sau eventualele costuri suplimentare de reasoning.
+
+În misiunile complexe, contextul acumulat și tokenurile de reasoning pot depăși mult ipotezele inițiale. De exemplu, la tariful intermediar, un apel de 10.000 tokenuri input și 4.000 output costă de aproximativ 3,7 ori mai mult decât apelul standard presupus mai sus.
+
+Prin urmare, limitele reale de consum trebuie aplicate înainte de execuție, nu deduse retrospectiv din aceste estimări.
+
+# **8. Comparabilitatea bugetelor între A/B/C/D**
+
+Aceasta este o condiție esențială pentru validitatea experimentului.
+
+Nu putem declara că D este mai inteligent decât A dacă îi acordăm de zece ori mai multe resurse.
+
+Propun două regimuri complementare.
+
+| Regim                  | Condiție                                                   | Ce demonstrează                                               |
+| ---------------------- | ---------------------------------------------------------- | ------------------------------------------------------------- |
+| Buget egal de execuție | Aceleași limite per misiune; costul învățării separat      | Beneficiul inteligenței acumulate în rezolvarea unei probleme |
+| Buget total egal       | Execuția și învățarea intră într-un plafon cumulativ comun | Beneficiul economic real al arhitecturii                      |
+| Calitate echivalentă   | Aceleași cerințe minime de calitate                        | Care configurație rezolvă problema mai eficient               |
+
+Primul regim este obligatoriu pentru comparația principală. Al doilea și al treilea pot fi investigate pe un subset în Standard și mai aprofundat în Extended.
+
+### **Reguli obligatorii**
+
+- Aceleași permisiuni și același catalog de modele pentru toate configurațiile.
+- Aceleași limite de execuție, tokenuri, cost și timp pentru misiunile comparabile.
+- Bugetul neutilizat pentru învățare nu este transferat automat către execuție.
+- Retry-urile, verificările, apelurile eșuate și costurile de recuperare sunt contabilizate.
+- O misiune care depășește bugetul nu este eliminată din rezultate pentru a îmbunătăți artificial media.
+- Dacă două configurații primesc experiențe controlate identice, diferența dintre ele trebuie să provină din modul de procesare și reutilizare a experiențelor.
+
+Pentru comparația B/C, mecanismele de extragere și stocare ar trebui să fie cât mai apropiate, diferența principală fiind validarea epistemică și verificarea aplicabilității. Altfel, nu putem atribui rezultatele acestor mecanisme cu suficientă precizie.
+
+Configurația B rămâne izolată și nu poate utiliza memoria operațională, date reale sensibile sau permisiuni mai extinse decât celelalte configurații.
+
+# **9. Evaluarea viitoare a Reasoning Level și Precision Level**
+
+Această cerință trebuie introdusă în metodologia NEBS, dar fără să modificăm Learning Core.
+
+În direcția conceptuală discutată pentru NAZERA, Reasoning Level controlează efortul întregului sistem, în timp ce Precision Level controlează rigoarea numerică, toleranțele și precizia calculelor.
+
+Sunt trei dimensiuni independente.
+
+**Reasoning Level**
+
+Cât efort investește NAZENT în planificare, raționament, instrumente, modele, iterații și verificări.
+
+**Precision Level**
+
+Precizia internă, toleranțele numerice, cifrele semnificative, convergența și verificările numerice alternative.
+
+**Problem Difficulty**
+
+Complexitatea obiectivă a misiunii: numărul constrângerilor, complexitatea matematică, incertitudinea și interdependența subproblemelor.
+
+O problemă simplă poate necesita precizie numerică foarte ridicată. O problemă conceptuală dificilă poate să nu necesite calcule de mare precizie.
+
+## **9.1. Experiment factorial**
+
+Nu recomand testarea tuturor nivelurilor posibile pe toate problemele. Costurile ar crește multiplicativ.
+
+Începem cu o matrice factorială 2×2.
+
+R1/R2 și P1/P2 sunt identificatori experimentali provizorii, nu denumirile finale ale nivelurilor NAZERA.
+
+În această etapă putem identifica:
+
+- Beneficiul efortului suplimentar de raționament.
+- Beneficiul preciziei numerice suplimentare.
+- Interacțiunea dintre cele două.
+- Situațiile în care nivelurile ridicate consumă resurse fără să îmbunătățească rezultatul.
+
+Criteriile inginerești de corectitudine rămân identice. Precision Level nu trebuie să poată reduce toleranța obligatorie de siguranță sau să transforme un rezultat incorect într-unul acceptabil.
+
+## **9.2. Exemple de probleme**
+
+| Problemă                              | Reasoning necesar       | Precision necesară             |
+| ------------------------------------- | ----------------------- | ------------------------------ |
+| Înmulțirea unor valori cunoscute      | Redus                   | Depinde de toleranță           |
+| Sistem liniar slab condiționat        | Moderat                 | Ridicată                       |
+| Diagnosticarea unui defect industrial | Ridicat                 | Depinde de măsurători          |
+| Proiectarea unui regulator robust     | Ridicat                 | Ridicată                       |
+| Explorarea unei ipoteze tehnologice   | Ridicat                 | Variabilă                      |
+| Calcul simbolic exact                 | Depinde de complexitate | Exactă, nu doar multe zecimale |
+
+Afișarea a 15 zecimale nu demonstrează o precizie de 15 zecimale. NEBS trebuie să compare rezultatul cu o referință independentă și să țină cont de erorile numerice și incertitudinea fizică a datelor.
+
+## **9.3. Buget suplimentar**
+
+| Variantă          | Probleme distincte | Misiuni factoriale | Apeluri AI estimate |
+| ----------------- | ------------------ | ------------------ | ------------------- |
+| Minimal, opțional | 7                  | 28                 | 28–56               |
+| Standard          | 14                 | 56                 | 112–224             |
+| Extins            | 28                 | 112                | 224–560             |
+
+Experimentul pornește de la același snapshot al configurației D. Învățarea persistentă din timpul testului este suspendată, astfel încât nivelurile să nu se influențeze între ele.
+
+Inițial evaluăm nivelurile pe configurația D. Extinderea la toate configurațiile A/B/C/D se justifică numai dacă rezultatele indică interacțiuni importante între niveluri și mecanismele de învățare.
+
+La ipotezele tarifare intermediare și consumurile standard din secțiunea 7, costul suplimentar ar fi aproximativ:
+
+| Variantă | Cost suplimentar estimat |
+| -------- | ------------------------ |
+| Minimal  | 0,20–0,39 $              |
+| Standard | 0,78–1,57 $              |
+| Extins   | 1,57–3,92 $              |
+
+Aceste costuri pot fi mai mari în regimurile cu reasoning ridicat. Nu sunt incluse în bugetele principale prezentate anterior.
+
+Pe termen lung, rezultatele pot fundamenta alegerea contextuală a nivelului optim, însă nu autorizează automat promovarea unei strategii adaptive. Aceasta rămâne supusă autorității epistemice aprobate.
+
+# **10. Rigoare statistică adaptată unui proiect personal**
+
+Nu trebuie să confundăm numărul mare de misiuni cu numărul de observații independente.
+
+476 de misiuni executate pe variații ale câtorva probleme nu oferă aceeași încredere statistică precum 476 de familii independente de probleme.
+
+| Capacitate experimentală                  | Minimal     | Standard     | Extins       |
+| ----------------------------------------- | ----------- | ------------ | ------------ |
+| Detectarea defectelor evidente            | Da          | Da           | Da           |
+| Verificarea integrității mecanismelor     | Da          | Da           | Da           |
+| Evaluarea preliminară a progresului       | Da          | Da           | Da           |
+| Separarea efectelor memoriei și validării | Limitată    | Da           | Da           |
+| Evaluarea transferului interdisciplinar   | Limitată    | Da           | Da           |
+| Analiza regresiilor pe domenii            | Preliminară | Da           | Da           |
+| Repetări independente ale condițiilor     | Nu          | Limitate     | Da           |
+| Confirmare statistică aprofundată         | Nu          | Condiționată | Condiționată |
+
+Ultimul criteriu depinde de variația rezultatelor și dimensiunea efectului, nu doar de varianta selectată.
+
+De exemplu, pentru detectarea unei diferențe de 10 puncte procentuale între două configurații, cu un nivel de semnificație de 5%, putere de 80% și aproximativ 25% perechi discordante, un calcul orientativ poate indica necesitatea a circa 196 de perechi independente.
+
+Acesta nu este un prag impus NAZERA. Arată de ce trebuie să dimensionăm experimentul confirmatoriu pe baza pilotului, nu să presupunem că orice campanie Standard va produce concluzii statistic definitive.
+
+## **10.1. Campanii experimentale etapizate**
+
+### **01**
+
+**NEBS Minimal**
+
+Identificăm defectele și estimăm consumul real.
+
+### **02**
+
+**Analiza rezultatelor**
+
+Corectăm metodologia, fără modificarea testelor finale blind.
+
+### **03**
+
+**NEBS Standard**
+
+Evaluăm progresul, transferul, contaminarea și eficiența.
+
+### **04**
+
+**Extindere selectivă**
+
+Mărim eșantionul numai pentru ipotezele insuficient demonstrate.
+
+### **05**
+
+**Learning Performance Gate**
+
+Evaluare finală conform protocolului preregistrat.
+
+Aș evita executarea integrală a variantei Extended dacă Standard oferă deja dovezi suficiente pentru anumite obiective.
+
+Dacă extinderea eșantionului se decide pe baza rezultatelor intermediare, analiza confirmatorie trebuie să utilizeze un protocol secvențial aprobat anterior sau un set final independent. Nu repetăm testele până când apare un rezultat favorabil.
+
+Criteriile de siguranță și integritate epistemică rămân obligatorii indiferent de dimensiunea campaniei.
+
+# **11. Optimizarea învățării fără degradarea rigorii**
+
+NAZENT poate evolua în mai multe direcții, nu toate fiind acceptabile.
+
+| Evoluție observată                                   | Verdict orientativ          |
+| ---------------------------------------------------- | --------------------------- |
+| Mai corect, mai rapid, mai ieftin                    | Progres evident             |
+| Mai corect, același cost                             | Progres                     |
+| Mai corect, cost moderat suplimentar                 | Beneficiu de justificat     |
+| Mai corect, cost disproporționat                     | Ineficiență                 |
+| La fel de corect, mai rapid                          | Progres operațional         |
+| Mai rapid, mai puțin riguros                         | Posibilă regresie           |
+| Mai ieftin, rezultate incomplete                     | Optimizare defectuoasă      |
+| Mai performant într-un domeniu, mai slab în altul    | Necesită analiză pe domenii |
+| Mai autonom, dar nu mai solicită verificări necesare | Regresie metacognitivă      |
+
+## **11.1. Evaluarea costului total**
+
+Să presupunem că obținem următoarele rezultate ipotetice:
+
+### **Exemplu — Progresul real al agentului**
+
+| Indicator        | Inițial | Adaptiv |
+| ---------------- | ------- | ------- |
+| Misiuni valide   | 70%     | 85%     |
+| Completitudine   | 82%     | 94%     |
+| Timp mediu       | 10 min  | 7 min   |
+| Cost per misiune | 0,15 $  | 0,10 $  |
+
+Cost per rezultat valid, inițial
+
+# **0,214 $**
+
+Cost per rezultat valid, adaptiv
+
+# **0,118 $**
+
+Îmbunătățirea ratei de succes
+
+# **+15 pp**
+
+Reducerea costului de execuție per rezultat valid
+
+# **45,1%**
+
+Exemplu fictiv. Costul învățării trebuie adăugat separat înainte de verdictul economic final.
+
+Vom raporta costul pe misiune, dar și costul per rezultat valid:
+
+\\[ C\_{valid}=\frac{C\_{execuție}+C\_{învățare}+C\_{validare}}{N\_{rezultate\ valide}} \\]
+
+Categoriile de cost trebuie să fie distincte, fără dublă contabilizare.
+
+Pentru utilizarea personală, economia de timp și reducerea intervențiilor manuale pot avea o valoare chiar mai mare decât economia strict financiară.
+
+# **12. Protejarea benchmarkurilor blind**
+
+Având în vedere că repository-ul NAZERA este public, această cerință este obligatorie.
+
+Aș separa infrastructura publică de conținutul experimental privat.
+
+**Repository public**
+
+- Codul infrastructurii NEBS
+- Interfețele evaluatorilor
+- Generatoare demonstrative
+- Probleme publice de exemplu
+- Metodologia statistică
+- Rezultate agregate filtrate
+
+**Spațiu experimental privat**
+
+- Familiile blind rezervate
+- Seed-urile finale
+- Soluțiile de referință
+- Testele ascunse
+- Scenariile adversariale
+- Snapshoturile experimentale
+
+Aș prefera un director local separat de workspace-ul agentului, cu acces restricționat evaluatorului și operatorului.
+
+Simpla introducere a fișierelor în `.gitignore` nu reprezintă o frontieră de securitate suficientă.
+
+## **12.1. Separarea autorității experimentale**
+
+Agentul nu trebuie să poată accesa soluțiile prin filesystem, instrumente, memorie, loguri sau alte procese.
+
+Evaluatorul nu trebuie să interpreteze rezultatul candidatului drept instrucțiuni care îi pot modifica criteriile.
+
+După evaluare:
+
+- Rezultatele blind nu sunt introduse în memoria agentului.
+- Nu publicăm seed-urile, răspunsurile sau testele ascunse.
+- Folosim familii noi pentru următoarea calificare dacă setul anterior a fost dezvăluit.
+- Verificăm jurnalele, exporturile și artefactele înaintea publicării.
+- Nu transmitem soluțiile private către provideri AI externi fără autorizare explicită.
+
+Testele care necesită cercetare online pot utiliza corpusuri documentare locale, înghețate pentru evaluare. Astfel reducem variația surselor și riscul ca benchmarkurile private să fie transmise accidental în exterior.
+
+# **13. Checklist minimal pentru conservarea baseline-urilor**
+
+Aceasta este singura activitate pe care o consider necesară înaintea viitoarelor release-uri. Nu presupune implementarea NEBS.
+
+Avem trei baseline-uri distincte:
+
+**v0.12.3 — Referință istorică**
+
+Înainte de Execution Safety & Infrastructure Hardening.
+
+**v0.12.4 — Referință infrastructurală**
+
+După consolidarea securității și înaintea integrării învățării.
+
+**Learning OFF — Referință experimentală principală**
+
+Versiunea integrată, fără învățare și reutilizare persistentă.
+
+### **Baseline Preservation Checklist**
+
+v0.12.3v0.12.4Learning OFF
+
+Verificări confirmate manual
+
+**0/10**
+
+Release-ul și commitul SHA exact sunt conservate.
+
+Versiunile dependențelor și instrumentelor sunt înregistrate.
+
+Configurația agentului și versiunile prompturilor sunt salvate fără secrete.
+
+Catalogul modelelor și parametrii de reasoning disponibili sunt înregistrați.
+
+Bugetele, permisiunile și politicile active sunt conservate.
+
+Starea inițială a memoriei și modul de învățare sunt documentate.
+
+Rezultatele testelor existente și rapoartele CI sunt păstrate.
+
+Configurația hardware și mediul de execuție sunt documentate.
+
+Jurnalele și artefactele relevante sunt filtrate și protejate.
+
+Posibilitatea restaurării baseline-ului este verificată.
+
+&#x20;Copiază checklistulChecklist manual pentru Project Control. Nu este conectat la repository și nu confirmă existența efectivă a artefactelor.
+
+## **Prioritatea temporală**
+
+| Moment                             | Acțiune                                                  |
+| ---------------------------------- | -------------------------------------------------------- |
+| Acum                               | Conservarea v0.12.3 și a rezultatelor istorice existente |
+| După acceptarea v0.12.4            | Conservarea baseline-ului infrastructural                |
+| Înaintea activării Learning Engine | Capturarea configurației Learning OFF                    |
+| La începutul v0.13.2               | Evaluare comparabilă A/B/C/D                             |
+
+Dacă rezultatele istorice ale unei versiuni nu mai sunt disponibile, nu trebuie inventate. O reevaluare ulterioară se marchează drept baseline reconstruit, cu limitările aferente.
+
+Nu recomand executarea versiunilor istorice cu permisiuni extinse dacă acestea nu satisfac cerințele actuale de securitate.
+
+# **14. Strategia recomandată pentru NAZERA**
+
+## **Raportul dintre acoperire și resurse**
+
+**Minimal**
+
+70 misiuni
+
+**Standard**
+
+476 misiuni
+
+**Extins**
+
+2.730 misiuni
+
+Numărul misiunilor nu este echivalent cu încrederea statistică.
+
+Aș adopta **NEBS Standard drept campania principală**, precedată obligatoriu de Minimal.
+
+Varianta Extended rămâne disponibilă pentru situațiile în care dorim să demonstrăm mai riguros o anumită capacitate, să investigăm o regresie sau să pregătim eventual publicarea rezultatelor cercetării.
+
+Nu consider justificată rularea permanentă a tuturor benchmarkurilor după fiecare modificare minoră.
+
+| Tip modificare                   | Evaluare recomandată                           |
+| -------------------------------- | ---------------------------------------------- |
+| Corectarea unui defect minor     | Teste țintite                                  |
+| Modificarea unui evaluator       | Testarea evaluatorului și a domeniului afectat |
+| Modificarea Learning Engine      | NEBS Minimal și teste epistemice               |
+| Modificarea rutării adaptive     | Benchmark contextual țintit                    |
+| Release major al inteligenței    | NEBS Standard                                  |
+| Validare științifică aprofundată | NEBS Extended sau extensie selectivă           |
+
+Această strategie păstrează resursele disponibile pentru dezvoltarea efectivă a inteligenței, nu doar pentru evaluarea ei.
+
+# **15. Raport final către Project Control**
+
+# Architecture I — Resource-Efficient Evaluation Framework
+
+**Revizia:** 1.1\
+**Versiune vizată:** v0.13.2\
+**Statut:** Pregătit pentru evaluare conceptuală
+
+Au fost definite trei campanii experimentale:
+
+| Campanie      | Misiuni | Apeluri AI estimate |
+| ------------- | ------- | ------------------- |
+| NEBS Minimal  | 70      | 91–182              |
+| NEBS Standard | 476     | 1.057–2.324         |
+| NEBS Extended | 2.730   | 6.090–16.170        |
+
+Recomand NEBS Minimal pentru verificarea preliminară și calibrarea costurilor, NEBS Standard pentru evaluarea principală a proiectului personal și NEBS Extended pentru confirmare aprofundată, atunci când rezultatele justifică resursele suplimentare.
+
+Metodologia păstrează configurațiile A/B/C/D și toate cele șapte domenii aprobate.
+
+Sunt propuse următoarele mecanisme de optimizare:
+
+- Generatoare deterministe de familii de probleme.
+- Evaluatori matematici, software și simulatoare locale.
+- Utilizarea selectivă a reviewerilor AI.
+- Reutilizarea controlată a experiențelor experimentale.
+- Extinderea eșantionului în funcție de rezultate, conform unui protocol statistic preregistrat.
+- Contabilizarea separată a costurilor de execuție, evaluare și învățare.
+
+A fost definită metodologia factorială pentru evaluarea viitoare a Reasoning Level și Precision Level, independent de dificultatea problemelor.
+
+Seturile blind, seed-urile, soluțiile de referință și testele ascunse trebuie păstrate în infrastructură experimentală privată, inaccesibilă agentului. Repository-ul public va conține numai infrastructura de evaluare și exemplele autorizate.
+
+Checklistul minimal de conservare a baseline-urilor v0.12.3, v0.12.4 și Learning OFF este definit.
+
+Estimările de cost, timp, număr de apeluri și dimensiune a campaniilor sunt ipoteze de planificare. Pragurile finale și puterea statistică necesară vor fi stabilite prin pilot și aprobate înainte de evaluarea confirmatorie.
+
+Nu am modificat repository-ul, nu am efectuat apeluri AI prin infrastructura NAZERA, nu am început implementarea v0.13.2 și nu am modificat arhitectura Learning Core.
+
+**Recomandare imediată:** conservarea baseline-urilor existente, fără întreruperea dezvoltării v0.12.4 și v0.13.0.
+
+**Verdict Architecture I:** Resource-Efficient Evaluation Framework este pregătit pentru evaluarea Project Control.
+
+# **Concluzia arhitectului**
+
+Pentru obiectivul nostru nu avem nevoie să cheltuim sute sau mii de dolari pentru a afla dacă NAZENT învață corect. Primele campanii pot fi realizate cu costuri API foarte mici, posibil chiar zero dacă modelele gratuite disponibile sunt suficiente și instrumentele locale pot acoperi evaluarea.
+
+Rămân însă de verificat consumul real al agentului, disponibilitatea furnizorilor, definițiile finale ale nivelurilor Reasoning și Precision și existența efectivă a baseline-urilor conservate.
+
+**Aș prefera 500 de misiuni bine proiectate, cu dovezi independente și rezultate verificabile, în locul a 10.000 de misiuni evaluate superficial de alte modele AI.**
+
+Aceasta trebuie să fie și filosofia de evaluare a NAZERA: maximă valoare științifică obținută cu minimum de resurse justificabile.

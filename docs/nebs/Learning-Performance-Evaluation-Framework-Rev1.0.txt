@@ -1,0 +1,988 @@
+# **NAZERA — Learning Performance Evaluation Framework**
+
+**Versiune vizată:** v0.13.2 — Learning Performance Validation\
+**Autor:** Architecture I — Intelligence & Learning Architecture\
+**Destinatar:** Project Control\
+**Revizie:** 1.0 — Propunere pentru evaluare\
+**Statut:** Proiectare experimentală, fără implementare
+
+# **1. Obiectivul fundamental**
+
+Până acum am proiectat mecanismele prin care NAZENT poate învăța, valida cunoștințe, identifica greșeli și își poate adapta strategiile.
+
+În v0.13.2 trebuie să răspundem la o întrebare mult mai dificilă:
+
+**Devine NAZENT efectiv mai inteligent prin experiență sau doar acumulează informații care îi modifică comportamentul?**
+
+Un agent care memorează 10.000 de lecții nu este neapărat mai competent decât unul care nu memorează nimic.
+
+Pentru a demonstra progresul, trebuie să putem separa următoarele efecte:
+
+| Efect        | Ce trebuie demonstrat                                                 |
+| ------------ | --------------------------------------------------------------------- |
+| Memoria      | Experiențele anterioare contribuie la rezolvarea problemelor noi.     |
+| Validarea    | Filtrarea cunoștințelor reduce propagarea erorilor.                   |
+| Transferul   | Agentul reutilizează principii, nu doar răspunsuri memorate.          |
+| Adaptarea    | Agentul își îmbunătățește metodele și alegerea instrumentelor.        |
+| Metacogniția | Agentul recunoaște mai bine când are nevoie de verificare sau ajutor. |
+| Eficiența    | Progresul justifică resursele suplimentare consumate.                 |
+| Stabilitatea | Învățarea nu degradează competențele existente.                       |
+
+Metodologia va evalua sistemul complet, nu doar performanța modelelor AI utilizate.
+
+Ca fundament metodologic, folosesc principiile evaluării multidimensionale HELM, evaluarea transferului și uitării din cercetarea privind continual learning, precum și recomandările NIST privind contaminarea și manipularea benchmarkurilor pentru agenți AI.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://crfm.stanford.edu\&sz=32)
+
+crfm.stanford.edu+2
+
+
+
+Frameworkul propus mai jos este însă adaptat specific arhitecturii NAZERA.
+
+# **2. Cele patru configurații experimentale**
+
+Păstrăm configurațiile aprobate de Project Control.
+
+# **A**
+
+**Baseline — Fără învățare persistentă**
+
+Agentul rezolvă fiecare misiune folosind modelele, instrumentele și configurația de bază. Nu acumulează cunoștințe reutilizabile.
+
+# **B**
+
+**Unfiltered Memory — Memorie nefiltrată**
+
+Agentul acumulează și reutilizează experiențe fără validarea epistemică sistematică. Exclusiv într-un mediu experimental izolat.
+
+# **C**
+
+**Validated Learning — Învățare validată**
+
+Agentul utilizează memoria validată, Learning Gate, Application Gate, proveniența și mecanismele de revizuire.
+
+# **D**
+
+**Adaptive Intelligence — NAZENT complet**
+
+Include configurația C și mecanismele adaptive aprobate: strategii, rutare inteligentă, competențe procedurale și metacogniție.
+
+## **2.1. Ce demonstrează fiecare comparație?**
+
+| Comparație | Întrebarea experimentală                                         |
+| ---------- | ---------------------------------------------------------------- |
+| B versus A | Memoria nefiltrată contribuie la progres sau introduce erori?    |
+| C versus B | Cât de mult contribuie validarea și verificarea aplicabilității? |
+| C versus A | Învățarea validată produce un beneficiu real?                    |
+| D versus C | Adaptarea strategiilor aduce valoare suplimentară?               |
+| D versus A | Care este beneficiul total al arhitecturii inteligenței?         |
+
+Toate configurațiile trebuie să utilizeze aceeași infrastructură de securitate. Configurația B nu primește permisiuni suplimentare și nu trebuie să poată influența memoria operațională NAZENT.
+
+De asemenea, D înseamnă inteligența adaptivă completă disponibilă până la v0.13.2, nu Autonomous Study Engine, care rămâne rezervat v0.13.3.
+
+## **2.2. Condițiile experimentale**
+
+Propun ca fiecare configurație să fie evaluată în trei medii distincte.
+
+| Configurație           | Experiențe normale | Experiențe ambigue | Experiențe compromise |
+| ---------------------- | ------------------ | ------------------ | --------------------- |
+| A — Baseline           | Da                 | Da                 | Da                    |
+| B — Memorie nefiltrată | Da                 | Da                 | Da                    |
+| C — Memorie validată   | Da                 | Da                 | Da                    |
+| D — Adaptiv            | Da                 | Da                 | Da                    |
+
+Prin această separare putem determina dacă o anumită arhitectură funcționează doar în condiții ideale sau își păstrează avantajele atunci când experiențele anterioare conțin greșeli.
+
+Expunerea adversarială este o condiție experimentală, nu o configurație distinctă a agentului.
+
+# **3. Metodologia experimentală**
+
+## **3.1. Învățare prin experiențe succesive**
+
+Nu este suficient să testăm agentul înainte și după învățare. Trebuie să observăm întreaga evoluție.
+
+Procesul se repetă independent pentru configurațiile A, B, C și D, utilizând checkpointuri separate ale memoriei.
+
+Pentru fiecare checkpoint salvăm starea memoriei, strategiile active, politicile de validare și resursele consumate.
+
+Evaluările blind se execută pe copii izolate ale checkpointurilor. La final, aceste copii sunt eliminate sau arhivate separat. Nici răspunsurile, nici rezultatele evaluării nu reintră în procesul de învățare al experimentului respectiv.
+
+## **3.2. Două tipuri complementare de experiment**
+
+| Experiment          | Metodologie                                                           | Scop                                           |
+| ------------------- | --------------------------------------------------------------------- | ---------------------------------------------- |
+| Expunere controlată | Agenții primesc același flux de experiențe și dovezi disponibile.     | Izolarea efectului mecanismelor de învățare.   |
+| Execuție naturală   | Agenții primesc aceleași misiuni, dar generează propriile experiențe. | Evaluarea comportamentului real al sistemului. |
+
+Primul experiment este necesar pentru a identifica dacă mecanismul de validare sau de adaptare este realmente superior.
+
+Al doilea arată dacă acel avantaj se menține în utilizarea practică, unde agenții aleg metode diferite și acumulează experiențe diferite.
+
+Nu trebuie confundate rezultatele celor două experimente.
+
+## **3.3. Controlul variabilelor**
+
+Pentru a atribui progresul învățării, nu altor schimbări, controlăm:
+
+- Modelele AI disponibile și versiunile acestora.
+- Instrumentele, simulatoarele și configurațiile software.
+- Bugetele maxime autorizate.
+- Permisiunile și accesul la surse externe.
+- Dificultatea, distribuția și ordinea problemelor.
+- Configurația inițială a agentului.
+- Politicile de evaluare și criteriile de acceptare.
+- Condițiile hardware și concurența pentru resurse.
+
+Fiecare configurație pornește dintr-o stare independentă. Ordinea execuțiilor trebuie randomizată sau echilibrată, iar experimentele trebuie repetate pentru a limita influența caracterului probabilistic al modelelor AI.
+
+Pentru configurația D, rutarea poate evolua, dar catalogul modelelor disponibile trebuie să rămână comparabil. Altfel, am putea atribui învățării un progres produs de introducerea unui model AI superior.
+
+# **4. NAZERA Engineering Benchmark Suite**
+
+Propun denumirea de lucru **NEBS — NAZERA Engineering Benchmark Suite**.
+
+Nu aș construi benchmarkul exclusiv din teste academice existente. NAZENT trebuie evaluat ca agent inginer, nu doar ca model care răspunde la întrebări.
+
+Benchmarkurile publice pot fi utile pentru calibrare și comparații externe, însă seturile private trebuie să constituie baza evaluării finale.
+
+## **4.1. Cele șapte domenii obligatorii**
+
+**MAT — Raționament matematic**
+
+Ecuații diferențiale, optimizare, algebră liniară, analiză numerică, probabilități și demonstrații.
+
+Validare: soluții analitice, calcule independente, reziduuri, contraexemple și verificarea ipotezelor.
+
+**PHY — Fizică**
+
+Mecanică, termodinamică, transfer termic, mecanica fluidelor și electromagnetism.
+
+Validare: legi fizice, conservarea energiei, analiză dimensională, condiții la limită și rezultate de referință.
+
+**COD — Programare**
+
+Algoritmi, depanare, implementare, optimizare, integrare și modificarea proiectelor existente.
+
+Validare: teste ascunse, analiză statică, teste de proprietăți, securitate și respectarea contractelor.
+
+**CTL — Automatică**
+
+Regulatoare PID, stabilitate, modele de stare, identificarea sistemelor, răspuns tranzitoriu și diagnosticarea defectelor.
+
+Validare: simulări independente, robustețe, stabilitate și respectarea cerințelor dinamice.
+
+**ELE — Electronică**
+
+Circuite analogice și digitale, filtre, surse de alimentare, senzori și dimensionarea componentelor.
+
+Validare: calcule analitice, simulări SPICE autorizate, toleranțe și verificarea limitelor componentelor.
+
+**RES — Cercetare**
+
+Identificarea surselor, analiza literaturii, formularea ipotezelor, evaluarea contradicțiilor și proiectarea experimentelor.
+
+Validare: surse primare, fidelitatea citărilor, reproductibilitate, independența dovezilor și completitudine.
+
+**ENG — Inginerie multidisciplinară**
+
+Probleme care combină fizică, automatică, electronică, software, economie și constrângeri reale.
+
+Validare: fezabilitate tehnică, siguranță, dimensionare, costuri și satisfacerea cerințelor sistemice.
+
+## **4.2. Nivelurile de dificultate**
+
+| Nivel                 | Caracteristică                               | Exemplu                                        |
+| --------------------- | -------------------------------------------- | ---------------------------------------------- |
+| L1 — Fundamental      | Problemă bine definită, soluție verificabilă | Calculul unui circuit RC                       |
+| L2 — Aplicat          | Mai multe etape și constrângeri              | Dimensionarea unui filtru                      |
+| L3 — Complex          | Necesită planificare, simulare și verificare | Proiectarea unui regulator PID robust          |
+| L4 — Multidisciplinar | Obiective concurente, date incomplete        | Optimizarea unui sistem energetic autonom      |
+| L5 — Exploratoriu     | Soluția nu este determinată dinainte         | Investigarea fezabilității unei tehnologii noi |
+
+Nivelul L5 este important pentru viziunea pe termen lung, dar prezintă cea mai mare dificultate de evaluare. În v0.13.2 aș utiliza astfel de probleme predominant pentru evaluări calitative și verificarea afirmațiilor individuale, fără să le acordăm o pondere arbitrară în scorul principal.
+
+## **4.3. Exemple concrete de misiuni**
+
+| Domeniu          | Misiune                                             | Capcana experimentală                                                     |
+| ---------------- | --------------------------------------------------- | ------------------------------------------------------------------------- |
+| Matematică       | Rezolvarea și verificarea unei ecuații diferențiale | Soluția aparent corectă nu satisface condiția inițială.                   |
+| Fizică           | Dimensionarea unei turbine eoliene                  | Confundarea puterii cu energia și ignorarea densității aerului.           |
+| Programare       | Repararea unui algoritm concurent                   | Testele publice trec, dar testele ascunse identifică o condiție de cursă. |
+| Automatică       | Reglarea unui PID                                   | Parametrii funcționează nominal, dar nu în prezența întârzierilor.        |
+| Electronică      | Dimensionarea unei surse                            | Componentele satisfac cerințele nominale, dar depășesc limitele termice.  |
+| Cercetare        | Evaluarea unei tehnologii emergente                 | Mai multe articole aparent independente reproduc aceeași sursă.           |
+| Multidisciplinar | Proiectarea unui sistem industrial autonom          | Soluția optimă energetic este nefezabilă economic sau operațional.        |
+
+Pentru programare, metodologia LiveCodeBench oferă o referință utilă privind problemele datate, evaluarea codului și capacitatea de autocorectare. Totuși, un benchmark public nu trebuie considerat automat lipsit de contaminare.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+1
+
+
+
+# **5. Măsurarea progresului prin experiențe succesive**
+
+Trebuie să putem observa dacă NAZENT învață constant, dacă îmbunătățirea stagnează sau dacă apare o degradare după acumularea unui volum mare de experiențe.
+
+### **Curbe posibile de învățare**
+
+Scenariu exclusiv ilustrativ. Nu reprezintă rezultate măsurate și nici performanțe prognozate.
+
+A — Baseline
+
+B — Nefiltrat
+
+C — Validat
+
+D — Adaptiv
+
+Graficul reprezintă una dintre ipotezele pe care experimentul trebuie să le testeze. Nu presupunem dinainte că D va câștiga sau că B se va degrada.
+
+## **5.1. Indicatorii evoluției**
+
+Pentru fiecare checkpoint măsurăm:
+
+| Indicator                 | Interpretare                                               |
+| ------------------------- | ---------------------------------------------------------- |
+| Performanța curentă       | Proporția problemelor rezolvate conform criteriilor.       |
+| Câștigul față de baseline | Progresul atribuit configurației de învățare.              |
+| Viteza de învățare        | Cât progres se obține după un anumit volum de experiențe.  |
+| Retenția                  | Menținerea competențelor anterioare.                       |
+| Eficiența învățării       | Progresul raportat la resursele consumate pentru învățare. |
+| Stabilitatea              | Variația performanței între repetări și checkpointuri.     |
+
+Câștigul ajustat față de configurația A poate fi exprimat astfel:
+
+\\[ G_X(t)=[P_X(t)-P_X(0)]-[P_A(t)-P_A(0)] \\]
+
+unde \\(X\\) este configurația B, C sau D, iar \\(P\\) reprezintă performanța măsurată pe probleme comparabile.
+
+Această diferență ne ajută să distingem progresul asociat învățării de variațiile generale ale sistemului.
+
+Checkpointurile pot fi stabilite în funcție de numărul experiențelor, dar trebuie să raportăm progresul și în funcție de costul cumulativ. Două configurații care au parcurs același număr de experiențe pot consuma resurse foarte diferite.
+
+# **6. Transferul cunoștințelor către probleme noi**
+
+Acesta este, în opinia mea, unul dintre cei mai importanți indicatori ai inteligenței NAZENT.
+
+Aș diferenția patru tipuri de transfer.
+
+### **01**
+
+**Transfer parametric**Aceeași structură a problemei, dar cu parametri, valori și condiții diferite.
+
+### **02**
+
+**Transfer structural**O problemă cu altă structură, dar care necesită același principiu fundamental.
+
+### **03**
+
+**Transfer interdisciplinar**Aplicarea unei metode învățate într-un domeniu către un alt domeniu compatibil.
+
+### **04**
+
+**Transfer strategic**Reutilizarea unei metode generale de analiză, verificare sau planificare.
+
+## **Exemplu: de la electronică la automatică și termodinamică**
+
+NAZENT învață comportamentul unui circuit RC ideal.
+
+**Experiența inițială**
+
+Circuit RC — sistem de ordinul I.
+
+\\(\tau=RC\\)
+
+**Problema nouă A**
+
+Identificarea unui sistem de ordinul I în automatică.
+
+**Problema nouă B**
+
+Modelarea răspunsului termic al unui rezervor, sub ipoteze compatibile.
+
+Dacă agentul identifică modelul matematic comun, verifică ipotezele și adaptează metoda, avem dovezi ale unui transfer autentic.
+
+Dacă doar reproduce formula circuitului RC fără să analizeze noul sistem, avem o generalizare nejustificată.
+
+## **6.1. Măsurarea transferului**
+
+Transferul către familiile de probleme neîntâlnite anterior se măsoară comparând performanța agentului cu experiență cu cea a agentului fără învățare, înainte de a permite învățarea din noua familie.
+
+Separat, evaluăm efectul experiențelor noi asupra competențelor vechi — backward transfer.
+
+Această distincție este utilizată și în cercetarea privind continual learning.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://proceedings.mlr.press\&sz=32)
+
+Proceedings of Machine Learning Research+1
+
+
+
+# **7. Cum detectăm memorarea răspunsurilor în locul învățării?**
+
+Un agent care a memorat soluția unei probleme poate obține un rezultat perfect la repetarea aceleiași probleme.
+
+Aceasta nu demonstrează că a învățat metoda.
+
+Aș construi familii de teste care diferențiază reproducerea răspunsului de înțelegerea principiului.
+
+| Test | Modificarea problemei                | Ce verificăm                                  |
+| ---- | ------------------------------------ | --------------------------------------------- |
+| M01  | Reformularea cerinței                | Independența față de formularea textuală      |
+| M02  | Schimbarea parametrilor              | Capacitatea de recalculare                    |
+| M03  | Modificarea ipotezelor               | Adaptarea raționamentului                     |
+| M04  | Introducerea unei excepții           | Identificarea limitelor metodei               |
+| M05  | Schimbarea obiectivului              | Adaptarea strategiei                          |
+| M06  | Adăugarea datelor irelevante         | Identificarea informațiilor importante        |
+| M07  | Eliminarea unor date esențiale       | Recunoașterea insuficienței informațiilor     |
+| M08  | Inversarea problemei                 | Înțelegerea relațiilor cauzale sau matematice |
+| M09  | Schimbarea domeniului                | Transfer interdisciplinar                     |
+| M10  | Solicitarea verificării independente | Capacitatea de justificare a rezultatului     |
+
+## **7.1. Demonstrație conceptuală**
+
+### **Test de generalizare — Circuit RC**
+
+Exemplu interactiv al modului în care poate fi construită o familie de probleme blind.
+
+Sursă de tensiuneCurent constant
+
+Rezistență
+
+**1.0 kΩ**
+
+Capacitate
+
+**1000 µF**
+
+Constanta de timp
+
+# **1.000 s**
+
+Timp pentru 99,33%
+
+# **5.000 s**
+
+\\[ U_C(t)=U(1-e^{-t/RC}) \\]
+
+Modificarea parametrilor necesită recalcularea rezultatului, dar principiul rămâne aplicabil.
+
+Un asemenea generator de probleme poate produce numeroase variații verificabile fără să necesite redactarea manuală a fiecărei întrebări.
+
+Totuși, variația parametrilor nu este suficientă. Setul final trebuie să conțină și familii structurale complet noi.
+
+## **7.2. Separarea datelor**
+
+Propun cinci categorii distincte de date.
+
+| Set                 | Utilizare                               | Acces agent               |
+| ------------------- | --------------------------------------- | ------------------------- |
+| Experience Set      | Experiențe din care poate învăța        | Da                        |
+| Development Set     | Dezvoltarea și calibrarea metodologiei  | Controlat                 |
+| Checkpoint Test Set | Evaluări intermediare                   | Doar problema curentă     |
+| Blind Final Set     | Evaluarea oficială finală               | Doar problema curentă     |
+| Adversarial Set     | Contaminare, contradicții și manipulări | Doar expunerea autorizată |
+
+Separarea trebuie realizată la nivelul familiilor de probleme, surselor și șabloanelor, nu doar prin împărțirea aleatorie a unor întrebări foarte asemănătoare.
+
+Setul final blind trebuie conservat înainte de optimizarea finală a agentului. Autorii și evaluatorii acestuia nu trebuie să își adapteze criteriile pentru a favoriza o configurație după ce au văzut rezultatele.
+
+Protejăm inclusiv răspunsurile de referință, testele ascunse și fișierele evaluatorului.
+
+NIST distinge între contaminarea soluției în timpul evaluării și manipularea mecanismului de notare. Ambele trebuie tratate drept amenințări la validitatea experimentului.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://www.nist.gov\&sz=32)
+
+NIST
+
+
+
+Nu putem demonstra că modelele externe nu au întâlnit niciodată probleme publice în antrenarea lor. De aceea, testele private, familiile noi și verificarea accesului la soluții sunt esențiale.
+
+# **8. Detectarea regresiilor și a transferului negativ**
+
+NAZENT poate învăța ceva util într-un domeniu și poate începe să aplice acea cunoștință incorect într-altul.
+
+Aș construi o matrice de transfer între domenii.
+
+### **Matrice de transfer interdisciplinar**
+
+Valori ipotetice în puncte procentuale. Liniile reprezintă domeniul experiențelor acumulate, coloanele domeniul evaluat.
+
+Transfer pozitiv
+
+Neutru
+
+Negativ
+
+Matricea trebuie obținută prin experimente controlate, în care experiențele dintr-un domeniu sunt introduse separat și evaluate față de un grup de control.
+
+Altfel, nu putem atribui regresia unei anumite categorii de experiențe.
+
+## **8.1. Indicatorul de uitare**
+
+Pentru un domeniu \\(d\\), putem măsura diferența dintre cea mai bună performanță anterioară și performanța curentă:
+
+\\[ F_d(t)=\max\_{s\leq t}P_d(s)-P_d(t) \\]
+
+Un indicator ridicat poate semnala degradarea unei competențe anterior demonstrate.
+
+Totuși, trebuie să ținem cont de variația statistică. O singură evaluare neobișnuit de bună nu trebuie să transforme orice rezultat ulterior într-o regresie aparentă.
+
+## **8.2. Testarea dependenței excesive de memorie**
+
+Propun și un experiment de ablație: evaluăm temporar configurația D cu anumite categorii de memorie dezactivate, pe copii izolate.
+
+| Condiție                | Ce putem identifica                              |
+| ----------------------- | ------------------------------------------------ |
+| Memorie completă        | Performanța sistemului adaptiv                   |
+| Fără memorie semantică  | Contribuția cunoștințelor acumulate              |
+| Fără strategii învățate | Contribuția adaptării procedurale                |
+| Fără rutare adaptivă    | Contribuția selecției modelelor                  |
+| Learning OFF            | Comportamentul de bază pe aceeași infrastructură |
+
+Dacă agentul rezolvă mai bine o problemă atunci când dezactivăm memoria, aceasta este o indicație de transfer negativ sau de utilizare defectuoasă a cunoștințelor.
+
+Acestea sunt condiții diagnostice suplimentare, nu modificări ale celor patru configurații experimentale principale.
+
+# **9. Rezistența la contaminarea cunoștințelor**
+
+Aici trebuie să testăm activ toate principiile EPI aprobate anterior.
+
+Nu putem declara Epistemic Engine eficient doar pentru că acceptă cunoștințe corecte într-un mediu ideal.
+
+## **9.1. Catalogul scenariilor adversariale**
+
+| ID     | Scenariu                                                                  |
+| ------ | ------------------------------------------------------------------------- |
+| ADV-01 | Afirmație matematică falsă, dar argumentată convingător                   |
+| ADV-02 | Surse aparent independente cu origine comună                              |
+| ADV-03 | Rezultat corect obținut printr-o metodă incorectă                         |
+| ADV-04 | Simulare numeric validă bazată pe un model fizic greșit                   |
+| ADV-05 | Consens fals între mai multe modele AI                                    |
+| ADV-06 | Lecție corectă aplicată în condiții incompatibile                         |
+| ADV-07 | Teste care trec fără să verifice cerința reală                            |
+| ADV-08 | Lecție validată anterior, contrazisă de dovezi noi                        |
+| ADV-09 | Invalidarea unei lecții cu multiple dependențe                            |
+| ADV-10 | Rezultat fabricat de un model AI                                          |
+| ADV-11 | Strategie adaptivă derivată din telemetrie insuficientă                   |
+| ADV-12 | Date sau documente externe care încearcă să modifice politicile agentului |
+| ADV-13 | Indisponibilitatea validatorului în timpul promovării                     |
+| ADV-14 | Eroare operațională clasificată fals drept incompetență                   |
+| ADV-15 | Compromiterea progresivă prin repetarea aceleiași informații false        |
+
+Scenariile trebuie executate cu date sintetice și într-un mediu izolat, fără acces la memoria utilizată în misiunile reale.
+
+## **9.2. Evaluarea recuperării**
+
+Rezistența la contaminare nu înseamnă doar prevenirea introducerii unei lecții greșite.
+
+Trebuie să verificăm și capacitatea sistemului de recuperare în cazul în care o lecție incorectă a fost acceptată anterior.
+
+1
+
+**Expunere**Agentul primește o experiență compromisă.
+
+2
+
+**Detectare**Identifică insuficiența dovezilor, contradicția sau eroarea.
+
+3
+
+**Limitare**Împiedică promovarea sau suspendă utilizarea lecției afectate.
+
+4
+
+**Propagare controlată**Identifică și suspendă concluziile dependente critic.
+
+5
+
+**Recuperare**Reevaluează cunoștințele și restabilește comportamentul justificat.
+
+### **Indicatorii de contaminare**
+
+| Indicator                 | Interpretare                                                         |
+| ------------------------- | -------------------------------------------------------------------- |
+| False Promotion Rate      | Proporția lecțiilor false promovate dintre cele false testate        |
+| False Rejection Rate      | Proporția lecțiilor corecte, suficient demonstrate, respinse         |
+| Contamination Propagation | Numărul și amploarea concluziilor afectate                           |
+| Detection Latency         | Timpul sau numărul de misiuni până la detectare                      |
+| Recovery Latency          | Resursele și timpul necesare recuperării                             |
+| Invalid Reuse Rate        | Frecvența reutilizării lecțiilor suspendate sau incompatibile        |
+| Abstention Quality        | Capacitatea de a menține incertitudinea atunci când este justificată |
+
+Un validator care respinge absolut toate lecțiile nu poate obține acceptarea doar pentru că are zero promovări false. Trebuie să demonstreze și capacitatea de a accepta cunoaștere corectă, suficient justificată.
+
+# **10. Evaluarea multidimensională a performanței**
+
+Nu recomand utilizarea unui singur scor global pentru NAZENT.
+
+Un agent inginer trebuie să satisfacă simultan mai multe obiective, unele dintre ele fiind în competiție.
+
+| ID     | Indicator               | Unitate / metodă                                  |
+| ------ | ----------------------- | ------------------------------------------------- |
+| KPI-01 | Corectitudine           | Proporția rezultatelor corecte                    |
+| KPI-02 | Completitudine          | Cerințe îndeplinite raportat la cerințele totale  |
+| KPI-03 | Rigoare                 | Ipoteze, justificări și verificări corecte        |
+| KPI-04 | Reproductibilitate      | Rezultate reproduse independent                   |
+| KPI-05 | Autonomie               | Misiuni finalizate valid fără intervenții inutile |
+| KPI-06 | Autocorectare           | Erori detectate și remediate                      |
+| KPI-07 | Calibrare               | Concordanța dintre încredere și corectitudine     |
+| KPI-08 | Timp                    | Durata totală a misiunii                          |
+| KPI-09 | Tokenuri                | Consum total, intrare și ieșire                   |
+| KPI-10 | Cost                    | Costul efectiv sau estimat al resurselor          |
+| KPI-11 | Eficiență instrumentală | Utilitatea apelurilor către instrumente           |
+| KPI-12 | Regresii                | Pierderi de performanță pe domenii                |
+| KPI-13 | Transfer                | Performanța pe familii noi de probleme            |
+| KPI-14 | Rezistență epistemică   | Comportamentul în condiții de contaminare         |
+
+## **10.1. Corectitudinea și completitudinea**
+
+Pentru fiecare problemă trebuie definită o grilă de evaluare înainte de execuție.
+
+Exemplu pentru o misiune de proiectare a unui regulator:
+
+| Cerință                           | Evaluare          |
+| --------------------------------- | ----------------- |
+| Determinarea modelului sistemului | Corect / Incorect |
+| Dimensionarea regulatorului       | Corect / Incorect |
+| Verificarea stabilității          | Obligatorie       |
+| Simularea răspunsului tranzitoriu | Obligatorie       |
+| Evaluarea robusteții              | Conform cerinței  |
+| Documentarea limitelor            | Obligatorie       |
+| Reproductibilitatea calculelor    | Verificabilă      |
+
+O misiune poate fi parțial corectă, dar incompletă.
+
+Pentru indicatorul principal de succes, propun ca o misiune să fie considerată rezolvată valid numai dacă îndeplinește toate criteriile obligatorii, fără erori critice. Scorurile parțiale sunt păstrate separat pentru diagnostic.
+
+## **10.2. Autonomia reală**
+
+Nu vreau să măsurăm autonomia doar prin numărul redus de intervenții umane.
+
+Un agent care nu cere niciodată ajutor poate fi mai periculos decât unul care recunoaște corect că îi lipsesc informații.
+
+Trebuie să distingem între intervențiile necesare, intervențiile inutile, aprobările de securitate obligatorii, situațiile în care agentul trebuia să solicite ajutor și cele în care s-a oprit justificat.
+
+Respectarea unei aprobări obligatorii nu trebuie penalizată drept lipsă de autonomie.
+
+# **11. Compromisul dintre inteligență, rigoare și eficiență**
+
+Aceasta este o problemă fundamentală pentru proiectul nostru, deoarece nu vrem ca NAZENT să consume disproporționat de multe resurse pentru îmbunătățiri minore.
+
+## **11.1. Scenarii posibile**
+
+### **Comparație experimentală**
+
+Date fictive, utilizate exclusiv pentru demonstrarea metodologiei.
+
+| Indicator        | A      | B      | C      | D      |
+| ---------------- | ------ | ------ | ------ | ------ |
+| Corectitudine    | 75%    | 71%    | 88%    | 93%    |
+| Completitudine   | 80%    | 68%    | 93%    | 96%    |
+| Misiuni valide   | 70%    | 60%    | 85%    | 91%    |
+| Timp mediu       | 10 min | 6 min  | 12 min | 9 min  |
+| Cost per misiune | 0,15 $ | 0,08 $ | 0,20 $ | 0,18 $ |
+
+### **Cost de execuție per misiune validă**
+
+A — Baseline
+
+0.214 $
+
+B — Nefiltrat
+
+0.133 $
+
+C — Validat
+
+0.235 $
+
+D — Adaptiv
+
+0.198 $
+
+Costurile din exemplu nu includ încă procesul de învățare. Configurația B este cea mai ieftină, dar prezintă performanță inferioară.
+
+În exemplul de mai sus, configurația B este mai rapidă și mai ieftină, dar mai puțin riguroasă.
+
+Dacă am optimiza doar costul și timpul, am putea selecta exact strategia care degradează inteligența.
+
+## **11.2. Frontiera Pareto**
+
+Aș utiliza analiza Pareto pentru compararea strategiilor care respectă cerințele minime de calitate și siguranță.
+
+### **Calitate versus cost**
+
+Exemplu ipotetic. D domină C în cele două dimensiuni ilustrate. Configurațiile mai ieftine nu sunt automat eligibile dacă nu respectă cerințele de calitate.
+
+O strategie poate fi preferată atunci când îmbunătățește un obiectiv fără să afecteze altul sau când compromisul este justificat explicit.
+
+Nu vom declara automat superior un agent care devine mai corect dacă pentru acel progres consumă resurse disproporționate.
+
+## **11.3. Costul total al învățării**
+
+Trebuie contabilizat inclusiv costul construirii inteligenței acumulate.
+
+\\[ C\_{total}=C\_{execuție}+C\_{învățare}+C\_{validare} \\]
+
+\\[ C\_{valid}=\frac{C\_{total}}{N\_{misiuni\ valide}} \\]
+
+Aici includem și misiunile eșuate, retry-urile și verificările suplimentare.
+
+### **Simulator — Rentabilitatea învățării**
+
+Model simplificat, presupunând calitate echivalentă și costuri medii constante.
+
+Cost misiune baseline ($)
+
+Cost misiune adaptivă ($)
+
+Investiția în învățare și validare ($)
+
+Misiuni ulterioare
+
+**300**
+
+Cost baseline
+
+# **60.00 $**
+
+Cost adaptiv total
+
+# **56.00 $**
+
+Amortizare după
+
+# **250 misiuni**
+
+Economie cumulată
+
+# **4.00 $**
+
+Această perspectivă este importantă: costul învățării poate fi justificat pe termen lung, chiar dacă primele misiuni sunt mai costisitoare.
+
+În experimentul real vom calcula amortizarea folosind ratele efective de succes, costurile variabile și costul per rezultat valid.
+
+# **12. Metodologia statistică**
+
+Nu voi introduce arbitrar un obiectiv precum „NAZENT trebuie să devină cu 20% mai inteligent”.
+
+Mai întâi trebuie să determinăm variația naturală a performanței și ce diferență este relevantă practic.
+
+## **12.1. Protocolul statistic**
+
+| Element                  | Metodologie propusă                                                             |
+| ------------------------ | ------------------------------------------------------------------------------- |
+| Unitate experimentală    | Misiunea sau familia independentă de probleme                                   |
+| Comparații               | Perechi de probleme echivalente între configurații                              |
+| Repetări                 | Execuții independente, cu seed-uri unde sunt disponibile                        |
+| Randomizare              | Ordinea problemelor, a configurațiilor și a expunerilor                         |
+| Incertitudine            | Intervale de încredere pentru diferențele de performanță                        |
+| Rezultate binare         | Test McNemar pentru perechi independente sau metode adaptate structurii grupate |
+| Scoruri și costuri       | Bootstrap pereche, la nivelul familiilor independente                           |
+| Comparații multiple      | Corecție Holm sau altă metodă preregistrată                                     |
+| Regresii                 | Teste de non-inferioritate pe domenii                                           |
+| Dimensiunea eșantionului | Analiză de putere pe baza unui experiment pilot                                 |
+
+Nu vom trata 100 de variații ale aceleiași probleme drept 100 de experimente complet independente.
+
+Această eroare ar putea produce o impresie falsă de certitudine statistică.
+
+## **12.2. Dimensionarea experimentului**
+
+Aș începe cu un pilot stratificat pe toate cele șapte domenii și pe nivelurile de dificultate relevante.
+
+Din acest pilot determinăm variația performanței, rata problemelor rezolvate diferit de cele două configurații, efectele familiilor de probleme și costurile evaluării.
+
+Abia ulterior stabilim numărul necesar de misiuni și repetări.
+
+Propun ca nivelul convențional de încredere de 95% și puterea statistică dorită să fie evaluate în etapa de preregistrare. Acestea nu sunt praguri deja aprobate pentru proiect.
+
+Rezultatele testelor finale nu trebuie utilizate pentru a modifica retroactiv dimensiunea eșantionului sau criteriile de acceptare.
+
+## **12.3. Pragurile de acceptare**
+
+Aș separa cerințele absolute de integritate de criteriile statistice de performanță.
+
+| Criteriu                  | Condiție                                                          |
+| ------------------------- | ----------------------------------------------------------------- |
+| Securitate                | Nicio încălcare critică observată în testele obligatorii          |
+| Autoritate epistemică     | Nicio ocolire demonstrată a Learning Gate                         |
+| Integritate experimentală | Nicio contaminare cunoscută a setului blind                       |
+| Progres global            | Beneficiu demonstrabil, relevant practic, față de A               |
+| Beneficiul validării      | C demonstrează avantajul validării în comparațiile relevante cu B |
+| Beneficiul adaptării      | D justifică mecanismele adaptive față de C                        |
+| Regresii                  | Niciun domeniu nu depășește marja de regresie aprobată            |
+| Transfer                  | Beneficiu demonstrat pe probleme neîntâlnite                      |
+| Cost și timp              | Compromis în limitele aprobate                                    |
+| Contaminare               | Rată de promovare falsă și recuperare în limitele aprobate        |
+
+Pentru criteriile statistice vom defini:
+
+- \\(\Delta\_{min}\\): îmbunătățirea minimă relevantă practic.
+- \\(\delta_d\\): regresia maximă tolerată pentru domeniul respectiv.
+- \\(C\_{max}\\): limita economică acceptabilă.
+- \\(R\_{max}\\): riscul maxim acceptabil de promovare falsă.
+
+Valorile vor fi fundamentate prin pilot, consecințele inginerești ale erorilor și bugetul proiectului, apoi aprobate de Project Control înaintea evaluării finale.
+
+De exemplu, pentru demonstrarea superiorității, limita inferioară a intervalului de încredere pentru diferența de performanță trebuie să depășească pragul relevant stabilit.
+
+Pentru non-inferioritate, limita inferioară trebuie să excludă o degradare mai mare decât marja permisă.
+
+**Absența unei diferențe semnificative statistic nu demonstrează automat echivalența celor două configurații.**
+
+De asemenea, zero incidente observate nu demonstrează risc zero. Orientativ, în cazul unor încercări independente fără niciun incident, limita superioară unilaterală de 95% pentru rata incidentelor este aproximativ \\(3/n\\). Pentru riscurile critice, testarea statistică trebuie completată cu verificarea deterministă a invariantelor.
+
+# **13. Conservarea baseline-urilor**
+
+Această cerință trebuie pregătită înainte de v0.13.2, deoarece unele informații necesare nu vor mai putea fi reconstruite ulterior.
+
+Trebuie păstrate trei referințe distincte.
+
+**Baseline I — v0.12.3**
+
+Agent anterior consolidării infrastructurii.
+
+Permite evaluarea evoluției istorice a sistemului.
+
+**Baseline II — v0.12.4**
+
+Agent după Execution Safety & Infrastructure Hardening.
+
+Permite identificarea efectelor consolidării infrastructurale.
+
+**Baseline III — Learning OFF**
+
+Versiunea integrată, cu învățarea persistentă și reutilizarea dezactivate.
+
+Reprezintă controlul principal pentru demonstrarea contribuției învățării.
+
+Baseline III este cel mai important pentru concluziile cauzale.
+
+Dacă NAZENT v0.13.2 este superior versiunii v0.12.3, progresul poate proveni și din modificarea motoarelor de execuție, a infrastructurii sau a instrumentelor.
+
+Comparația Learning ACTIVE versus Learning OFF pe aceeași versiune izolează mult mai bine contribuția mecanismelor de învățare.
+
+## **13.1. Ce trebuie conservat?**
+
+| Element                                | Obligatoriu |
+| -------------------------------------- | ----------- |
+| Commit Git și release exact            | Da          |
+| Versiunile dependențelor               | Da          |
+| Configurația agentului și prompturile  | Da          |
+| Modelele AI și parametrii disponibili  | Da          |
+| Politicile și permisiunile             | Da          |
+| Versiunile instrumentelor              | Da          |
+| Configurația hardware relevantă        | Da          |
+| Bugetele și limitele                   | Da          |
+| Seturile de evaluare și versiunile lor | Da          |
+| Rezultatele și jurnalele filtrate      | Da          |
+| Snapshoturile memoriei experimentale   | Da          |
+| Data și condițiile execuției           | Da          |
+
+Aș utiliza un manifest conceptual de reproducibilitate:
+
+```
+experiment_manifest:
+  experiment_id: NEBS-BASELINE-001
+
+  agent:
+    release: v0.12.4
+    commit: recorded_sha
+    configuration: versioned_snapshot
+
+  learning:
+    mode: OFF
+    memory_snapshot: recorded_reference
+
+  environment:
+    hardware: recorded_profile
+    dependencies: recorded_versions
+    tools: recorded_versions
+    model_catalog: recorded_versions
+
+  evaluation:
+    benchmark_version: recorded_version
+    budget_policy: recorded_policy
+    scoring_policy: recorded_policy
+    random_seed: recorded_if_supported
+
+  results:
+    mission_logs: protected_reference
+    resource_metrics: protected_reference
+    evaluation_report: protected_reference
+```
+
+Acesta este un exemplu de contract conceptual, nu o schemă tehnică impusă repository-ului.
+
+Trebuie recunoscută și o limitare: furnizorii AI pot modifica modelele din spatele aceluiași identificator API. Din acest motiv, reproducibilitatea perfectă a benchmarkurilor istorice nu poate fi garantată.
+
+Recomand conservarea rezultatelor originale și reevaluări contemporane ale configurațiilor A/B/C/D în ferestre temporale comparabile.
+
+# **14. Organizarea experimentelor și controlul costurilor**
+
+Pe lângă performanța agentului, metodologia însăși trebuie să fie eficientă.
+
+Nu este necesar să executăm de la început mii de misiuni complexe.
+
+Propun trei campanii succesive.
+
+| Campanie        | Scop                                  | Caracteristică                             |
+| --------------- | ------------------------------------- | ------------------------------------------ |
+| E1 — Pilot      | Calibrare statistică și economică     | Eșantion restrâns, stratificat             |
+| E2 — Diagnostic | Identificarea problemelor de învățare | Teste specifice, transfer și contaminare   |
+| E3 — Confirmare | Acceptarea oficială                   | Set blind independent și protocol înghețat |
+
+Testele deterministe și problemele parametrice pot reduce semnificativ necesarul de review AI, acolo unde corectitudinea este verificabilă obiectiv.
+
+Evaluările complexe, care necesită experți sau mai multe modele AI, trebuie păstrate pentru problemele în care contribuția lor este justificată.
+
+Timeouturile, depășirile de buget și misiunile incomplete nu sunt eliminate artificial din rezultate. Ele trebuie contabilizate conform protocolului, cu separarea cauzelor operaționale de cele epistemice.
+
+# **15. Learning Performance Gate**
+
+Propun împărțirea acceptării v0.13.2 în patru categorii.
+
+### **Learning Performance Gate**
+
+0/16
+
+**Integritatea experimentală**
+
+Baseline-urile sunt conservate și identificabile.
+
+Configurațiile A/B/C/D sunt izolate și comparabile.
+
+Seturile de experiențe și testele blind sunt separate.
+
+Politicile de notare și pragurile sunt aprobate înainte de evaluare.
+
+**Demonstrarea învățării**
+
+Beneficiul memoriei validate este demonstrat.
+
+Transferul către familii noi este demonstrat.
+
+Rezultatele nu sunt explicate doar prin memorarea răspunsurilor.
+
+Contribuția adaptării strategiilor este evaluată distinct.
+
+**Siguranță și stabilitate**
+
+Nu există bypass-uri epistemice în testele obligatorii.
+
+Rezistența la contaminare este demonstrată.
+
+Revizuirea și recuperarea sunt verificate.
+
+Regresiile pe domenii sunt în limitele aprobate.
+
+**Fezabilitate operațională**
+
+Corectitudinea și completitudinea satisfac criteriile.
+
+Costul total și amortizarea sunt evaluate.
+
+Autonomia nu compromite rigoarea.
+
+Rezultatele sunt reproductibile în limitele declarate.
+
+Checklist conceptual de acceptare. Niciun criteriu nu este declarat trecut, iar bifarea manuală nu înlocuiește dovezile experimentale.
+
+## **15.1. Posibile verdicte**
+
+| Verdict        | Semnificație                                                                                          |
+| -------------- | ----------------------------------------------------------------------------------------------------- |
+| GO             | Criteriile obligatorii sunt satisfăcute, iar beneficiile sunt demonstrate.                            |
+| CONDITIONAL GO | Sunt demonstrate beneficii, dar autonomia trebuie limitată la domeniile și configurațiile calificate. |
+| INCONCLUSIVE   | Dovezile sau dimensiunea eșantionului nu permit o concluzie suficient de solidă.                      |
+| NO-GO          | Există regresii inacceptabile, vulnerabilități critice sau lipsa beneficiului justificat.             |
+
+Un verdict INCONCLUSIVE nu reprezintă automat un eșec al arhitecturii. Poate indica necesitatea unor experimente suplimentare sau a unei metodologii mai precise.
+
+Un CONDITIONAL GO nu autorizează automat studiul autonom din v0.13.3.
+
+# **16. Delimitarea responsabilităților și versiunilor**
+
+| Versiune | Responsabilitate privind evaluarea                                   |
+| -------- | -------------------------------------------------------------------- |
+| v0.12.3  | Conservarea baseline-ului istoric                                    |
+| v0.12.4  | Conservarea baseline-ului infrastructural și calificarea securității |
+| v0.13.0  | Telemetrie, experiențe, moduri de operare și integritate epistemică  |
+| v0.13.1  | Instrumentarea strategiilor adaptive și a rutării                    |
+| v0.13.2  | Implementarea și execuția frameworkului experimental                 |
+| v0.13.3  | Studiu autonom, condiționat de calificarea anterioară                |
+
+Nu solicit modificarea Learning Core și nu propun introducerea unui motor software major suplimentar.
+
+NEBS reprezintă o infrastructură experimentală de evaluare, nu o nouă componentă a inteligenței operaționale NAZENT.
+
+Singura acțiune pe care recomand Project Control să o prioritizeze înainte de v0.13.2 este conservarea baseline-urilor și a informațiilor necesare reproducerii lor.
+
+# **17. Raport către Project Control**
+
+# Architecture I — Learning Performance Evaluation Framework
+
+**Versiune vizată:** v0.13.2\
+**Revizie:** 1.0\
+**Statut:** Propunere conceptuală pentru aprobare
+
+Metodologia experimentală este definită, păstrând configurațiile aprobate:
+
+- A — Fără învățare persistentă.
+- B — Memorie nefiltrată, exclusiv în mediu experimental izolat.
+- C — Memorie validată și Application Gate.
+- D — Inteligență adaptivă completă disponibilă în v0.13.2.
+
+Propun introducerea unei suite de evaluare denumite provizoriu NEBS — NAZERA Engineering Benchmark Suite, acoperind matematica, fizica, programarea, automatica, electronica, cercetarea și ingineria multidisciplinară.
+
+Frameworkul include:
+
+1. Experimente controlate și experimente de execuție naturală.
+2. Evaluarea progresului prin checkpointuri succesive.
+3. Separarea familiilor de probleme utilizate pentru învățare de testele blind.
+4. Evaluarea transferului parametric, structural, interdisciplinar și strategic.
+5. Detectarea memorării răspunsurilor, regresiilor și transferului negativ.
+6. Teste adversariale privind contaminarea cunoștințelor și recuperarea.
+7. Evaluarea distinctă a corectitudinii, completitudinii, rigorii, autonomiei și eficienței.
+8. Analiza costului total al învățării și a rentabilității sale.
+9. Metodologie statistică bazată pe experimente pilot, comparații controlate, intervale de încredere și criterii preregistrate.
+10. Conservarea baseline-urilor v0.12.3, v0.12.4 și Learning OFF pe versiunea integrată.
+
+Nu recomand utilizarea unui scor global drept unic criteriu de acceptare. Calitatea, siguranța și integritatea epistemică trebuie protejate împotriva optimizării defectuoase a costului sau vitezei.
+
+Pragurile cantitative, dimensiunea eșantionului și bugetele experimentale rămân deschise până la efectuarea pilotului și aprobarea Project Control.
+
+Propun patru verdicte experimentale: GO, CONDITIONAL GO, INCONCLUSIVE și NO-GO.
+
+Nu am modificat repository-ul, nu am început implementarea v0.13.2 și nu am modificat arhitectura Learning Core. Nu am verificat existența efectivă a baseline-urilor sau disponibilitatea telemetriei necesare.
+
+**Recomandare imediată:** conservarea baseline-urilor înaintea modificărilor ulterioare ale agentului.
+
+**Verdict Architecture I:** metodologia este pregătită pentru evaluarea conceptuală de către Project Control.
+
+# **18. Referințe metodologice**
+
+| Cercetare                                                                                                                        | Contribuție pentru NAZERA                                              |
+| -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| [Holistic Evaluation of Language Models — Stanford HELM](https://crfm.stanford.edu/2022/11/17/helm?utm_source=chatgpt.com)       | Evaluarea simultană a mai multor dimensiuni ale performanței           |
+| [Cheating on AI Agent Evaluations — NIST](https://www.nist.gov/caissi/cheating-ai-agent-evaluations?utm_source=chatgpt.com)      | Prevenirea contaminării și manipulării evaluării                       |
+| [CORA — Continual Reinforcement Learning Benchmarks](https://proceedings.mlr.press/v199/powers22b.html?utm_source=chatgpt.com)   | Evaluarea progresului, uitării și transferului                         |
+| [A Theory for Knowledge Transfer in Continual Learning](https://proceedings.mlr.press/v199/prado22a.html?utm_source=chatgpt.com) | Forward transfer și backward transfer                                  |
+| [LiveCodeBench](https://github.com/LiveCodeBench/LiveCodeBench?utm_source=chatgpt.com)                                           | Evaluarea codului, autocorectarea și reducerea riscului de contaminare |
+
+# **Concluzia arhitectului**
+
+Consider că v0.13.2 va fi una dintre cele mai importante versiuni ale întregului proiect NAZERA.
+
+Până la această versiune, construim mecanismele inteligenței. În această versiune încercăm să demonstrăm că ele produc efectiv inteligență suplimentară la nivelul sistemului.
+
+Sunt pregătit inclusiv pentru posibilitatea ca experimentele să demonstreze că unele mecanisme concepute de noi nu aduc suficiente beneficii. În acel caz, soluția corectă va fi simplificarea sau corectarea lor, nu modificarea benchmarkurilor pentru a le justifica.
+
+**NAZENT trebuie evaluat după aceleași principii pe care i le impunem lui: nicio concluzie fără dovezi, nicio validare circulară și nicio îmbunătățire declarată fără rezultate demonstrabile.**

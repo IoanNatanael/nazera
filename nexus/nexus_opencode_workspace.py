@@ -1,6 +1,8 @@
 """Trusted full-clone provisioner. No provider or remote requests here."""
 from pathlib import Path
 import os
+import hashlib
+import re
 import shutil
 import stat
 import subprocess
@@ -10,7 +12,8 @@ from nexus_opencode_project import HEX, _valid_branch
 
 
 def prepare_clone(source: Path, destination: Path, branch: str, base: str,
-                  *, deadline: float, cancel, data_clearance):
+                  *, deadline: float, cancel, data_clearance,
+                  source_branch=None, requested_path=None, expected_blob=None):
     """Clone a trusted local NAZERA mirror; caller owns source authorization.
 
     data_clearance(clone, base) is a standing policy check of the committed
@@ -19,6 +22,13 @@ def prepare_clone(source: Path, destination: Path, branch: str, base: str,
     mirror, not a model-selected checkout. Destination must be new and outside
     active runtime/source. Never copy a dirty worktree or user environment.
     """
+    source_branch = branch if source_branch is None else source_branch
+    if not valid_source_branch(source_branch):
+        raise ValueError('INVALID_SOURCE_REF')
+    if requested_path is not None:
+        validate_path(requested_path)
+    if expected_blob is not None and (requested_path is None or not HEX.fullmatch(expected_blob)):
+        raise ValueError('INVALID_BLOB_PIN')
     source = source.resolve(strict=True)
     destination = destination.absolute()
     parent = destination.parent.resolve(strict=True)
@@ -48,14 +58,17 @@ def prepare_clone(source: Path, destination: Path, branch: str, base: str,
         destination.mkdir(mode=0o700)
         made = True
         git("clone", "--no-local", "--no-hardlinks", "--single-branch",
-            "--no-recurse-submodules", "--no-checkout", "--branch", branch,
+            "--no-recurse-submodules", "--no-checkout", "--branch", source_branch,
             "--", source, destination, cwd=parent)
         if git("rev-parse", "HEAD", cwd=destination) != base:
-            raise ValueError("base mismatch")
+            raise ValueError("SOURCE_MOVED")
         if any(line.startswith("160000 ") for line in
                git("ls-tree", "-r", base, cwd=destination).splitlines()):
             raise ValueError("unprovisioned submodule")
-        git("checkout", "--force", branch, cwd=destination)
+        if source_branch == branch:
+            git("checkout", branch, cwd=destination)
+        else:
+            git("checkout", "-b", branch, base, cwd=destination)
         git("remote", "remove", "origin", cwd=destination)
         if git("status", "--porcelain", cwd=destination):
             raise ValueError("dirty clone")
@@ -73,6 +86,8 @@ def prepare_clone(source: Path, destination: Path, branch: str, base: str,
                 if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)
                         or stat.S_ISLNK(info.st_mode)):
                     raise ValueError("special file")
+        if requested_path is not None:
+            file_evidence(destination, base, requested_path, expected_blob, git)
         if data_clearance(destination, base) is not True:
             raise ValueError("data clearance unavailable")
         if cancel.is_set() or time.time() >= deadline:
@@ -82,3 +97,35 @@ def prepare_clone(source: Path, destination: Path, branch: str, base: str,
         if made:
             shutil.rmtree(destination)
         raise
+
+
+def valid_source_branch(value):
+    return (isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,180}", value))
+            and ".." not in value and "//" not in value
+            and all(p and not p.startswith(".") and not p.endswith((".", ".lock"))
+                    for p in value.split("/")) and value != "HEAD")
+
+
+def validate_path(path):
+    if (not isinstance(path, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_. /-]{0,300}", path)
+            or any(p in ("", ".", "..") or p.lower() == ".git" for p in path.split("/"))):
+        raise ValueError("INVALID_SOURCE_PATH")
+
+
+def file_evidence(root, base, path, expected_blob, git):
+    validate_path(path)
+    entry = git("--literal-pathspecs", "ls-tree", base, "--", path, cwd=root)
+    meta, sep, name = entry.partition("\t")
+    fields = meta.split()
+    if not sep or name != path or len(fields) != 3 or fields[0] not in ("100644", "100755") or fields[1] != "blob":
+        raise ValueError("SOURCE_FILE_NOT_FOUND")
+    blob = fields[2]
+    target = root / path
+    if target.resolve() != target.absolute() or not target.is_file():
+        raise ValueError("SOURCE_FILE_UNSAFE")
+    raw = target.read_bytes()
+    actual = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+    if actual != blob or (expected_blob is not None and blob != expected_blob):
+        raise ValueError("SOURCE_BLOB_MISMATCH")
+    return {"path": path, "blob": blob, "sha256": hashlib.sha256(raw).hexdigest(),
+            "bytes": len(raw)}

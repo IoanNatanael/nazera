@@ -41,6 +41,11 @@ class Request:
     prompt: str
     deadline: float  # epoch seconds
     calls: int
+    source_ref: str = ""
+    source_commit: str = ""
+    source_path: str = ""
+    delivery: str = "GIT"  # legacy default; v2 runtime requires explicit mode
+    tests: tuple = ()  # tuple of argv tuples from trusted mandate
 
 
 @dataclass(frozen=True)
@@ -69,6 +74,8 @@ class Authority:
     # Independent scoped publisher: bundle, exact branch/base, deadline, cancel.
     # Returns independently verified remote SHA; raises on any uncertainty.
     publish: Callable[[Path, str, str, float, object], Publication]
+    evidence_sink: Callable[[dict], None] | None = None
+    preflight: Callable[[], str | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -103,7 +110,14 @@ def _check(req, auth):
             or not HEX.fullmatch(auth.base_sha) or type(req.calls) is not int
             or not 1 <= req.calls <= auth.max_calls or not req.prompt
             or not math.isfinite(req.deadline) or not math.isfinite(auth.expires)
-            or len(req.prompt.encode()) > 180000):
+            or len(req.prompt.encode()) > 180000
+            or req.delivery not in ("LOCAL", "GIT")
+            or (req.source_commit and req.source_commit != auth.base_sha)
+            or (req.delivery == "LOCAL" and auth.evidence_sink is None)
+            or len(req.tests) > 16
+            or any(not isinstance(cmd, tuple) or not cmd or len(cmd) > 32
+                   or any(not isinstance(a, str) or not a or len(a) > 4096 or "\0" in a for a in cmd)
+                   for cmd in req.tests)):
         return "AUTHORITY_MISMATCH"
     root = auth.worktree.resolve(strict=True)
     if (req.worktree.resolve(strict=True) != root or root == Path(root.anchor)
@@ -180,6 +194,10 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
         if problem:
             # Authority, data and billing failures are not eligible fallbacks.
             return result("BLOCKED", "NONE", problem)
+        if auth.preflight is not None:
+            reason = auth.preflight()
+            if reason:
+                return result("BLOCKED", "NONE", reason, reason in {"DAILY_LIMIT", "RPM_LIMIT", "TPM_LIMIT", "PROVIDER_UNAVAILABLE", "QUOTA_COOLDOWN"})
         if os.name != "posix" or not Path("/usr/bin/bwrap").is_file():
             return result("BLOCKED", "NONE", "ISOLATION_UNAVAILABLE", True)
         worker = Path(__file__).parent / "qualification" / "nx_project_worker.py"
@@ -231,8 +249,12 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                         except BlockingIOError:
                             pass
             send(dict(prompt=req.prompt, branch=req.branch, base=auth.base_sha,
-                      model=auth.model, version=auth.cli_version))
+                      model=auth.model, version=auth.cli_version, delivery=req.delivery,
+                      tests=req.tests, evidence=auth.evidence_sink is not None))
             completed = False
+            observed = {"baseline": [], "final": []}
+            cli_exit = None
+            delta = None
             try:
                 while not stopped() and auth.ready() is True:
                     try:
@@ -264,6 +286,28 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                         if stopped() or auth.ready() is not True:
                             break
                         send(reply)
+                    elif "evidence" in msg and auth.evidence_sink is not None:
+                        event = msg["evidence"]
+                        if not isinstance(event, dict):
+                            raise ValueError("invalid evidence")
+                        auth.evidence_sink(event)
+                        kind = event.get("kind")
+                        if kind == "test":
+                            phase = event.get("phase")
+                            if phase not in observed or type(event.get("exit")) is not int:
+                                raise ValueError("invalid test evidence")
+                            index = len(observed[phase])
+                            if index >= len(req.tests) or event.get("argv") != list(req.tests[index]):
+                                raise ValueError("test evidence mismatch")
+                            observed[phase].append(event["exit"])
+                        elif kind == "cli_exit":
+                            if cli_exit is not None or type(event.get("exit")) is not int:
+                                raise ValueError("invalid CLI evidence")
+                            cli_exit = event["exit"]
+                        elif kind == "delta":
+                            if delta is not None or not re.fullmatch(r"[0-9a-f]{64}", event.get("sha256", "")) or type(event.get("changed_files")) is not int or event["changed_files"] < 0:
+                                raise ValueError("invalid diff evidence")
+                            delta = {"diff_sha256": event["sha256"], "changed_files": event["changed_files"]}
                     elif msg == {"completed": True}:
                         completed = True
                     else:
@@ -283,6 +327,15 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                 proc.stdout.close()
                 if cleanup_failed:
                     raise RuntimeError("namespace cleanup unverified")
+            if auth.evidence_sink is not None:
+                summary = dict(tests=observed, test_provenance="SANDBOX_SUPERVISOR_OBSERVED_NOT_INDEPENDENT_QUALIFICATION",
+                               usage="LOCAL_ATTEMPTS_ONLY", **(delta or {}))
+                if cli_exit is None or delta is None or any(len(v) != len(req.tests) for v in observed.values()):
+                    return result("UNCERTAIN", "UNKNOWN", "EVIDENCE_INCOMPLETE", **summary)
+                if cli_exit != 0 or any(observed["final"]):
+                    return result("FAILED", "CONFIRMED", "CLI_OR_TEST_FAILED", **summary)
+                if req.delivery == "LOCAL":
+                    return result("SUCCESS", "CONFIRMED", "LOCAL_EXECUTION_OBSERVED", **summary)
             # Never run host Git against mutable clone configuration. Only the
             # external publisher can import this candidate into a clean repo.
             bundle = out / "candidate.bundle"
@@ -301,7 +354,8 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
             return result("SUCCESS", "CONFIRMED", "REMOTE_COMMIT_VERIFIED",
                           commit=published.commit, bundle_sha256=_file_sha(bundle),
                           diff_sha256=published.diff_sha256, changed_files=published.changed_files,
-                          tests="NOT_INDEPENDENTLY_VERIFIED", usage="LOCAL_ATTEMPTS_ONLY")
+                          tests=observed if auth.evidence_sink is not None else "NOT_INDEPENDENTLY_VERIFIED",
+                          test_provenance="SANDBOX_SUPERVISOR_OBSERVED_NOT_INDEPENDENT_QUALIFICATION" if auth.evidence_sink is not None else "UNKNOWN", usage="LOCAL_ATTEMPTS_ONLY")
     except Exception as exc:
         if cleanup_failed:
             return result("UNCERTAIN", "UNKNOWN", "PROCESS_CLEANUP_UNVERIFIED")

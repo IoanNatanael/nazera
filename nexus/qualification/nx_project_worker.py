@@ -1,5 +1,8 @@
 """M147 namespace entry point. No host credentials, no direct external network."""
 import base64
+import hashlib
+import tempfile
+import time
 import json
 import os
 from pathlib import Path
@@ -36,6 +39,47 @@ def git(*args):
     return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL).decode().strip()
 
 
+def observe(argv, phase, kind="test"):
+    started = time.monotonic()
+    # Read bounded chunks, preserve exit and truncation rather than invent PASS.
+    with tempfile.TemporaryFile() as output:
+        try:
+            rc = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=output,
+                                stderr=subprocess.STDOUT).returncode
+        except OSError:
+            rc = 127
+        output.seek(0)
+        raw = output.read(131073)
+    event = {"kind": kind, "phase": phase, "argv": argv, "exit": rc,
+             "duration_ms": round((time.monotonic()-started)*1000),
+             "output": raw[:131072].decode("utf-8", "replace"),
+             "truncated": len(raw)>131072}
+    emit({"evidence": event})
+    return rc
+
+
+def observe_delta(base):
+    # Include untracked ordinary files in the patch without committing them.
+    subprocess.run(["git", "add", "-N", "--", "."], check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    args = ["git", "-c", "core.quotePath=true", "diff", "--no-ext-diff",
+            "--no-textconv", "--binary", base, "--"]
+    digest = hashlib.sha256()
+    prefix = bytearray()
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
+        for chunk in iter(lambda: p.stdout.read(65536), b""):
+            digest.update(chunk)
+            prefix.extend(chunk[:max(0, 131073-len(prefix))])
+        if p.wait():
+            raise RuntimeError("diff failed")
+    names = subprocess.check_output(["git", "diff", "--no-ext-diff", "--no-textconv",
+                                     "--name-only", "-z", base, "--"])
+    emit({"evidence": {"kind": "delta", "sha256": digest.hexdigest(),
+                       "changed_files": names.count(b"\0"),
+                       "output": bytes(prefix[:131072]).decode("utf-8", "replace"),
+                       "truncated": len(prefix)>131072}})
+
+
 def main():
     if socket.if_nameindex() != [(1, "lo")] or any(Path(p).exists() for p in
             ("/mnt/c", "/home", "/root", "/run", "/etc/passwd")):
@@ -70,10 +114,36 @@ def main():
     prompt = (job["prompt"] + "\nWork on the assigned branch. Run relevant tests, "
               "commit the result locally, and leave the worktree clean. "
               "Publication is handled by the external scoped Git broker.")
-    rc = subprocess.run(["/opencode", "run", "--standalone", "--format", "json",
-                         "--auto", "-m", "nx/" + model, "--", prompt],
-                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL).returncode
+    local = job.get("delivery") == "LOCAL"
+    evidence = job.get("evidence") is True
+    if local:
+        prompt = job["prompt"] + "\nWork locally on the assigned branch. Do not push. No commit required."
+    cli = ["/opencode", "run", "--standalone", "--format", "json",
+           "--auto", "-m", "nx/" + model, "--", prompt]
+    if evidence:
+        for argv in job.get("tests", []):
+            observe(argv, "baseline")
+        # Never put the prompt itself in the evidence record.
+        started = time.monotonic()
+        with tempfile.TemporaryFile() as output:
+            rc = subprocess.run(cli, stdin=subprocess.DEVNULL, stdout=output,
+                                stderr=subprocess.STDOUT).returncode
+            output.seek(0)
+            raw = output.read(131073)
+        emit({"evidence": {"kind": "cli_exit", "exit": rc,
+                           "duration_ms": round((time.monotonic()-started)*1000),
+                           "output": raw[:131072].decode("utf-8", "replace"),
+                           "truncated": len(raw)>131072}})
+        finals = [observe(argv, "final") for argv in job.get("tests", [])]
+        observe_delta(job["base"])
+        if git("branch", "--show-current") != job["branch"]:
+            raise RuntimeError("branch changed")
+        if local or rc or any(finals):
+            emit({"completed": True})
+            return
+    else:
+        rc = subprocess.run(cli, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL).returncode
     if rc or git("branch", "--show-current") != job["branch"] or git("status", "--porcelain"):
         raise RuntimeError("incomplete candidate")
     if git("rev-parse", "HEAD") == job["base"]:

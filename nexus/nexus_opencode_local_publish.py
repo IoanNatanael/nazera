@@ -11,13 +11,13 @@ from nexus_opencode_project import HEX, Publication, _valid_branch
 GITHUB_REMOTE = "https://github.com/IoanNatanael/nazera.git"
 
 
-def local_publisher(remote: Path, authorized_branch: str):
+def local_publisher(remote: Path, authorized_branch: str, *, allow_create=False):
     """Trusted fixture factory. Never accepts a remote path from model output."""
     remote = remote.resolve(strict=True)
-    return _publisher(remote, authorized_branch, lambda: True, None, local=True)
+    return _publisher(remote, authorized_branch, lambda: True, None, local=True, allow_create=allow_create)
 
 
-def github_publisher(authorized_branch, *, askpass: Path, ready):
+def github_publisher(authorized_branch, *, askpass: Path, ready, allow_create=False):
     """Requires an external branch-scoped credential/remote policy and lease.
 
     ready() must verify remote-side scope and standing authorization; the
@@ -27,10 +27,10 @@ def github_publisher(authorized_branch, *, askpass: Path, ready):
     askpass = askpass.resolve(strict=True)
     if not askpass.is_file():
         raise ValueError("trusted askpass required")
-    return _publisher(GITHUB_REMOTE, authorized_branch, ready, askpass, local=False)
+    return _publisher(GITHUB_REMOTE, authorized_branch, ready, askpass, local=False, allow_create=allow_create)
 
 
-def _publisher(remote, authorized_branch, ready, askpass, *, local):
+def _publisher(remote, authorized_branch, ready, askpass, *, local, allow_create=False):
     if not _valid_branch(authorized_branch):
         raise ValueError("protected branch")
 
@@ -64,7 +64,7 @@ def _publisher(remote, authorized_branch, ready, askpass, *, local):
                 raise ValueError("no candidate")
             git("merge-base", "--is-ancestor", base, head, cwd=cwd)
             old = git("ls-remote", "--refs", remote, ref, cwd=cwd).split()
-            if old != [base, ref]:
+            if old != [base, ref] and not (allow_create is True and not old):
                 raise ValueError("remote base moved")
             names = git("diff", "--name-only", "-z", base, head, cwd=cwd)
             delta = git("diff", "--raw", "--no-abbrev", "-z", base, head, cwd=cwd)

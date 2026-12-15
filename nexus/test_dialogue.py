@@ -87,11 +87,11 @@ class DialogueTests(unittest.TestCase):
         self.assertEqual(m['attempts'],0)
         self.ap.supervise_pending_report(time.time())
         self.assertIsNone(self.ap.pending_report)
-        self.store.set_setting('codex_mode','disabled')
-        self.ap.local_agent_runner=self.ap.codex_runner=lambda *a,**kw:self.fail('unexpected fallback')
+        self.ap.codex_blocked_until=time.time()+300
+        self.ap.local_agent_runner=self.ap.codex_runner=lambda *a,**kw:self.fail('unexpected execution')
         self.ap.step_once()
         self.assertEqual(self.store.get('DEMO-5')['state'],'BLOCKED')
-        self.assertEqual(self.store.get('DEMO-5')['attempts'],0)
+        self.assertEqual(self.store.get('DEMO-5')['attempts'],1)
 
     def test_policy_origin_change_and_stale_inference(self):
         self.health['ollama']='EXHAUSTED'

@@ -22,6 +22,15 @@ def _read(store, key):
         return None
 
 
+def mission_retired(store, mid):
+    """IDs are never reused after explicit administrative closure or deletion."""
+    if store.get_setting('coordinator_disposition:' + mid):
+        return True
+    with store._lock:
+        return bool(store.db.execute(
+            "SELECT 1 FROM events WHERE mission=? AND event='DELETED' LIMIT 1", (mid,)).fetchone())
+
+
 def is_held(store, row):
     """Only a matching mission incarnation can carry an operator hold."""
     return _read(store, HOLD_PREFIX + row['id']) == row['created']

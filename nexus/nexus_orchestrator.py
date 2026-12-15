@@ -708,10 +708,17 @@ class OrchestratorStore:
                         if (not isinstance(verified_deferred, dict) or
                                 json.loads(self.get_setting('deferred_report:' + rid, '{}')) != verified_deferred or
                                 self.get_setting('deferred_reply:' + rid + ':' + response_hash) != reply_text or
-                                not self.held_report_current(verified_deferred)):
+                                not self.held_report_current(verified_deferred, followup=True)):
                             raise ValueError('Raportul sau dovezile s-au schimbat. Verifică din nou.')
                         for mid, version in verified_deferred['result_versions'].items():
-                            changed = self.db.execute("UPDATE missions SET state='REPORTED', updated=? WHERE id=? AND updated=? AND state='RESULT_READY'",
+                            current = self.get(mid)
+                            if current and current['state'] == 'UNCERTAIN' and current['updated'] == version:
+                                # Receipt is not execution proof. Keep uncertainty
+                                # and the version hold, as in the live ack path.
+                                self.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
+                                                (now, mid, 'UNCERTAIN_REPORTED', 'Răspuns reconciliat: ' + rid))
+                                continue
+                            changed = self.db.execute("UPDATE missions SET state='REPORTED', updated=? WHERE id=? AND updated=? AND state IN ('RESULT_READY','FAILED','BLOCKED','CANCELLED')",
                                                       (now, mid, version))
                             if changed.rowcount != 1:
                                 raise ValueError('Versiune schimbată. Grupul nu a fost confirmat.')
@@ -1125,7 +1132,7 @@ class OrchestratorStore:
                 except (TypeError, ValueError):
                     continue
                 if (not isinstance(rep, dict) or rep.get('id') != rid or not isinstance(rep.get('text'), str)
-                        or not rep['text'].strip() or not self.held_report_current(rep)
+                        or not rep['text'].strip() or not self.held_report_current(rep, followup=True)
                         or self.saved_reply_exists(rid, dismissed=True)):
                     continue
                 # A watch-only observation may already have conserved the same answer
@@ -1154,6 +1161,8 @@ class OrchestratorStore:
         # Do not repeat report text or imply receipt. This is context only.
         lines = []
         for report in reports[:limit]:
+            if self.get_setting('report_reply:' + report['id']):
+                continue
             held = [mid for mid in report['mission_ids'] if (m := self.get(mid)) and self.report_held(m) and m['state'] != 'REPORTED']
             if held:
                 lines.append(f"- {report['id']} / {', '.join(held)}: raport local neconfirmat; solicită verificarea lui explicită dacă este necesar.")
@@ -3187,7 +3196,9 @@ class AutopilotController:
 
         outcome = str(last_receipt.get('outcome') or '').strip().upper()
         raw_missing = [str(x).strip() for x in (last_receipt.get('pending_missing') or []) if str(x).strip()]
-        missing = [mid for mid in raw_missing if self.store.get(mid) is None]
+        missing = [mid for mid in raw_missing if self.store.get(mid) is None
+                   and not ((replacement := self.store.get_setting('mission_replaced_by:' + mid))
+                            and self.store.get(replacement))]
         receipt_hash = str(last_receipt.get('receipt_hash') or '').strip()
 
         recent = self.store.list_missions(include_local_chat=False)[:6]
@@ -3533,7 +3544,7 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
             if receipt != response_hash:
                 raise ValueError('Raportul are deja un alt răspuns înregistrat.')
             return {'added': [], 'skipped': [], 'deduplicated': True}
-        if not store.held_report_current(report):
+        if not store.held_report_current(report, followup=True):
             raise ValueError('Rezultatul raportat s-a schimbat sau grupul nu mai este reținut integral.')
         if not operator_verified and store.saved_reply_exists(report_id, dismissed=True):
             raise ValueError('Există un răspuns închis anterior. Verifică manual istoricul.')

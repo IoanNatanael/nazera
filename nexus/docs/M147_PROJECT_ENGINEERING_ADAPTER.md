@@ -29,14 +29,18 @@ relay must independently check current authorization and free-tier proof, exact
 Gemini endpoint/model and body/data policy, reserve each request transactionally
 using existing provider budget, and return status/body (base64 SSE). It must never
 return credentials, raw diagnostic logs or allow direct network from sandbox.
-The production Gemini relay and scoped remote publisher are not implemented here;
-these are mandatory integration blockers, not approvals to use existing unscoped
-transport. A caller must not substitute a permissive callback. No live call.
+nexus_opencode_gemini_relay.gemini_relay implements the host-side fixed endpoint,
+local transactional agent_call reservation, data-policy check and bounded transport.
+The external readiness/data-clearance/credential provisioners are mandatory integration
+blockers. A caller must not substitute permissive callbacks. No live call.
 publish must import the candidate bundle into a clean quarantine Git repo, check
 base ancestry and exact branch, enforce no force/no protected refs, scope remote
 credentials and independently verify remote SHA. It must honor deadline/cancel.
-nexus_opencode_local_publish.local_publisher implements only a disposable local
-bare remote fixture. No production credential scope asserted.
+nexus_opencode_local_publish.local_publisher uses a disposable local bare remote.
+github_publisher uses only the fixed NAZERA HTTPS remote and a trusted external
+askpass executable; it requires independent server-side credential/branch scope and
+an exclusive branch lease (the pre-push base read is not atomic with the push).
+No production credential scope or live remote operation asserted.
 
 Result: version, status (SUCCESS/FAILED/BLOCKED/UNCERTAIN/CANCELLED),
 effect (NONE/CONFIRMED/UNKNOWN), fallback_safe, reason_code, model, cli_version,
@@ -47,7 +51,7 @@ No raw prompt, tool output, provider error or credential in result. No test clai
 from CLI exit. Independent test metadata and durable attempt dedup are deferred.
 Only isolation unavailable after valid preflight is currently eligible for fallback.
 
-Linux: candidate uses /usr/bin/bwrap, separate namespace, read-only OS/CLI/helper,
+Linux: candidate uses /usr/bin/bwrap, separate namespace, read-only selected OS directories/CLI/helper,
 no network except loopback, disposable HOME, no host environment. Requires external
 trusted provisioning and STOP supervisor. Windows: run adapter inside dedicated WSL
 Linux with no host-drive mounts passed to worker; native Windows launch unsupported.

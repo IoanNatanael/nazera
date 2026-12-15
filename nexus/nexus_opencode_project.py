@@ -4,6 +4,8 @@ from pathlib import Path
 from typing import Callable
 import hashlib
 import json
+import math
+import select
 import os
 import queue
 import re
@@ -20,6 +22,13 @@ HEX = re.compile(r"[0-9a-f]{40}\Z")
 BRANCH = re.compile(r"candidate/[A-Za-z0-9][A-Za-z0-9._/-]{0,150}\Z")
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}\Z")
 MAX_LINE = 2_000_000
+
+
+class RelayFailure(RuntimeError):
+    """Host-owned bounded diagnostic, never raw provider text."""
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -85,6 +94,7 @@ def _check(req, auth):
             or not ID.fullmatch(req.mission_id) or not ID.fullmatch(req.attempt_id)
             or not HEX.fullmatch(auth.base_sha) or type(req.calls) is not int
             or not 1 <= req.calls <= auth.max_calls or not req.prompt
+            or not math.isfinite(req.deadline) or not math.isfinite(auth.expires)
             or len(req.prompt.encode()) > 180000):
         return "AUTHORITY_MISMATCH"
     root = auth.worktree.resolve(strict=True)
@@ -97,7 +107,7 @@ def _check(req, auth):
     if (not auth.cli.is_file() or auth.cli.is_symlink()
             or _file_sha(auth.cli) != auth.cli_sha256):
         return "CLI_INTEGRITY"
-    if not auth.model or not auth.cli_version or not auth.ready():
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", auth.model) or not auth.cli_version or not auth.ready():
         return "READINESS_UNKNOWN"
     return None
 
@@ -106,7 +116,9 @@ def _command(auth, out, worker):
     # Linux namespace; Windows must host the adapter inside a dedicated WSL
     # Linux environment. No Windows host drive, network, or user home mounted.
     return ["/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
-            "--die-with-parent", "--new-session", "--ro-bind", "/usr", "/usr",
+            "--die-with-parent", "--new-session", "--ro-bind", "/usr/bin", "/usr/bin",
+            "--ro-bind", "/usr/lib", "/usr/lib", "--ro-bind", "/usr/lib64", "/usr/lib64",
+            "--ro-bind", "/usr/share", "/usr/share",
             "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
             "--symlink", "usr/lib64", "/lib64", "--proc", "/proc", "--dev", "/dev",
             "--tmpfs", "/tmp", "--dir", "/etc", "--clearenv", "--setenv", "HOME", "/tmp",
@@ -170,8 +182,19 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                         pass
             threading.Thread(target=reader, daemon=True).start()
             def send(obj):
-                proc.stdin.write(json.dumps(obj).encode() + b"\n")
-                proc.stdin.flush()
+                data = memoryview(json.dumps(obj).encode() + b"\n")
+                if len(data) > 4_000_000:
+                    raise ValueError("relay frame")
+                fd = proc.stdin.fileno()
+                os.set_blocking(fd, False)
+                while data:
+                    if stopped() or not auth.ready() or proc.poll() is not None:
+                        raise RuntimeError("send stopped")
+                    if select.select([], [fd], [], .2)[1]:
+                        try:
+                            data = data[os.write(fd, data):]
+                        except BlockingIOError:
+                            pass
             send(dict(prompt=req.prompt, branch=req.branch, base=auth.base_sha,
                       model=auth.model, version=auth.cli_version))
             completed = False
@@ -186,6 +209,10 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                     if line is None:
                         break
                     msg = json.loads(line)
+                    if not isinstance(msg, dict) or completed:
+                        completed = False
+                        code = "INVALID_WORKER_EVENT"
+                        break
                     if "call" in msg:
                         if calls >= req.calls:
                             code = "ATTEMPT_BUDGET"
@@ -213,7 +240,7 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                     return result("CANCELLED", "UNKNOWN", "STOP_OR_DEADLINE")
                 if not auth.ready():
                     return result("BLOCKED", "UNKNOWN", "READINESS_REVOKED")
-                if not completed or proc.poll() != 0:
+                if not completed or calls == 0 or proc.poll() != 0:
                     return result("UNCERTAIN", "UNKNOWN", code)
             finally:
                 _terminate(proc)
@@ -234,7 +261,11 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
             return result("SUCCESS", "CONFIRMED", "REMOTE_COMMIT_VERIFIED",
                           commit=commit, bundle_sha256=_file_sha(bundle),
                           tests="NOT_INDEPENDENTLY_VERIFIED", usage="LOCAL_ATTEMPTS_ONLY")
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
+        if started and stopped():
+            return result("CANCELLED", "UNKNOWN", "STOP_OR_DEADLINE")
+        if isinstance(exc, RelayFailure):
+            return result("BLOCKED", "UNKNOWN" if started else "NONE", exc.code)
         return result("UNCERTAIN" if started else "BLOCKED",
                       "UNKNOWN" if started else "NONE", "ADAPTER_ERROR")
     finally:

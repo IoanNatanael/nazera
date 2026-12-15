@@ -1,13 +1,12 @@
-"""Settings Page (Stage 1 Overhaul) — 4 clear sections with synchronized primary executor control."""
+"""Settings — fixed execution fallback order and separate NEXUS dialogue controls."""
 
 from __future__ import annotations
 
 import re
 from typing import Any
 
-from PySide6.QtCore import QEvent, Qt, Signal, QTimer
+from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtWidgets import (
-    QBoxLayout,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -32,10 +31,8 @@ from PySide6.QtWidgets import (
 from nexus_orchestrator import DEFAULT_NEMOTRON_MODEL, VALID_SANDBOXES, find_codex
 from nexus_ui.backend import BROWSER_MODES
 from nexus_ui.ops_helpers import (
-    EXECUTOR_PRESETS,
     SANDBOX_OPTIONS,
     plan_protected_settings,
-    apply_executor_preset,
     sandbox_label_for,
 )
 from nexus_ui.team_page import TeamPage
@@ -120,9 +117,9 @@ class SettingsPage(QWidget):
             "nexus_dialog_mode": (self.dialog_mode_combo, lambda w: w.currentData()),
             "auto_sync_coordinator": (self.coord_sync_chk, lambda w: "1" if w.isChecked() else "0"),
             "opencode_text_fallback": (self.opencode_text, lambda w: "1" if w.isChecked() else "0"),
-            "ollama_fallback": (self.reserve_combo, lambda w: self._reserve_value("ollama_fallback")),
-            "secondary_provider": (self.reserve_combo, lambda w: self._reserve_value("secondary_provider")),
-            "local_fallback_night_off": (self.reserve_combo, lambda w: self._reserve_value("local_fallback_night_off")),
+            "ollama_fallback": (self.ornith_enabled, lambda w: self._reserve_value("ollama_fallback")),
+            "secondary_provider": (self.ornith_enabled, lambda w: self._reserve_value("secondary_provider")),
+            "local_fallback_night_off": (self.ornith_enabled, lambda w: self._reserve_value("local_fallback_night_off")),
         }
         self._protected_initial = {k: read(w) for k, (w, read) in self._protected_widgets.items()}
         self._protected_store = {k: self.backend.store.get_setting(k) for k in self._protected_widgets}
@@ -141,22 +138,8 @@ class SettingsPage(QWidget):
         self._models = [m["name"] for m in models if m.get("name")]
 
     def _sync_executor_from_store(self) -> None:
-        if getattr(self.backend, "_closed", False):
-            return
-        if getattr(self, "_executor_dirty", False):
-            return
-        pair = (self.backend.primary_provider(), self.backend.codex_mode())
-        cur = next((k for k, _, pp, cm in EXECUTOR_PRESETS if (pp, cm) == pair), "keep_existing")
-        idx = self.executor_preset_combo.findData(cur)
-        if idx >= 0 and idx != self.executor_preset_combo.currentIndex():
-            self.executor_preset_combo.blockSignals(True)
-            self.executor_preset_combo.setCurrentIndex(idx)
-            self.executor_preset_combo.blockSignals(False)
-        self._executor_original = (self.backend.primary_provider(), self.backend.codex_mode())
-        self.primary_provider_combo.setCurrentText(self._executor_original[0])
-        self._codex_mode_key = self._executor_original[1]
-        self._executor_dirty = False
-        self._refresh_roles()
+        if not getattr(self.backend, "_closed", False):
+            self._refresh_roles()
 
     def _make_scroll_page(self, title: str, subtitle: str = "", *, width: int = 860) -> tuple[QScrollArea, QVBoxLayout]:
         scroll = QScrollArea()
@@ -238,19 +221,42 @@ class SettingsPage(QWidget):
         button.clicked.connect(lambda: self._pick_model(button))
         return button
 
-    def eventFilter(self, watched, event):
-        if watched is getattr(self, "_exec_viewport", None) and event.type() == QEvent.Type.Resize:
-            direction = QBoxLayout.Direction.LeftToRight if event.size().width() >= 930 else QBoxLayout.Direction.TopToBottom
-            if direction != self._exec_pair.direction():
-                self._exec_pair.setDirection(direction)
-                self._exec_pair.setStretch(0, 1 if direction == QBoxLayout.Direction.LeftToRight else 0)
-                self._exec_pair.setStretch(1, 1 if direction == QBoxLayout.Direction.LeftToRight else 0)
-        return super().eventFilter(watched, event)
+    def _route_row(self, number: int, title: str, subtitle: str,
+                   control: QWidget | None = None) -> tuple[QWidget, QLabel]:
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 5, 0, 5)
+        layout.setSpacing(12)
+        badge = QLabel(str(number))
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setFixedSize(30, 30)
+        badge.setStyleSheet(
+            f"background: {BG_SIDEBAR}; color: {ACCENT_MINT}; border-radius: 15px; font-size: 15px; font-weight: 700;"
+        )
+        layout.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
+        body = QVBoxLayout()
+        body.setSpacing(4)
+        heading = QLabel(title)
+        heading.setWordWrap(True)
+        heading.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: 600;")
+        body.addWidget(heading)
+        body.addWidget(self._hint(subtitle))
+        state = self._hint()
+        body.addWidget(state)
+        if control is not None:
+            body.addWidget(control)
+        layout.addLayout(body, 1)
+        return row, state
+
+    def _reserve_choice(self) -> str:
+        if not self.ornith_enabled.isChecked():
+            return "off"
+        return "day" if self.ornith_day_only.isChecked() else "always"
 
     def _reserve_value(self, key: str) -> str:
         # Legacy installations may have only one of the two transfer flags
         # switched off. Saving an unrelated preference must preserve both.
-        choice = self.reserve_combo.currentData()
+        choice = self._reserve_choice()
         if choice == self._reserve_original or (choice == "off" and key == "local_fallback_night_off"):
             return self._reserve_stored[key]
         return {
@@ -273,26 +279,23 @@ class SettingsPage(QWidget):
             advice = ("Cu Autopilot activ, NEXUS răspunde la întrebări, semnalează blocaje și propune executanți. "
                       "Dacă Ornith este indisponibil, NEXUS folosește regulile.")
         self.dialog_hint.setText(advice)
-        preset = self.executor_preset_combo.currentData()
-        provider = "Codex" if self.primary_provider_combo.currentText() == "codex" else "Ollama"
-        role = {"primary": "principal", "secondary": "secundar", "disabled": "dezactivat"}.get(self._codex_mode_key, "necunoscut")
-        codex_first = preset == "codex" or (preset == "keep_existing" and provider == "Codex" and self._codex_mode_key == "primary")
-        self.opencode_text.setEnabled(codex_first)
-        route = ["Codex CLI"]
-        if self.opencode_text.isChecked():
-            route.append("OpenCode (Gemini)")
-        if self.reserve_combo.currentData() != "off":
-            route.append("Ornith 9B" + (" (07:00–22:00)" if self.reserve_combo.currentData() == "day" else ""))
+        self.ornith_day_only.setEnabled(self.ornith_enabled.isChecked())
+        pair = (self.backend.primary_provider(), self.backend.codex_mode())
+        self.route_codex_state.setText(
+            "Prima opțiune · " + ("CLI detectat" if self._codex_detected else "CLI nedetectat")
+            + (" · configurat" if pair == ("codex", "primary") else " · salvează pentru a aplica ordinea fixă")
+        )
+        self.route_opencode_state.setText(
+            "Rezervă 1 · " + ("autorizat în setări" if self.opencode_text.isChecked() else "neautorizat")
+            + " · " + ("CLI izolat detectat" if self._opencode_detected else "CLI izolat nedetectat")
+        )
+        reserve = self._reserve_choice()
+        self.route_ornith_state.setText("Rezervă 2 · " + {
+            "off": "dezactivată", "day": "07:00–22:00", "always": "oricând",
+        }[reserve])
         self.aml_route_hint.setText(
             "Ornith 9B · llama.cpp CUDA (Q4-128) · rezervă Ollama."
             if self.aml_enabled_chk.isChecked() else "Diagnosticul AML este oprit.")
-        if codex_first:
-            self.exec_hint.setText("Ordinea pentru misiuni locale eligibile\n" + " → ".join(route))
-            return
-        self.exec_hint.setText({
-            "ollama": "Ollama este executantul principal. Codex rămâne disponibil ca executant secundar.",
-            "ollama_only": "Ollama execută local. Codex este dezactivat.",
-        }.get(preset, f"Configurație existentă cu {provider} ca furnizor principal și Codex {role}. Alege o opțiune pentru a sincroniza rolurile."))
 
     def open_executors_section(self) -> None:
         self.cat_list.setCurrentRow(0)
@@ -316,16 +319,11 @@ class SettingsPage(QWidget):
         self.executor_tabs.tabBar().setExpanding(False)
         self.executor_tabs.setUsesScrollButtons(True)
         p_exec, l_exec = self._make_scroll_page(
-            "Creier & Executanți",
-            "NEXUS propune pașii următori. Coordonatorul decide misiunile, iar NEXUS le distribuie echipei.",
-            width=1220,
+            "Configurare",
+            "Ordinea de execuție este fixă. Autorizațiile și disponibilitatea decid dacă o rezervă poate prelua.",
+            width=940,
         )
         self.executor_tabs.addTab(p_exec, "Configurare")
-        self._exec_pair = QBoxLayout(QBoxLayout.Direction.TopToBottom)
-        self._exec_pair.setSpacing(12)
-        l_exec.addLayout(self._exec_pair)
-        self._exec_viewport = p_exec.viewport()
-        self._exec_viewport.installEventFilter(self)
 
         brain, form = self._executor_card("NEXUS și Coordonatorul")
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
@@ -345,82 +343,58 @@ class SettingsPage(QWidget):
         form.addRow(self.coord_sync_chk)
         self.dialog_hint = self._hint()
         form.addRow(self.dialog_hint)
-        self._exec_pair.addWidget(brain)
-
-        c_main, f_main = self._executor_card("Execuția misiunilor locale")
+        # Fixed numbered route: do not expose obsolete primary/secondary presets.
+        c_main, f_main = self._executor_card("Ordine de fallback")
         f_main.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
-        f_main.setVerticalSpacing(7)
-        pair = (self.backend.primary_provider(), self.backend.codex_mode())
-        cur_preset = next((k for k, _, pp, cm in EXECUTOR_PRESETS if (pp, cm) == pair), "keep_existing")
-        self.executor_preset_combo = QComboBox()
-        labels = {"codex": "Codex CLI", "ollama": "Ollama și Codex secundar", "ollama_only": "Doar Ollama"}
-        for p_key, p_lbl, _pp, _cm in EXECUTOR_PRESETS:
-            self.executor_preset_combo.addItem(labels.get(p_key, p_lbl), p_key)
-        self.executor_preset_combo.addItem("Păstrează configurația existentă", "keep_existing")
-        idx_p = self.executor_preset_combo.findData(cur_preset)
-        if idx_p >= 0:
-            self.executor_preset_combo.setCurrentIndex(idx_p)
-        self.executor_preset_combo.currentIndexChanged.connect(self._on_executor_preset_changed)
-        f_main.addRow("Executant principal", self.executor_preset_combo)
-        self.opencode_text = QCheckBox("Autorizez Gemini și confirm proiectul gratuit")
-        self.opencode_text.setChecked(self.backend.store.get_setting("opencode_text_fallback", "0") == "1")
-        f_main.addRow("Prima rezervă · OpenCode cu Gemini", self.opencode_text)
-        f_main.addRow(self._hint(
-            "Gemini poate primi textul misiunilor locale eligibile. "
-            "Maximum 3 apeluri per transfer. Cotele se configurează în Alternative."))
-
-        self.primary_provider_combo = QComboBox()
-        self.primary_provider_combo.addItems(["codex", "ollama"])
-        self.primary_provider_combo.setCurrentText(self.backend.primary_provider())
-        self.primary_provider_combo.hide()
-        self._codex_mode_key = self.backend.codex_mode()
-        self._executor_dirty = False
+        f_main.setVerticalSpacing(3)
         self._executor_original = (self.backend.primary_provider(), self.backend.codex_mode())
+        try:
+            self._codex_detected = bool(find_codex())
+        except (OSError, ValueError):
+            self._codex_detected = False
+        from nexus_opencode import LAB
+        self._opencode_detected = (LAB / "opencode").is_file()
+        reset = QPushButton("Reset blocaj Codex")
+        reset.setObjectName("GhostBtn")
+        reset.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        reset.clicked.connect(self.backend.reset_codex_block)
+        row, self.route_codex_state = self._route_row(
+            1, "Codex CLI", "Executant principal pentru misiunile locale atribuite Codex.", reset)
+        f_main.addRow(row)
 
-        # One selector expresses the effective policy. Existing values are only
-        # written when the operator changes the choice, even for legacy pairs.
-        self.reserve_combo = QComboBox()
-        self.reserve_combo.addItem("Doar între 07:00 și 22:00", "day")
-        self.reserve_combo.addItem("Oricând", "always")
-        self.reserve_combo.addItem("Fără rezervă locală", "off")
+        self.opencode_text = QCheckBox("Autorizez transferul textului eligibil și confirm proiectul Gemini gratuit")
+        self.opencode_text.setChecked(self.backend.store.get_setting("opencode_text_fallback", "0") == "1")
+        self.opencode_text.setToolTip("Maximum 3 apeluri per transfer text. Fișierele și execuția engineering au aprobare separată.")
+        row, self.route_opencode_state = self._route_row(
+            2, "OpenCode · Gemini", "Preia dacă Codex este indisponibil. În caz de eșec, NEXUS consemnează motivul.", self.opencode_text)
+        f_main.addRow(row)
+
         self._reserve_stored = {k: self.backend.store.get_setting(k, default) for k, default in (
             ("local_fallback_night_off", "1"), ("secondary_provider", "ollama"), ("ollama_fallback", "1"))}
-        reserve = "day" if self._reserve_stored["local_fallback_night_off"] == "1" else "always"
-        if self._reserve_stored["secondary_provider"] != "ollama" or self._reserve_stored["ollama_fallback"] != "1":
-            reserve = "off"
-        self._reserve_original = reserve
-        self.reserve_combo.setCurrentIndex(self.reserve_combo.findData(reserve))
-        f_main.addRow("Ultima rezervă · Ornith 9B", self.reserve_combo)
-        self.exec_hint = self._hint()
-        f_main.addRow(self.exec_hint)
-        f_main.addRow(self._hint("Coordonatorul poate alege un alt executant autorizat pentru o misiune."))
-        self._exec_pair.addWidget(c_main)
+        ornith_controls = QWidget()
+        ornith_layout = QVBoxLayout(ornith_controls)
+        ornith_layout.setContentsMargins(0, 0, 0, 0)
+        ornith_layout.setSpacing(4)
+        self.ornith_enabled = QCheckBox("Permite ultima rezervă")
+        self.ornith_enabled.setChecked(self._reserve_stored["secondary_provider"] == "ollama"
+                                       and self._reserve_stored["ollama_fallback"] == "1")
+        self.ornith_day_only = QCheckBox("Limitează rezerva la 07:00–22:00")
+        self.ornith_day_only.setChecked(self._reserve_stored["local_fallback_night_off"] == "1")
+        ornith_layout.addWidget(self.ornith_enabled)
+        ornith_layout.addWidget(self.ornith_day_only)
+        self._reserve_original = self._reserve_choice()
+        row, self.route_ornith_state = self._route_row(
+            3, "Ornith 9B", "Ultima rezervă locală, numai după evaluarea OpenCode.", ornith_controls)
+        f_main.addRow(row)
+        f_main.addRow(self._hint("Dacă nicio rută nu este eligibilă, NEXUS raportează blocajul Coordonatorului. "
+                                 "Mandatele cu executant explicit delegat și aprobările de acces rămân valabile."))
+        l_exec.addWidget(c_main)
+        l_exec.addWidget(brain)
         self.dialog_mode_combo.currentIndexChanged.connect(self._refresh_roles)
         self.coord_sync_chk.toggled.connect(self._refresh_roles)
-        self.executor_preset_combo.currentIndexChanged.connect(self._refresh_roles)
         self.opencode_text.toggled.connect(self._refresh_roles)
-        self.reserve_combo.currentIndexChanged.connect(self._refresh_roles)
-
-        try:
-            codex_exe = find_codex()
-        except (OSError, ValueError):
-            codex_exe = None
-        nemo_rt = self.backend.nemotron_runtime_status() if hasattr(self.backend, "nemotron_runtime_status") else {}
-        status_card = QFrame()
-        status_card.setObjectName("ExecutorStatus")
-        status_card.setStyleSheet(f"QFrame#ExecutorStatus {{ background: transparent; border-top: 1px solid {BORDER_SUBTLE}; }}")
-        sl = QHBoxLayout(status_card)
-        sl.setContentsMargins(0, 8, 0, 8)
-        nemo_state = "conectat" if nemo_rt.get("connected") else ("configurat" if nemo_rt.get("configured") else "neconfigurat")
-        from nexus_opencode import LAB
-        opencode_state = "detectat" if (LAB / "opencode").is_file() else "lipsește executabilul izolat"
-        self.exec_status_lbl = self._hint(f"Codex CLI {'detectat' if codex_exe else 'nedetectat'}   ·   OpenCode {opencode_state}   ·   Nemotron {nemo_state}")
-        sl.addWidget(self.exec_status_lbl, 1)
-        btn_reset_cx = QPushButton("Reset blocaj Codex")
-        btn_reset_cx.setObjectName("GhostBtn")
-        btn_reset_cx.clicked.connect(self.backend.reset_codex_block)
-        sl.addWidget(btn_reset_cx)
-        l_exec.addWidget(status_card)
+        self.ornith_enabled.toggled.connect(self._refresh_roles)
+        self.ornith_day_only.toggled.connect(self._refresh_roles)
 
         p_models, l_models = self._make_scroll_page("Codex", "Model și nivel de raționament pentru misiunile Codex.")
         self.executor_tabs.addTab(p_models, "Codex")
@@ -496,7 +470,7 @@ class SettingsPage(QWidget):
         self.nemotron_free_only_chk.setChecked(self.backend.store.get_setting("nemotron_free_only_confirmed", "0") == "1")
         approval.addRow(self.nemotron_free_only_chk)
         approval.addRow(self._hint("Confirmă politica de cost pentru contul NVIDIA configurat. Nemotron necesită ambele aprobări."))
-        l_candidates.addWidget(self._hint("Autorizează OpenCode în Configurare → Prima rezervă. Aici poți verifica instalarea și modifica limitele Gemini."))
+        l_candidates.addWidget(self._hint("Autorizează OpenCode în Configurare → Ordine de fallback. Aici poți verifica instalarea și modifica limitele Gemini."))
         from aml.provider_qualification import candidate_inventory
         candidate_status = QLabel("Apasă Verifică local pentru a detecta OpenCode și cheia Gemini din mediu.")
         candidate_status.setWordWrap(True)
@@ -736,19 +710,6 @@ class SettingsPage(QWidget):
 
         self.stack.addWidget(p_sys)
 
-    def _on_executor_preset_changed(self, *_args: Any) -> None:
-        preset_key = str(self.executor_preset_combo.currentData() or "keep_existing")
-        if preset_key == "keep_existing":
-            pp, cm = self.backend.primary_provider(), self.backend.codex_mode()
-            self.primary_provider_combo.setCurrentText(pp)
-            self._codex_mode_key = cm
-            self._executor_dirty = False
-            return
-        pp, cm = apply_executor_preset(preset_key)
-        self.primary_provider_combo.setCurrentText(pp)
-        self._codex_mode_key = cm
-        self._executor_dirty = True
-
     def _on_sandbox_changed(self, *_args: Any) -> None:
         code = str(self.sandbox_combo.currentData() or "workspace-write")
         self.sandbox_btn.setText(code)
@@ -808,11 +769,11 @@ class SettingsPage(QWidget):
             widget_values = {k: read(w) for k, (w, read) in self._protected_widgets.items()}
             stored_values = {k: self.backend.store.get_setting(k) for k in self._protected_widgets}
             changes = plan_protected_settings(
-                (pp, cm), self._executor_original, str(self.executor_preset_combo.currentData()), self._executor_dirty,
+                (pp, cm), self._executor_original, "codex", self._executor_original != ("codex", "primary"),
                 sb, self._sandbox_original, str(self.sandbox_combo.currentData()), self._sandbox_dirty,
                 widget_values, self._protected_initial, stored_values, self._protected_store,
             )
-            reserve_changed = self.reserve_combo.currentData() != self._reserve_original
+            reserve_changed = self._reserve_choice() != self._reserve_original
             if changes is None or (reserve_changed and any(
                     stored_values[k] != self._protected_store[k] for k in self._reserve_stored)):
                 self.save_lbl.setText("Setări schimbate între timp. Redeschide setările înainte de a salva.")
@@ -857,8 +818,8 @@ class SettingsPage(QWidget):
         self.backend.store.set_setting("reduced_motion", "1" if self.reduced_motion_chk.isChecked() else "0")
 
         self._reserve_stored = {k: widget_values[k] for k in self._reserve_stored}
-        self._reserve_original = self.reserve_combo.currentData()
-        self._executor_dirty = self._sandbox_dirty = False
+        self._reserve_original = self._reserve_choice()
+        self._sandbox_dirty = False
         self._executor_original = (pp, cm)
         self._sandbox_original = sb
         self._protected_initial = {k: read(w) for k, (w, read) in self._protected_widgets.items()}
@@ -867,4 +828,4 @@ class SettingsPage(QWidget):
         self.save_lbl.setText("Salvat.")
         if hasattr(self.backend, "aml_state_changed"):
             self.backend.aml_state_changed.emit()
-        self.backend.status_message.emit(f"Setări salvate (executant: {pp}, acces: {sandbox_label_for(sb).split('(')[0].strip()}).")
+        self.backend.status_message.emit(f"Setări salvate (Codex → OpenCode → Ornith, acces: {sandbox_label_for(sb).split('(')[0].strip()}).")

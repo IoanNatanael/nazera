@@ -29,7 +29,7 @@ def context(tid='E03',version='fixture-v1',out=2048,seconds=90):
         expected_effective=dict(max_output_tokens=out,temperature=.2,timeout_seconds=seconds))
 
 def catalog(out=2048):
-    return dict(updated=1,catalog={MODEL:dict(version='catalog-fixture-1',present=True,
+    return dict(updated=1,profiles={},probes={},catalog={MODEL:dict(version='catalog-fixture-1',present=True,
         candidate=True,alias=False,input=8192,output=out)})
 
 class ClassicQualification(unittest.TestCase):
@@ -37,7 +37,13 @@ class ClassicQualification(unittest.TestCase):
         global g, il
         from ci_check import test_env
         root=Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.dict(os.environ,test_env(root),clear=True))
+        env=test_env(root)
+        env['NAZERA_SESSION_POLICY']='restricted'
+        self.enterContext(patch.dict(os.environ,env,clear=True))
+        import restricted_policy
+        self.assertTrue(restricted_policy.RESTRICTED_SESSION)
+        self.assertEqual(os.environ['NAZERA_SESSION_POLICY'],'restricted')
+        self.addCleanup(self.assertEqual,os.environ.get('NAZERA_SESSION_POLICY'),'restricted')
         import storage_paths
         self.enterContext(patch.object(storage_paths,'_session_paths',None))
         import credentials
@@ -117,18 +123,34 @@ class ClassicQualification(unittest.TestCase):
             response.read1.side_effect=[json.dumps(payload).encode(),b'']
             return response
         reads=0
+        drift_deliveries=[]
         def load():
             nonlocal reads
-            # Count adapter catalog loads only, not registry reads by quota/guard.
+            # Direct replacement preserves the real adapter caller frame.
             import sys
-            if sys._getframe(1).f_globals.get('__name__')=='gemini_api':
+            caller=sys._getframe(1)
+            if caller.f_globals.get('__name__')=='gemini_api':
                 reads+=1
-                if drift is not None and reads>=3:return drift
+                if drift is not None and reads==3:
+                    active=a.current()
+                    self.assertIsNotNone(active)
+                    self.assertEqual(caller.f_code.co_name,'_generate_impl')
+                    self.assertTrue(active.effect_used)
+                    self.assertFalse(active.transport_claimed)
+                    receipt=a.control().quota_receipt(active.execution_id)
+                    self.assertTrue(receipt)
+                    self.assertTrue(g.quotas.reservation_matches(
+                        active.execution_id,MODEL,int(receipt.split(':')[1])))
+                    # Compare independently with initial catalog; record the exact
+                    # returned snapshot and durable reservation before refusal.
+                    self.assertNotEqual(drift,catalog())
+                    drift_deliveries.append((active.execution_id,receipt,drift))
+                    return drift
             return initial if initial is not None else catalog()
         with ExitStack() as stack:
             for name,value in [('KEY','synthetic-key'),('FREE',True),('ENABLED',{MODEL}),('USAGE',dict(g.USAGE)),('VERIFIED',set()),('TESTED',False)]:
                 stack.enter_context(patch.object(g,name,value))
-            stack.enter_context(patch.object(g.registry,'load',side_effect=load))
+            stack.enter_context(patch.object(g.registry,'load',new=load))
             stack.enter_context(patch.object(a,'operator_session',side_effect=bounded))
             opener=Mock();opener.open.side_effect=open_wire
             stack.enter_context(patch.object(net,'_build_opener',return_value=opener))
@@ -141,6 +163,24 @@ class ClassicQualification(unittest.TestCase):
             rec=il.run('gemini',MODEL,tid,authorized=True,mode=g.CLASSIC_MODE,context=c)
             self.assertEqual(opener.open.call_count,wire_count)
             self.assertEqual(fake.sendall.call_count,0 if revoke or stop else wire_count)
+            if drift is not None:
+                self.assertEqual(reads,3)
+                self.assertEqual(len(drift_deliveries),1)
+                execution_id,receipt,snapshot=drift_deliveries[0]
+                self.assertIs(snapshot,drift)
+                q=rec['qualification']
+                self.assertEqual(q['execution_id'],execution_id)
+                self.assertEqual(q['quota_receipt'],receipt)
+                self.assertTrue(q['reserved'])
+                self.assertFalse(q['attempted'])
+                self.assertFalse(q['transport_started'])
+                self.assertFalse(q['response_received'])
+                self.assertEqual(rec['usage']['requests'],0)
+                self.assertEqual(q['attempt_state'],'reserved_refused')
+                self.assertFalse(q['eligible'])
+                self.assertEqual(a.control().quota_receipt(execution_id),receipt)
+                self.assertTrue(g.quotas.reservation_matches(execution_id,MODEL,int(receipt.split(':')[1])))
+                self.assertEqual(il.get(rec['id'])['qualification'],q)
             if wire_count:
                 sent=json.loads(opener.open.call_args.args[0].data)
                 self.assertEqual(sent,dict(contents=[dict(parts=[dict(text=il.TESTS[tid]['prompt'])])],

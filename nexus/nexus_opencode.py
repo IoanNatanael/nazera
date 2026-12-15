@@ -198,15 +198,25 @@ def run(model,remaining,reserve,spent=0,*,job=None,cancel=None):
     if job: return finished and (folder/"checkpoint.json").exists() and proc.returncode==0
     return finished and all((folder/f).is_file() for f in FILES)
 
-def text_fallback(store, prompt, cancel=None):
-    """Run the pinned OpenCode worker in a disposable, empty workspace."""
-    import tempfile, sqlite3
+def text_fallback_detailed(store, prompt, cancel=None):
+    """Text-only fallback with safe diagnostic codes. Never expose API keys or raw logs."""
+    import tempfile, sqlite3, shutil
+
+    def fail(code, detail):
+        return dict(ok=False, response='', code=code, detail=detail)
+
+    if cancel and cancel.is_set():
+        return fail('CANCELLED', 'Operator STOP.')
     if store.get_setting('opencode_text_fallback', '0') != '1':
-        return None
-    if not os.environ.get('GEMINI_API_KEY') or (cancel and cancel.is_set()):
-        return None
-    if not (LAB/'opencode').is_file() or len(prompt.encode()) > 180000:
-        return None
+        return fail('NOT_AUTHORIZED', 'OpenCode/Gemini nu este autorizat în Configurare → Prima rezervă.')
+    if not os.environ.get('GEMINI_API_KEY'):
+        return fail('MISSING_API_KEY', 'GEMINI_API_KEY lipsește din mediul NEXUS.')
+    if not (LAB/'opencode').is_file():
+        return fail('MISSING_ISOLATED_CLI', 'Executabilul OpenCode izolat lipsește.')
+    if not shutil.which('wsl.exe'):
+        return fail('MISSING_WSL', 'WSL nu este disponibil pentru sandboxul OpenCode.')
+    if len(prompt.encode()) > 180000:
+        return fail('PROMPT_TOO_LARGE', 'Textul depășește limita autorizată.')
     try:
         with tempfile.TemporaryDirectory(prefix='nexus-opencode-text-') as tmp:
             folder = Path(tmp)/'reply'
@@ -214,13 +224,27 @@ def text_fallback(store, prompt, cancel=None):
                        task='Fără instrumente sau acces la fișiere. Răspunde doar pe baza textului. '
                             'Dacă ai nevoie de acces extern sau operații locale, răspunde BLOCKED.\n'+prompt,
                        text_only=True, source={}, write=[], commands=[])
-            if not run('gemini-auto', 3, 0, job=job, cancel=cancel):
-                return None
+            ok = run('gemini-auto', 3, 0, job=job, cancel=cancel)
+            if cancel and cancel.is_set():
+                return fail('CANCELLED', 'Operator STOP.')
+            audit = folder/'audit.jsonl'
+            if not audit.is_file():
+                return fail('NO_AUDIT', 'OpenCode nu a furnizat jurnalul de execuție.')
+            rows = [json.loads(line) for line in audit.read_text(encoding='utf8').splitlines()]
+            # Only known diagnostic categories may leave the temporary workspace.
+            allowed = {'AGENT_LIMIT', 'DAILY_LIMIT', 'TPM_LIMIT', 'RPM_LIMIT',
+                       'payload limit', 'call guard', 'TimeoutError', 'URLError',
+                       'unauthorized change'}
+            stops = [r.get('stop') for r in rows if 'stop' in r]
+            if stops:
+                code = stops[-1] if isinstance(stops[-1], str) and stops[-1] in allowed else 'RUN_GUARD'
+                return fail(code, 'OpenCode oprit de transport/buget/sandbox: ' + code)
+            if not ok:
+                http = [r['http'] for r in rows if type(r.get('http')) is int]
+                detail = ('Ultimul HTTP: ' + str(http[-1]) + '.') if http else 'Procesul izolat nu a terminat cu succes.'
+                return fail('RUN_FAILED', detail)
             parts = []
-            for line in (folder/'audit.jsonl').read_text(encoding='utf8').splitlines():
-                row = json.loads(line)
-                if 'stop' in row:
-                    return None
+            for row in rows:
                 if 'event' not in row:
                     continue
                 try:
@@ -228,14 +252,23 @@ def text_fallback(store, prompt, cancel=None):
                 except ValueError:
                     continue
                 if event.get('type') in ('error','tool_use'):
-                    return None
+                    return fail('INVALID_TEXT_RESULT', 'OpenCode a raportat eroare sau a cerut instrumente.')
                 if event.get('type') == 'text':
                     parts.append(event['part']['text'])
             answer = '\n'.join(parts).strip()
-            if answer and not answer.upper().startswith(('BLOCKED','UNCERTAIN')):
-                return answer
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, AttributeError, sqlite3.Error):
-        return None
+            if answer and not answer.upper().startswith(('BLOCKED','UNCERTAIN','CLARIFY')):
+                return dict(ok=True, response=answer, code='OK', detail='Rezultat text disponibil.')
+            return fail('NO_USABLE_RESULT', 'Răspuns absent, blocat sau incert.')
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, AttributeError, sqlite3.Error) as exc:
+        # Never forward exception messages, which may contain local paths or credentials.
+        code = 'CLI_INTEGRITY' if isinstance(exc, ValueError) and str(exc) == 'CLI integrity' else type(exc).__name__
+        return fail(code, 'Transport OpenCode eșuat: ' + code)
+
+
+def text_fallback(store, prompt, cancel=None):
+    """Compatibility API for callers that only require the text."""
+    result = text_fallback_detailed(store, prompt, cancel)
+    return result['response'] if result['ok'] else None
 
 
 if __name__=='__main__':

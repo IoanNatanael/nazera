@@ -33,8 +33,8 @@ def recover(job, config_path):
         if raw.get('repo') != REPO:
             return unknown('RECOVERY_REPO_MISMATCH')
         root = Path(raw['evidence_root']).resolve(strict=True)
-        workroot = Path(raw['workspace_root']).resolve(strict=True)
-        if not root.is_dir() or not workroot.is_dir() or root.is_relative_to(workroot) or workroot.is_relative_to(root):
+        workroot = Path(raw['workspace_root']).resolve()
+        if not root.is_dir() or root.is_relative_to(workroot) or workroot.is_relative_to(root):
             return unknown('RECOVERY_ROOT_INVALID')
         journal = Attempt(root, job['mission_id'], job['attempt_id'])
         work = workroot / journal.key
@@ -72,12 +72,12 @@ def recover(job, config_path):
         if job.get('model') not in (None,'','default',saved.model):
             return unknown('RECOVERY_IDENTITY_CONFLICT')
         seal_path = journal.path/'final.seal.json'
-        if not seal_path.exists():
-            return unknown('RECOVERY_LEGACY_UNSEALED')
-        seal = json.loads(_read(seal_path, 4096))
-        if seal != {'identity_sha256':hashlib.sha256(ident_raw).hexdigest(),
-                    'final_sha256':hashlib.sha256(final_raw).hexdigest()}:
-            return unknown('RECOVERY_FINAL_HASH_MISMATCH')
+        sealed = seal_path.exists() or seal_path.is_symlink()
+        if sealed:
+            seal = json.loads(_read(seal_path, 4096))
+            if seal != {'identity_sha256':hashlib.sha256(ident_raw).hexdigest(),
+                        'final_sha256':hashlib.sha256(final_raw).hexdigest()}:
+                return unknown('RECOVERY_FINAL_HASH_MISMATCH')
         events = journal.path/'events.jsonl'
         actual = _read(events, MAX_BYTES) if events.exists() or events.is_symlink() else b''
         if identity.get('mode') != 'TEXT':
@@ -89,6 +89,10 @@ def recover(job, config_path):
         elif actual:
             return unknown('RECOVERY_UNEXPECTED_EVENTS')
         result = _summary(None,journal,saved,work)
+        if not sealed:
+            # Preserve the existence and identity of legacy evidence, but do
+            # not elevate unsealed final status or text to verified success.
+            return unknown('RECOVERY_LEGACY_UNSEALED')
         return replace(result, fallback_safe=False, evidence=dict(result.evidence,
             recovery='VERIFIED' if result.effect != 'UNKNOWN' else 'PARTIAL', original_reason=result.reason_code,
             workspace_present=work.is_dir() and not work.is_symlink()))

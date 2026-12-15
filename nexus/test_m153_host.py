@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 import threading
+import subprocess
+import sys
 import time
 import unittest
 from unittest.mock import patch
@@ -44,6 +46,14 @@ class PracticalTests(unittest.TestCase):
         self.assertFalse(saved.fallback_safe)
         self.assertEqual(self.launch.call_count,2)
         self.assertEqual(self.opener.open.call_count,2)
+        # Actual subprocess entry protocol, on Linux (not Windows WSL).
+        reply=subprocess.run([sys.executable,'-B',str(Path(__file__).with_name('nexus_opencode_host.py')),
+            '--recover',str(self.config_path)],input=json.dumps(first)+'\n',text=True,
+            capture_output=True,timeout=10,check=True)
+        self.assertEqual(json.loads(reply.stdout)['evidence']['recovery'],'VERIFIED')
+        duplicate=execute_host(first,str(self.config_path),self.cancel)
+        self.assertEqual(duplicate.evidence['recovery'],'VERIFIED')
+        self.assertEqual(self.launch.call_count,2)
         mismatch=recover(dict(first,prompt=first['prompt']+' changed'),str(self.config_path))
         self.assertEqual(mismatch.reason_code,'RECOVERY_IDENTITY_CONFLICT')
         self.assertEqual(recover(self.job(999),str(self.config_path)).reason_code,'RECOVERY_ATTEMPT_NOT_FOUND')
@@ -55,6 +65,12 @@ class PracticalTests(unittest.TestCase):
         journal=Path(result.evidence['evidence_path'])
         final=journal/'final.json'
         original=final.read_bytes()
+        seal=journal/'final.seal.json'
+        original_seal=seal.read_bytes()
+        seal.unlink()
+        self.assertEqual(recover(job,str(self.config_path)).reason_code,'RECOVERY_LEGACY_UNSEALED')
+        seal.write_bytes(original_seal)
+        seal.chmod(0o600)
         final.write_bytes(original+b' ')
         self.assertEqual(recover(job,str(self.config_path)).reason_code,'RECOVERY_FINAL_HASH_MISMATCH')
         final.write_bytes(original)
@@ -77,12 +93,17 @@ class PracticalTests(unittest.TestCase):
         self.assertFalse(raw['allow_git_delivery'])
         self.assertNotIn('write_askpass',raw)
         self.assertEqual(check(args.config,self.job())['status'],'OFFLINE_PREFLIGHT_PASS')
+        self.assertEqual(check(args.config,self.job(refresh_source=True))['reason'],'SOURCE_REFRESH_NOT_AUTHORIZED')
         self.assertEqual(check(str(self.root/'missing'),self.job())['reason'],'PROJECT_HOST_CONFIG_MISSING')
         self.observation['expires']=0
         self.obs.write_text(json.dumps(self.observation))
         self.assertEqual(check(args.config,self.job())['reason'],'READINESS_UNKNOWN')
         Path(raw['stop_file']).touch()
         self.assertEqual(check(args.config,self.job())['reason'],'STOP_OR_PAUSE')
+        Path(raw['stop_file']).unlink()
+        raw['authority_expires']=0
+        Path(args.config).write_text(json.dumps(raw))
+        self.assertEqual(check(args.config,self.job())['reason'],'PROJECT_AUTHORITY_OR_DEADLINE_EXPIRED')
         self.launch.assert_not_called()
         self.opener.open.assert_not_called()
 

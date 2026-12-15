@@ -1,6 +1,7 @@
 """One-time native/WSL host setup and offline preflight; never invokes inference."""
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -22,7 +23,7 @@ def configure(args):
         raise HostBlocked('HOST_CLI_OR_POLICY_INTEGRITY')
     if not os.access(cli,os.X_OK) or not os.access(policy,os.X_OK):
         raise HostBlocked('HOST_CLI_OR_POLICY_NOT_EXECUTABLE')
-    if args.authority_expires <= time.time():
+    if not math.isfinite(args.authority_expires) or args.authority_expires <= time.time():
         raise HostBlocked('PROJECT_AUTHORITY_EXPIRED')
     version = subprocess.check_output([str(cli),'--version'],env={'PATH':os.defpath},
                                       cwd=policy.parent,stderr=subprocess.DEVNULL,timeout=5).decode().strip()

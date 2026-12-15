@@ -286,13 +286,16 @@ def _host_config(config_path, spec, job, cancel):
         if not outside(p) or not os.access(p,os.X_OK):
             raise HostBlocked("HOST_CREDENTIAL_SCOPE")
         return p
-    def refresh():
-        if spec is None or not spec["refresh_source"]:
-            return
+    read_askpass = None
+    if spec is not None and spec["refresh_source"]:
         if raw.get("allow_refresh") is not True:
             raise HostBlocked("SOURCE_REFRESH_NOT_AUTHORIZED")
+        read_askpass = askpass("read_askpass")
+    def refresh():
+        if read_askpass is None:
+            return
         refresh_mirror(roots["mirror"],spec["source_ref"],spec["source_commit"],
-                       askpass=askpass("read_askpass"),
+                       askpass=read_askpass,
                        ready=lambda: checked_policy("refresh",REPO,spec["source_ref"]),
                        deadline=expiry,cancel=combined)
     publish = None
@@ -384,25 +387,6 @@ def _request(job,conf,spec,workspace,pin):
                    delivery=spec["delivery"],tests=tuple(tuple(c) for c in spec["tests"]))
 
 
-def _prior_engineering(job,conf,spec,journal,workspace):
-    try:
-        identity=journal.identity()
-        pin=identity["source_commit"]
-        if not HEX.fullmatch(pin) or (spec["source_commit"] and pin!=spec["source_commit"]):
-            raise ValueError("source mismatch")
-        req=_request(job,conf,spec,workspace,pin)
-        if identity["request_sha256"]!=hashlib.sha256(repr(req).encode()).hexdigest():
-            raise ValueError("identity mismatch")
-        saved=journal.prior()
-        if not saved:
-            raise ValueError("incomplete")
-        return _summary(conf,journal,Result(**saved),workspace)
-    except Exception:
-        return blocked("ATTEMPT_RECONCILIATION_REQUIRED",effect="UNKNOWN",status="UNCERTAIN",
-                       attempt_key=journal.key,evidence_path=str(journal.path),
-                       workspace_path=str(workspace))
-
-
 def _text_response(reply):
     raw=base64.b64decode(reply["body"],validate=True)
     parts=[]
@@ -428,7 +412,7 @@ def _text_response(reply):
     return answer
 
 
-def _execute_text(job,conf,combined):
+def _execute_text(job,conf,combined,config_path):
     """Same Gemini transport and quota guard, without CLI/tools or repo access."""
     journal=Attempt(conf.evidence_root,job["mission_id"],job["attempt_id"])
     ident={"mode":"TEXT","request_sha256":hashlib.sha256(json.dumps(
@@ -436,11 +420,8 @@ def _execute_text(job,conf,combined):
     evidence={"attempt_key":journal.key,"evidence_path":str(journal.path),
               "delivery":"TEXT_ONLY","engineering_executed":False}
     if not journal.claim(ident):
-        prior=journal.prior()
-        if journal.identity()==ident and prior:
-            return Result(**prior)
-        return blocked("ATTEMPT_RECONCILIATION_REQUIRED",effect="UNKNOWN",
-                       status="UNCERTAIN",**evidence)
+        from nexus_opencode_recovery import recover
+        return recover(job,config_path)
     state=conf.provider_state()
     reason=readiness(conf,state)
     if combined.is_set():
@@ -506,15 +487,21 @@ def execute_host(job,config_path,cancel):
             spec=None
         else:
             spec=mandate(dict(id=job["mission_id"],scope=job["scope"],prompt=job["prompt"]))
+        from nexus_opencode_recovery import recover
+        # A durable existing attempt is historical evidence, not a new job.
+        _, raw = _json_file(config_path)
+        existing = Attempt(Path(raw["evidence_root"]),job["mission_id"],job["attempt_id"])
+        if existing.path.exists() or existing.path.is_symlink():
+            return recover(job,config_path)
         conf,combined,refresh=_host_config(config_path,spec,job,cancel)
         if combined.is_set():
             return blocked("STOP_OR_PAUSE",status="CANCELLED")
         if mode=="TEXT":
-            return _execute_text(job,conf,combined)
+            return _execute_text(job,conf,combined,config_path)
         journal=Attempt(conf.evidence_root,job["mission_id"],job["attempt_id"])
         workspace=conf.workspace_root/journal.key
         if journal.path.exists():
-            return _prior_engineering(job,conf,spec,journal,workspace)
+            return recover(job,config_path)
         state=conf.provider_state()
         reason=readiness(conf,state)
         if reason:
@@ -531,7 +518,7 @@ def execute_host(job,config_path,cancel):
     try:
         result=run_task(req,conf,combined)
         if result.reason_code=="ATTEMPT_ALREADY_RECORDED":
-            return _prior_engineering(job,conf,spec,journal,workspace)
+            return recover(job,config_path)
         return _summary(conf,journal,result,workspace)
     except Exception:
         return blocked("HOST_EXECUTION_OR_EVIDENCE_UNKNOWN",effect="UNKNOWN",status="UNCERTAIN",
@@ -617,7 +604,7 @@ def recover_host(job,cancel):
     config=os.environ.get("NEXUS_OPENCODE_PROJECT_CONFIG", "")
     if os.name=="nt":
         result=_wsl(job,config,cancel,recover_only=True)
-        if result.fallback_safe or result.effect=="NONE":
+        if result.fallback_safe or (result.effect=="NONE" and result.evidence.get("recovery")!="VERIFIED"):
             return blocked(result.reason_code,effect="UNKNOWN",status="UNCERTAIN")
         return result
     return recover(job,config or default_config())

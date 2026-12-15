@@ -29,19 +29,11 @@ def _choose(row, store, available):
     choices = row.get('executors')
     if not _valid_choices(row):
         return None
+    # Explicit executor allowlists are a constraint, not another routing
+    # preference. Ordinary local work is addressed to CODEX_1/2 directly.
     for candidate in choices:
-        if candidate not in available or (scope == 'REVIEW' and candidate != 'NEMOTRON'):
-            continue
-        if candidate.startswith('CODEX_') and store.get_setting('codex_mode', 'primary') not in ('primary', 'secondary'):
-            continue
-        if candidate == 'NEMOTRON':
-            from nexus_orchestrator import nemotron_authorization_error
-            if nemotron_authorization_error(store):
-                continue
-        if (candidate == 'OLLAMA_LOCAL' and store.get_setting('primary_provider') != 'ollama'
-                and not store.local_fallback_allowed()):
-            continue
-        return candidate
+        if candidate in ('CODEX_1', 'CODEX_2') and candidate in available and scope == 'LOCAL_AND_GIT':
+            return candidate
     return None
 
 

@@ -4126,6 +4126,13 @@ class LocalBridgeServer:
                                         bridge.on_change()
                                 self._send_json(200, {'ok': False, 'deferred_reply': True, 'error': reason})
                                 return
+                        # Persist a read-only direct request before the receipt/import commit.
+                        # A crash after the receipt must not erase a separate question to NEXUS.
+                        if live and extracted.get('decision', {}).get('outcome') != 'UNCERTAIN':
+                            from nexus_operational_requests import executor_availability_request
+                            if executor_availability_request(text):
+                                dialog.observe(text, h, _norm_url(origin_url),
+                                               active_report if report_id else None, 'REPLY_RECEIVED')
                         res = bridge.store.add_missions(
                             extracted['missions'],
                             source=f"bridge:{extracted['source']}",

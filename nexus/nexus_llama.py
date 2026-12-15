@@ -1,5 +1,10 @@
 """Bounded, tool-free Ornith transport for local advice and fixture qualification."""
 import hashlib
+import subprocess
+import socket
+import threading
+from pathlib import Path
+from urllib.error import URLError
 import time
 from aml.contracts import strict_json_loads
 from aml.models.profiles import ORNITH_BRAIN, resolve_ornith_role
@@ -76,3 +81,80 @@ def _request_json(model, messages, schema, *, role, evidence=None):
         return text  # Role-specific validation remains with the caller.
     finally:
         LOCAL_INFERENCE_LOCK.release()
+
+_SERVER_LOCK = threading.Lock()
+_server = None
+_next_start = 0.0
+
+
+def ensure_q4_server():
+    """Start the fixed local Q4-128 profile only when the port refuses connections."""
+    global _server, _next_start
+    from nexus_ornith_status import diagnose_runtime, _get_status
+    with _SERVER_LOCK:
+        try:
+            _get_status('/health')
+        except URLError as exc:
+            if not isinstance(exc.reason, (ConnectionRefusedError, TimeoutError)):
+                return False
+            try:
+                with socket.socket() as check:
+                    check.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                    check.bind(('127.0.0.1', 8080))
+            except OSError:
+                return False
+            if _server is not None and _server.poll() is None:
+                return False
+            if time.monotonic() < _next_start:
+                return False
+            _next_start = time.monotonic() + 60
+            folder = Path.home() / 'llama.cpp'
+            binary = folder / 'llama-server.exe'
+            model = Path.home() / '.ollama/models/blobs/sha256-af63361d2ac3ba2cb454f440842e345b926a50fe89cbdbe6a55160f32fc28e93'
+            if not binary.is_file() or not model.is_file():
+                return False
+            args = [str(binary), '-m', str(model), '--alias', ORNITH_MODEL,
+                    '--ctx-size', '16384', '--gpu-layers', 'auto', '--fit', 'on',
+                    '--fit-target', '128', '--cache-type-k', 'q4_0', '--cache-type-v', 'q4_0',
+                    '--parallel', '1', '--flash-attn', 'on', '--host', '127.0.0.1', '--port', '8080']
+            _server = subprocess.Popen(args, cwd=folder, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       creationflags=subprocess.CREATE_NO_WINDOW)
+        except (OSError, ValueError):
+            return False
+        for _ in range(60):
+            status = diagnose_runtime()
+            if status['status'] == 'SERVER_REPORTED_READY':
+                return True
+            if _server is None or _server.poll() is not None or status['health_http_status'] == 200:
+                return False
+            time.sleep(0.5)
+        return False
+
+def primary_ready():
+    from nexus_ornith_status import diagnose_runtime
+    return diagnose_runtime()['status'] == 'SERVER_REPORTED_READY'
+
+
+def local_completion(payload, timeout):
+    """Adapt local text requests to llama.cpp while preserving the caller's result shape."""
+    options = payload.get('options', {})
+    budget = min(4096, max(1, int(options.get('num_predict', 2048))))
+    body = dict(model=ORNITH_MODEL, messages=payload['messages'], stream=False,
+                temperature=options.get('temperature', 0), max_tokens=budget,
+                chat_template_kwargs={'enable_thinking': False})
+    schema = payload.get('format')
+    if schema:
+        body['response_format'] = {'type': 'json_object'}
+        if isinstance(schema, dict):
+            body['response_format']['schema'] = schema
+    response = _post_json('/v1/chat/completions', body, base_url=LLAMA_URL, timeout=timeout)
+    choices = response.get('choices') or []
+    if response.get('model') != ORNITH_MODEL or len(choices) != 1 or choices[0].get('finish_reason') != 'stop':
+        raise ValueError('Răspuns Ornith incomplet sau model neașteptat.')
+    message = choices[0]['message']
+    if message.get('tool_calls') or message.get('function_call') or not isinstance(message.get('content'), str):
+        raise ValueError('Răspuns Ornith nevalid.')
+    usage = response.get('usage') or {}
+    return dict(model=ORNITH_MODEL, message=message, done=True, done_reason='stop',
+                prompt_eval_count=usage.get('prompt_tokens', 0), eval_count=usage.get('completion_tokens', 0))

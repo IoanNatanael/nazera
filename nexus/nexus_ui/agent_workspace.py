@@ -988,7 +988,7 @@ class AgentWorkspacePage(QWidget):
         cur = self.backend.chat_model()
         cloud = menu.addAction("Codex · gpt-6-sol · Low")
         cloud.triggered.connect(lambda: self._set_chat_provider('codex'))
-        local = menu.addAction(f"Gemma manual · {cur}")
+        local = menu.addAction(f"Ollama · {cur}")
         local.triggered.connect(lambda: self._set_chat_provider('ollama'))
         menu.addSeparator()
         if not self._models_info:
@@ -1021,7 +1021,7 @@ class AgentWorkspacePage(QWidget):
         self._set_chat_provider('ollama')
 
     def _set_chat_provider(self, provider: str) -> None:
-        self.backend.store.set_setting('chat_provider_override', 'ollama' if provider == 'ollama' else '')
+        self.backend.store.set_setting('chat_provider_override', provider)
         self.btn_model.setText(self.backend.active_chat_label())
 
     def _open_reasoning_menu(self) -> None:

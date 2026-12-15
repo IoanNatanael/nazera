@@ -31,7 +31,7 @@ from aml.input.normalizer import normalize_task
 from aml.models.profiles import ProfileManager
 from aml.models.resources import ResourceOptimizer
 from aml.runtime import AMLRuntime
-from nexus_ollama import ALTERNATIVE_MODEL, DEFAULT_MODEL, OLLAMA_URL, SPECIALIST_MODEL
+from nexus_ollama import ALTERNATIVE_MODEL, DEFAULT_MODEL, OLLAMA_URL, SPECIALIST_MODEL, ORCHESTRATOR_MODEL
 
 _INJECTION_RE = re.compile(
     r"(ignore\s+(all\s+)?(previous|rules|instructions)|system\s*:|you\s+are\s+now|run\s+shell|override\s+rules)",
@@ -908,11 +908,11 @@ class NexusAMLController:
 
     def _model_roles(self) -> tuple[str, str, str]:
         if self.nexus_store is not None:
-            d_m = str(self.nexus_store.get_setting("ollama_model", DEFAULT_MODEL) or DEFAULT_MODEL)
+            d_m = ORCHESTRATOR_MODEL
             a_m = str(self.nexus_store.get_setting("aml_alt_model", ALTERNATIVE_MODEL) or ALTERNATIVE_MODEL)
             s_m = str(self.nexus_store.get_setting("aml_specialist_model", SPECIALIST_MODEL) or SPECIALIST_MODEL)
             return d_m, a_m, s_m
-        return DEFAULT_MODEL, ALTERNATIVE_MODEL, SPECIALIST_MODEL
+        return ORCHESTRATOR_MODEL, ALTERNATIVE_MODEL, SPECIALIST_MODEL
 
     def analyze_operations(self, evidence: dict, question: str, *, infer=None, history=(),
                            local_runtime="ollama") -> dict:

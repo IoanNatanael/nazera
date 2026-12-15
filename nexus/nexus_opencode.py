@@ -2,7 +2,7 @@
 import argparse, base64, json, os, subprocess, time, urllib.request as web
 import hashlib, uuid, threading
 from pathlib import Path
-from aml.provider_budget import ProbeBudget, default_budget_path, _claim
+from aml.provider_budget import ProbeBudget, default_budget_path, _claim, PROBE_NAMES, mark_daily_limit
 from contextlib import closing
 
 def agent_call(budget,job,model,tokens,remaining,reserve,cap=20):
@@ -19,10 +19,28 @@ def agent_call(budget,job,model,tokens,remaining,reserve,cap=20):
         return 'ATTEMPT_RESERVED'
 
 ROOT=Path(__file__).resolve().parent
-LAB=ROOT.parent/'NX_E8_live'
+LAB = ROOT / 'NX_E8_live'
 MODELS={'nemotron':('NVIDIA_API_KEY','https://integrate.api.nvidia.com/v1/chat/completions'),
         'gemini-3.5-flash-lite':('GEMINI_API_KEY','https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'),
         'gemini-3.8-flash':('GEMINI_API_KEY','https://generativelanguage.googleapis.com/v1beta/openai/chat/completions')}
+MODELS['gemini-4-hydrogen'] = MODELS['gemini-3.8-flash']
+MODELS['gemini-auto'] = MODELS['gemini-3.8-flash']
+
+
+def reserve_route(budget, job, model, body, remaining, reserve, cap):
+    for actual in (tuple(PROBE_NAMES) if model == 'gemini-auto' else (model,)):
+        payload = dict(body)
+        if actual != 'nemotron':
+            payload['model'] = actual
+        data = json.dumps(payload, ensure_ascii=False).encode()
+        if len(data)>900000 or (actual!='nemotron' and len(data)+8192>250000):
+            return 'payload limit', actual, data
+        state = agent_call(budget, job, actual, len(data)+8192, remaining, reserve, cap)
+        if state != 'DAILY_LIMIT':
+            return state, actual, data
+    return 'DAILY_LIMIT', actual, data
+
+
 FILES=('energy_monitor.py','test_energy_monitor.py','example_data.json','REPORT.md')
 def qualification_summary():
     """Offline evidence only. Never selects or starts an executor."""
@@ -98,7 +116,7 @@ def run(model,remaining,reserve,spent=0,*,job=None,cancel=None):
     finished=False
     ready=False
     try:
-        send(model=model,task=task,**({k:job[k] for k in ('source','write','commands')} if job else {}))
+        send(model=model,task=task,**({k:job[k] for k in ('source','write','commands','text_only') if k in job} if job else {}))
         while True:
             line=proc.stdout.readline(4000000)
             if not line: break
@@ -115,36 +133,44 @@ def run(model,remaining,reserve,spent=0,*,job=None,cancel=None):
                 if model=='nemotron':
                     body['model']='nvidia/nemotron-3.5-lightning-30b-a3b'
                     body['chat_template_kwargs']={'enable_thinking':False}
-                data=json.dumps(body,ensure_ascii=False).encode()
-                if len(data)>900000 or (model!='nemotron' and len(data)+8192>250000):
-                    log(stop='payload limit')
-                    break
+                if job and job.get('text_only'):
+                    for option in ('tools','tool_choice','parallel_tool_calls'):
+                        body.pop(option, None)
                 while True:
-                    if time.monotonic()-started>seconds-10 or proc.poll() is not None or (cancel and cancel.is_set()): raise TimeoutError
-                    state=agent_call(budget,job['key'] if job else folder.name,model,len(data)+8192,remaining,reserve,cap)
-                    if state not in ('TPM_LIMIT','RPM_LIMIT'): break
-                    time.sleep(2)
-                if state!='ATTEMPT_RESERVED':
-                    log(stop=state)
+                    while True:
+                        if time.monotonic()-started>seconds-10 or proc.poll() is not None or (cancel and cancel.is_set()): raise TimeoutError
+                        state,actual,data=reserve_route(budget,job['key'] if job else folder.name,model,body,remaining,reserve,cap)
+                        if state not in ('TPM_LIMIT','RPM_LIMIT'): break
+                        time.sleep(2)
+                    if state!='ATTEMPT_RESERVED':
+                        log(stop=state)
+                        return False
+                    count+=1
+                    log(call=count,size=len(data),actual_model=actual)
+                    req=web.Request(url,data,{'Authorization':'Bearer '+auth,'Content-Type':'application/json','User-Agent':'NEXUS-Qualification/0.12'})
+                    try:
+                        with web.build_opener(web.ProxyHandler({}),Direct()).open(req,timeout=min(50,max(1,seconds-6-(time.monotonic()-started)))) as res:
+                            raw=res.read(2500000)
+                        log(http=200,bytes=len(raw))
+                    except (TimeoutError,web.URLError) as e:
+                        if not isinstance(e, web.HTTPError):
+                            log(stop=type(e).__name__)
+                            return False
+                        log(http=e.code)
+                        if e.code == 429 and model == 'gemini-auto':
+                            reason = e.read(65536).lower()
+                            if any(tag in reason for tag in (b'perday', b'per_day', b'per day', b'requests/day')):
+                                mark_daily_limit(budget,actual)
+                                log(daily_limit=actual)
+                                if count+spent < cap:
+                                    continue
+                        if e.code in (429,503) and count+spent<cap:
+                            time.sleep(4)
+                            send(status=e.code,body=base64.b64encode(b'{"error":{"message":"temporary unavailability"}}').decode())
+                            break
+                        return False
+                    send(status=200,body=base64.b64encode(raw).decode())
                     break
-                count+=1
-                log(call=count,size=len(data))
-                req=web.Request(url,data,{'Authorization':'Bearer '+auth,'Content-Type':'application/json','User-Agent':'NEXUS-Qualification/0.12'})
-                try:
-                    with web.build_opener(web.ProxyHandler({}),Direct()).open(req,timeout=min(50,max(1,seconds-6-(time.monotonic()-started)))) as res:
-                        raw=res.read(2500000)
-                    log(http=200,bytes=len(raw))
-                except (TimeoutError,web.URLError) as e:
-                    if not isinstance(e, web.HTTPError):
-                        log(stop=type(e).__name__)
-                        break
-                    log(http=e.code)
-                    if e.code in (429,503) and count+spent<cap:
-                        time.sleep(4)
-                        send(status=e.code,body=base64.b64encode(b'{"error":{"message":"temporary unavailability"}}').decode())
-                        continue
-                    break
-                send(status=200,body=base64.b64encode(raw).decode())
             elif job and 'snapshot' in msg:
                 if msg.get('violations') or not set(msg['snapshot']).issubset(job['write']):
                     log(stop='unauthorized change',violations=msg.get('violations'))
@@ -167,8 +193,50 @@ def run(model,remaining,reserve,spent=0,*,job=None,cancel=None):
             try: proc.wait(timeout=2)
             except subprocess.TimeoutExpired: proc.kill()
         log(total_calls=count)
+    if job and job.get('text_only'):
+        return finished and proc.returncode == 0
     if job: return finished and (folder/"checkpoint.json").exists() and proc.returncode==0
     return finished and all((folder/f).is_file() for f in FILES)
+
+def text_fallback(store, prompt, cancel=None):
+    """Run the pinned OpenCode worker in a disposable, empty workspace."""
+    import tempfile, sqlite3
+    if store.get_setting('opencode_text_fallback', '0') != '1':
+        return None
+    if not os.environ.get('GEMINI_API_KEY') or (cancel and cancel.is_set()):
+        return None
+    if not (LAB/'opencode').is_file() or len(prompt.encode()) > 180000:
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix='nexus-opencode-text-') as tmp:
+            folder = Path(tmp)/'reply'
+            job = dict(folder=folder, key=uuid.uuid4().hex, calls=3, seconds=120,
+                       task='Fără instrumente sau acces la fișiere. Răspunde doar pe baza textului. '
+                            'Dacă ai nevoie de acces extern sau operații locale, răspunde BLOCKED.\n'+prompt,
+                       text_only=True, source={}, write=[], commands=[])
+            if not run('gemini-auto', 3, 0, job=job, cancel=cancel):
+                return None
+            parts = []
+            for line in (folder/'audit.jsonl').read_text(encoding='utf8').splitlines():
+                row = json.loads(line)
+                if 'stop' in row:
+                    return None
+                if 'event' not in row:
+                    continue
+                try:
+                    event = json.loads(row['event'])
+                except ValueError:
+                    continue
+                if event.get('type') in ('error','tool_use'):
+                    return None
+                if event.get('type') == 'text':
+                    parts.append(event['part']['text'])
+            answer = '\n'.join(parts).strip()
+            if answer and not answer.upper().startswith(('BLOCKED','UNCERTAIN')):
+                return answer
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, AttributeError, sqlite3.Error):
+        return None
+
 
 if __name__=='__main__':
     cli=argparse.ArgumentParser()

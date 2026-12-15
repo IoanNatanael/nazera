@@ -143,7 +143,7 @@ class TopBar(QFrame):
         self.agent_bar_btn = QPushButton("○ Nicio activitate ▾")
         self.agent_bar_btn.setObjectName("GhostBtn")
         self.agent_bar_btn.setCheckable(True)
-        self.agent_bar_btn.setToolTip("Extinde/retrage bara dinamică de stare a agenților")
+        self.agent_bar_btn.setToolTip("Extinde/retrage bara de stare; include execuții, așteptări și atenționări")
         self.agent_bar_btn.clicked.connect(self._on_agent_bar_clicked)
         lay.addWidget(self.agent_bar_btn)
 
@@ -187,7 +187,7 @@ class TopBar(QFrame):
     def set_agent_bar_summary(self, active_count: int, expanded: bool) -> None:
         arrow = "▴" if expanded else "▾"
         if active_count > 0:
-            self.agent_bar_btn.setText(f"● {active_count} agenți activi {arrow}")
+            self.agent_bar_btn.setText(f"● {active_count} stări relevante {arrow}")
             self.agent_bar_btn.setStyleSheet(f"color: {ACCENT_MINT}; font-weight: 600;")
         else:
             self.agent_bar_btn.setText(f"○ Nicio activitate {arrow}")

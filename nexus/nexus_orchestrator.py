@@ -40,7 +40,7 @@ from nexus_redaction import redact_obj, redact_secrets
 from nexus_local_agent import run_ollama_local_agent
 from nexus_ollama import (
     COORDINATOR_PROTOCOL,
-    DEFAULT_MODEL,
+    DEFAULT_MODEL, ORCHESTRATOR_MODEL,
     SCOPES,
     WORKER_AGENTS,
     extract_missions,
@@ -2467,7 +2467,7 @@ class AutopilotController:
             dynamic_agent = self.store.dynamic_agents().get(m['agent'])
             dynamic_ollama = isinstance(dynamic_agent, dict) and dynamic_agent.get('type') == 'Ollama'
             dynamic_codex = isinstance(dynamic_agent, dict) and dynamic_agent.get('type') == 'Codex CLI'
-            ollama_model = self.store.get_setting('ollama_model', DEFAULT_MODEL)
+            ollama_model = ORCHESTRATOR_MODEL
             ws = self.store.get_setting('codex_workspace', str(Path.cwd().resolve()))
             sb = self.store.get_setting('codex_sandbox', 'workspace-write')
             if m['agent'] == 'NEMOTRON':
@@ -2647,13 +2647,14 @@ class AutopilotController:
                 self._finish_local_mission_control(mid, mission_control)
 
             def _try_codex_fallback(reason_msg):
+                nonlocal attempt_id, ollama_model
+                ollama_model = 'ornith:9b'
                 if cancel_event.is_set():
                     self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
                     self.on_change()
                     return
-                if delegated or not self.store.local_fallback_allowed():
-                    self.store.log(mid, 'FALLBACK_INELIGIBLE', 'Schimbarea executantului delegat necesită o nouă decizie.' if delegated
-                                   else 'Fallback local dezactivat prin setări sau interval orar.')
+                if delegated:
+                    self.store.log(mid, 'FALLBACK_INELIGIBLE', 'Schimbarea executantului delegat necesită o nouă decizie.')
                     self.store.record_result(mid, '', state='BLOCKED', error=reason_msg)
                     self._queue_codex_notice(m, reason_msg, ollama_model)
                     self.on_change()
@@ -2667,8 +2668,39 @@ class AutopilotController:
                     artifact_store=self.store.artifacts,
                 )
                 if elig:
-                    self.store.log(mid, 'CODEX_FALLBACK_OLLAMA', f'Realocat la OLLAMA_LOCAL ({reason_msg[:120]})')
-                    _run_with_ollama('Ollama Fallback (Codex fără credite)', reallocation_reason=f'Codex cotă epuizată: {reason_msg[:260]}')
+                    from nexus_local_agent import mission_required_tools
+                    from nexus_opencode import text_fallback
+                    if (not required and not mission_required_tools(m['prompt'])
+                            and m.get('depends_on') in (None, '', '[]', [])
+                            and not re.search(r'(?i)\b(?:git|workspace|fișier\w*|fisier\w*|folder\w*|repo\w*|terminal|shell|commit|push|deploy|instalează|rulează|execută|modifică|editează|șterge|salvează)\b', m['prompt'])
+                            and self.store.get_setting('opencode_text_fallback', '0') == '1'):
+                        replacement = self.store.mark_dispatched(
+                            mid, 'OpenCode · text', actual_executor='OPENCODE',
+                            reallocation_reason='Codex indisponibil', replaces_attempt=attempt_id)
+                        if not replacement:
+                            return
+                        attempt_id = replacement
+                        self._step_claim = (mid, replacement)
+                        self._set_status(f'OpenCode · Gemini execută {mid}')
+                        self.on_change()
+                        answer = text_fallback(self.store, m['prompt'], cancel_event)
+                        if cancel_event.is_set():
+                            self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
+                            self.on_change()
+                            return
+                        if answer:
+                            self.store.record_result(mid, answer, state='RESULT_READY')
+                            self.on_change()
+                            return
+                        self.store.log(mid, 'OPENCODE_UNAVAILABLE', 'Fără răspuns text utilizabil.')
+                    else:
+                        self.store.log(mid, 'OPENCODE_INELIGIBLE', 'Transfer text neautorizat sau cerere cu resurse locale.')
+                    if not self.store.local_fallback_allowed():
+                        self.store.record_result(mid, '', state='BLOCKED', error='OpenCode indisponibil și rezerva locală dezactivată.')
+                        self.on_change()
+                        return
+                    self.store.log(mid, 'CODEX_FALLBACK_OLLAMA', 'OpenCode indisponibil sau neeligibil · Ornith 9B')
+                    _run_with_ollama('Ornith 9B', reallocation_reason='Codex și OpenCode indisponibile sau neeligibile')
                 else:
                     self.store.log(mid, 'FALLBACK_INELIGIBLE', elig_reason)
                     full_err = f'{reason_msg} | Fallback OLLAMA_LOCAL respins: {elig_reason}'
@@ -2874,7 +2906,7 @@ class AutopilotController:
                 ready = [m for m in ready if m['state'] in ('UNCERTAIN', 'BLOCKED', 'FAILED') or now - float(m['updated']) >= 120]
             # Waiting for approval or an unclaimed worker does not prevent delivery of available results.
         if ready:
-            ollama_model = self.store.get_setting('ollama_model', DEFAULT_MODEL)
+            ollama_model = ORCHESTRATOR_MODEL
             self._set_status('Pregătesc raportul către Coordonator...')
             if any(m['state'] == 'UNCERTAIN' for m in ready):
                 from nexus_ollama import format_raw_report
@@ -2882,7 +2914,7 @@ class AutopilotController:
                                'decide verificarea sau o misiune distinctă, fără retransmitere oarbă.\n\n'
                                + format_raw_report(ready))
             else:
-                if not any(r['agent']=='OPENCODE' for r in ready) and (self.store.get_setting('primary_provider', 'codex') == 'ollama' or self.store.local_fallback_allowed()):
+                if not any(r['agent']=='OPENCODE' for r in ready):
                     report_text = synthesize_coordinator_report(ready, model=ollama_model)
                 else:
                     from nexus_ollama import format_raw_report
@@ -2948,7 +2980,7 @@ class AutopilotController:
         self._set_status('Limită Codex. Pregătesc notificarea pentru Coordonator.')
         result = self.store.get(mission['id'])
         notice = notify_codex_unavailable(mission, error_text, model=ollama_model,
-                                          allow_inference=self.store.local_fallback_allowed())
+                                          allow_inference=True)
         rep_id = 'CODEX-QUOTA-' + uuid.uuid4().hex
         with self._lock:
             versions = {mission['id']: result['updated']} if result else {}
@@ -3560,7 +3592,7 @@ class LocalBridgeServer:
         self.desk = desk
         self.port = int(port)
         self.on_change = on_change
-        self.get_model = get_model or (lambda: store.get_setting('ollama_model', DEFAULT_MODEL))
+        self.get_model = get_model or (lambda: ORCHESTRATOR_MODEL)
         self.autopilot = autopilot
         self._last_coord_hash = None
         self.dialogue = None

@@ -1,0 +1,41 @@
+{
+  "baseline": "nexus-v0.1(20261214-233643).zip",
+  "files": {
+    "aml/continuity_status.py": {
+      "sha256": "ab610679ddd66084e386789efac629d58e468310dd1373b671e56d3e0c591031",
+      "previous_sha256": "995cae340979c0fad3eb44a51add5e44c224311002bd520b5b7e45d75a7fdb66"
+    },
+    "nexus_ui/agent_presentation.py": {
+      "sha256": "d6b856a89f4597171e243dd387c2958c649b9f617c2c5865df200f58802cd302",
+      "previous_sha256": null
+    },
+    "nexus_ui/backend.py": {
+      "sha256": "a4a956f7de6ab2877762fbb7f15f88bc181817d7057f01031f41c8c66820cd66",
+      "previous_sha256": "d7d957f6594719f82056cb30932a8441050e6daa99f38b46b85f357653f76b2a"
+    },
+    "nexus_ui/agent_status_bar.py": {
+      "sha256": "65e4257847d1d831cccde22e8f6ee23dac8f4e7c02609949a3f3f00f23249c9d",
+      "previous_sha256": "8f541455f7fcbb07b266168b6949cf2072dfc17ebbd21962684e385b08a992c5"
+    },
+    "nexus_ui/topbar.py": {
+      "sha256": "621de82fc5a31c7ecf241c3a5f5f0338e69feb2349c91aed865acddedeeffeeb",
+      "previous_sha256": "56b2db0af3b0fde0ee5e8a314799d8720a04fabfa32e7f67be5f08cd4a43bf7c"
+    },
+    "nexus_ui/brain_stream.py": {
+      "sha256": "7da048c054ec2d934c93605eaada4f9e81eee2158eb810f3975c0983de0dc900",
+      "previous_sha256": "a5b042d93084c4d7dd88568cad49b24e734678353b400069b03d646eb5d4926b"
+    },
+    "nexus_ui/settings_page.py": {
+      "sha256": "11a89a662e6a9f4aeefe885e8c4270cd010c31325781d8ff04b1da98c435ff1c",
+      "previous_sha256": "7e65c2b3193d8f485ba825baaffc277a744c6ec45c86c1be85651c80358a734e"
+    },
+    "nexus_ui/overview_page.py": {
+      "sha256": "d8ea4ef736a751c1bf9136556671d4de0cecc485e3144608046a55f4f4e1e3cb",
+      "previous_sha256": "7e3d21be8c6982253bb1eba4a6127a6bbd136854c4b441d168b7125f08be4dc2"
+    },
+    "test_f12_status_patch.py": {
+      "sha256": "dc984910286c10bd000867eb7278c93c6a42aac4d3ea8ef7f925439ef2e85257",
+      "previous_sha256": null
+    }
+  }
+}

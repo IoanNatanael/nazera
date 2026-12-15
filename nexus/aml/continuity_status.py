@@ -48,9 +48,11 @@ def request_kind(text):
                    if unicodedata.category(c) != 'Mn').strip().rstrip('?! .')
     if re.fullmatch(r'(?:ce urmeaza|ce faci|ce faci acum|ce mai faci|de ce astepti|de ce te-ai oprit|'
                     r'de ce nu continui|nu mai ai misiuni|mai ai misiuni|care este urmatorul pas|'
+                    r'ce face coordonatorul|care este starea coordonatorului|de ce astepti coordonatorul|'
                     r'stare operationala|ce se intampla acum|ce te blocheaza)', norm):
         return 'status'
-    if re.fullmatch(r'(?:pregateste|propune) (?:o )?(?:clarificare|intrebare) (?:pentru|catre) coordonator(?:ul)?', norm):
+    if (norm == 'clarifica starea coordonatorului' or
+            re.fullmatch(r'(?:pregateste|propune) (?:o )?(?:clarificare|intrebare) (?:pentru|catre) coordonator(?:ul)?', norm)):
         return 'draft'
     return ''
 
@@ -118,6 +120,10 @@ def assess(snapshot):
         next_step = ('Există misiuni în așteptarea unei decizii; verifică dispoziția și dovezile existente.'
                      if decisions and not (running or approved or waiting) else
                      'Există activitate în registru; consultă starea și aprobările existente înaintea unor mandate suplimentare.')
+    elif outcome in ('REPLY_RECEIVED', 'NO_NEW_MISSIONS') and not receipt.get('pending_missing'):
+        phase = 'CLARIFICATION_REQUIRED'
+        next_step = 'Răspuns primit fără mandat nou. Starea roadmapului nu este confirmată; consultă Coordonatorul numai după confirmarea operatorului.'
+        draft = 'Te rog clarifică starea actuală a roadmapului: este complet, blocat sau în așteptarea unui rezultat? Indică informațiile lipsă, fără mandate noi în acest răspuns.'
     elif outcome == 'UNCERTAIN' or receipt.get('pending_missing'):
         phase = 'CLARIFICATION_REQUIRED'
         next_step = 'Decizia anterioară necesită clarificare; nu presupun existența unei misiuni noi.'

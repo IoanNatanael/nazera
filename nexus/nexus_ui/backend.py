@@ -53,6 +53,7 @@ from nexus_orchestrator import (
 )
 from nexus_redaction import redact_obj as _redact_obj, redact_secrets
 from nexus_ui.quota_display import quota_rows
+from nexus_ui.agent_presentation import visible_missions, nemotron_display
 
 BROWSER_MODES = (
     "Brave izolat (RAM redus)",
@@ -218,9 +219,9 @@ class BackendAdapter(QObject):
         self._ollama_health = None
 
         if self.store.get_setting("codex_mode", None) is None:
-            self.store.set_setting("codex_mode", "secondary")
+            self.store.set_setting("codex_mode", "primary")
         for key, value in (("primary_provider", "codex"), ("secondary_provider", "ollama"),
-                           ("codex_chat_model", "gpt-6-sol"), ("aml_cloud_allowed", "1"),
+                           ("codex_chat_model", "gpt-6-sol"),
                            ("local_fallback_night_off", "1")):
             if self.store.get_setting(key, None) is None:
                 self.store.set_setting(key, value)
@@ -235,7 +236,7 @@ class BackendAdapter(QObject):
             self.store.set_setting("aml_specialist_model", nexus_ollama.SPECIALIST_MODEL)
             cur_om = self.store.get_setting("ollama_model", None)
             if cur_om in (None, "", "qwen3.5:4b"):
-                self.store.set_setting("ollama_model", nexus_ollama.DEFAULT_MODEL)
+                self.store.set_setting("ollama_model", nexus_ollama.ORCHESTRATOR_MODEL)
             self.store.set_setting("aml_004_migrated", "1")
 
         # Reconcile any in-flight missions left behind by a prior crash/restart
@@ -276,8 +277,14 @@ class BackendAdapter(QObject):
         self._saved_incident_ids: set[str] = set()
         self._incident_snapshot_busy = False
 
-        if start_bridge and os.environ.get("QT_QPA_PLATFORM") != "offscreen" and self.ollama_auto_start_allowed():
-            threading.Thread(target=self._auto_start_ollama, daemon=True).start()
+        self._ornith_busy = False
+        self._ornith_health = None
+        self._ornith_timer = QTimer(self)
+        self._ornith_timer.setInterval(30000)
+        self._ornith_timer.timeout.connect(self._keep_orchestrator_ready)
+        if start_bridge and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            self._ornith_timer.start()
+            self._keep_orchestrator_ready()
 
         # Background autopilot step timer (non-blocking; runs step_once in worker thread)
         self._ap_busy = False
@@ -293,6 +300,7 @@ class BackendAdapter(QObject):
                 return
             self._closed = True
             workers = list(self._workers)
+        self._ornith_timer.stop()
         self._ap_timer.stop()
         self.stop_all_local()
         self.autopilot.stop()
@@ -360,10 +368,7 @@ class BackendAdapter(QObject):
                                     and not self._active_runs
                                     and time.time()-self._self_heal.started >= GRACE
                                     and self.store.get_setting("self_heal_start_ollama","1") == "1"
-                                    and (self.ollama_auto_start_allowed() or
-                                         (self.dialogue and self.dialogue.enabled()
-                                          and self.store.get_setting('nexus_dialog_mode', 'local') == 'local'
-                                          and self.aml_enabled() and self.local_inference_allowed())))
+                                    and self.ollama_auto_start_allowed())
                     def probe():
                         # GET only, no inference, no locking of healthy local chat.
                         reachable = nexus_ollama.is_ollama_running()
@@ -431,8 +436,8 @@ class BackendAdapter(QObject):
         if self.nemotron_runtime_status().get('available'):
             eligible.add('NEMOTRON')
         if (self.primary_provider() == 'ollama' or self.local_fallback_allowed()) and (
-                self._ollama_health is None or self._ollama_health[0]):
-            if nexus_ollama.is_ollama_running(timeout=0.8):
+                self._ollama_health is None or self._ollama_health[0] or (self._ornith_health and self._ornith_health[0])):
+            if (self._ornith_health and self._ornith_health[0]) or nexus_ollama.is_ollama_running(timeout=0.8):
                 eligible.add('OLLAMA_LOCAL')
         return eligible
 
@@ -570,9 +575,7 @@ class BackendAdapter(QObject):
         self._nemotron_status_cache_at = 0.0
 
     def orchestrator_model(self) -> str:
-        if self._closed:
-            return nexus_ollama.DEFAULT_MODEL
-        return str(self.store.get_setting("ollama_model", nexus_ollama.DEFAULT_MODEL) or nexus_ollama.DEFAULT_MODEL)
+        return nexus_ollama.ORCHESTRATOR_MODEL
 
     def chat_model(self) -> str:
         if self._closed:
@@ -580,9 +583,9 @@ class BackendAdapter(QObject):
         return str(self.store.get_setting("chat_model", self.orchestrator_model()) or self.orchestrator_model())
 
     def active_chat_label(self) -> str:
-        if self.primary_provider() == 'codex' and self.store.get_setting('chat_provider_override', '') != 'ollama':
+        if self.store.get_setting('chat_provider_override', '') == 'codex' and self.codex_mode() != 'disabled':
             return f"Codex · {self.store.get_setting('codex_chat_model', 'gpt-6-sol')} · Low"
-        return f"Gemma · {self.chat_model()}"
+        return f"Ollama · {self.chat_model()}"
 
     def chat_reasoning(self) -> str:
         if self._closed:
@@ -595,15 +598,14 @@ class BackendAdapter(QObject):
         return value if value in ('codex', 'ollama') else 'codex'
 
     def ollama_auto_start_allowed(self) -> bool:
-        return self.primary_provider() == 'ollama'
+        return (self.store.get_setting('self_heal_start_ollama', '1') == '1'
+                and not (self._ornith_health and self._ornith_health[0]))
 
     def local_fallback_allowed(self) -> bool:
         return self.store.local_fallback_allowed()
 
     def local_inference_allowed(self) -> bool:
-        return (self.primary_provider() == 'ollama'
-                or self.store.get_setting('chat_provider_override', '') == 'ollama'
-                or self.local_fallback_allowed())
+        return not self._closed
 
     def _codex_infer(self, messages, *, cancel_event=None, aml=False, output_schema=None):
         if time.time() < float(self.store.get_setting('cloud_retry_after', '0') or 0):
@@ -625,12 +627,6 @@ class BackendAdapter(QObject):
             elif result.get('ok'):
                 self.store.set_setting('cloud_retry_after', '0')
             return result
-
-    def _aml_cloud_infer(self, model, messages, schema):
-        result = self._codex_infer(messages, aml=True, output_schema=schema)
-        if not result.get('ok'):
-            raise RuntimeError(result.get('error') or 'Codex indisponibil')
-        return result['response']
 
     def browser_mode(self) -> str:
         return str(self.store.get_setting("browser_mode", BROWSER_MODES[0]) or BROWSER_MODES[0])
@@ -763,14 +759,29 @@ class BackendAdapter(QObject):
             if not self._closed:
                 self._start_worker_locked(self._start_autopilot_with_browser_check)
 
-    def _auto_start_ollama(self) -> None:
-        ok, started = nexus_ollama.ensure_ollama_running()
-        if self._closed:
-            return
-        if started and ok:
-            self._emit_console_event("Serviciul local Ollama era oprit — pornit automat de NEXUS.", "info", "Executanți")
-            self.status_message.emit("Ollama pornit automat.")
-        self.refresh_models_async()
+    def _keep_orchestrator_ready(self) -> None:
+        def work():
+            try:
+                from nexus_llama import ensure_q4_server
+                ready = ensure_q4_server()
+                self._ornith_health = (ready, time.time())
+                if not ready and not self._closed:
+                    if self.ollama_auto_start_allowed():
+                        nexus_ollama.ensure_ollama_running()
+                    self._emit_console_event("Ornith Q4-128 indisponibil. Rezervă locală: Ollama.",
+                                             "warn", "Orchestrator")
+            except Exception as exc:
+                self._ornith_health = (False, time.time())
+                if not self._closed:
+                    self._emit_console_event("Ornith Q4-128 · " + type(exc).__name__, "warn", "Orchestrator")
+            finally:
+                with self._lock:
+                    self._ornith_busy = False
+        with self._lock:
+            if self._closed or self._ornith_busy:
+                return
+            self._ornith_busy = True
+            self._start_worker_locked(work)
 
     def _start_autopilot_with_browser_check(self) -> None:
         try:
@@ -1724,10 +1735,6 @@ class BackendAdapter(QObject):
         if not self.brain_auto_enabled() or self._brain_busy or self._ap_busy or now-self._brain_auto_last_check < 5:
             return
         self._brain_auto_last_check = now
-        service_health = self._ollama_health
-        if (self.primary_provider() == 'ollama' and service_health is not None
-                and not service_health[0] and 0 <= time.time()-service_health[1] < 60):
-            return
         snap = self.diagnostic_snapshot()
         if any(m['state'] in ('DISPATCHED','RUNNING','VALIDATING') and
                (m['agent']=='OLLAMA_LOCAL' or m['agent'].startswith('CODEX')) for m in snap['active_missions']):
@@ -1743,9 +1750,9 @@ class BackendAdapter(QObject):
             self._brain_auto_last_key = key
 
     def request_brain_intent(self, request_id: str, question: str, evidence: dict) -> bool:
-        """One advisory local-model request; preserve cloud AML metadata-only policy."""
+        """Ornith interprets a request locally before operator confirmation."""
         from aml.brain_intent import validate_model_intent, model_intent_candidate
-        if self._closed or not self.aml_enabled() or self.primary_provider() != 'ollama' or not model_intent_candidate(question, evidence):
+        if self._closed or not self.aml_enabled() or not model_intent_candidate(question, evidence):
             return False
         def work():
             result = {'request_id': request_id, 'proposal': None}
@@ -1753,7 +1760,7 @@ class BackendAdapter(QObject):
                 rows = [{'id': m['id'], 'state': m['state']} for m in evidence.get('missions', []) if m.get('id') and m.get('state')]
                 messages = [{'role': 'system', 'content': 'Clasifică doar o solicitare explicită a operatorului privind o singură misiune. Returnează JSON cu exact kind și target. kind: STOP_MISSION, PAUSE_MISSION, RESUME_MISSION sau NONE. Nu executa nimic. Nu inventa ținte; pentru întrebări, negații, cereri compuse sau ambiguitate returnează NONE.'},
                             {'role': 'user', 'content': json.dumps({'question': redact_secrets(question), 'missions': rows}, ensure_ascii=False)}]
-                if self.primary_provider() != 'ollama' or not self.aml_enabled():
+                if not self.aml_enabled():
                     raise RuntimeError('Furnizorul sau politica AML s-a schimbat.')
                 reply = nexus_ollama.chat_only_reply(messages, model=self.orchestrator_model(), reasoning='low', json_output=True)
                 if reply.get('ok'):
@@ -1941,60 +1948,13 @@ class BackendAdapter(QObject):
                 history = [{**t, 'text':redact_secrets(t['text'])} for t in load_turns(self.store)[-6:]]
                 if not automatic:
                     append_turn(self.store, 'operator', redact_secrets(question), target)
-                provider = self.primary_provider()
-                switch_reason = ''
-                manual_runtime = self.store.get_setting('brain_manual_runtime', 'legacy') if not automatic else 'legacy'
-                if manual_runtime not in ('legacy', 'llama.cpp'):
-                    raise ValueError('Runtime Brain manual necunoscut. Verifică setările.')
-                if manual_runtime == 'llama.cpp':
-                    # Qualification route only: existing local policy still applies.
-                    if not self.local_fallback_allowed():
-                        raise PermissionError('Analiza Ornith nu este permisă de politica locală curentă.')
-                    provider = 'llama.cpp'
-                    switch_reason = 'llama.cpp · analiză manuală experimentală'
-                    rec = self.aml.analyze_operations(evidence, redact_secrets(question),
-                                                      history=history, local_runtime='llama.cpp')
-                elif provider == 'codex' and not automatic:
-                    if not self.local_fallback_allowed() and len(matches) == 1:
-                        from nexus_ui.ops_helpers import build_mission_diagnostic_bundle
-                        bundle = build_mission_diagnostic_bundle(self, matches[0])
-                        if bundle.get('ok'):
-                            msg = 'Model local neautorizat acum. Am verificat registrul local.\n' + bundle['text']
-                            if bundle.get('is_issue'):
-                                msg += '\nRecomand verificarea ultimei încercări și escaladarea către Coordonator înainte de reluare.'
-                            self.brain_advice_ready.emit({'ok': True, 'local_diagnostic': redact_secrets(msg), 'target': matches[0]})
-                            return
-                    if not self.local_fallback_allowed():
-                        raise PermissionError('Mesajul liber necesită interpretare locală; fallback-ul local este dezactivat. Nicio solicitare nu a fost transmisă cloudului.')
-                    provider = 'ollama'
-                    switch_reason = 'Text operator procesat local; politica cloud rămâne metadata-only'
-                    rec = self.aml.analyze_operations(evidence, redact_secrets(question), history=history)
-                elif provider == 'codex' and self.store.get_setting('aml_cloud_allowed', '1') == '1':
-                    # Cloud AML receives typed operational metadata only: no prompt,
-                    # history, paths, files, or operator free text.
-                    try:
-                        rec = self.aml.analyze_operations(
-                            evidence, 'Analizează starea operațională observată.',
-                            infer=self._aml_cloud_infer, history=())
-                    except ValueError:
-                        self.store.set_setting('cloud_retry_after', str(time.time() + 300))
-                        raise
-                    except RuntimeError:
-                        if not self.local_fallback_allowed():
-                            raise
-                        provider = 'ollama'
-                        switch_reason = 'Codex indisponibil'
-                        nexus_ollama.ensure_ollama_running()
-                        rec = self.aml.analyze_operations(evidence, redact_secrets(question), history=history)
-                else:
-                    if provider == 'codex' and not self.local_fallback_allowed():
-                        raise PermissionError('AML cloud neautorizat și fallback local dezactivat.')
-                    provider = 'ollama'
-                    rec = self.aml.analyze_operations(evidence, redact_secrets(question), history=history)
-                if provider == 'llama.cpp':
-                    # The new route is advisory only until live qualification.
+                from nexus_llama import primary_ready
+                use_llama = primary_ready()
+                rec = self.aml.analyze_operations(evidence, redact_secrets(question), history=history,
+                                                  local_runtime='llama.cpp' if use_llama else 'ollama')
+                if not automatic:
                     decision = {'kind': 'ADVISORY_ONLY', 'target': rec['target'],
-                                'message': 'Recomandare experimentală. Nicio acțiune operațională aplicată.'}
+                                'message': 'Analiză locală Ornith. Nicio acțiune aplicată automat.'}
                 else:
                     decision = apply_local_action(self.store, rec, evidence, evidence_snapshot(self.diagnostic_snapshot(), rec.get('target', ''), limit=250))
                 append_turn(self.store, 'aml', redact_secrets(rec['summary']), rec['target'])
@@ -2004,10 +1964,9 @@ class BackendAdapter(QObject):
                 self.store.log(rec['target'], 'AML_OPERATIONAL_ADVICE',
                                'Recomandare: '+rec['choice']+' / '+decision['kind'])
                 result = {'ok': True, 'recommendation': rec, 'local_decision': decision,
-                          'provider': provider, 'switch_reason': switch_reason,
-                           'automatic': bool(automatic), 'operator_text_used': provider in ('ollama', 'llama.cpp'),
-                          'model': ('ornith:9b' if provider == 'llama.cpp' else
-                                    self.store.get_setting('codex_chat_model', 'gpt-6-sol') if provider == 'codex' else self.orchestrator_model())}
+                          'provider': 'llama.cpp' if use_llama else 'ollama',
+                          'switch_reason': '' if use_llama else 'Rezervă locală', 'automatic': automatic,
+                          'operator_text_used': not automatic, 'model': self.orchestrator_model()}
             except Exception as exc:
                 result = {'ok': False, 'error': redact_secrets(str(exc))[:300]}
             finally:
@@ -2147,6 +2106,13 @@ class BackendAdapter(QObject):
                 "detail": last_dec or ("Autopilot activ" if ap_on else "Oprit"),
             },
             {
+                "component": "Ornith 9B · llama.cpp",
+                "state": "UNKNOWN" if self._ornith_health is None else ("READY" if self._ornith_health[0] else "OFFLINE"),
+                "last_check": self._ornith_health[1] if self._ornith_health else None,
+                "error": "" if not self._ornith_health or self._ornith_health[0] else "Server local indisponibil",
+                "detail": "Q4-128 · 127.0.0.1:8080 · rezervă Ollama",
+            },
+            {
                 "component": "Ollama",
                 "state": ol_state,
                 "last_check": service_health[1] if service_fresh else getattr(self, "_models_checked_at", None),
@@ -2267,6 +2233,10 @@ class BackendAdapter(QObject):
 
         # 2. Orchestrator
         orch_state = "RUNNING" if ap_on else ("WAITING" if rep else "STANDBY")
+        health = self._ornith_health
+        runtime = "verificare în curs"
+        if health:
+            runtime = "llama.cpp · Q4-128" if health[0] else "llama.cpp indisponibil · rezervă Ollama"
         rows.append({
             "id": "ORCHESTRATOR",
             "name": "Orchestrator",
@@ -2274,7 +2244,7 @@ class BackendAdapter(QObject):
             "state": orch_state,
             "connected": True,
             "url": "",
-            "model": self.orchestrator_model(),
+            "model": f"{self.orchestrator_model()} · {runtime}",
             "mission_id": "",
             "activity": last_dec or ("Autopilot activ" if ap_on else "Oprit"),
             "duration_s": 0.0,
@@ -2286,7 +2256,7 @@ class BackendAdapter(QObject):
 
         # 3. Ollama Local
         ol_runs = [r for r in active_runs.values() if r.get("kind") in ("local_chat", "ollama")]
-        ol_ms = [m for m in missions if (m.get("agent") == "OLLAMA_LOCAL" or m.get("actual_executor") == "OLLAMA_LOCAL") and m.get("state") in ("BLOCKED", "UNCERTAIN", "FAILED", "RESULT_READY", "DISPATCHED", "RUNNING", "APPROVED")]
+        ol_ms = visible_missions(missions, "OLLAMA_LOCAL")
         if ol_runs:
             r0 = ol_runs[0]
             ol_state = "GENERATING"
@@ -2343,7 +2313,7 @@ class BackendAdapter(QObject):
         cx_exe = self.display_codex_path()
         # 5. Codex Workers (only if configured/active/blocked)
         for cx in ("CODEX_1", "CODEX_2"):
-            cx_ms = [m for m in missions if (m.get("agent") or "").upper() == cx and m.get("state") in ("BLOCKED", "UNCERTAIN", "FAILED", "RESULT_READY", "DISPATCHED", "RUNNING", "APPROVED")]
+            cx_ms = visible_missions(missions, cx)
             if cx_ms or cx_exe:
                 m0 = cx_ms[0] if cx_ms else None
                 st = map_operational_state(m0["state"]) if m0 else "STANDBY"
@@ -2364,31 +2334,42 @@ class BackendAdapter(QObject):
                     "relevant": st not in ("STANDBY", "OFFLINE"),
                 })
 
+        # Observe OpenCode only from an existing recorded assignment. No new probe.
+        oc_ms = visible_missions(missions, "OPENCODE")
+        if oc_ms:
+            m0 = oc_ms[0]
+            st = map_operational_state(m0.get("state"))
+            rows.append({
+                "id": "OPENCODE", "name": "OpenCode · Gemini", "kind": "opencode",
+                "state": st, "connected": False, "url": "",
+                "model": "Gemini · model efectiv neconfirmat aici",
+                "mission_id": m0.get("id", ""),
+                "activity": f"{st} · {m0.get('id')}", "duration_s": 0.0,
+                "reason": m0.get("error", ""), "last_confirmed": None,
+                "available": False, "availability_label": "Disponibilitate neconfirmată",
+                "relevant": st not in ("STANDBY", "OFFLINE", "STOPPED"),
+            })
+
         nemo_status = self.nemotron_runtime_status()
-        nemo_missions = [
-            mission for mission in missions
-            if (mission.get("agent") == "NEMOTRON" or mission.get("actual_executor") == "NEMOTRON")
-            and mission.get("state") in ("BLOCKED", "UNCERTAIN", "FAILED", "RESULT_READY", "DISPATCHED", "RUNNING", "APPROVED")
-        ]
+        nemo_missions = visible_missions(missions, "NEMOTRON")
         nemo_mission = nemo_missions[0] if nemo_missions else None
-        nemo_state = map_operational_state(nemo_mission.get("state")) if nemo_mission else nemo_status["state"]
+        nemo_view = nemotron_display(nemo_status, nemo_mission)
         rows.append({
             "id": "NEMOTRON",
             "name": "NVIDIA Nemotron",
             "kind": "nemotron",
-            "state": nemo_state,
-            "connected": nemo_status["connected"],
+            "state": nemo_view["state"],
+            "connected": nemo_view["connected"],
             "url": "",
             "model": nemo_mission.get("model") if nemo_mission and nemo_mission.get("model") not in ("", "default") else nemo_status["model"],
             "mission_id": nemo_mission.get("id", "") if nemo_mission else "",
-            "activity": f"{nemo_state} · {nemo_mission.get('id')}" if nemo_mission else (
-                "CLI și gateway NVIDIA configurate" if nemo_status["configured"] else "Launcher Codex NVIDIA indisponibil"
-            ),
+            "activity": nemo_view["activity"],
             "duration_s": float(nemo_mission.get("elapsed_s") or 0.0) if nemo_mission else 0.0,
             "reason": nemo_mission.get("error", "") if nemo_mission else nemo_status["reason"],
             "last_confirmed": float(nemo_mission.get("updated") or now) if nemo_mission else None,
-            "available": nemo_status["available"] and nemo_state not in ("BLOCKED", "FAILED", "OFFLINE"),
-            "relevant": nemo_state not in ("STANDBY", "OFFLINE"),
+            "available": nemo_view["available"],
+            "availability_label": nemo_view["availability_label"],
+            "relevant": nemo_view["relevant"],
         })
 
         return rows
@@ -3200,19 +3181,11 @@ class BackendAdapter(QObject):
                         self.local_agent_step.emit(mid, "NICE · calcul exact fără acces la workspace")
                     elif simple_chat:
                         self.local_agent_step.emit(mid, "Conversație · fără acces la workspace")
-                    use_cloud = (self.primary_provider() == 'codex'
-                                 and self.store.get_setting('chat_provider_override', '') != 'ollama'
-                                 and not images)
+                    use_cloud = (self.store.get_setting('chat_provider_override', '') == 'codex'
+                                 and self.codex_mode() != 'disabled' and not images)
                     if use_cloud:
                         res = self._codex_infer(api_msgs, cancel_event=cancel_ev)
                         res['provider'] = 'codex'
-                        if not res.get('ok') and not res.get('cancelled') and self.local_fallback_allowed():
-                            self.local_agent_step.emit(mid, 'Codex indisponibil · fallback Gemma')
-                            nexus_ollama.ensure_ollama_running()
-                            res = nexus_ollama.chat_only_reply(api_msgs, model=model, reasoning=reasoning,
-                                                               cancel_event=cancel_ev)
-                            res['provider'] = 'ollama'
-                            res['switch_reason'] = 'Codex indisponibil'
                     else:
                         res = nexus_ollama.chat_only_reply(
                             api_msgs, model=model, reasoning=reasoning, cancel_event=cancel_ev,

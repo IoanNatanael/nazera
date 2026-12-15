@@ -1,6 +1,4 @@
-"""Local, conservative allowance for manually authorized synthetic Gemini probes.
-Not a provider quota counter, billing verification, or operational routing policy.
-"""
+"""Local attempt limits shared by OpenCode and explicitly authorized probes."""
 from __future__ import annotations
 
 from contextlib import closing
@@ -29,7 +27,51 @@ def _result(status, **extra):
 
 
 LIMITS_PATH = Path(__file__).resolve().parents[1] / 'config' / 'provider_limits.json'
-PROBE_NAMES = {'gemini-3.5-flash-lite':'Gemini 3.5 Flash Lite', 'gemini-3.8-flash':'Gemini 3.8 Flash'}
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from tempfile import NamedTemporaryFile
+
+PACIFIC = ZoneInfo('America/Los_Angeles')
+PROBE_NAMES = {'gemini-4-hydrogen':'Gemini 4 Hydrogen', 'gemini-3.8-flash':'Gemini 3.8 Flash', 'gemini-3.5-flash-lite':'Gemini 3.5 Flash Lite'}
+
+
+def day_start(now):
+    return datetime.fromtimestamp(now, PACIFIC).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def save_rpd(values):
+    policy = limits()
+    for name, value in values.items():
+        if name not in (*PROBE_NAMES.values(), 'Antigravity') or type(value) is not int or value < 0:
+            raise ValueError('invalid RPD')
+        policy['gemini'][name]['rpd'] = value
+    with NamedTemporaryFile('w', encoding='utf8', dir=LIMITS_PATH.parent, delete=False) as out:
+        json.dump(policy, out, ensure_ascii=False, indent=2)
+        out.write('\n')
+    Path(out.name).replace(LIMITS_PATH)
+
+
+def usage(path, now):
+    if not Path(path).exists():
+        return {}, set()
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro', uri=True, timeout=.2)) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        totals = {}
+        exhausted = set()
+        if 'local_attempts' in tables:
+            totals = dict(db.execute(
+                "SELECT model,count(*) FROM local_attempts WHERE provider='gemini' AND ts>=? GROUP BY model",
+                (day_start(now),)))
+        if 'gemini_exhausted' in tables:
+            exhausted = {row[0] for row in db.execute(
+                'SELECT model FROM gemini_exhausted WHERE ts>=?', (day_start(now),))}
+        return totals, exhausted
+
+
+def mark_daily_limit(budget, model):
+    with closing(budget._connect()) as db, db:
+        db.execute('CREATE TABLE IF NOT EXISTS gemini_exhausted(model TEXT PRIMARY KEY, ts REAL)')
+        db.execute('INSERT OR REPLACE INTO gemini_exhausted VALUES(?,?)', (model, budget.clock()))
 
 
 def limits():
@@ -59,10 +101,16 @@ def _claim(conn, now, provider, model='', tokens=0):
         cap = {'rpd':policy['daily_attempts'][provider]}
         model = ''
     conn.execute('CREATE TABLE IF NOT EXISTS local_attempts(provider TEXT,model TEXT,ts REAL,tokens INTEGER)')
-    conn.execute('DELETE FROM local_attempts WHERE ts<=?',(now-86400,))
+    conn.execute('DELETE FROM local_attempts WHERE ts<?',(now-26*3600,))
+    start = now-86400
+    if provider == 'gemini':
+        start = day_start(now)
+        conn.execute('CREATE TABLE IF NOT EXISTS gemini_exhausted(model TEXT PRIMARY KEY, ts REAL)')
+        if conn.execute('SELECT 1 FROM gemini_exhausted WHERE model=? AND ts>=?', (model,start)).fetchone():
+            return 'DAILY_LIMIT'
     day, minute, total = conn.execute(
-        'SELECT count(*),count(*) FILTER(WHERE ts>?),coalesce(sum(tokens) FILTER(WHERE ts>?),0) '
-        'FROM local_attempts WHERE provider=? AND model=?',(now-60,now-60,provider,model)).fetchone()
+        'SELECT count(*) FILTER(WHERE ts>=?),count(*) FILTER(WHERE ts>?),coalesce(sum(tokens) FILTER(WHERE ts>?),0) '
+        'FROM local_attempts WHERE provider=? AND model=?',(start,now-60,now-60,provider,model)).fetchone()
     if cap['rpd'] is not None and day >= cap['rpd']:
         return 'DAILY_LIMIT'
     if provider == 'gemini':

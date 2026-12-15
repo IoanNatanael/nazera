@@ -5,7 +5,8 @@ import os
 import shutil
 from typing import Mapping
 
-GEMINI_MODELS = ('gemini-3.5-flash-lite', 'gemini-3.8-flash')
+from aml.provider_budget import PROBE_NAMES
+GEMINI_MODELS = tuple(PROBE_NAMES)
 
 
 def estimate_capacity(remaining: int | None, calls_per_mission: int, reserve: int) -> int | None:

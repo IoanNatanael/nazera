@@ -48,6 +48,8 @@ def run():
     if original:
         cfg['permissions']=[dict(action=a,resource='*',effect='deny') for a in ('shell','subagent','external_directory','webfetch','websearch')]
         cfg['permissions'] += [dict(action='shell',resource=c,effect='allow') for c in job['commands']]
+    if job.get('text_only'):
+        cfg['permissions'] = [dict(action='*',resource='*',effect='deny')]
     home=Path('/tmp/.config/opencode')
     home.mkdir(parents=True)
     (home/'opencode.json').write_text(json.dumps(cfg))

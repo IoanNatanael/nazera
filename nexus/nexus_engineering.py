@@ -54,7 +54,7 @@ def authorize(store,mid,*,root,read,write,criteria,restrictions,remaining,reserv
     names=set(read+write)
     if len(set(n.lower() for n in names))!=len(names): raise ValueError('ambiguous paths')
     source=snapshot(root,read)
-    data=dict(root=str(root),read=read,write=write,criteria=criteria,restrictions=restrictions,
+    data=dict(auto_gemini=m['model']=='default',root=str(root),read=read,write=write,criteria=criteria,restrictions=restrictions,
               remaining=remaining,reserve=reserve,calls=calls,seconds=seconds,branch=branch,commit=commit,
               tests=tests,key='engineering-'+uuid.uuid4().hex,identity=m['prompt_hash'],
               digest=sha(json.dumps(source,sort_keys=True).encode()),attempt=1)
@@ -106,7 +106,7 @@ def dispatch(ap,m,cancel):
         state='UNCERTAIN'
         detail='Execuție întreruptă. Verifică jurnalul înainte de reluare.'
         store.log(mid,'OPENCODE_STARTED',folder.name)
-        ok=run(MODEL,spec['remaining'],spec['reserve'],job=job,cancel=cancel)
+        ok=run('gemini-auto' if spec.get('auto_gemini') else MODEL,spec['remaining'],spec['reserve'],job=job,cancel=cancel)
         if (folder/'checkpoint.json').exists():
             _,files=evidence(folder,job)
             (folder/'workspace.diff').write_text(diff_against(job,files),encoding='utf8')

@@ -109,7 +109,7 @@ class AgentChipWidget(QFrame):
             self.state_lbl.setStyleSheet(css)
 
         conn_txt = "Conectat" if data.get("connected") else "Neconectat / Necunoscut"
-        avail_txt = "Disponibil" if data.get("available") else "Ocupat / Indisponibil"
+        avail_txt = data.get("availability_label") or ("Disponibil" if data.get("available") else "Ocupat / Indisponibil")
         last_c = format_ts(data.get("last_confirmed")) if data.get("last_confirmed") else "—"
         tip_lines = [
             f"{name} ({data.get('id')})",
@@ -155,7 +155,7 @@ class AgentChipWidget(QFrame):
 class DynamicAgentStatusBar(QFrame):
     """Collapsible horizontal agent activity bar (max ~52px height) placed below TopBar."""
 
-    summary_changed = Signal(int, bool)  # active_count, expanded
+    summary_changed = Signal(int, bool)  # relevant_count, expanded
     open_diagnostic_requested = Signal(str, str)  # agent_id, mission_id
     open_local_agent_requested = Signal()
     configure_agent_requested = Signal(str)
@@ -204,7 +204,7 @@ class DynamicAgentStatusBar(QFrame):
         self.btn_toggle_all = QPushButton("Toți")
         self.btn_toggle_all.setObjectName("GhostBtn")
         self.btn_toggle_all.setFixedHeight(26)
-        self.btn_toggle_all.setToolTip("Comută între agenții activi și toți agenții configurați")
+        self.btn_toggle_all.setToolTip("Comută între stările relevante și toți agenții configurați")
         self.btn_toggle_all.clicked.connect(self._toggle_show_all)
         root.addWidget(self.btn_toggle_all)
 
@@ -243,7 +243,7 @@ class DynamicAgentStatusBar(QFrame):
 
     def _toggle_show_all(self) -> None:
         self._show_all = not self._show_all
-        self.btn_toggle_all.setText("Activi" if self._show_all else "Toți")
+        self.btn_toggle_all.setText("Relevanți" if self._show_all else "Toți")
         self.refresh()
 
     def _on_chip_single_click(self, data: dict[str, Any]) -> None:

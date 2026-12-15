@@ -39,6 +39,7 @@ from aml.operator_commands import parse_command
 from nexus_observability import build_brain_feed
 from nexus_ui.feed_layout import reconcile_keys, row_signature, display_order, scroll_delta, history_identity, visible_history
 from nexus_ui.report_diagnostic import report_question, report_action_request
+from nexus_ui.agent_presentation import plain_reply_headline
 from nexus_ui.backend import redact_secrets
 from nexus_ui.theme import (
     ACCENT_MINT,
@@ -593,10 +594,12 @@ class BrainStream(QWidget):
         foot = QHBoxLayout()
         foot.setSpacing(6)
 
-        for chip_lbl, chip_cmd in (("Ce urmează?", "ce urmează?"), ("Întreabă Coordonatorul", "întreabă coordonatorul"), ("Stare infrastructură", "stare auto-reparare")):
+        for chip_lbl, chip_cmd in (("Ce urmează?", "ce urmează?"), ("Clarifică starea", "pregătește o clarificare pentru Coordonator"), ("Stare infrastructură", "stare auto-reparare")):
             cb = QPushButton(chip_lbl)
             cb.setCursor(Qt.CursorShape.PointingHandCursor)
             cb.setFixedHeight(21)
+            if chip_lbl == "Clarifică starea":
+                cb.setToolTip("Pregătește o clarificare contextuală, fără mandate noi. Trimiterea necesită confirmare.")
             cb.setStyleSheet(
                 f"QPushButton {{ background: rgba(255,255,255,0.04); color: {TEXT_SECONDARY}; "
                 f"border: 1px solid {BORDER_SUBTLE}; border-radius: 10px; padding: 0 8px; font-size: 10.5px; }}"
@@ -881,7 +884,10 @@ class BrainStream(QWidget):
         coord_rc = snapshot.get("coordinator_last_receipt") or {}
         coord_msg = str(coord_rc.get("message") or "").strip()
 
-        if last_dec and last_dec not in ("În așteptarea observațiilor.", "Oprit"):
+        clarification_hint = plain_reply_headline(snapshot, ap_on)
+        if clarification_hint:
+            headline_dec = clarification_hint
+        elif last_dec and last_dec not in ("În așteptarea observațiilor.", "Oprit"):
             headline_dec = last_dec
         elif coord_msg:
             headline_dec = coord_msg
@@ -893,7 +899,7 @@ class BrainStream(QWidget):
             headline_dec = "Autopilot oprit · monitorizare pasivă"
 
         self.decision.setText(headline_dec)
-        self.decision.setToolTip(last_dec or headline_dec)
+        self.decision.setToolTip(headline_dec + "\n" + last_dec if clarification_hint and last_dec else last_dec or headline_dec)
 
         observed = snapshot.get("active_missions", [])
         running = sum(m.get("state") in ("DISPATCHED", "RUNNING", "VALIDATING") for m in observed)
@@ -1905,8 +1911,7 @@ class BrainStream(QWidget):
             self._show_intent_proposal(proposal, question)
             return
 
-        # Tier 3: Local-model interpretation only when the configured provider is local.
-        # Cloud AML continues to receive metadata only, never raw operator text.
+        # Ornith interprets explicit requests independently of the mission executor.
         request_id = uuid.uuid4().hex
         evidence = copy.deepcopy(self._evidence)
         if model_intent_candidate(question, evidence) and hasattr(self.backend, "request_brain_intent"):
@@ -1987,7 +1992,8 @@ class BrainStream(QWidget):
             msg += "\nAcțiune locală raportată: " + str(decision.get("kind") or "neconfirmată") + ". Nu confirmă trimiterea vreunui raport."
         self.advice.setText(
             "AML · "
-            + str(result.get("model") or result.get("provider") or "model")
+            + str(result.get("model") or "model")
+            + (" · " + result["provider"] if result.get("provider") else "")
             + (" · " + result["switch_reason"] if result.get("switch_reason") else "")
             + " · recomandare disponibilă în conversație."
         )

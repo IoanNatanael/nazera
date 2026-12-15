@@ -6,6 +6,7 @@ import urllib.error
 import urllib.request
 
 OLLAMA_URL = 'http://127.0.0.1:11434'
+ORCHESTRATOR_MODEL = 'ornith:9b'
 DEFAULT_MODEL = 'gemma4:e4b'
 ALTERNATIVE_MODEL = 'qwen3.5:4b'
 SPECIALIST_MODEL = 'ministral-3:8b'
@@ -146,6 +147,13 @@ def _local_opener():
 
 def _post_json(path, payload, base_url=OLLAMA_URL, timeout=120, opener=None):
     url = base_url.rstrip('/') + path
+    if (base_url == OLLAMA_URL and path == '/api/chat' and payload.get('messages')
+            and payload.get('model') == ORCHESTRATOR_MODEL and opener is None
+            and not any(m.get('images') for m in payload['messages'])):
+        from nexus_llama import primary_ready, local_completion
+        if primary_ready():
+            return local_completion(payload, timeout)
+        payload = dict(payload, keep_alive=0)
     data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
     req = urllib.request.Request(
         url,
@@ -415,6 +423,10 @@ def operational_advice(model, messages, schema):
         model_name = str(model or '').strip()
         if 'cloud' in model_name.lower():
             raise RuntimeError('Modul AML operațional acceptă doar modele locale, nu modele cloud.')
+        if model_name == ORCHESTRATOR_MODEL:
+            import nexus_llama
+            if nexus_llama.primary_ready():
+                return nexus_llama.operational_advice(model_name, messages, schema)
         installed = list_models_detailed(timeout=2)
         if not any(m.get('name') == model_name and float(m.get('size_gb') or 0) > 0 for m in installed):
             raise RuntimeError('Modelul AML configurat nu are ponderi locale confirmate.')

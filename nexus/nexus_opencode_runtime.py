@@ -63,6 +63,8 @@ def readiness(config, state, now=None):
         return "AUTH_OR_MODEL_UNVERIFIED"
     if state.reachable is not True:
         return "PROVIDER_UNAVAILABLE" if state.reachable is False else "READINESS_UNKNOWN"
+    if not math.isfinite(state.cooldown_until):
+        return "READINESS_UNKNOWN"
     if state.cooldown_until > now:
         return "QUOTA_COOLDOWN"
     if (type(state.remaining) is not int or type(state.reserve) is not int
@@ -95,8 +97,12 @@ def run_task(req: Request, config: HostConfig, cancel) -> Result:
     eligible = {"PROVIDER_UNAVAILABLE", "QUOTA_COOLDOWN", "DAILY_LIMIT", "RPM_LIMIT", "TPM_LIMIT", "ISOLATION_UNAVAILABLE"}
     if stopped():
         return failure("STOP_OR_DEADLINE", status="CANCELLED")
+    try:
+        authorized = config.authorized() is True
+    except Exception:
+        return failure("AUTHORITY_UNAVAILABLE")
     if (not math.isfinite(req.deadline) or not math.isfinite(config.expires)
-            or config.authorized() is not True or req.repo != REPO or req.branch != config.work_branch
+            or not authorized or req.repo != REPO or req.branch != config.work_branch
             or not _valid_branch(req.branch) or not valid_source_branch(req.source_ref)
             or not HEX.fullmatch(req.source_commit) or not ID.fullmatch(req.mission_id)
             or not ID.fullmatch(req.attempt_id) or req.delivery not in ("LOCAL", "GIT")
@@ -118,6 +124,10 @@ def run_task(req: Request, config: HostConfig, cancel) -> Result:
                         request_sha256=hashlib.sha256(repr(req).encode()).hexdigest())
         if not journal.claim(identity):
             prior = journal.prior()
+            saved_identity = journal.identity()
+            if saved_identity is not None and saved_identity != identity:
+                return failure("ATTEMPT_IDENTITY_CONFLICT", status="UNCERTAIN", effect="UNKNOWN",
+                               attempt_key=journal.key)
             # Never grant fallback on duplicate delivery; coordinator reconciles
             # original result using the stable attempt key.
             return failure("ATTEMPT_ALREADY_RECORDED" if prior else "ATTEMPT_INCOMPLETE",
@@ -151,7 +161,9 @@ def run_task(req: Request, config: HostConfig, cancel) -> Result:
                 return (ready() and isinstance(current, ProviderState)
                         and current.expires > time.time() and current.free_only is True
                         and current.authenticated is True and current.model_verified is True
-                        and current.reachable is True and current.cooldown_until <= time.time())
+                        and current.reachable is True and current.cooldown_until <= time.time()
+                        and type(current.remaining) is int and type(current.reserve) is int
+                        and 0 <= current.reserve < current.remaining)
             relay = gemini_relay(budget=ProbeBudget(config.budget_db),
                                  mission_key=req.mission_id, model=config.model,
                                  remaining=state.remaining, reserve=state.reserve,

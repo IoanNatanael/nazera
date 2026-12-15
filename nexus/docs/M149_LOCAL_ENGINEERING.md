@@ -15,8 +15,8 @@ attempt_id).key and supply validated mission/attempt, prompt, deadline and call
 budget. Source ref is independent of work_branch; even main may be read from a
 trusted local NAZERA mirror without modifying it. Exact source branch and SHA,
 checkout file content/Git blob/SHA-256 and full dependency context are verified.
-Branch/path validation currently accepts ASCII ordinary paths; dotfile-first
-paths, Unicode and submodules need further compatibility work. No dependency
+Source branch and ordinary Git paths support Unicode and dotfiles; traversal,
+Git metadata, unsafe Windows path forms and submodules remain excluded. No dependency
 installation/network downloads inside sandbox; missing dependencies are actual
 test failures. Pre-provision approved tools/dependencies externally.
 

@@ -29,6 +29,12 @@ class Attempt:
             self.path.mkdir(mode=0o700)
         except FileExistsError:
             return False
+        if os.name == "posix":
+            fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
         self._write("identity.json", identity)
         return True
 
@@ -48,9 +54,16 @@ class Attempt:
             finally:
                 os.close(fd)
 
+    def identity(self):
+        return self._read("identity.json")
+
     def prior(self):
+        return self._read("final.json")
+
+    def _read(self, name):
         try:
-            return json.loads((self.path / "final.json").read_text(encoding="utf-8"))
+            data = json.loads((self.path / name).read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else None
         except (OSError, ValueError):
             return None
 
@@ -60,17 +73,20 @@ class Attempt:
             raise ValueError("evidence event limit")
         if not isinstance(event, dict):
             raise ValueError("evidence event")
-        raw = _json(event)
-        # Redact exact known credentials as well as common patterns. Redaction
-        # is defense-in-depth; external evidence policy must approve the result.
-        for secret in secrets:
-            if secret:
-                raw = raw.replace(secret, "[REDACTED]")
-        clean = redact_secrets(raw)
-        try:
-            data = json.loads(clean)
-        except ValueError:
-            data = {"kind": "redacted", "output": "[REDACTED]"}
+        # Sanitize strings before JSON encoding (including escaped credentials).
+        # The external policy remains mandatory; patterns alone are not proof.
+        def clean(value):
+            if isinstance(value, str):
+                for secret in secrets:
+                    if secret:
+                        value = value.replace(secret, "[REDACTED]")
+                return redact_secrets(value)
+            if isinstance(value, list):
+                return [clean(v) for v in value]
+            if isinstance(value, dict):
+                return {clean(k): clean(v) for k, v in value.items()}
+            return value
+        data = clean(event)
         if allowed(_json(data)) is not True:
             data = {"kind": "withheld", "output": "[DATA_POLICY_WITHHELD]"}
         line = (_json(data) + "\n").encode()

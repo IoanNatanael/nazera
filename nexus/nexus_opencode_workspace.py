@@ -2,7 +2,6 @@
 from pathlib import Path
 import os
 import hashlib
-import re
 import shutil
 import stat
 import subprocess
@@ -109,22 +108,25 @@ def prepare_clone(source: Path, destination: Path, branch: str, base: str,
 
 
 def valid_source_branch(value):
-    return (isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,180}", value))
-            and ".." not in value and "//" not in value
+    return (isinstance(value, str) and 0 < len(value) <= 256
+            and not value.startswith("-") and value not in ("HEAD", "@")
+            and not any(ord(c) <= 32 or ord(c) == 127 or c in "~^:?*[\\" for c in value)
+            and ".." not in value and "//" not in value and "@{" not in value
             and all(p and not p.startswith(".") and not p.endswith((".", ".lock"))
-                    for p in value.split("/")) and value != "HEAD")
+                    for p in value.split("/")))
 
 
 def validate_path(path):
-    if (not isinstance(path, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_. /-]{0,300}", path)
+    if (not isinstance(path, str) or not 0 < len(path) <= 1024
+            or any(ord(c) < 32 or ord(c) == 127 or c in "\\:" for c in path)
             or any(p in ("", ".", "..") or p.lower() == ".git" for p in path.split("/"))):
         raise ValueError("INVALID_SOURCE_PATH")
 
 
 def file_evidence(root, base, path, expected_blob, git):
     validate_path(path)
-    entry = git("--literal-pathspecs", "ls-tree", base, "--", path, cwd=root)
-    meta, sep, name = entry.partition("\t")
+    entry = git("--literal-pathspecs", "ls-tree", "-z", base, "--", path, cwd=root)
+    meta, sep, name = entry.removesuffix("\0").partition("\t")
     fields = meta.split()
     if not sep or name != path or len(fields) != 3 or fields[0] not in ("100644", "100755") or fields[1] != "blob":
         raise ValueError("SOURCE_FILE_NOT_FOUND")

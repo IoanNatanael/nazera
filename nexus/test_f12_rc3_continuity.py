@@ -99,7 +99,7 @@ class ContinuityTests(unittest.TestCase):
         self.assertFalse(queue_operational_continuity(self.ap, 1000))
         self.assertIsNone(self.ap.pending_report)
 
-    def test_direct_request_survives_new_receipt_and_is_not_a_mission(self):
+    def test_explicit_idle_request_is_not_a_mission_and_stale_question_is_suppressed(self):
         origin = 'https://chatgpt.com/c/coordinator'
         bridge = SimpleNamespace(_trace_lock=threading.Lock(),
             tab_polls={'COORDONATOR': dict(action='watch_coordinator',
@@ -119,6 +119,8 @@ class ContinuityTests(unittest.TestCase):
         d.observe(question, digest, origin, None, 'REPLY_RECEIVED')
         self.store.set_setting('coordinator_last_hash', 'newer-receipt')
         d = CoordinatorDialogue(backend, infer=infer)
+        self.assertIsNone(d.case(origin))
+        self.store.set_setting('coordinator_last_hash', digest)
         plan = d.plan()
         self.assertIsNotNone(plan)
         self.assertTrue(d.run(plan))

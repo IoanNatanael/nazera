@@ -80,7 +80,12 @@ def blocked_delegations(store, last, by_id):
     legacy = re.fullmatch(r'([A-Za-z0-9][A-Za-z0-9_-]{0,47}) nu are nicio opțiune validă, disponibilă și autorizată pentru domeniul cerut\.', reason)
     if last.get('outcome') == 'UNCERTAIN' and legacy:
         pending.add(legacy[1])
-        result[legacy[1]] = dict(id=legacy[1],reason=reason,legacy=True)
+        record=dict(id=legacy[1],reason=reason,legacy=True)
+        result[legacy[1]]=record
+        # The old receipt is evidence only. Preserve it before a newer
+        # Coordinator turn overwrites the receipt; never invent provenance.
+        if not store.get_setting('blocked_delegation:'+legacy[1]) and not mission_retired(store,legacy[1]):
+            store.set_setting('blocked_delegation:'+legacy[1],json.dumps(record,ensure_ascii=False))
     for mid in pending:
         try:
             record = json.loads(store.get_setting('blocked_delegation:'+mid,'{}'))
@@ -120,6 +125,13 @@ def conserved_missing_mandates(store, by_id):
         if ids:
             groups.setdefault(rid,set()).update(ids)
     return {rid:sorted(ids) for rid,ids in groups.items()}
+
+
+def explicit_standby(store):
+    from nexus_operational_directives import read
+    last=read(store,'coordinator_last_receipt')
+    return (last.get('control_status')=='STANDBY' or
+            last.get('status')=='STANDBY' or last.get('outcome')=='STANDBY')
 
 
 def consultation_due(previous, fingerprint, now):
@@ -277,6 +289,11 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
         from nexus_operational_directives import outbound_allowed, clarification_ids
         if not outbound_allowed(store):
             return False
+        # Explicit standby is not idle-without-instructions. Keep incident
+        # evidence and original report recovery above, but do not consult
+        # again until authorized progress or an explicit operator request.
+        if not operator_requested and explicit_standby(store):
+            return False
         clarifications=clarification_ids(store)
         idle=not active
         if not (missing or rejected or unresolved or held or resolved or idle or clarifications):
@@ -349,7 +366,8 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                      'CONTINUE_INDEPENDENT, REFRESH_CODEX. Dacă proiectul este terminat, roadmap_complete: true.')
         rid='SYNC-'+uuid.uuid4().hex
         report=dict(id=rid,text='\n'.join(lines),mission_ids=[],ts=now,
-                    authority_hash=store.get_setting('coordinator_last_hash',''))
+                    authority_hash=store.get_setting('coordinator_last_hash',''),
+                    operator_requested=bool(operator_requested))
         marker=json.dumps(dict(at=now,fingerprint=fingerprint,report_id=rid))
         with store.db:
             store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',

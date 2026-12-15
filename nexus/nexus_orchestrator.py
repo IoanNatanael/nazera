@@ -739,6 +739,11 @@ class OrchestratorStore:
                         status=decision.get('status','')
                         if status in ('STOP','PAUSE','CONTINUE','RESUME_EXISTING_WORK'):
                             control=status
+                        elif control not in ('STOP','PAUSE'):
+                            if status=='STANDBY':
+                                control='STANDBY'
+                            elif missions and control=='STANDBY':
+                                control='CONTINUE'
                         if decision.get('outcome')=='ROADMAP_COMPLET':
                             complete=True
                         elif status in ('CONTINUE','RESUME_EXISTING_WORK') or missions:
@@ -1117,7 +1122,8 @@ class OrchestratorStore:
                 # A crash after a verified capture but before the result commit
                 # resumes the same outcome, never another download or execution.
                 artifact_pending=False
-            elif str(row.get('error') or '').startswith('Recuperare parțială'):
+            elif (str(row.get('error') or '').startswith('Recuperare parțială')
+                    or (row.get('result_msg_id') and re.search(r'(?i)artefact|artifact|\bzip\b',str(row.get('error') or '')))):
                 artifact_pending=True
             error=None
             if artifact_pending or missing:
@@ -2614,6 +2620,11 @@ class AutopilotController:
         if not outbound_allowed(self.store,report):
             self.defer_pending_report(rid,'DIRECTIVE_QUIET: comunicare suspendată; mesaj conservat.')
             return
+        from nexus_continuity_supervisor import explicit_standby
+        if (rid.startswith('SYNC-') and not report.get('operator_requested')
+                and not self.store.get_setting('delivery_intent:'+rid) and explicit_standby(self.store)):
+            self.defer_pending_report(rid,'STANDBY: consultare automată conservată.')
+            return
         # Old quota-only messages may remain on disk after an update. Never
         # send one that has not obtained its original delivery intent.
         if (rid.startswith('CODEX-QUOTA-') and not report.get('mission_ids')
@@ -3611,10 +3622,9 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
         historical = historical or bool(store.get_setting('historical_reply:' + report_id + ':' + response_hash))
         # Original turn plus unchanged authority baseline makes a late
         # decision current. Without it, existing missing-ID checks still apply.
-        baseline_current=bool(origin==coordinator and historical and saved_origin==origin
-            and store.get_setting('historical_reply:'+report_id+':'+response_hash)
-            and 'authority_hash' in report
-            and report['authority_hash']==store.get_setting('coordinator_last_hash',''))
+        baseline_current=directive_current
+        if historical and extracted['missions'] and coordinator_execution_paused(store):
+            raise ValueError('STOP/PAUSE: mandat istoric conservat, fără import nou.')
         current_historical=baseline_current
         if origin!=coordinator and extracted['missions']:
             raise ValueError('Mandate din conversația anterioară conservate; nu acordă autoritate nouă.')
@@ -4040,7 +4050,9 @@ class LocalBridgeServer:
                             payload['historical_reports']=bridge.store.historical_reports(tab_url)
                             if payload.get('recoverable') or payload.get('historical_reports'):
                                 payload['action']='recover_original'
-                        elif role=='COORDONATOR' and (scan_requested or qs.get('scan_reports')==['1']):
+                        elif (role=='COORDONATOR' and qs.get('observe')!=['1']
+                                and not bridge.autopilot.pending_report
+                                and (scan_requested or qs.get('scan_reports')==['1'])):
                             payload['historical_reports']=bridge.store.historical_reports(tab_url)
                     raw_diag = qs.get('ui_diag', [''])[0]
                     try:
@@ -4143,12 +4155,17 @@ class LocalBridgeServer:
                             if bridge.store.saved_reply_exists(source_delivery, dismissed=True):
                                 self._send_json(200, {'ok': False, 'deferred_reply': True, 'error': 'Răspuns închis anterior. Verifică manual istoricul.'})
                                 return
-                            if historical:
-                                bridge.store.set_setting('historical_reply:' + source_delivery + ':' + h, str(body['msg_id'])[:180])
-                            bridge.store.set_setting('deferred_reply:' + source_delivery + ':' + h, text)
+                            # All three evidence fields must survive together. A
+                            # lone historical marker would hide a recoverable turn.
+                            suffix=source_delivery+':'+h
+                            evidence=[('deferred_reply:'+suffix,text)]
                             if report_id == source_delivery and origin_url and (_norm_url(origin_url)==_norm_url(coord_url)
                                     or historical and bridge.store.get_setting('delivery_origin:'+report_id)==_norm_url(origin_url)):
-                                bridge.store.set_setting('deferred_reply_origin:' + source_delivery + ':' + h, _norm_url(origin_url))
+                                evidence.append(('deferred_reply_origin:'+suffix,_norm_url(origin_url)))
+                            if historical:
+                                evidence.append(('historical_reply:'+suffix,str(body['msg_id'])[:180]))
+                            with bridge.store._lock,bridge.store.db:
+                                bridge.store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',evidence)
                             try:
                                 if not report_id or not historical:
                                     raise ValueError('Răspuns conservat; aștept verificarea automată a turei exacte.')
@@ -4496,6 +4513,9 @@ class LocalBridgeServer:
                                     from nexus_operational_directives import outbound_allowed
                                     if not outbound_allowed(bridge.store,report):
                                         raise ValueError('Comunicare suspendată până la raport.')
+                                    from nexus_continuity_supervisor import explicit_standby
+                                    if did.startswith('SYNC-') and not report.get('operator_requested') and explicit_standby(bridge.store):
+                                        raise ValueError('Coordonatorul a cerut STANDBY; nu inițiez consultare automată.')
                                     if did.startswith('DLG-') and (not bridge.dialogue or not bridge.dialogue.current(report, url)):
                                         raise ValueError('Consultarea a expirat sau situația s-a schimbat.')
                                     versions = report.get('result_versions') or {}

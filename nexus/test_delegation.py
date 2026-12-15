@@ -42,25 +42,19 @@ class DelegationTests(unittest.TestCase):
         self.store.add_missions(r['missions'], source='bridge:json_direct')
         self.assertEqual(json.loads(self.store.get('TEST-1')['depends_on']), ['ART-10-TEST'])
 
-    def test_nemotron_both_permissions_and_availability_are_required(self):
-        review = dict(self.task, scope='REVIEW')
-        self.rejected(review)
-        self.store.set_setting('nemotron_data_transfer_approved', '1')
-        self.rejected(review)
-        self.store.set_setting('nemotron_free_only_confirmed', '1')
-        r = self.parse(review)['missions'][0]
-        self.assertEqual((r['agent'], r['scope']), ('NEMOTRON', 'REVIEW'))
-        self.ready.remove('NEMOTRON')
-        self.rejected(review)
+    def test_retired_executors_are_never_selected(self):
+        for key in ('nemotron_data_transfer_approved', 'nemotron_free_only_confirmed'):
+            self.store.set_setting(key, '1')
+        self.rejected(dict(self.task, scope='REVIEW'))
+        self.rejected(dict(self.task, executors=['NEMOTRON','OLLAMA_LOCAL']))
         self.assertEqual(self.parse(self.task)['missions'][0]['agent'], 'CODEX_1')
 
-    def test_codex_disabled_and_ollama_policy(self):
+    def test_legacy_presets_do_not_override_fixed_route(self):
         self.store.set_setting('codex_mode', 'disabled')
-        self.store.set_setting('ollama_fallback', '0')
-        self.rejected(self.task)
         self.store.set_setting('primary_provider', 'ollama')
-        self.assertEqual(self.parse(self.task)['missions'][0]['agent'], 'OLLAMA_LOCAL')
-        self.rejected(dict(self.task, executors=['CODEX_2']))
+        self.store.set_setting('ollama_fallback', '0')
+        self.assertEqual(self.parse(self.task)['missions'][0]['agent'], 'CODEX_1')
+        self.assertEqual(self.parse(dict(self.task, executors=['CODEX_2']))['missions'][0]['agent'], 'CODEX_2')
         self.ready.clear()
         self.rejected(self.task)
 

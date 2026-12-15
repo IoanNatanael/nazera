@@ -200,7 +200,7 @@ def run(model,remaining,reserve,spent=0,*,job=None,cancel=None):
 
 def fallback_preflight(store, cancel=None):
     """Shared OpenCode fallback prerequisites, before either execution path."""
-    import shutil
+    import shutil, sqlite3
     def fail(code, detail):
         return dict(ok=False, response='', code=code, detail=detail)
     if cancel and cancel.is_set():
@@ -223,7 +223,7 @@ def fallback_preflight(store, cancel=None):
         if models and all(r['state'] in ('DISABLED', 'LOCAL_DAILY_LIMIT', 'DAILY_LIMIT_OBSERVED')
                           for r in models):
             return fail('DAILY_LIMIT', 'Toate modelele Gemini din ruta configurată sunt dezactivate sau la limita zilnică.')
-    except (OSError, ValueError, TypeError, KeyError, ImportError):
+    except (OSError, ValueError, TypeError, KeyError, ImportError, sqlite3.Error):
         pass  # The actual transactional budget guard remains authoritative.
     return None
 

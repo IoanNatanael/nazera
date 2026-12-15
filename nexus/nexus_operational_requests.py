@@ -162,6 +162,9 @@ def compact_quota_summary(store, quota, cooldown, now=None):
     except Exception as exc:
         # Optional telemetry must never delay or discard mission evidence.
         lines.append('- OpenCode: cotă locală UNKNOWN (' + type(exc).__name__ + ').')
+    lines.append('- Ornith 9B: ultima rezervă ' +
+                 ('permisă prin politica locală' if store.local_fallback_allowed() else 'indisponibilă prin politica locală') +
+                 '; runtime neprobat în anexă.')
     return '\n'.join(lines)
 
 
@@ -240,9 +243,7 @@ def availability_report(backend, now=None):
 
     installed = bool(backend.display_codex_path())
     quota_age = age(quota.get('at'))
-    if backend.codex_mode() == 'disabled':
-        codex = 'dezactivat prin politică'
-    elif not installed:
+    if not installed:
         codex = 'CLI nedetectat'
     elif cooldown > now:
         codex = 'în pauză de cotă'

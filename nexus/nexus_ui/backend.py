@@ -433,12 +433,9 @@ class BackendAdapter(QObject):
         if (self.codex_mode() != 'disabled' and time.time() >= self.autopilot.codex_blocked_until
                 and codex_path):
             eligible.update(('CODEX_1', 'CODEX_2'))
-        if self.nemotron_runtime_status().get('available'):
-            eligible.add('NEMOTRON')
-        if (self.primary_provider() == 'ollama' or self.local_fallback_allowed()) and (
-                self._ollama_health is None or self._ollama_health[0] or (self._ornith_health and self._ornith_health[0])):
-            if (self._ornith_health and self._ornith_health[0]) or nexus_ollama.is_ollama_running(timeout=0.8):
-                eligible.add('OLLAMA_LOCAL')
+        # Retired independent executors are not offered to Project Control.
+        # Ornith remains the internal last-resort route, not a blanket grant
+        # of authority to a delegated OLLAMA_LOCAL mission.
         return eligible
 
     def _tick_dialogue(self):

@@ -488,6 +488,21 @@ class BackendAdapter(QObject):
                 self._tick_dialogue()
             except Exception as exc:
                 self._emit_console_event('Consultare indisponibilă. ' + type(exc).__name__, 'warn', 'Incidente')
+            # Recovery and incident consultation must remain independent of
+            # a long-running local executor. Normal report and direct-question
+            # paths retain priority over the shared Coordinator slot.
+            try:
+                from nexus_continuity_supervisor import recover_current_historical, queue_operational_continuity
+                ap = self.autopilot
+                if not (self.dialogue and self.dialogue.busy):
+                    now = time.monotonic()
+                    if not ap.pending_report and now >= getattr(ap, '_rc3_history_next', 0):
+                        ap._rc3_history_next = now + 60
+                        recover_current_historical(ap, self.desk)
+                    if ap._step_cancel is not None:
+                        queue_operational_continuity(ap)
+            except Exception as exc:
+                self._emit_console_event('Continuitate RC3: ' + type(exc).__name__, 'warn', 'Incidente')
             self._schedule_step()
         finally:
             with self._lock:

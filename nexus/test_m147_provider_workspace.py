@@ -74,6 +74,12 @@ class RelayTests(unittest.TestCase):
         self.assertFalse(self.ledger.exists())
         self.opener.open.assert_not_called()
 
+    def test_quota_unavailable_is_typed(self):
+        with patch("nexus_opencode_gemini_relay.agent_call",
+                   side_effect=sqlite3.OperationalError("fixture")):
+            self.rejected("QUOTA_UNAVAILABLE")
+        self.opener.open.assert_not_called()
+
     def test_free_only_stop_and_model(self):
         self.free = False
         self.rejected("FREE_OR_QUOTA_UNVERIFIED")

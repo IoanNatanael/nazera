@@ -5,6 +5,7 @@ Never load this module into the untrusted project process.
 """
 import base64
 import json
+import sqlite3
 import time
 import urllib.error
 import urllib.request
@@ -54,8 +55,11 @@ def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
             raise RelayFailure("OUTBOUND_DATA_REJECTED")
         if not ready():
             raise RelayFailure("FREE_OR_QUOTA_UNVERIFIED")
-        state = agent_call(budget, mission_key, model, len(data)+8192,
-                           remaining, reserve, cap)
+        try:
+            state = agent_call(budget, mission_key, model, len(data)+8192,
+                               remaining, reserve, cap)
+        except (sqlite3.Error, OSError, ValueError, TypeError, KeyError):
+            raise RelayFailure("QUOTA_UNAVAILABLE") from None
         if state != "ATTEMPT_RESERVED":
             raise RelayFailure(state if state in LIMIT_CODES else "QUOTA_BLOCKED")
         if not ready():
@@ -88,7 +92,10 @@ def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
                 if exc.code == 429:
                     error = exc.read(65536).lower()
                     if any(s in error for s in (b"perday", b"per_day", b"per day", b"requests/day")):
-                        mark_daily_limit(budget, model)
+                        try:
+                            mark_daily_limit(budget, model)
+                        except (sqlite3.Error, OSError):
+                            raise RelayFailure("QUOTA_UNAVAILABLE") from None
                         raise RelayFailure("DAILY_LIMIT") from None
                     raise RelayFailure("PROVIDER_RATE_LIMIT") from None
                 if exc.code in (401, 403):

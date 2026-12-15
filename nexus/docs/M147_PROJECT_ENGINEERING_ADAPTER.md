@@ -1,7 +1,9 @@
 # M147 — Project engineering adapter v1.0 (PARTIAL)
 
 Candidate API: nexus_opencode_project.execute(Request, Authority, cancel) -> Result.
-No orchestration, UI, authority ledger or legacy qualification code changed. No activation.
+No orchestration, UI or authority ledger changed. Legacy qualification semantics
+are retained; agent_call and the no-redirect guard have been shared, not duplicated.
+No activation.
 The new path directly mounts a dedicated full project clone inside Linux bubblewrap,
 launches the configured and digest-pinned OpenCode CLI, uses a private loopback
 relay, and returns a candidate Git bundle to a host-side scoped publisher.
@@ -71,7 +73,7 @@ requests, local installation, CI dispatch, or real remote fixture push authorize
 ## Tests
 
 Run from nexus:
-    python -m unittest -v test_m147_project_adapter test_m147_provider_workspace
+    python -m unittest -v test_m147_project_adapter test_m147_provider_workspace test_m147_namespace
 
 Tests authored for prelaunch cancellation, authority/CLI integrity, missing isolation,
 full-clone provisioning from a local mirror, clearance denial, transactional provider
@@ -80,6 +82,16 @@ and local bare Git bundle publication with branch rejection and stale-base rejec
 Not a real OpenCode engineering pilot. Fake CLI is used as integrity fixture; a separate fake subprocess exercises
 host protocol, local edit, syntax test, commit and bare remote publication, postlaunch
 uncertainty and cancellation. The subprocess fixture deliberately bypasses the
-namespace launcher and cannot prove isolation. Remaining tests: actual namespace + fake CLI relay,
-outside-path/credential access, provider quota/revocation, process tree cancellation,
+namespace launcher and cannot prove isolation. test_m147_namespace authors actual bubblewrap + synthetic executable tests for
+outside-path/credential exclusion, edit/commit/publish and child cleanup; skipped
+when bubblewrap is unavailable. Remaining validation: execute namespace tests,
+provider revocation during live transport and process tree cancellation,
 Windows/WSL, production broker, independent tests and remote conflict race.
+
+The host watchdog independently signals the namespace on STOP/deadline even
+while a relay callback is blocked. STOP/PAUSE must set the external cancel handle.
+An in-flight HTTP or Git operation cannot be retracted; the broker checks STOP
+before each Git command, with bounded command timeouts, but cancellation of an
+already-running Git/credential helper needs further adversarial qualification.
+Provider usage is local attempt evidence only; actual provider token/model-response
+metadata and remote quota remain unknown until qualified. No activation authority.

@@ -140,13 +140,21 @@ def _command(auth, out, worker):
             "--chdir", "/project", "/usr/bin/python3", "/worker.py"]
 
 
-def _terminate(proc):
+def _kill(proc):
     if proc.poll() is None:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-    proc.wait(timeout=5)
+
+
+def _terminate(proc):
+    try:
+        _kill(proc)
+        proc.wait(timeout=5)
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def execute(req: Request, auth: Authority, cancel) -> Result:
@@ -155,6 +163,8 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
     calls = 0
     code = "EXECUTION_UNKNOWN"
     proc = None
+    done = threading.Event()
+    cleanup_failed = False
     def stopped():
         return cancel.is_set() or time.time() >= min(req.deadline, auth.expires)
     def result(status, effect, reason, fallback=False, commit="", **evidence):
@@ -179,6 +189,17 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                     env={}, start_new_session=True)
             started = True
+            # STOP/deadline kills the namespace even while a host relay is
+            # blocked in transport. In-flight external effects stay unknown.
+            def watch_stop():
+                while not done.wait(.1):
+                    if stopped():
+                        try:
+                            _kill(proc)
+                        except OSError:
+                            pass
+                        return
+            threading.Thread(target=watch_stop, daemon=True).start()
             rows = queue.Queue(maxsize=32)
             def reader():
                 try:
@@ -257,9 +278,11 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                 if not completed or calls == 0 or proc.poll() != 0:
                     return result("UNCERTAIN", "UNKNOWN", code)
             finally:
-                _terminate(proc)
+                cleanup_failed = not _terminate(proc)
                 proc.stdin.close()
                 proc.stdout.close()
+                if cleanup_failed:
+                    raise RuntimeError("namespace cleanup unverified")
             # Never run host Git against mutable clone configuration. Only the
             # external publisher can import this candidate into a clean repo.
             bundle = out / "candidate.bundle"
@@ -279,7 +302,9 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                           commit=published.commit, bundle_sha256=_file_sha(bundle),
                           diff_sha256=published.diff_sha256, changed_files=published.changed_files,
                           tests="NOT_INDEPENDENTLY_VERIFIED", usage="LOCAL_ATTEMPTS_ONLY")
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
+    except Exception as exc:
+        if cleanup_failed:
+            return result("UNCERTAIN", "UNKNOWN", "PROCESS_CLEANUP_UNVERIFIED")
         if started and stopped():
             return result("CANCELLED", "UNKNOWN", "STOP_OR_DEADLINE")
         if isinstance(exc, RelayFailure):
@@ -287,5 +312,6 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
         return result("UNCERTAIN" if started else "BLOCKED",
                       "UNKNOWN" if started else "NONE", "ADAPTER_ERROR")
     finally:
+        done.set()
         if proc is not None and proc.poll() is None:
             _terminate(proc)

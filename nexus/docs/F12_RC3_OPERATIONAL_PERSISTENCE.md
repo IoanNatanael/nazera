@@ -47,3 +47,19 @@ Run test_f12_rc3_continuity.py; then existing test_dialogue.py, test_recovery_09
 
 ### Phase 2 tests
 Run `test_f12_rc3_phase2.py`, `test_f12_rc3_continuity.py` and all existing receipt, authority, dialogue, recovery, rotation, and coordinator synchronization regression suites in an isolated checkout. No release acceptance without runtime evidence.
+
+
+## Phase 3 — Explicit Codex fallback order (operator incident M-131)
+
+Operator requested Codex → OpenCode → Ornith, with a precise OpenCode failure reason before the local fallback. Screenshot shows Ornith processing M-131 and an eventual BLOCKED state; it does not establish the original mandate or which policy/configuration caused the route.
+
+Static diagnosis: previous explicit Codex missions could be sent directly to Ollama by the secondary/disabled Codex branches. The quota fallback also gated OpenCode by Ornith eligibility and returned only a generic no-answer diagnostic. The OpenCode text authorization and engineering isolation contracts already exist.
+
+Candidate changes:
+- Explicit CODEX agents honor their assignment even when Codex is configured secondary. An unavailable/disabled explicit Codex enters the ordered fallback path. The quota cooldown is honored; known missing CLI is a pre-launch failure. Unclassified execution errors do not automatically replay.
+- OpenCode text fallback is considered independently before Ornith eligibility. The existing external-transfer/free-project consent, pinned binary, isolated WSL sandbox, three-call cap and provider budget checks remain. No automatic transfer of local files, artifacts, workspace or secret-bearing text; engineering tasks still need their separate authorized file snapshot and budget.
+- Distinguish missing authorization/key/binary/WSL, oversized/sensitive prompt, local-resource requirements, transport/HTTP/budget/sandbox failure and unusable results. Record the reason in events, mission conversation, status and subsequent reallocation evidence before starting Ornith. Do not log keys or raw transport errors.
+- If Ornith is also forbidden or ineligible, mark BLOCKED with the route and reasons and retain the Coordinator quota notification. Explicitly delegated executors remain bound by the existing delegation policy. Missions explicitly assigned to OLLAMA_LOCAL are not redirected.
+- Add test_f12_rc3_fallback_order.py with stubbed providers and policy checks.
+
+Limitations: the OpenCode engineering path is not a general automatic substitute for Codex on arbitrary local repository work; this candidate does not expand file-transfer authority. The installed local settings, M-131 original mandate, API key, quotas, WSL and pinned CLI have not been inspected or verified on the operator's computer. Regression tests NOT_RUN. No merge or deployment. 

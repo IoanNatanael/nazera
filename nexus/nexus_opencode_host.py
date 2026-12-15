@@ -49,8 +49,38 @@ def mandate(m):
     prompt = m.get("prompt", "")
     rows = [s[len(MARKER):].strip() for s in prompt.splitlines()
             if s.startswith(MARKER)]
-    if len(rows) != 1:
-        raise HostBlocked("COORDINATOR_SOURCE_CONTRACT_REQUIRED")
+    if len(rows)>1:
+        raise HostBlocked("COORDINATOR_SOURCE_CONTRACT_INVALID")
+    if not rows:
+        # Supported human-readable mandate fields, exact labels only. No
+        # guessing from ambiguous prose, branch URLs or commit abbreviations.
+        labels={
+            "source ref":"source_ref","source branch":"source_ref",
+            "ramura sursa":"source_ref","ramura sursă":"source_ref",
+            "source commit":"source_commit","commit sursa":"source_commit",
+            "commit sursă":"source_commit","source path":"source_path",
+            "fisier sursa":"source_path","fișier sursă":"source_path",
+            "work branch":"work_branch","ramura autorizata":"work_branch",
+            "ramura autorizată":"work_branch","delivery":"delivery",
+            "livrare":"delivery","tests argv":"tests","refresh source":"refresh_source",
+        }
+        fields={}
+        for line in prompt.splitlines():
+            line=line.strip().lstrip("#-* ").replace("**","").replace("\`","")
+            label,sep,value=line.partition(":")
+            key=labels.get(label.strip().casefold())
+            if not sep or not key or not value.strip():
+                continue
+            if key in fields:
+                raise HostBlocked("COORDINATOR_SOURCE_CONTRACT_INVALID")
+            try:
+                fields[key]=json.loads(value.strip()) if key in ("tests","refresh_source") else value.strip()
+            except ValueError:
+                raise HostBlocked("COORDINATOR_SOURCE_CONTRACT_INVALID") from None
+        if "source_ref" not in fields:
+            raise HostBlocked("COORDINATOR_SOURCE_CONTRACT_REQUIRED")
+        # A prose label for authorized branch alone is not consent to publish.
+        rows=[json.dumps(fields)]
     def unique(pairs):
         out = {}
         for k, v in pairs:
@@ -173,6 +203,14 @@ def _host_config(config_path, spec, job, cancel):
         raise HostBlocked("HOST_CLI_OR_POLICY_INTEGRITY")
     if spec is not None and (not Path("/usr/bin/bwrap").is_file() or os.name != "posix"):
         raise HostBlocked("ISOLATION_UNAVAILABLE", True)
+    if spec is not None:
+        try:
+            actual_version=subprocess.check_output([str(cli),"--version"],
+                env={"PATH":os.defpath},cwd=policy.parent,stderr=subprocess.DEVNULL,timeout=5).decode().strip()
+        except (OSError,subprocess.SubprocessError):
+            raise HostBlocked("OPENCODE_CLI_UNAVAILABLE",True) from None
+        if actual_version!=raw["cli_version"]:
+            raise HostBlocked("OPENCODE_VERSION_MISMATCH")
     model = raw["model"]
     cap = raw["max_calls"]
     expiry = min(float(raw["authority_expires"]), float(job["deadline"]))
@@ -400,7 +438,12 @@ def _execute_text(job,conf,combined):
     else:
         def ready():
             current=conf.provider_state()
-            return conf.authorized() and readiness(conf,current) is None
+            return (conf.authorized() and current.expires>time.time()
+                    and current.free_only is True and current.authenticated is True
+                    and current.model_verified is True and current.reachable is True
+                    and current.cooldown_until<=time.time()
+                    and type(current.remaining) is int and type(current.reserve) is int
+                    and 0<=current.reserve<current.remaining)
         relay=gemini_relay(budget=ProbeBudget(conf.budget_db),mission_key=job["mission_id"],
                            model=conf.model,remaining=state.remaining,reserve=state.reserve,
                            cap=1,free_ready=ready,data_allowed=conf.data_allowed,

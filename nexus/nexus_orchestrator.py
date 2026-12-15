@@ -2281,6 +2281,9 @@ class AutopilotController:
             self._limits_guard.release()
 
     def _refresh_limits(self):
+        if self.codex_blocked_until > time.time():
+            self._next_limits = time.monotonic() + min(300, max(1, self.codex_blocked_until-time.time()))
+            return
         if self.independent_limits and self.codex_runner is run_codex_mission and time.monotonic() >= self._next_limits:
             started = time.time()
             self._next_limits = time.monotonic() + 300
@@ -2657,6 +2660,10 @@ class AutopilotController:
                     if attempt:
                         record_dispatch_result(self,mid,attempt,outcome)
                 return
+            if re.search(r'(?i)\b(?:only\s+(?:opencode|gemini|ornith)|exclusiv\s+(?:opencode|gemini|ornith)|doar\s+(?:opencode|gemini|ornith))\b', m['prompt']):
+                self.store.record_result(mid, '', state='BLOCKED', error='COORDINATOR_EXECUTOR_CONFLICT')
+                self.on_change()
+                return
             # One mission route: Codex → OpenCode → Ornith. Legacy primary/
             # secondary provider presets do not participate in dispatch.
             ollama_model = 'ornith:9b'
@@ -2811,15 +2818,11 @@ class AutopilotController:
                     self.on_change()
                     return
                 # OpenCode has its own source/authority preflight; no snapshot gate.
-                from nexus_local_agent import mission_required_tools
-                from nexus_opencode_host import MARKER
-                from nexus_engineering import dispatch as dispatch_engineering, record_dispatch_result
+                from nexus_engineering import dispatch as dispatch_engineering, record_dispatch_result, execution_mode
                 reason_msg = redact_secrets(str(reason_msg))[:600]
                 self.store.log(mid, 'CODEX_UNAVAILABLE', reason_msg)
                 self.store.add_chat_msg(mid, 'err', 'Codex indisponibil: ' + reason_msg)
-                local_task = (MARKER in m['prompt'] or bool(required or mission_required_tools(m['prompt']))
-                        or m.get('depends_on') not in (None, '', '[]', [])
-                        or re.search(r'(?i)\b(?:git|workspace|fișier\w*|fisier\w*|files?|folder\w*|repo\w*|terminal|shell|commit|push|deploy|instaleaz[ăa]|ruleaz[ăa]|execut[ăa]|execute|run|modific[ăa]|editeaz[ăa]|șterge|salveaz[ăa])\b', m['prompt']))
+                local_task = execution_mode(m, required=bool(required))=='ENGINEERING'
                 if re.search(r'(?i)\b(?:no\s+(?:opencode|gemini)|f[aă]r[aă]\s+(?:opencode|gemini)|nu\s+realoca\s+(?:spre|la)\s+(?:opencode|gemini))\b',m['prompt']):
                     op_reason='OPENCODE_EXCLUDED_BY_MANDATE'
                 elif not local_task and self.store.get_setting('opencode_text_fallback','0')!='1':
@@ -2892,11 +2895,15 @@ class AutopilotController:
                         self._set_status(f'Blocat preflight [{mid}]: {reason}')
                         self.on_change()
                         return
-            # NX-17: Mandatory preflight before local execution
+            # NX-17: Mandatory preflight before Codex, not an OpenCode gate.
             pre_ok, pre_reason = preflight_local_execution(
                 m, ws, sb, available_tools=self.available_tools, artifact_store=self.store.artifacts
             )
             if not pre_ok:
+                if not required and (pre_reason.startswith('Workspace invalid') or
+                                     pre_reason.startswith('Instrument obligatoriu indisponibil')):
+                    _try_codex_fallback(pre_reason)
+                    return
                 self.store.log(mid, 'PREFLIGHT_FAILED', pre_reason)
                 self.store.record_result(mid, '', state='BLOCKED', error=f'Preflight eșuat: {pre_reason}')
                 self._set_status(f'Blocat preflight [{mid}]: {pre_reason}')
@@ -2931,7 +2938,7 @@ class AutopilotController:
                         self._next_limits = time.monotonic() + 60
                     # A failed executor is only replaceable before possible
                     # mission effects. A partial result is sent for reconciliation.
-                    if res.get('response') or res.get('execution_started', bool(res.get('session_id'))):
+                    if res.get('response') or res.get('execution_started') is not False:
                         self.store.record_result(mid, res.get('response', ''), session_id=res.get('session_id'),
                                                  state='UNCERTAIN', error='Codex indisponibil după începerea execuției; ' + redact_secrets(str(res['error'])))
                     else:

@@ -77,7 +77,22 @@ def authorize(store,mid,*,root,read,write,criteria,restrictions,remaining,reserv
         store.approve(mid)
     return data
 
-def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode='ENGINEERING'):
+def execution_mode(m, required=False):
+    """Only clearly text-only tasks may omit an engineering source contract."""
+    from nexus_local_agent import mission_required_tools
+    from nexus_opencode_host import MARKER
+    prompt=str(m.get('prompt') or '')
+    if (required or MARKER in prompt or m.get('depends_on') not in (None,'','[]',[])
+            or mission_required_tools(prompt)
+            or re.search(r'(?i)\b(?:git|github|workspace|fișier\w*|fisier\w*|files?|folder\w*|repo\w*|terminal|shell|commit|push|deploy|download|descarc\w*|instaleaz[ăa]|ruleaz[ăa]|execut[ăa]|execute|run|modific[ăa]|editeaz[ăa]|șterge|salveaz[ăa]|implement\w*|fix|remediaz\w*|patch|test(?:s|ează|eaza)?)\b',prompt)):
+        return 'ENGINEERING'
+    if m.get('scope') in ('REVIEW','DOCUMENTATION') or re.search(
+            r'(?i)\b(?:explain|explic[ăa]|summari[sz]e|rezum[ăa]|translate|tradu|describe|descrie|text.only|doar text|f[aă]r[aă] instrumente)\b',prompt):
+        return 'TEXT'
+    return 'ENGINEERING'
+
+
+def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=None):
     """Claim the existing ledger attempt, run M149, and return a typed outcome.
 
     A fallback caller may continue ONLY on a proven no-effect eligible block.
@@ -91,6 +106,7 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode='
     from nexus_opencode_host import mandate, HostBlocked, blocked, run_host, CombinedCancel
     from nexus_redaction import redact_obj, redact_secrets
     store,mid=ap.store,m['id']
+    mode=mode or execution_mode(m)
     def fenced():
         row=store.get(mid)
         return (not row or coordinator_execution_paused(store)
@@ -210,7 +226,7 @@ def reconcile_saved_attempt(ap,mission,cancel):
 
 
 def dispatch_snapshot_fixture(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None):
-    """The one engineering executor, also usable for an authorized Codex fallback.
+    """Historical snapshot qualification only; never called by the autonomous route.
 
     Return False before dispatch if the fallback has no current exact snapshot
     authorization. Once a new attempt is claimed, preserve its real outcome.

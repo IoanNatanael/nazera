@@ -277,20 +277,26 @@ def reconcile_saved_attempt(ap,mission,cancel):
         return None
     if saved and saved.status!='UNCERTAIN' and saved.effect!='UNKNOWN':
         return saved
-    # M153 owns this optional native/WSL reader. Never substitute run_host.
-    try:
-        import nexus_opencode_host
-    except (ImportError,OSError):
-        return saved
-    lookup=getattr(nexus_opencode_host,'lookup_saved_attempt',None)
-    if not callable(lookup) or cancel.is_set():
+    # M153 exports recover_host, which reads the sealed journal even after
+    # authority expiry. Never substitute run_host or renew the old job.
+    if cancel.is_set():
         return saved
     try:
-        observed=lookup(job,cancel)
+        from nexus_opencode_host import recover_host
+        observed=recover_host(job,cancel)
         result=valid_result(asdict(observed)) if isinstance(observed,Result) else None
     except Exception:
         return saved
-    if result is None:
+    if result is None or result.fallback_safe or cancel.is_set():
+        return saved
+    recovery=result.evidence.get('recovery')
+    if result.effect!='UNKNOWN' and recovery!='VERIFIED':
+        return saved
+    if result.effect=='UNKNOWN' and result.status!='UNCERTAIN':
+        return saved
+    # A missing/untrusted journal is a diagnostic, not better evidence than
+    # an already conserved partial execution. Do not erase such evidence.
+    if saved and recovery not in ('VERIFIED','PARTIAL'):
         return saved
     # Recheck the exact attempt and job after the read-only I/O.
     with store._lock, store.db:
@@ -300,8 +306,11 @@ def reconcile_saved_attempt(ap,mission,cancel):
         except (ValueError,TypeError):
             return None
         if (not current or current['attempt_id']!=attempt or current['actual_executor']!='OPENCODE'
+                or current.get('prompt_hash')!=expected_prompt_hash
                 or current.get('prompt')!=job['prompt'] or current.get('scope')!=job['scope']
-                or current_digest!=digest):
+                or current_digest!=digest
+                or store.get_setting('engineering_job_digest:'+attempt) not in (None,'',digest)
+                or store.get_setting('engineering_result_job_digest:'+attempt) not in (None,'',digest)):
             return None
         data=redact_obj(asdict(result))
         # Never overwrite a concurrently persisted final local result with a

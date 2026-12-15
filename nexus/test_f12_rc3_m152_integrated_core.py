@@ -38,9 +38,10 @@ class IntegratedCoreTests(unittest.TestCase):
         self.codex=Mock(side_effect=AssertionError('Codex must not start'))
         self.ornith=Mock(side_effect=AssertionError('Ornith must not start'))
         self.lookup=Mock(return_value=None)
+        self.directive_turn=0
         for target,fn,create in [
             ('nexus_opencode_host.run_host',self.host,False),
-            ('nexus_opencode_host.lookup_saved_attempt',self.lookup,True),
+            ('nexus_opencode_host.recover_host',self.lookup,False),
             ('nexus_operational_requests.compact_quota_summary',Mock(return_value='Fixture quota'),False)]:
             p=patch(target,fn,create=create);p.start();self.addCleanup(p.stop)
         self.make_controller()
@@ -75,8 +76,9 @@ class IntegratedCoreTests(unittest.TestCase):
     def no_execution(self):
         self.host.assert_not_called();self.codex.assert_not_called();self.ornith.assert_not_called()
     def directive(self,txt):
+        self.directive_turn+=1
         with self.store._lock,self.store.db:
-            apply(self.store,txt,sha256_text(txt),ORIGIN,time.time())
+            apply(self.store,txt,sha256_text(txt),ORIGIN,time.time(),turn_id='fixture-'+str(self.directive_turn))
     def test_exact_saved_result_recovered_after_restart_and_reported_once(self):
         aid,_=self.interrupted()
         self.restart()
@@ -115,7 +117,8 @@ class IntegratedCoreTests(unittest.TestCase):
     def test_read_only_lookup_and_hash_fence(self):
         aid,job=self.interrupted(saved=False)
         self.restart()
-        self.lookup.return_value=Result('SUCCESS','CONFIRMED',False,'LOCAL_EXECUTION_OBSERVED')
+        self.lookup.return_value=Result('SUCCESS','CONFIRMED',False,'LOCAL_EXECUTION_OBSERVED',
+                                        evidence={'recovery':'VERIFIED'})
         self.store.set_setting('engineering_job_digest:'+aid,'wrong')
         self.ap.recover_saved_engineering(now=100)
         self.lookup.assert_not_called()

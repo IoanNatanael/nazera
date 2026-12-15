@@ -280,10 +280,8 @@ class SettingsPage(QWidget):
                       "Dacă Ornith este indisponibil, NEXUS folosește regulile.")
         self.dialog_hint.setText(advice)
         self.ornith_day_only.setEnabled(self.ornith_enabled.isChecked())
-        pair = (self.backend.primary_provider(), self.backend.codex_mode())
         self.route_codex_state.setText(
             "Prima opțiune · " + ("CLI detectat" if self._codex_detected else "CLI nedetectat")
-            + (" · configurat" if pair == ("codex", "primary") else " · salvează pentru a aplica ordinea fixă")
         )
         self.route_opencode_state.setText(
             "Rezervă 1 · " + ("autorizat în setări" if self.opencode_text.isChecked() else "neautorizat")
@@ -378,8 +376,7 @@ class SettingsPage(QWidget):
         ornith_layout.setContentsMargins(0, 0, 0, 0)
         ornith_layout.setSpacing(4)
         self.ornith_enabled = QCheckBox("Permite ultima rezervă")
-        self.ornith_enabled.setChecked(self._reserve_stored["secondary_provider"] == "ollama"
-                                       and self._reserve_stored["ollama_fallback"] == "1")
+        self.ornith_enabled.setChecked(self._reserve_stored["ollama_fallback"] == "1")
         self.ornith_day_only = QCheckBox("Limitează rezerva la 07:00–22:00")
         self.ornith_day_only.setChecked(self._reserve_stored["local_fallback_night_off"] == "1")
         ornith_layout.addWidget(self.ornith_enabled)

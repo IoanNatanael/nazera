@@ -73,7 +73,7 @@ class ProjectAdapterTests(unittest.TestCase):
     def test_scoped_bundle_push_and_readback(self):
         self.assertEqual((self.repo / "other.py").read_text(), "other = 2\n")
         (self.repo / "nexus" / "code.py").write_text("value = 3\n")
-        subprocess.run(["python", "-m", "py_compile", "nexus/code.py"],
+        subprocess.run([sys.executable, "-m", "py_compile", "nexus/code.py"],
                        cwd=self.repo, check=True)
         self.git("add", "nexus/code.py")
         self.git("commit", "-m", "edit")
@@ -150,6 +150,83 @@ class ProjectAdapterTests(unittest.TestCase):
             result = execute(self.req, self.auth, self.cancel)
         self.assertEqual((result.status, result.effect, result.fallback_safe),
                          ("CANCELLED", "UNKNOWN", False))
+
+
+    @unittest.skipUnless(os.name == "posix", "POSIX protocol fixture")
+    def test_retained_writer_does_not_block_cleanup(self):
+        # The launcher exits while a benign child still owns stdout. This is
+        # a pipe/cleanup regression, NOT real namespace or descendant proof.
+        child = self.root / "hold_pipe.py"
+        child.write_text(
+            "import time; from pathlib import Path\n"
+            "root=Path(__file__).parent\n"
+            "(root/'holding').touch()\n"
+            "end=time.monotonic()+12\n"
+            "while not (root/'release').exists() and time.monotonic()<end: time.sleep(.05)\n"
+            "(root/'released').touch()\n", encoding="utf-8")
+        script = self.root / "pipe_worker.py"
+        script.write_text(
+            "import subprocess,sys,time; from pathlib import Path\n"
+            "input()\n"
+            "subprocess.Popen([sys.executable,sys.argv[1]])\n"
+            "root=Path(__file__).parent; end=time.monotonic()+2\n"
+            "while not (root/'holding').exists() and time.monotonic()<end: time.sleep(.02)\n",
+            encoding="utf-8")
+        from dataclasses import replace
+        started = time.monotonic()
+        try:
+            with patch("nexus_opencode_project.Path.is_file", autospec=True,
+                       side_effect=lambda p: p in (self.cli, Path("/usr/bin/bwrap"))), patch(
+                       "nexus_opencode_project._command",
+                       return_value=[sys.executable, str(script), str(child)]):
+                result = execute(replace(self.req, deadline=time.time()+3), self.auth, self.cancel)
+            self.assertTrue((self.root / "holding").exists())
+            self.assertFalse((self.root / "released").exists(), "cleanup waited for the retained writer")
+            self.assertLess(time.monotonic()-started, 8)
+            self.assertEqual((result.status, result.effect, result.fallback_safe, result.reason_code),
+                             ("UNCERTAIN", "UNKNOWN", False, "PROCESS_CLEANUP_UNVERIFIED"))
+        finally:
+            # Release only this fixture child, even if an assertion fails.
+            (self.root / "release").touch()
+            end = time.monotonic()+3
+            while not (self.root / "released").exists() and time.monotonic()<end:
+                time.sleep(.05)
+        self.assertTrue((self.root / "released").exists(), "fixture child did not exit its wait")
+
+
+    @unittest.skipUnless(os.name == "posix", "POSIX protocol fixture")
+    def test_stop_preserves_partial_journal_and_stops_child(self):
+        from dataclasses import replace
+        from nexus_opencode_attempt import Attempt
+        journal = Attempt(self.root, self.req.mission_id, self.req.attempt_id)
+        self.assertTrue(journal.claim({"fixture": "stop-evidence"}))
+        script = self.root / "stop_worker.py"
+        script.write_text(
+            "import json,sys,subprocess,time; from pathlib import Path\n"
+            "input()\n"
+            "subprocess.Popen([sys.executable,'-c',\"import time; from pathlib import Path; time.sleep(3); Path('child-survived').touch()\"],cwd=sys.argv[1])\n"
+            "print(json.dumps({'evidence':{'kind':'cli_output','output':'before-stop'}}),flush=True)\n"
+            "time.sleep(30)\n", encoding="utf-8")
+        def sink(event):
+            self.assertTrue(journal.record(event, lambda _: True))
+            self.cancel.set()
+        auth = replace(self.auth, evidence_sink=sink)
+        with patch("nexus_opencode_project.Path.is_file", autospec=True,
+                   side_effect=lambda p: p in (self.cli, Path("/usr/bin/bwrap"))), patch(
+                   "nexus_opencode_project._command",
+                   return_value=[sys.executable, str(script), str(self.repo)]):
+            result = execute(replace(self.req, delivery="LOCAL"), auth, self.cancel)
+        self.assertEqual((result.status, result.effect, result.fallback_safe),
+                         ("CANCELLED", "UNKNOWN", False), result.reason_code)
+        self.assertTrue(result.evidence["workspace_retained"])
+        events = (journal.path / "events.jsonl").read_bytes()
+        self.assertIn(b"before-stop", events)
+        self.assertEqual(journal.evidence()["events_sha256"], hashlib.sha256(events).hexdigest())
+        self.assertFalse(journal.claim({"fixture": "stop-evidence"}))
+        time.sleep(3.2)
+        self.assertFalse((self.repo / "child-survived").exists())
+        self.assertEqual(self.git("ls-remote", "--heads", str(self.remote)),
+                         self.base + "\trefs/heads/" + self.branch)
 
 
 if __name__ == "__main__":

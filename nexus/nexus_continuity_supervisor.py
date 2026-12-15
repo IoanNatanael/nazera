@@ -135,6 +135,35 @@ def consultation_due(previous, fingerprint, now):
         return True
 
 
+def restore_unsent_report(store,report,old,marker_key,marker_value):
+    """Move a conserved, positively unclicked intent back to the existing slot.
+    Keep the old exact evidence, but remove the deferred admission fence so
+    the normal live reply path can receive the same ID after restart.
+    Caller holds the store/controller locks.
+    """
+    rid=report['id']
+    with store.db:
+        store.db.execute('BEGIN IMMEDIATE')
+        if (store.get_setting('pending_report_json') or store.get_setting('delivery_intent:'+rid)
+                or store.get_setting('report_reply:'+rid)
+                or report_archived(store,rid)
+                or not store.get_setting('deferred_report:'+rid)):
+            return False
+        try:
+            if json.loads(store.get_setting('deferred_report:'+rid))!=old:
+                return False
+        except (ValueError,TypeError):
+            return False
+        if report.get('id')!=old.get('id') or report.get('text')!=old.get('text') or report.get('result_versions')!=old.get('result_versions'):
+            return False
+        store.db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
+                         ('retry_source:'+rid,json.dumps(old,ensure_ascii=False)))
+        store.db.execute('DELETE FROM settings WHERE key=?',('deferred_report:'+rid,))
+        store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+            [('pending_report_json',json.dumps(report,ensure_ascii=False)),(marker_key,marker_value)])
+    return True
+
+
 def queue_operational_continuity(ap, now=None, *, operator_requested=False):
     """Single automatic owner of continuation and reconciliation consultations."""
     now = time.time() if now is None else float(now)
@@ -181,7 +210,7 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                 continue
             if not isinstance(rep,dict) or not store.held_report_current(rep,followup=True):
                 continue
-            mids=[mid for mid in rep['mission_ids'] if mid in by_id and (eligible(mid) or by_id[mid].get('attempt_id')) and not stop_fenced(store,by_id[mid])]
+            mids=[mid for mid in rep['mission_ids'] if mid in by_id and eligible(mid) and not stop_fenced(store,by_id[mid])]
             if mids:
                 held[rid]=mids
                 try:
@@ -212,6 +241,26 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                and not store.report_held(m) and not (m['state']=='CANCELLED' and mission_retired(store,m['id']) and not m.get('attempt_id'))]
         if ready:
             return False
+        from nexus_operational_directives import outbound_allowed
+        if outbound_allowed(store):
+            # Resume the same unclicked explicit message after quiet, rather
+            # than losing it or issuing a replacement ID. Automatic stale
+            # consultations are reconsidered by their existing owner.
+            for key,raw in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'deferred_report:OPMSG-%' ORDER BY rowid").fetchall():
+                rid=key.removeprefix('deferred_report:')
+                rep=read(key)
+                if (rep.get('id')!=rid or not str(rep.get('deferred_reason','')).startswith('DIRECTIVE_QUIET')
+                        or store.get_setting('delivery_intent:'+rid) or store.get_setting('report_reply:'+rid)
+                        or store.get_setting('delivery_retry:'+rid) or report_archived(store,rid)):
+                    continue
+                report=dict(rep,ts=now)
+                report.pop('deferred_at',None)
+                report.pop('deferred_reason',None)
+                if not restore_unsent_report(store,report,rep,'delivery_retry:'+rid,str(now)):
+                    continue
+                ap.pending_report=report
+                ap.pending_report_ts=now
+                return True
         if unsent:
             # One retry of the original report revision under the original ID,
             # only if the durable send permit was never granted.
@@ -219,12 +268,9 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
             report=dict(old,ts=now)
             report.pop('deferred_at',None)
             report.pop('deferred_reason',None)
-            with store.db:
-                store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-                    [('pending_report_json',json.dumps(report,ensure_ascii=False)),
-                     ('delivery_retry:'+rid,str(now))])
-                store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
-                                 (now,None,'REPORT_RETRY_UNSENT',rid))
+            if not restore_unsent_report(store,report,old,'delivery_retry:'+rid,str(now)):
+                return False
+            store.log(None,'REPORT_RETRY_UNSENT',rid)
             ap.pending_report=report
             ap.pending_report_ts=now
             return True
@@ -255,10 +301,8 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                 report=dict(id=rid,text=deferred['text'],mission_ids=[],ts=now,
                             authority_hash=deferred.get('authority_hash',''))
                 previous.update(at=now,retried=True)
-                with store.db:
-                    store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-                        [('pending_report_json',json.dumps(report,ensure_ascii=False)),
-                         ('continuity_last_query',json.dumps(previous))])
+                if not restore_unsent_report(store,report,deferred,'continuity_last_query',json.dumps(previous)):
+                    return False
                 ap.pending_report=report
                 ap.pending_report_ts=now
                 return True
@@ -301,7 +345,8 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                      'Pentru rapoarte istorice care nu mai necesită reconciliere: report_dispositions: '
                      '[{"id":"REP-...","status":"ARCHIVED","reason":"..."}]. '
                      'Arhivarea nu confirmă primirea. Reemiterea necesită ID nou și supersedes. '
-                     'Dacă proiectul este terminat, roadmap_complete: true.')
+                     'Directive operaționale disponibile: operational_directives cu WAIT_FOR_REPORT, RESUME_COMMUNICATION, '
+                     'CONTINUE_INDEPENDENT, REFRESH_CODEX. Dacă proiectul este terminat, roadmap_complete: true.')
         rid='SYNC-'+uuid.uuid4().hex
         report=dict(id=rid,text='\n'.join(lines),mission_ids=[],ts=now,
                     authority_hash=store.get_setting('coordinator_last_hash',''))

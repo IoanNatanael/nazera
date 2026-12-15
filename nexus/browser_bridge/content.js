@@ -577,9 +577,12 @@
     return [...new Set(names)];
   }
 
-  async function captureAssistantArtifacts(missionId, role, statusLbl, expectedMsgId, attemptId) {
-    const lastTurn = latestAssistant();
-    if (!lastTurn || (expectedMsgId && messageId(lastTurn) !== expectedMsgId)) {
+  async function captureAssistantArtifacts(missionId, role, statusLbl, expectedMsgId, attemptId, historical = null) {
+    const lastTurn = historical ? historicalTurn(historical.prompt, attemptId)?.reply : latestAssistant();
+    const originalPage = location.href;
+    const validTurn = () => location.href === originalPage && !screenBusy() &&
+      (!historical || historicalTurn(historical.prompt, attemptId)?.reply === lastTurn);
+    if (!lastTurn || !validTurn() || (expectedMsgId && messageId(lastTurn) !== expectedMsgId)) {
       return { uploaded: [], failedErrors: ["Mesajul cu artefacte nu mai este ultimul răspuns activ"] };
     }
 
@@ -591,7 +594,7 @@
       const dlAttr = el.tagName === "A" ? el.getAttribute("download") : "";
       const txt = (el.innerText || el.textContent || "").trim();
       const isArtifactHref =
-        Boolean(dlAttr) ||
+        Boolean(dlAttr) || (historical && /\.(pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|txt|md)(?:$|[?#])/i.test(href)) ||
         href.startsWith("blob:") ||
         href.startsWith("sandbox:") ||
         href.includes("oaiusercontent") ||
@@ -613,14 +616,31 @@
     const uploadedNames = new Set();
     for (const cand of candidates.slice(0, 20)) {
       try {
+        if (!validTurn()) throw new Error("Tura originală s-a schimbat");
+        if (historical && Array.isArray(historical.verifiedFiles)) {
+          const hint=cand.dlAttr || cand.txt.match(/([\w.-]+\.(?:zip|tar\.gz|tgz|json|patch|diff|pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|txt|md))\b/i)?.[1];
+          const prior=hint && historical.verifiedFiles.find(a=>a.name===sanitizeFilename(hint));
+          if (prior) {
+            uploaded.push(prior.id); uploadedNames.add(prior.name.toLowerCase());
+            continue;
+          }
+        }
+        if (historical && cand.href && !/^(?:blob:https:\/\/chatgpt\.com\/|sandbox:|https:\/\/(?:[A-Za-z0-9-]+\.)*oaiusercontent\.com\/|https:\/\/chatgpt\.com\/(?:backend-api\/)?estuary\/content)/i.test(cand.href))
+          throw new Error("URL de artefact istoric neacceptat");
         let bytes = null;
         let fname = cand.dlAttr || "";
         let downloadError = "";
         if (cand.href && (cand.href.startsWith("blob:") || cand.href.startsWith("https://"))) {
-          const r = await fetch(cand.href, { credentials: "include", signal: AbortSignal.timeout(30000) });
-          if (r.ok) {
-            bytes = new Uint8Array(await r.arrayBuffer());
-            if (!fname) fname = cand.href.split("?")[0].split("/").pop();
+          try {
+            const r = await fetch(cand.href, { credentials: "include", signal: AbortSignal.timeout(30000) });
+            if (r.ok && !(historical && /text\/html/i.test(r.headers?.get("content-type")||"") &&
+                !/\.html?(?:$|[?#])/i.test(cand.href))) {
+              bytes = new Uint8Array(await r.arrayBuffer());
+              if (!fname) fname = cand.href.split("?")[0].split("/").pop();
+            }
+          } catch (err) {
+            if (!historical) throw err;
+            downloadError="Fișierul nu poate fi citit direct";
           }
         }
         if (!bytes) {
@@ -634,6 +654,7 @@
             });
           });
           if (!armed.ok || !armed.watch_id) throw new Error(armed.error || "Urmărire descărcare indisponibilă");
+          if (!validTurn()) throw new Error("Tura originală s-a schimbat");
           cand.el.click();
           const dlInfo = await new Promise((resolve) => {
             const timer = setTimeout(() => resolve({ ok: false, error: "Download timeout" }), 35000);
@@ -642,6 +663,8 @@
             });
           });
           if (dlInfo && dlInfo.ok && dlInfo.url) {
+            if (historical && !/^(?:blob:https:\/\/chatgpt\.com\/|https:\/\/(?:[A-Za-z0-9-]+\.)*oaiusercontent\.com\/|https:\/\/chatgpt\.com\/(?:backend-api\/)?estuary\/content)/i.test(dlInfo.url))
+              throw new Error("URL de descărcare istoric neacceptat");
             if (!fname) fname = dlInfo.filename || dlInfo.url.split("?")[0].split("/").pop();
             const fetched = await new Promise((resolve) => {
               const timer = setTimeout(() => resolve({ ok: false }), 45000);
@@ -662,12 +685,18 @@
         const labelZip = cand.txt.match(/([\w.-]+\.zip)(?=\W|$)/iu);
         if (labelZip) fname = labelZip[1];
         else if (promised.length === 1 && (!fname || !/\.zip$/i.test(fname))) fname = promised[0];
+        if (historical && (!fname || !fname.includes("."))) {
+          const hint=cand.txt.match(/([\w.-]+\.(?:zip|tar\.gz|tgz|json|patch|diff|pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|txt|md))\b/i);
+          if (!hint) throw new Error("Numele original al fișierului nu este verificabil");
+          fname=hint[1];
+        }
         if (!fname || !fname.includes(".")) {
           const hint = cand.txt.replace(/^(?:descarc\S*|download)\s+/iu, "").trim();
           fname = sanitizeFilename(hint ? `${hint}.zip` : `${missionId}-artifact.zip`);
         } else {
           fname = sanitizeFilename(fname, `${missionId}-artifact.zip`);
         }
+        if (!validTurn()) throw new Error("Tura originală s-a schimbat");
         const sha = await sha256Hex(bytes);
         statusLbl.textContent = `Salvez artefact ${fname}...`;
         const res = await apiJson("/api/artifact/ingest", {
@@ -681,6 +710,7 @@
             source_agent: role || "BROWSER",
             attempt_id: attemptId,
             conversation_url: location.href,
+            ...(historical ? {historical:true,msg_id:expectedMsgId,prompt:historical.prompt} : {}),
           }),
         });
         if (res && res.ok) { uploaded.push(res.artifact_id); uploadedNames.add(fname.toLowerCase()); }
@@ -761,12 +791,12 @@
   }
 
   function historicalEvidence(prompt, deliveryId, check = {}) {
-    if (screenBusy() || isConversationLimitReached()) { check.reason = "BUSY"; return null; }
+    if (screenBusy()) { check.reason = "BUSY"; return null; }
     const turn = historicalTurn(prompt, deliveryId, check);
     if (!turn) return null;
     if (!lastTurnHasCopyButton(turn.reply)) { check.reason = "NO_COPY"; return null; }
-    // Historical recovery is read-only. Forward file-bearing worker text
-    // as partial evidence; never infer that a local artifact was transferred.
+    // Read exact historical text first. The worker recovery path can then
+    // retrieve verified files from this turn without sending another prompt.
     const filesPending = [...turn.reply.querySelectorAll("a, button")].some(el => {
       const href = el.getAttribute("href") || "";
       const label = (el.innerText || el.textContent || "").trim();
@@ -1598,7 +1628,22 @@
           statusLbl.textContent = "Asociere neconfirmată: " + item.id;
           continue;
         }
-        const response = await apiJson("/api/worker/recover_result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id, attempt_id: item.attempt_id, prompt: item.prompt, response: turn.text, msg_id: turn.msgId, prev_msg_id: turn.prevMsgId, conversation_url: location.href, artifact_pending: turn.filesPending === true }) });
+        const evidence = { id:item.id,attempt_id:item.attempt_id,prompt:item.prompt,response:turn.text,
+          msg_id:turn.msgId,prev_msg_id:turn.prevMsgId,conversation_url:location.href };
+        const post = (pending,ids,errors=null) => apiJson("/api/worker/recover_result", {method:"POST",
+          headers:{"Content-Type":"application/json"},body:JSON.stringify({...evidence,artifact_pending:pending,artifact_ids:ids,
+            capture_finished:errors!==null,artifact_errors:errors})});
+        // Save text before attempting file transfers. A failed transfer must
+        // never hide the actual worker response.
+        let response = await post(turn.filesPending===true,[]);
+        if (response?.ok && response.uncertain && turn.filesPending && !old.artifactTried &&
+            (item.result_msg_id!==turn.msgId || (item.file_attempts||0)<2)) {
+          old.artifactTried=true;
+          const art=await captureAssistantArtifacts(item.id,item.agent,statusLbl,turn.msgId,item.attempt_id,{prompt:item.prompt,
+            verifiedFiles:item.result_msg_id===turn.msgId?item.verified_files:[]});
+          if (location.href===evidence.conversation_url && !screenBusy())
+            response=await post(Boolean(art.failedErrors.length || !art.uploaded.length),art.uploaded,art.failedErrors);
+        }
         if (response?.ok) {
           if (!response.uncertain) lateCandidates.delete(item.attempt_id);
           statusLbl.textContent = response.uncertain
@@ -1617,7 +1662,19 @@
       polling = true;
       try {
         if (await transfer.resume()) return;
-        if (handlePendingRotation()) return;
+        if (handlePendingRotation()) {
+          // A legacy handover hold must not suppress original-turn readback.
+          // Explicit recovery-only poll cannot claim or send a mandate.
+          if (!screenBusy()) {
+            const page=location.href;
+            const data=await apiJson("/api/autopilot/poll?recovery_only=1&observe=1&url="+encodeURIComponent(page));
+            if (data.autopilot && page===location.href) {
+              if (data.historical_reports?.length) await checkReportHistory(data.historical_reports,performance.now());
+              else await reconcileLateResults(data.recoverable||[]);
+            }
+          }
+          return;
+        }
         const attemptKey = `nexus_active_worker:${location.pathname}`;
         const attempt = sessionStorage.getItem(attemptKey) || "";
         const limited = isConversationLimitReached();
@@ -1638,6 +1695,20 @@
           statusLbl.textContent = "Autopilot OFF";
           return;
         }
+        if (data.recovery_origins?.length && typeof chrome!=="undefined" && chrome.runtime?.sendMessage) {
+          chrome.runtime.sendMessage({type:"NEXUS_RECOVERY_ORIGINS",urls:data.recovery_origins},()=>{void chrome.runtime.lastError;});
+        }
+        if (data.action==="recover_original") {
+          if (screenBusy()) return;
+          if (data.historical_reports?.length) await checkReportHistory(data.historical_reports,scanNow);
+          else await reconcileLateResults(data.recoverable||[]);
+          statusLbl.textContent="Conversație originală · numai recuperare, fără mandate noi";
+          return;
+        }
+        if (["idle","rotation_pending"].includes(data.action) && data.recoverable?.length && !screenBusy() &&
+            await reconcileLateResults(data.recoverable)) return;
+        if (data.action==="send_report" && data.historical_reports?.length && !screenBusy() &&
+            await checkReportHistory(data.historical_reports,scanNow)) return;
         if (isConversationLimitReached()) {
           if (!data.role) {
             statusLbl.textContent = "Limită · fila veche nu mai este asociată.";
@@ -1830,7 +1901,7 @@
         }
 
         if (data.action === "watch_coordinator") {
-          if (occupied) { lateCandidates.clear(); return; }
+          if (screenBusy()) { lateCandidates.clear(); return; }
           if (Array.isArray(data.historical_reports) &&
               await checkReportHistory(data.historical_reports, scanNow)) return;
           await watchCoordinator();

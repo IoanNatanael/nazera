@@ -911,6 +911,7 @@ class OrchestratorStore:
         conversation_url=None,
         expected_url=None,
         reconciliation_attempt=None,
+        recovered_artifact_ids=None,
     ):
         """NX-05: Validate response identity before accepting from browser tab."""
         resp_text = str(response or '').strip()
@@ -946,21 +947,131 @@ class OrchestratorStore:
             if dup_hash:
                 self.log(mission_id, 'HISTORICAL_RESPONSE_REJECTED', f'Conținut identic cu misiunea anterioară {dup_hash["id"]}')
                 raise ValueError(f'NX-05: Răspuns identic cu raportul istoric din {dup_hash["id"]}.')
-            self.record_result(mission_id, resp_text, state='RESULT_READY', result_msg_id=msg_id)
+            if recovered_artifact_ids is None:
+                self.record_result(mission_id,resp_text,state='RESULT_READY',result_msg_id=msg_id)
+            else:
+                self.record_result(mission_id,resp_text,state='RESULT_READY',result_msg_id=msg_id,
+                                   recovered_artifact_ids=recovered_artifact_ids)
 
     def can_reconcile_browser(self, mission):
         if not mission or mission['state'] != 'UNCERTAIN':
             return False
         agent = mission['agent']
-        return bool(agent in WORKER_AGENTS and not agent.startswith('CODEX') and agent not in ('OLLAMA_LOCAL', 'NEMOTRON')
+        return bool((agent in WORKER_AGENTS or self.is_dynamic_browser_agent(agent)) and not agent.startswith('CODEX') and agent not in ('OLLAMA_LOCAL', 'NEMOTRON')
                     and mission.get('actual_executor') == agent and mission.get('attempt_id')
                     and mission.get('source') not in ('ui:local_chat', 'chat_ui')
                     and not stop_fenced(self, mission)
                     and self.get_setting('delivery_intent:' + mission['attempt_id'])
                     and self.get_setting('delivery_origin:' + mission['attempt_id']))
 
-    def reconcile_browser_result(self, mission_id, attempt_id, prompt, response, *, msg_id, prev_msg_id, conversation_url, expected_url, artifact_pending=False):
-        """Reconcile a late text result only; never execute or approve another attempt."""
+    def recovery_candidates(self, origin, limit=8):
+        """Read only from persisted delivery origins, including former mapped tabs."""
+        if not origin:
+            return []
+        with self._lock:
+            rows=[m for m in self.list_missions('UNCERTAIN',include_local_chat=False)
+                  if self.can_reconcile_browser(m)
+                  and self.get_setting('delivery_origin:'+m['attempt_id'])==origin]
+            rows.sort(key=lambda m:(m['created'],m['id']))
+            if not rows:
+                return []
+            pages=getattr(self,'_worker_history_pages',{})
+            self._worker_history_pages=pages
+            now=time.monotonic()
+            at,offset=pages.get(origin,(now,0))
+            if now-at>=60:
+                at,offset=now,(offset+limit)%len(rows)
+            pages[origin]=(at,offset)
+            offset%=len(rows)
+            items=[]
+            for m in (rows[offset:]+rows[:offset])[:limit]:
+                from nexus_operational_directives import read
+                capture=read(self,'recovery_file_attempt:'+m['attempt_id'])
+                items.append(dict(id=m['id'],agent=m['agent'],attempt_id=m['attempt_id'],
+                    prompt=browser_delivery_prompt(m,self),result_msg_id=m.get('result_msg_id'),
+                    file_attempts=capture.get('count',0) if capture.get('msg_id')==m.get('result_msg_id') else 0,
+                    verified_files=[dict(id=a['artifact_id'],name=a['name']) for a in self.recovered_artifacts(m,m.get('result_msg_id'))]))
+            return items
+
+    def original_recovery_origins(self, current_urls):
+        """Known original NAZERA conversations with unresolved delivered turns.
+        Only exact persisted origins, no guessing URLs or scanning unrelated chats.
+        """
+        mapped={_norm_url(u) for u in current_urls}
+        projects=set()
+        for u in mapped:
+            try:
+                projects.add(nexus_rotation.project(u))
+            except (TypeError,ValueError):
+                continue
+        if not projects:
+            return []
+        with self._lock:
+            origins={self.get_setting('delivery_origin:'+m['attempt_id'])
+                     for m in self.list_missions('UNCERTAIN',include_local_chat=False)
+                     if self.can_reconcile_browser(m)}
+            for key,raw in self.db.execute("SELECT key,value FROM settings WHERE key LIKE 'deferred_report:%'"):
+                rid=key.removeprefix('deferred_report:')
+                if (rid.startswith(('REP-','SYNC-')) and self.get_setting('delivery_intent:'+rid)
+                        and not self.get_setting('report_reply:'+rid)
+                        and not self.get_setting('coordinator_report_archive:'+rid)):
+                    origins.add(self.get_setting('delivery_origin:'+rid))
+            candidates=[]
+            for u in sorted(x for x in origins if x and x not in mapped):
+                try:
+                    if nexus_rotation.project(u) in projects and (self.recovery_candidates(u) or self.historical_reports(u)):
+                        candidates.append(u)
+                except (ValueError,TypeError):
+                    continue
+            return candidates[:32]
+
+    def recovered_artifacts(self, row, msg_id):
+        """Only verified bytes bound to this attempt and exact assistant turn."""
+        result=[]
+        for art in self.artifacts.list_for_mission(row['id']):
+            try:
+                proof=json.loads(self.get_setting('artifact_turn:'+row['attempt_id']+':'+art['artifact_id'],'{}'))
+            except (TypeError,ValueError):
+                continue
+            if (isinstance(proof,dict) and proof.get('msg_id')==msg_id
+                    and proof.get('origin')==self.get_setting('delivery_origin:'+row['attempt_id'])
+                    and proof.get('sha256')==art['sha256']
+                    and self.artifacts.verify_artifact(art['artifact_id'])[0]):
+                result.append(art)
+        return result
+
+    def save_recovered_artifact(self, mission_id, attempt, origin, msg_id, prompt, agent, name, raw, digest):
+        """Same ArtifactStore path; bind the verified local bytes under the store lock."""
+        with self._lock:
+            mission=self.get(mission_id)
+            if (not self.can_reconcile_browser(mission) or mission['attempt_id']!=attempt
+                    or mission.get('result_msg_id')!=msg_id or mission['agent']!=agent
+                    or self.get_setting('delivery_origin:'+attempt)!=origin
+                    or prompt!=browser_delivery_prompt(mission,self)):
+                raise ValueError('Artefact istoric fără asociere cu tura recuperată.')
+            if not raw or hashlib.sha256(raw).hexdigest()!=digest:
+                raise ValueError('SHA-256 sau bytes de artefact invalid.')
+            # Where a producer explicitly declared the hash, enforce it too.
+            response=mission.get('response') or ''
+            pos=response.find(name)
+            nearby=response[pos:pos+240] if pos>=0 else ''
+            declared=re.search(r'(?i)sha-?256[^\n]*\n?\s*([0-9a-f]{64})',nearby)
+            if declared and declared.group(1).lower()!=digest:
+                raise ValueError('SHA-256 nu corespunde celui declarat de producător.')
+            existing=self.artifacts.get(f'ART-{mission_id}-{digest[:8]}')
+            if existing and existing['sha256']!=digest:
+                raise ValueError('ID artefact colizionat; păstrez dovada veche.')
+            art=self.artifacts.save_artifact(mission_id,name,raw,
+                artifact_type='zip' if name.lower().endswith('.zip') else 'file',
+                source_agent=agent,recipient='NEXUS')
+            if art['sha256']!=digest or not self.artifacts.verify_artifact(art['artifact_id'])[0]:
+                raise ValueError('Artefact istoric neconfirmat după salvare.')
+            self.set_setting('artifact_turn:'+attempt+':'+art['artifact_id'],
+                             json.dumps(dict(msg_id=msg_id,origin=origin,sha256=digest)))
+            return art
+
+    def reconcile_browser_result(self, mission_id, attempt_id, prompt, response, *, msg_id, prev_msg_id, conversation_url, expected_url, artifact_pending=False, artifact_ids=None, artifact_errors=None, capture_finished=False):
+        """Reconcile a late result and its verified local files; never execute another attempt."""
         with self._lock:
             row = self.get(mission_id)
             if not row or not attempt_id or row.get('attempt_id') != attempt_id:
@@ -978,13 +1089,44 @@ class OrchestratorStore:
                 raise ValueError('Recuperare: conversația originală nu corespunde.')
             if row.get('result_msg_id') and row['result_msg_id'] != msg_id:
                 raise ValueError('Recuperare: alt mesaj era deja asociat încercării.')
+            if self.db.execute('SELECT 1 FROM missions WHERE result_msg_id=? AND id!=?',(msg_id,mission_id)).fetchone():
+                raise ValueError('Recuperare: mesajul aparține altei misiuni.')
             response=str(response).strip()
-            missing=missing_promised_zips(self.artifacts,mission_id,response)
+            recovered=self.recovered_artifacts(row,msg_id)
+            verified={art['artifact_id'] for art in recovered}
+            if artifact_ids is not None and (not isinstance(artifact_ids,list) or
+                    any(not isinstance(a,str) or a not in verified for a in artifact_ids)):
+                raise ValueError('Recuperare: artefact fără dovadă de tură și hash.')
+            # Promised ZIPs from a previous attempt never satisfy this result.
+            missing=missing_promised_zips(self.artifacts,mission_id,response,allowed_ids=verified)
+            from nexus_operational_directives import read
+            capture_key='recovery_file_attempt:'+attempt_id
+            capture=read(self,capture_key)
+            response_digest=sha256_text(response)
+            if capture.get('msg_id')!=msg_id or capture.get('response_hash')!=response_digest:
+                capture={}
+            if capture_finished:
+                if not isinstance(artifact_errors,list) or any(not isinstance(x,str) for x in artifact_errors):
+                    raise ValueError('Dovezi de transfer invalide.')
+                artifact_pending=bool(artifact_pending or missing or artifact_errors or not artifact_ids)
+                capture=dict(msg_id=msg_id,response_hash=response_digest,count=int(capture.get('count',0))+1,
+                    errors=[redact_secrets(x)[:240] for x in artifact_errors[:20]],
+                    artifact_ids=list(artifact_ids or []),complete=not artifact_pending,at=time.time())
+                self.set_setting(capture_key,json.dumps(capture,ensure_ascii=False))
+            elif capture.get('complete') and capture.get('artifact_ids') and set(capture['artifact_ids'])<=verified:
+                # A crash after a verified capture but before the result commit
+                # resumes the same outcome, never another download or execution.
+                artifact_pending=False
+            elif str(row.get('error') or '').startswith('Recuperare parțială'):
+                artifact_pending=True
             error=None
             if artifact_pending or missing:
                 error='Recuperare parțială; transfer de artefact neconfirmat.'
-                if missing:
-                    error+=' '+', '.join(missing[:3])
+                details=missing[:3]+list(capture.get('errors') or [])[:3]
+                if details:
+                    error+=' '+', '.join(details)
+                if recovered:
+                    error+=' Artefacte locale verificate: '+', '.join(a['name']+' / '+a['artifact_id'] for a in recovered)
                 if row.get('result_hash')==sha256_text(response) and row.get('error')==error:
                     return False
             # Preserve the previous observed version even if the late result
@@ -993,16 +1135,18 @@ class OrchestratorStore:
                 self.set_setting('late_evidence:'+attempt_id+':'+str(row['updated']),
                                  json.dumps(row,ensure_ascii=False))
             if error:
-                self.record_result(mission_id,response,state='UNCERTAIN',error=error,result_msg_id=msg_id)
+                self.record_result(mission_id,response,state='UNCERTAIN',error=error,result_msg_id=msg_id,
+                                   recovered_artifact_ids=sorted(verified))
                 self.log(mission_id,'LATE_PARTIAL_RESULT',attempt_id+': text recuperat; transfer neconfirmat.')
             else:
                 self.accept_browser_result(mission_id,response,msg_id=msg_id,prev_msg_id=prev_msg_id,
                                            conversation_url=conversation_url,expected_url=expected_url,
-                                           reconciliation_attempt=attempt_id)
+                                           reconciliation_attempt=attempt_id,recovered_artifact_ids=sorted(verified))
                 self.log(mission_id,'LATE_RESULT_RECONCILED',attempt_id+': text recuperat fără retransmitere.')
             return True
 
-    def record_result(self, mission_id, response, session_id=None, state='RESULT_READY', error=None, result_msg_id=None):
+    def record_result(self, mission_id, response, session_id=None, state='RESULT_READY', error=None, result_msg_id=None,
+                      recovered_artifact_ids=None):
         if state not in ('RESULT_READY', 'FAILED', 'BLOCKED', 'DELIVERED', 'UNCERTAIN', 'CANCELLED'):
             raise ValueError('Stare rezultat invalidă.')
         now = time.time()
@@ -1032,6 +1176,8 @@ class OrchestratorStore:
                         'INTER_AGENT_PROPOSAL',
                         f"Agentul a propus {', '.join(proposals)} — trimis Coordonatorului pentru decizie (fără auto-distribuire)",
                     )
+            if recovered_artifact_ids is not None:
+                art_list=list(dict.fromkeys(art_list+list(recovered_artifact_ids)))
             with self.db:
                 self.db.execute(
                     'UPDATE missions SET state=?, response=?, result_hash=?, result_attempt_id=?, result_msg_id=COALESCE(?, result_msg_id), '
@@ -1043,7 +1189,7 @@ class OrchestratorStore:
                         r_hash,
                         row['attempt_id'] if state == 'RESULT_READY' else None,
                         result_msg_id,
-                        json.dumps(art_list) if art_list else None,
+                        json.dumps(art_list) if art_list or recovered_artifact_ids is not None else None,
                         session_id,
                         error,
                         now,
@@ -1253,10 +1399,13 @@ class OrchestratorStore:
         reports.sort(key=lambda r: float(r.get('deferred_at') or 0), reverse=True)
         # Do not repeat report text or imply receipt. This is context only.
         lines = []
-        for report in reports[:limit]:
-            if self.get_setting('report_reply:' + report['id']) or self.get_setting('coordinator_report_archive:'+report['id']):
+        for report in reports:
+            if len(lines)>=limit:
+                break
+            if (self.get_setting('report_reply:' + report['id']) or self.get_setting('coordinator_report_archive:'+report['id'])
+                    or not self.held_report_current(report,followup=True)):
                 continue
-            held = [mid for mid in report['mission_ids'] if (m := self.get(mid)) and self.report_held(m) and m['state'] != 'REPORTED']
+            held = [mid for mid in report['mission_ids'] if (m := self.get(mid)) and not mission_retired(self,mid)]
             if held:
                 lines.append(f"- {report['id']} / {', '.join(held)}: raport local neconfirmat; solicită verificarea lui explicită dacă este necesar.")
         return '\n'.join(lines)
@@ -2372,6 +2521,21 @@ class AutopilotController:
         # holds the non-reentrant controller lock, so use the cached quota directly.
         quota_attached = bool(mission_ids and result_versions is not None)
         if quota_attached:
+            # Report local file verification separately from receipt and Git
+            # publication. No claim that bytes reached the Coordinator.
+            recovered_lines=[]
+            for mid in mission_ids:
+                row=self.store.get(mid)
+                if not row or not row.get('attempt_id') or not row.get('result_msg_id'):
+                    continue
+                try:
+                    for art in self.store.recovered_artifacts(row,row['result_msg_id']):
+                        recovered_lines.append(f"- {mid} / {row['attempt_id']} / {art['name']} / {art['artifact_id']} / "
+                                               f"{art['size_bytes']} B / SHA-256 {art['sha256']}")
+                except (OSError,ValueError,TypeError):
+                    recovered_lines.append(f"- {mid}: verificarea locală a artefactelor recuperate este incompletă.")
+            if recovered_lines:
+                text+='\n\nArtefacte recuperate — bytes verificați local; transferul la Coordonator/Git nu este confirmat:\n'+'\n'.join(recovered_lines)
             try:
                 from nexus_operational_requests import compact_quota_summary
                 text += '\n\n' + compact_quota_summary(
@@ -3046,17 +3210,20 @@ class AutopilotController:
             from nexus_continuity_supervisor import queue_operational_continuity
             if queue_operational_continuity(self, now):
                 return
-            uncertain_missions = self.store.list_missions('UNCERTAIN', include_local_chat=False)
+            uncertain_missions = [m for m in self.store.list_missions('UNCERTAIN',include_local_chat=False)
+                                  if not mission_retired(self.store,m['id'])]
             from nexus_operational_directives import quiet
             if quiet(self.store):
                 self._set_status('Comunicare suspendată: aștept raport cu primire confirmată. '
                     + (f'{len(in_progress)} misiuni active; verificarea continuă.' if in_progress else
-                       'Nicio execuție activă; niciun raport eligibil disponibil. Verificarea locală continuă.'))
+                       'Nicio execuție activă; niciun raport eligibil disponibil. Verificarea locală continuă.')+
+                    (' Dovezi neconfirmate: '+', '.join(m['id'] for m in uncertain_missions[:6])+'.' if uncertain_missions else ''))
             elif in_progress:
                 self._set_status(f'Autopilot ACTIV — {len(in_progress)} misiuni în desfășurare...')
             elif uncertain_missions:
                 self._set_status(
-                    f'Atenție: {len(uncertain_missions)} misiune(i) UNCERTAIN așteaptă verificare (STANDBY blocat).'
+                    f'{len(uncertain_missions)} rezultate UNCERTAIN: '+', '.join(m['id'] for m in uncertain_missions[:6])+
+                    '. Verific originalele accesibile; dacă lipsesc, păstrez dovezile și cer înlocuire când comunicarea permite.'
                 )
             elif any(self.store.report_held(m) for m in self.store.list_missions('RESULT_READY', include_local_chat=False)):
                 self._set_status('Rapoarte neconfirmate. Verific istoricul și urmăresc deciziile Coordonatorului.')
@@ -3259,10 +3426,11 @@ def promised_zip_names(response):
     return list(dict.fromkeys(names))
 
 
-def missing_promised_zips(artifacts, mission_id, response):
+def missing_promised_zips(artifacts, mission_id, response, *, allowed_ids=None):
     """A registry row alone does not establish a completed transfer."""
     promised = promised_zip_names(response)
-    saved = artifacts.list_for_mission(mission_id)
+    saved = [a for a in artifacts.list_for_mission(mission_id)
+             if allowed_ids is None or a['artifact_id'] in allowed_ids]
     missing = []
     for name in promised:
         candidates = [art for art in saved if art['name'].lower() == name.lower()]
@@ -3335,7 +3503,9 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
     """Recover a conserved reply only after binding it to the original report."""
     origin = _norm_url(conversation_url)
     coordinator = _norm_url(_read_team_mapping(desk).get('COORDONATOR'))
-    if not origin or origin != coordinator:
+    if not origin or (origin!=coordinator and not (historical
+            and store.get_setting('delivery_origin:'+report_id)==origin
+            and store.get_setting('historical_reply:'+report_id+':'+response_hash))):
         raise ValueError('Conversația Coordonatorului nu este cea înregistrată.')
     with store._lock:
         raw = store.get_setting('deferred_report:' + report_id)
@@ -3376,7 +3546,7 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
                         store.get_setting('historical_reply:'+report_id+':'+response_hash))
         sent_authority=read(store,'delivery_authority:'+report_id)
         current_seq=read(store,'coordinator_last_receipt').get('authority_seq',0)
-        directive_current=bool(exact_turn and sent_authority.get('origin')==origin
+        directive_current=bool(origin==coordinator and exact_turn and sent_authority.get('origin')==origin
             and type(sent_authority.get('seq')) is int
             and sent_authority['seq']==current_seq
             and sent_authority.get('hash')==store.get_setting('coordinator_last_hash',''))
@@ -3399,11 +3569,13 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
         historical = historical or bool(store.get_setting('historical_reply:' + report_id + ':' + response_hash))
         # Original turn plus unchanged authority baseline makes a late
         # decision current. Without it, existing missing-ID checks still apply.
-        baseline_current=bool(historical and saved_origin==origin
+        baseline_current=bool(origin==coordinator and historical and saved_origin==origin
             and store.get_setting('historical_reply:'+report_id+':'+response_hash)
             and 'authority_hash' in report
             and report['authority_hash']==store.get_setting('coordinator_last_hash',''))
         current_historical=baseline_current
+        if origin!=coordinator and extracted['missions']:
+            raise ValueError('Mandate din conversația anterioară conservate; nu acordă autoritate nouă.')
         if historical and extracted['missions'] and not operator_verified and not baseline_current:
             # Exact historical DOM turn proof alone is not enough: the latest
             # Coordinator decision must explicitly still request these IDs.
@@ -3708,7 +3880,13 @@ class LocalBridgeServer:
                     rotating = (qs.get('chat_limit') == ['1'] or nexus_rotation.pending(bridge.store, role, tab_url))
                     from nexus_operational_directives import quiet, outbound_allowed
                     payload['coordinator_quiet']=bool(role=='COORDONATOR' and quiet(bridge.store))
-                    if rotating and not (role=='COORDONATOR' and quiet(bridge.store)):
+                    recovery_poll=qs.get('recovery_only')==['1']
+                    if recovery_poll:
+                        if auto_on:
+                            payload['action']='recover_original'
+                            payload['recoverable']=bridge.store.recovery_candidates(tab_url)
+                            payload['historical_reports']=bridge.store.historical_reports(tab_url)
+                    elif rotating and not (role=='COORDONATOR' and quiet(bridge.store)):
                         payload['action'] = 'rotation_pending'
                     elif is_hb:
                         payload['action'] = 'heartbeat'
@@ -3810,10 +3988,18 @@ class LocalBridgeServer:
                             p_txt = browser_delivery_prompt(nxt, bridge.store)
                             payload.update({'action': 'send_prompt', 'mission_id': nxt['id'], 'attempt_id': nxt['attempt_id'], 'prompt': p_txt, 'attachments': atts, 'recovery_only': recovery_only or bool(bridge.store.get_setting('delivery_intent:' + nxt['attempt_id']))})
                             bridge.record_trace('BRIDGE_DISPATCH', f"{role} <- send_prompt {nxt['id']} ({len(atts)} atașamente)", agent=role, mission_id=nxt['id'])
-                    if auto_on and browser_worker and not is_hb and payload['action'] == 'idle' and not active and not observe:
-                        candidates = [m for m in bridge.store.list_missions('UNCERTAIN', include_local_chat=False)
-                                      if m['agent'] == role and bridge.store.can_reconcile_browser(m)]
-                        payload['recoverable'] = [{'id': m['id'], 'attempt_id': m['attempt_id'], 'prompt': browser_delivery_prompt(m, bridge.store)} for m in candidates[:8]]
+                    # Old mapped tabs are recovery-only, never given a role or dispatch.
+                    if auto_on and not is_hb and hb_stage!='GENERATION_ACTIVE' and not recovery_poll:
+                        if role and qs.get('scan_reports')==['1']:
+                            payload['recovery_origins']=bridge.store.original_recovery_origins(team.values())
+                        if not role or browser_worker:
+                            payload['recoverable']=bridge.store.recovery_candidates(tab_url)
+                        if not role:
+                            payload['historical_reports']=bridge.store.historical_reports(tab_url)
+                            if payload.get('recoverable') or payload.get('historical_reports'):
+                                payload['action']='recover_original'
+                        elif role=='COORDONATOR' and (scan_requested or qs.get('scan_reports')==['1']):
+                            payload['historical_reports']=bridge.store.historical_reports(tab_url)
                     raw_diag = qs.get('ui_diag', [''])[0]
                     try:
                         screen_signals = normalize_screen_signals(json.loads(raw_diag)) if role and 0 < len(raw_diag) <= 512 else {}
@@ -3887,7 +4073,11 @@ class LocalBridgeServer:
                         coord_url = _read_team_mapping(bridge.desk).get('COORDONATOR')
                         origin_url = body.get('conversation_url')
                         if origin_url and (not coord_url or _norm_url(origin_url) != _norm_url(coord_url)):
-                            raise ValueError('Conversația nu este Coordonatorul înregistrat.')
+                            rid=str(body.get('report_id') or '').strip()
+                            if not (body.get('historical') is True and rid
+                                    and bridge.store.get_setting('delivery_origin:'+rid)==_norm_url(origin_url)
+                                    and bridge.store.get_setting('deferred_report:'+rid)):
+                                raise ValueError('Conversația nu este Coordonatorul înregistrat.')
                         h = hashlib.sha256(text.encode('utf-8')).hexdigest()
                         report_id = str(body.get('report_id') or '').strip()
                         receipt_key = f'report_reply:{report_id}' if report_id else None
@@ -3914,7 +4104,8 @@ class LocalBridgeServer:
                             if historical:
                                 bridge.store.set_setting('historical_reply:' + source_delivery + ':' + h, str(body['msg_id'])[:180])
                             bridge.store.set_setting('deferred_reply:' + source_delivery + ':' + h, text)
-                            if report_id == source_delivery and origin_url and coord_url and _norm_url(origin_url) == _norm_url(coord_url):
+                            if report_id == source_delivery and origin_url and (_norm_url(origin_url)==_norm_url(coord_url)
+                                    or historical and bridge.store.get_setting('delivery_origin:'+report_id)==_norm_url(origin_url)):
                                 bridge.store.set_setting('deferred_reply_origin:' + source_delivery + ':' + h, _norm_url(origin_url))
                             try:
                                 if not report_id or not historical:
@@ -4155,6 +4346,17 @@ class LocalBridgeServer:
                         attempt = str(body.get('attempt_id') or '')
                         origin = _norm_url(body.get('conversation_url'))
                         expected_origin = _norm_url(_read_team_mapping(bridge.desk).get(mission['agent'])) if mission else ''
+                        historical=body.get('historical') is True
+                        if historical:
+                            if not bridge.autopilot or not bridge.autopilot.enabled:
+                                raise ValueError('Autopilot oprit.')
+                            art=bridge.store.save_recovered_artifact(mid,attempt,origin,body.get('msg_id'),
+                                body.get('prompt'),body.get('source_agent'),name,
+                                base64.b64decode(b64,validate=True),str(body.get('sha256') or '').lower())
+                            if bridge.on_change:
+                                bridge.on_change()
+                            self._send_json(200,{'ok':True,**art})
+                            return
                         if (not mission or mission['state'] not in ('DISPATCHED', 'RUNNING')
                                 or not attempt or attempt != mission['attempt_id']
                                 or not expected_origin or origin != expected_origin
@@ -4299,11 +4501,13 @@ class LocalBridgeServer:
                             raise ValueError('Autopilot oprit.')
                         with bridge.store._lock:
                             mission = bridge.store.get(mid)
-                            expected = _read_team_mapping(bridge.desk).get(mission['agent']) if mission else None
+                            expected = bridge.store.get_setting('delivery_origin:'+attempt) if mission else None
                             changed = bridge.store.reconcile_browser_result(mid, attempt, body.get('prompt'),
                                 body.get('response'), msg_id=body.get('msg_id'), prev_msg_id=body.get('prev_msg_id'),
                                 conversation_url=body.get('conversation_url'),expected_url=expected,
-                                artifact_pending=body.get('artifact_pending') is True)
+                                artifact_pending=body.get('artifact_pending') is True,
+                                artifact_ids=body.get('artifact_ids'),artifact_errors=body.get('artifact_errors'),
+                                capture_finished=body.get('capture_finished') is True)
                         if changed and bridge.on_change:
                             bridge.on_change()
                         self._send_json(200,{'ok':True,'id':mid,'deduplicated':not changed,

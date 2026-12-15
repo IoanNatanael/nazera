@@ -6,7 +6,7 @@ import argparse
 import hashlib
 from pathlib import Path
 
-from nexus_orchestrator import OrchestratorStore, promised_zip_names, required_artifacts_preflight
+from nexus_orchestrator import OrchestratorStore, promised_zip_names, required_artifacts_preflight, browser_delivery_prompt
 
 
 def recover(store, producer_id, recipient_id, source):
@@ -26,8 +26,13 @@ def recover(store, producer_id, recipient_id, source):
     details = response[pos:pos + 240] if pos >= 0 else ''
     if digest not in details.lower():
         raise ValueError('SHA-256 al ZIP-ului nu corespunde identității declarate de producător.')
-    art = store.artifacts.save_artifact(producer_id, path.name, raw, artifact_type='zip',
-                                       source_agent=producer['agent'], recipient=recipient['agent'])
+    if store.can_reconcile_browser(producer) and producer.get('result_msg_id'):
+        attempt=producer['attempt_id']
+        art=store.save_recovered_artifact(producer_id,attempt,store.get_setting('delivery_origin:'+attempt),
+            producer['result_msg_id'],browser_delivery_prompt(producer,store),producer['agent'],path.name,raw,digest)
+    else:
+        art = store.artifacts.save_artifact(producer_id, path.name, raw, artifact_type='zip',
+                                           source_agent=producer['agent'], recipient=recipient['agent'])
     ok, reason = store.artifacts.verify_artifact(art['artifact_id'])
     if not ok:
         raise ValueError(reason)

@@ -58,7 +58,10 @@ def main():
            "package": "@opencode/ai/providers/openai-compatible",
            "settings": {"baseURL": "http://127.0.0.1:%s/v1" % server.server_port},
            "models": {model: {"name": model}}}},
-           "permissions": [{"action": "*", "resource": "*", "effect": "allow"}]}
+           "permissions": [{"action": "*", "resource": "*", "effect": "allow"},
+                           {"action": "external_directory", "resource": "*", "effect": "deny"},
+                           {"action": "webfetch", "resource": "*", "effect": "deny"},
+                           {"action": "websearch", "resource": "*", "effect": "deny"}]}
     home = Path("/tmp/.config/opencode")
     home.mkdir(parents=True)
     (home / "opencode.json").write_text(json.dumps(cfg), encoding="utf-8")
@@ -68,7 +71,7 @@ def main():
               "commit the result locally, and leave the worktree clean. "
               "Publication is handled by the external scoped Git broker.")
     rc = subprocess.run(["/opencode", "run", "--standalone", "--format", "json",
-                         "--auto", "-m", "nx/" + model, prompt],
+                         "--auto", "-m", "nx/" + model, "--", prompt],
                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL).returncode
     if rc or git("branch", "--show-current") != job["branch"] or git("status", "--porcelain"):

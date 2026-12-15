@@ -44,7 +44,10 @@ No production credential scope or live remote operation asserted.
 
 Result: version, status (SUCCESS/FAILED/BLOCKED/UNCERTAIN/CANCELLED),
 effect (NONE/CONFIRMED/UNKNOWN), fallback_safe, reason_code, model, cli_version,
-calls (relay attempts, not Google usage), commit, evidence. Success means
+calls (relay attempts, not Google usage), commit, provider, evidence.
+The publication callback returns Publication(commit, diff_sha256, changed_files),
+from clean quarantine Git inspection and remote readback. The diff digest is
+SHA-256 of Git raw diff metadata (not a patch or model text). Success means
 remote commit independently read back, NOT that model code/tests are correct.
 No post-launch automatic fallback; even cancelled/failed attempts may have effects.
 No raw prompt, tool output, provider error or credential in result. No test claim
@@ -68,7 +71,9 @@ Run from nexus:
 
 Tests authored for prelaunch cancellation, authority/CLI integrity, missing isolation,
 and local bare Git bundle publication with branch rejection and stale-base rejection.
-Not a real OpenCode engineering pilot. Fake CLI currently used as integrity fixture,
-not end-to-end CLI launch. Remaining tests: actual namespace + fake CLI relay,
+Not a real OpenCode engineering pilot. Fake CLI is used as integrity fixture; a separate fake subprocess exercises
+host protocol, local edit, syntax test, commit and bare remote publication, postlaunch
+uncertainty and cancellation. The subprocess fixture deliberately bypasses the
+namespace launcher and cannot prove isolation. Remaining tests: actual namespace + fake CLI relay,
 outside-path/credential access, provider quota/revocation, process tree cancellation,
 Windows/WSL, production broker, independent tests and remote conflict race.

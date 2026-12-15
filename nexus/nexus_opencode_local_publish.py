@@ -1,11 +1,12 @@
 """Scoped bundle publication: local fixture and trusted GitHub host broker."""
 from pathlib import Path
 import os
+import hashlib
 import subprocess
 import tempfile
 import time
 
-from nexus_opencode_project import HEX, _valid_branch
+from nexus_opencode_project import HEX, Publication, _valid_branch
 
 GITHUB_REMOTE = "https://github.com/IoanNatanael/nazera.git"
 
@@ -47,6 +48,7 @@ def _publisher(remote, authorized_branch, ready, askpass, *, local):
             return subprocess.check_output(
                 ["git", "-c", "core.hooksPath=" + os.devnull,
                  "-c", "credential.helper=", "-c", "http.followRedirects=false",
+                 "-c", "protocol.ext.allow=never",
                  *map(str, args)], cwd=cwd, env=env,
                 stderr=subprocess.DEVNULL,
                 timeout=max(.1, min(10, deadline-time.time()))).decode().strip()
@@ -64,9 +66,11 @@ def _publisher(remote, authorized_branch, ready, askpass, *, local):
             old = git("ls-remote", "--refs", remote, ref, cwd=cwd).split()
             if old != [base, ref]:
                 raise ValueError("remote base moved")
+            names = git("diff", "--name-only", "-z", base, head, cwd=cwd)
+            delta = git("diff", "--raw", "--no-abbrev", "-z", base, head, cwd=cwd)
             # No force, no wildcard refspec, no tags, no other refs.
             git("push", "--no-follow-tags", remote, "refs/heads/candidate:" + ref, cwd=cwd)
             if git("ls-remote", "--refs", remote, ref, cwd=cwd).split() != [head, ref]:
                 raise RuntimeError("remote verification")
-            return head
+            return Publication(head, hashlib.sha256(delta.encode()).hexdigest(), names.count("\0"))
     return publish

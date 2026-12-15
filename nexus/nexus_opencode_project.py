@@ -44,6 +44,13 @@ class Request:
 
 
 @dataclass(frozen=True)
+class Publication:
+    commit: str
+    diff_sha256: str
+    changed_files: int
+
+
+@dataclass(frozen=True)
 class Authority:
     # Construct only from external trusted runtime, not mission text or repo config.
     worktree: Path
@@ -61,7 +68,7 @@ class Authority:
     relay: Callable[[dict, float], dict]
     # Independent scoped publisher: bundle, exact branch/base, deadline, cancel.
     # Returns independently verified remote SHA; raises on any uncertainty.
-    publish: Callable[[Path, str, str, float, object], str]
+    publish: Callable[[Path, str, str, float, object], Publication]
 
 
 @dataclass(frozen=True)
@@ -76,6 +83,7 @@ class Result:
     commit: str = ""
     evidence: dict = field(default_factory=dict)
     version: str = VERSION
+    provider: str = "gemini"
 
 
 def _valid_branch(branch):
@@ -107,7 +115,7 @@ def _check(req, auth):
     if (not auth.cli.is_file() or auth.cli.is_symlink()
             or _file_sha(auth.cli) != auth.cli_sha256):
         return "CLI_INTEGRITY"
-    if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", auth.model) or not auth.cli_version or not auth.ready():
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", auth.model) or not auth.cli_version or auth.ready() is not True:
         return "READINESS_UNKNOWN"
     return None
 
@@ -147,6 +155,9 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
     def stopped():
         return cancel.is_set() or time.time() >= min(req.deadline, auth.expires)
     def result(status, effect, reason, fallback=False, commit="", **evidence):
+        if started:
+            evidence["workspace_retained"] = True
+            evidence["attempt_id"] = req.attempt_id
         return Result(status, effect, fallback, reason, auth.model, auth.cli_version,
                       calls, commit, evidence)
     try:
@@ -188,7 +199,7 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                 fd = proc.stdin.fileno()
                 os.set_blocking(fd, False)
                 while data:
-                    if stopped() or not auth.ready() or proc.poll() is not None:
+                    if stopped() or auth.ready() is not True or proc.poll() is not None:
                         raise RuntimeError("send stopped")
                     if select.select([], [fd], [], .2)[1]:
                         try:
@@ -199,7 +210,7 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                       model=auth.model, version=auth.cli_version))
             completed = False
             try:
-                while not stopped() and auth.ready():
+                while not stopped() and auth.ready() is True:
                     try:
                         line = rows.get(timeout=.2)
                     except queue.Empty:
@@ -226,7 +237,7 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                         # Relay must independently enforce credential exclusion,
                         # billing proof, exact endpoint/model and transactional quota.
                         reply = auth.relay(body, min(req.deadline, auth.expires))
-                        if stopped() or not auth.ready():
+                        if stopped() or auth.ready() is not True:
                             break
                         send(reply)
                     elif msg == {"completed": True}:
@@ -234,11 +245,11 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                     else:
                         code = "INVALID_WORKER_EVENT"
                         break
-                if completed and not stopped() and auth.ready():
+                if completed and not stopped() and auth.ready() is True:
                     proc.wait(timeout=3)
                 if stopped():
                     return result("CANCELLED", "UNKNOWN", "STOP_OR_DEADLINE")
-                if not auth.ready():
+                if auth.ready() is not True:
                     return result("BLOCKED", "UNKNOWN", "READINESS_REVOKED")
                 if not completed or calls == 0 or proc.poll() != 0:
                     return result("UNCERTAIN", "UNKNOWN", code)
@@ -252,14 +263,18 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
             info = bundle.lstat()
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 128_000_000:
                 return result("UNCERTAIN", "UNKNOWN", "INVALID_BUNDLE")
-            if stopped() or not auth.ready():
+            if stopped() or auth.ready() is not True:
                 return result("CANCELLED", "UNKNOWN", "STOP_BEFORE_PUBLICATION")
-            commit = auth.publish(bundle, req.branch, auth.base_sha,
-                                  min(req.deadline, auth.expires), cancel)
-            if not HEX.fullmatch(commit) or commit == auth.base_sha:
+            published = auth.publish(bundle, req.branch, auth.base_sha,
+                                     min(req.deadline, auth.expires), cancel)
+            if (not isinstance(published, Publication) or not HEX.fullmatch(published.commit)
+                    or published.commit == auth.base_sha
+                    or not re.fullmatch(r"[0-9a-f]{64}", published.diff_sha256)
+                    or type(published.changed_files) is not int or published.changed_files < 0):
                 return result("UNCERTAIN", "UNKNOWN", "PUBLICATION_UNVERIFIED")
             return result("SUCCESS", "CONFIRMED", "REMOTE_COMMIT_VERIFIED",
-                          commit=commit, bundle_sha256=_file_sha(bundle),
+                          commit=published.commit, bundle_sha256=_file_sha(bundle),
+                          diff_sha256=published.diff_sha256, changed_files=published.changed_files,
                           tests="NOT_INDEPENDENTLY_VERIFIED", usage="LOCAL_ATTEMPTS_ONLY")
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
         if started and stopped():

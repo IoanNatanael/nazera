@@ -1,4 +1,6 @@
 import hashlib
+import os
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -81,11 +83,73 @@ class ProjectAdapterTests(unittest.TestCase):
         publish = self.auth.publish
         with self.assertRaises(ValueError):
             publish(bundle, "main", self.base, time.time()+10, self.cancel)
-        self.assertEqual(publish(bundle, self.branch, self.base, time.time()+10, self.cancel), head)
+        published = publish(bundle, self.branch, self.base, time.time()+10, self.cancel)
+        self.assertEqual(published.commit, head)
+        self.assertEqual(published.changed_files, 1)
         with self.assertRaises(ValueError):
             publish(bundle, self.branch, self.base, time.time()+10, self.cancel)
         self.assertEqual(self.git("ls-remote", "--heads", str(self.remote)),
                          head + "\trefs/heads/" + self.branch)
+
+
+    @unittest.skipUnless(os.name == "posix", "POSIX protocol fixture")
+    def test_protocol_fake_process(self):
+        # Exercise the actual host protocol and local bare publication. This
+        # deliberately substitutes the namespace launcher; no sandbox proof.
+        script = self.root / "fake_worker.py"
+        script.write_text(
+            "import json,sys,subprocess\n"
+            "from pathlib import Path\n"
+            "job=json.loads(input())\n"
+            "repo=Path(sys.argv[1]); out=Path(sys.argv[2])\n"
+            "print(json.dumps({'call':{'model':job['model'],'stream':True}}),flush=True)\n"
+            "assert json.loads(input())['status']==200\n"
+            "assert (repo/'other.py').read_text()=='other = 2\\n'\n"
+            "(repo/'nexus/code.py').write_text('value = 7\\n')\n"
+            "def git(*a): subprocess.run(['/usr/bin/git',*a],cwd=repo,check=True,stdout=subprocess.DEVNULL)\n"
+            "subprocess.run([sys.executable,'-c','import ast; ast.parse(open(\"nexus/code.py\").read())'],cwd=repo,check=True)\n"
+            "git('add','nexus/code.py'); git('commit','-m','fixture edit')\n"
+            "git('bundle','create',str(out/'candidate.bundle'),job['branch'])\n"
+            "print(json.dumps({'completed':True}),flush=True)\n",
+            encoding="utf-8")
+        from dataclasses import replace
+        auth = replace(self.auth, relay=lambda *_: {"status": 200, "body": ""})
+        with patch("nexus_opencode_project.Path.is_file", autospec=True,
+                   side_effect=lambda p: p in (self.cli, Path("/usr/bin/bwrap"))), patch(
+                   "nexus_opencode_project._command",
+                   side_effect=lambda a, out, w: [sys.executable, str(script), str(self.repo), str(out)]):
+            result = execute(self.req, auth, self.cancel)
+        self.assertEqual((result.status, result.effect, result.fallback_safe),
+                         ("SUCCESS", "CONFIRMED", False))
+        self.assertEqual(result.calls, 1)
+        self.assertEqual(result.evidence["changed_files"], 1)
+        self.assertEqual(self.git("ls-remote", "--heads", str(self.remote)),
+                         result.commit + "\trefs/heads/" + self.branch)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX protocol fixture")
+    def test_postlaunch_unknown_never_falls_back(self):
+        script = self.root / "bad_worker.py"
+        script.write_text("import sys\ninput()\nsys.exit(1)\n", encoding="utf-8")
+        with patch("nexus_opencode_project.Path.is_file", autospec=True,
+                   side_effect=lambda p: p in (self.cli, Path("/usr/bin/bwrap"))), patch(
+                   "nexus_opencode_project._command", return_value=[sys.executable, str(script)]):
+            result = execute(self.req, self.auth, self.cancel)
+        self.assertEqual((result.status, result.effect, result.fallback_safe),
+                         ("UNCERTAIN", "UNKNOWN", False))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX protocol fixture")
+    def test_cancel_after_launch(self):
+        script = self.root / "idle_worker.py"
+        script.write_text("import time\ninput()\ntime.sleep(30)\n", encoding="utf-8")
+        timer = threading.Timer(.5, self.cancel.set)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        with patch("nexus_opencode_project.Path.is_file", autospec=True,
+                   side_effect=lambda p: p in (self.cli, Path("/usr/bin/bwrap"))), patch(
+                   "nexus_opencode_project._command", return_value=[sys.executable, str(script)]):
+            result = execute(self.req, self.auth, self.cancel)
+        self.assertEqual((result.status, result.effect, result.fallback_safe),
+                         ("CANCELLED", "UNKNOWN", False))
 
 
 if __name__ == "__main__":

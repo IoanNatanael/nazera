@@ -70,9 +70,18 @@ class AdaptiveRecoveryTests(unittest.TestCase):
     def test_partial_or_legacy_result_requires_review(self):
         item=self.claim(); self.permit(item)
         self.store.record_result('M-1','Partial output',state='UNCERTAIN',result_msg_id='partial',error='Missing artifact')
-        self.assertFalse(self.poll(protocol='0912')['recoverable'])
+        candidates=self.poll(protocol='0912')['recoverable']
+        self.assertEqual(candidates[0]['attempt_id'],item['attempt_id'])
+        self.assertEqual(candidates[0]['result_msg_id'],'partial')
         self.assertFalse(self.post('/api/worker/recover_result',self.recover_body(item))['ok'])
         self.assertEqual(self.store.get('M-1')['response'],'Partial output')
+        same=dict(self.recover_body(item),msg_id='partial',response='Partial output')
+        self.assertTrue(self.post('/api/worker/recover_result',same)['uncertain'])
+        self.assertEqual(self.store.get('M-1')['state'],'UNCERTAIN')
+        self.assertFalse(self.post('/api/worker/recover_result',dict(same,capture_finished=True,
+            artifact_ids=['ART-fake'],artifact_errors=[]))['ok'])
+        self.assertEqual(self.store.get('M-1')['attempts'],1)
+        self.assertEqual(self.store.get('M-1')['state'],'UNCERTAIN')
 
     def test_new_independent_work_does_not_wait_for_old_reconciliation(self):
         item=self.claim(); self.permit(item); self.uncertain(item)
@@ -173,6 +182,9 @@ class AdaptiveRecoveryTests(unittest.TestCase):
         reply = json.dumps({'missions':[{'id':'M-2','agent':'WORKER_GPT_I',
             'scope':'REVIEW','prompt':'New work after M-1'}]})
         body = {'text':reply,'report_id':rid,'conversation_url':self.coord,'structured_only':True}
+        self.assertTrue(self.post('/api/coordinator/ingest',body)['deferred_reply'])
+        self.assertIsNone(recovered.get('M-2'))
+        body.update(historical=True,prompt=report['text'],msg_id='exact-reply',prev_msg_id='exact-prompt')
         first = self.post('/api/coordinator/ingest', body)
         self.assertTrue(first['reconciled'])
         self.assertEqual(first['added'], ['M-2'])

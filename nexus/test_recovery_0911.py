@@ -94,6 +94,10 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(self.store.get('M-1')['state'],'UNCERTAIN')
         self.ap.step_once()
         self.assertIsNone(self.ap.pending_report)
+        self.assertEqual(self.store.get('M-2')['state'],'DISPATCHED')
+        self.assertEqual(self.store.get('M-1')['attempts'],1)
+        self.ap.step_once()
+        self.assertIsNone(self.ap.pending_report)
 
     def test_deferred_report_does_not_block_new_decisions_or_fake_ack(self):
         self.add('M-1'); self.store.mark_dispatched('M-1')
@@ -105,11 +109,21 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(json.loads(self.store.get_setting('deferred_report:'+rep['id']))['text'],rep['text'])
         self.assertFalse(self.ap.ack_report(rep['id']))
         self.assertEqual(self.poll(self.coord)['action'],'watch_coordinator')
-        self.ap.step_once(); self.assertIsNone(self.ap.pending_report)
+        self.ap.step_once()
+        consult=self.ap.pending_report
+        self.assertTrue(consult['id'].startswith('SYNC-'))
+        self.assertEqual(consult['mission_ids'],[])
+        self.assertIn(rep['id'],consult['text'])
+        self.assertFalse(self.store.get_setting('delivery_intent:'+rep['id']))
+        self.assertFalse(self.ap.ack_report(rep['id']))
+        self.ap.step_once()
+        self.assertEqual(self.ap.pending_report['id'],consult['id'])
         body={'text':json.dumps({'missions':[{'id':'M-NEW','agent':'WORKER_GPT_I','scope':'REVIEW','prompt':'New independent mandate'}]}),'conversation_url':self.coord,'dedup':True}
         self.assertFalse(self.post('/api/coordinator/ingest',dict(body,conversation_url=self.worker))['ok'])
         self.assertTrue(self.post('/api/coordinator/ingest',body)['ok'])
         self.assertEqual(self.poll()['mission_id'],'M-NEW')
+        self.assertEqual(self.store.get('M-1')['state'],'RESULT_READY')
+        self.assertFalse(self.store.get_setting('report_reply:'+rep['id']))
 
     def test_response_ack_loss_does_not_accept_twice_or_overwrite(self):
         self.add('M-1'); aid=self.poll()['attempt_id']

@@ -63,3 +63,12 @@ Candidate changes:
 - Add test_f12_rc3_fallback_order.py with stubbed providers and policy checks.
 
 Limitations: the OpenCode engineering path is not a general automatic substitute for Codex on arbitrary local repository work; this candidate does not expand file-transfer authority. The installed local settings, M-131 original mandate, API key, quotas, WSL and pinned CLI have not been inspected or verified on the operator's computer. Regression tests NOT_RUN. No merge or deployment. 
+
+
+## Phase 4 — Configuration UI and Operational Center cleanup
+
+Operator requested one fixed numbered execution route, without the legacy principal-executor presets (Codex, Ollama with Codex secondary, Ollama only, keep existing). Configuration now presents Codex CLI → OpenCode / Gemini → Ornith 9B in a single flat section, followed by separate NEXUS/Coordinator dialogue controls. The old visible and hidden preset combo widgets and their handlers were removed from this page. OpenCode free-project / text transfer authorization remains an explicit unchecked-by-default consent; Ornith fallback and time restriction are independent checkboxes. Existing reserve settings are retained unless explicitly edited. On explicit Save, legacy primary-provider / Codex-mode pairs are normalized to codex/primary using the existing protected settings conflict check; opening the page does not write settings. No changes to explicit mission authority or engineering file transfer approval.
+
+Operational Center: remove its duplicate Codex quota panel and one-second UI refresh timer. Quota bars/countdowns remain in Settings → Codex; provider quota monitoring itself is unaffected. Existing mission filters, incident triage and KPI counts remain. This is the interpretation of the request to remove bars; the attached follow-up image available to the assistant was the earlier Coordinator screenshot, so the exact intended bars could not be visually confirmed.
+
+Updated existing static UI regression contracts for fixed numbered route and quota panel placement; tests NOT_RUN and no rendered Qt screenshot or local installation verification. No merge or deployment.

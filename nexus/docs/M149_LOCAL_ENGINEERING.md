@@ -74,17 +74,18 @@ FAILED with final test nonzero is a retained partial result; no fallback.
 ## Verification
 
 Run from nexus:
-    python -m unittest -v test_m149_engineering
-    python -m unittest -v test_m147_project_adapter test_m147_provider_workspace test_m147_namespace
+    python -m unittest -v test_m149_engineering test_m149_runtime test_m147_project_adapter test_m147_provider_workspace test_m147_namespace
 
-M149 six focused tests exercise two source refs, file/blob pin and branch
+M149 nine focused tests exercise two source refs, file/blob pin and branch
 separation, stale/missing ref and unsafe path, protected destination, restart
 fence and known-key redaction, actual local baseline/final subprocesses (pass,
 fail and no-change) with the real host adapter protocol and worker evidence
 helpers, optional local bare-remote branch creation/readback and stale target
-rejection, plus three separate preflight cooldown cases. Namespace launcher and
+rejection, three separate preflight cooldown cases, composed host runtime and
+real SQLite quota across independent jobs, duplicate/identity conflict/restart,
+and real local bare-mirror fetch including Unicode/dotfile retrieval. Namespace launcher and
 provider response are deliberately substituted in protocol fixtures. Real Gemini,
-actual OpenCode/WSL/bubblewrap, full host runtime composition, external readiness
-and refresh/publish services, dependency handling and regression qualification
-remain gates. See exact test evidence separately. No installation, real cloud call,
+actual OpenCode/WSL/bubblewrap, production external readiness and credential
+services, dependency provisioning, in-flight Git cancellation and full-project
+regression qualification remain gates. See exact test evidence separately. No installation, real cloud call,
 CI dispatch, release, merge or activation.

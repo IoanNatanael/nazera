@@ -1751,6 +1751,16 @@ def is_codex_quota_error(error_text):
     return bool(error_text and _QUOTA_RE.search(str(error_text)))
 
 
+def is_codex_unavailable_error(error_text):
+    """Recognize executor availability errors, not arbitrary task failures."""
+    return is_codex_quota_error(error_text) or bool(re.search(
+        r'(?i)\b(?:not logged in|authentication required|login required|'
+        r'not authenticated|invalid api key|service unavailable|'
+        r'connection refused|network is unreachable|model not available|'
+        r'rate limit exceeded|(?:http|status(?: code)?)\s*[:=]?\s*(?:401|403|429|502|503|504))\b',
+        str(error_text or '')))
+
+
 ROLE_BRIEFS = {
     'COORDONATOR': 'Strategul și autoritatea centrală Project Control pentru proiectul NAZERA. Primește rapoartele de la NEXUS, decide pașii următori, emite misiuni JSON și acceptă/respinge rezultatele.',
     'KNOWLEDGE': 'Responsabil de referințe, documentație și trasabilitatea dovezilor. Nu schimbi politica proiectului.',
@@ -2849,14 +2859,15 @@ class AutopilotController:
                     self.store.record_result(mid, res['response'], session_id=res['session_id'], state='RESULT_READY')
                     if self.quota.get('limited'):
                         self._next_limits = 0
-                elif is_codex_quota_error(res['error']):
-                    self._quota_update(True)
-                    self._next_limits = time.monotonic() + 60
-                    # A quota error after a partial answer/session may have
-                    # followed real operations; never replay an uncertain attempt.
+                elif is_codex_unavailable_error(res['error']):
+                    if is_codex_quota_error(res['error']):
+                        self._quota_update(True)
+                        self._next_limits = time.monotonic() + 60
+                    # A failed executor is only replaceable before possible
+                    # mission effects. A partial result is sent for reconciliation.
                     if res.get('response') or res.get('execution_started', bool(res.get('session_id'))):
                         self.store.record_result(mid, res.get('response', ''), session_id=res.get('session_id'),
-                                                 state='UNCERTAIN', error='Cotă Codex epuizată după începerea execuției; ' + str(res['error']))
+                                                 state='UNCERTAIN', error='Codex indisponibil după începerea execuției; ' + redact_secrets(str(res['error'])))
                     else:
                         _try_codex_fallback(res['error'])
                         return

@@ -7,7 +7,7 @@ import re
 import webbrowser
 from typing import Any
 
-from PySide6.QtCore import QEvent, Qt, Signal, QTimer
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QApplication,
@@ -34,8 +34,6 @@ from PySide6.QtWidgets import (
 from nexus_conversations import valid_url
 from nexus_ui.components import MissionInspectorWidget
 from nexus_ui.missions_page import NewMandateDialog
-from nexus_ui.quota_display import quota_details
-from nexus_ui.quota_widget import QuotaPanel
 from nexus_ui.ops_helpers import (
     dismiss_deferred_reply,
     archived_replies_for_review,
@@ -383,13 +381,6 @@ class OverviewPage(QWidget):
         self.now_btn.clicked.connect(self.open_diagnostic_requested.emit)
         left_lay.addWidget(self.now_btn)
 
-        self.quota_panel = QuotaPanel()
-        left_lay.addWidget(self.quota_panel)
-        self._refresh_quota()
-        self._quota_timer = QTimer(self)
-        self._quota_timer.timeout.connect(self._refresh_quota)
-        self._quota_timer.start(1000)
-
         self.stats_lbl = QLabel("")
         self.stats_lbl.setWordWrap(True)
         self.stats_lbl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; padding: 0px 2px;")
@@ -705,10 +696,6 @@ class OverviewPage(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.refresh()
-
-    def _refresh_quota(self) -> None:
-        ap = getattr(self.backend, 'autopilot', None)
-        self.quota_panel.set_rows(quota_details(getattr(ap, 'quota', None)))
 
     def refresh(self) -> None:
         missions = self.backend.store.list_missions()

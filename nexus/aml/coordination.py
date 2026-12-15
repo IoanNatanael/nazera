@@ -7,6 +7,7 @@ import uuid
 
 import nexus_ollama
 from nexus_redaction import redact_secrets
+from nexus_operational_requests import executor_availability_request, availability_report
 
 CODE = re.compile(r'[A-Za-z0-9_-]{1,70}')
 PLAN = ('Pentru discuții răspunde în text liber. Pentru sarcini noi emite un singur JSON cu missions, '
@@ -78,7 +79,23 @@ class CoordinatorDialogue:
                 and self.store.get_setting('auto_sync_coordinator', '1') == '1')
 
     def observe(self, text, digest, origin, report, outcome):
-        if not origin or not self.enabled() or outcome != 'REPLY_RECEIVED':
+        if not origin or not self.enabled():
+            return
+        if outcome != 'UNCERTAIN' and executor_availability_request(text):
+            # A request to NEXUS is not a worker mission. Persist it independently
+            # of the latest Coordinator receipt, which may change before delivery.
+            record = dict(digest=digest, origin=origin, at=self.clock(),
+                          text=redact_secrets(text)[:2400])
+            with self.store._lock, self.store.db:
+                inserted = self.store.db.execute(
+                    'INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
+                    ('operational_request:' + digest, json.dumps(record, ensure_ascii=False)))
+                if inserted.rowcount:
+                    self.store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
+                                          (self.clock(), None, 'DIALOGUE_RECEIVED',
+                                           'Solicitare operațională de stare executori: ' + digest))
+            return
+        if outcome != 'REPLY_RECEIVED':
             return
         depth = int((report or {}).get('dialog_depth', 0))
         direct = bool((report or {}).get('id', '').startswith('DLG-'))
@@ -136,6 +153,31 @@ class CoordinatorDialogue:
 
     def case(self, origin):
         now = self.clock()
+        # Answer explicit operational requests before generic model-led dialogue.
+        # A newer mandate does not erase the request. A conserved read-only reply
+        # can be regenerated with fresh evidence; no worker is ever re-dispatched.
+        with self.store._lock:
+            rows = self.store.db.execute(
+                "SELECT key,value FROM settings WHERE key LIKE 'operational_request:%' ORDER BY rowid").fetchall()
+            for key, raw in rows:
+                try:
+                    record = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(record, dict) or record.get('origin') != origin:
+                    continue
+                digest = key.removeprefix('operational_request:')
+                if record.get('digest') != digest:
+                    continue
+                previous = self.store.get_setting('dialogue_seen:op:' + digest)
+                if previous:
+                    if self.store.get_setting('report_reply:' + previous):
+                        continue
+                    deferred = read_dict(self.store, 'deferred_report:' + previous)
+                    if not deferred or now - float(deferred.get('deferred_at') or now) < 60:
+                        continue
+                return dict(kind='executor_status', keys=['op:' + digest], depth=0,
+                            question=record.get('text', ''), request_digest=digest)
         incoming = read_dict(self.store, 'dialogue_incoming')
         if (incoming.get('ask') and incoming.get('origin') == origin and incoming.get('depth', 0) < 2
                 and 0 <= now - incoming['at'] < 900
@@ -166,8 +208,13 @@ class CoordinatorDialogue:
     def current(self, report, origin):
         if (not self.enabled() or report.get('dialog_origin') != origin
                 or self.clock() - report['ts'] > 180
-                or report.get('dialog_context') != self.store.get_setting('coordinator_last_hash', '')):
+                or (report.get('dialog_kind') != 'executor_status' and
+                    report.get('dialog_context') != self.store.get_setting('coordinator_last_hash', ''))):
             return False
+        if report['dialog_kind'] == 'executor_status':
+            # Read-only answer: no new execution authority and no dependence on
+            # the latest Coordinator turn, but still the same registered origin.
+            return True
         if report['dialog_kind'] == 'reports':
             candidates = {r['id'] for r in self.store.historical_reports(origin)}
             return set(report['dialog_keys']) <= candidates
@@ -196,13 +243,17 @@ class CoordinatorDialogue:
         case = self.case(origin)
         if not case:
             return None
-        last = read_dict(self.store, 'dialogue_budget')
+        direct = case['kind'] == 'executor_status'
+        budget_key = 'dialogue_status_budget' if direct else 'dialogue_budget'
+        last = read_dict(self.store, budget_key)
         stamps = [s for s in last.get('times', []) if now - s < 3600]
-        if len(stamps) >= CAP or (stamps and now - max(stamps) < (20 if case['kind'] == 'question' else 120)):
+        if len(stamps) >= (12 if direct else CAP) or (stamps and now - max(stamps) < (60 if direct else 20 if case['kind'] == 'question' else 120)):
             return None
         return origin, case, self.store.get_setting('coordinator_last_hash', ''), stamps
 
     def compose(self, case):
+        if case['kind'] == 'executor_status':
+            return availability_report(self.b), ''
         available = sorted(self.b.dialogue_executors())
         context = {k: v for k, v in case.items() if k not in ('keys','depth')}
         context['executors'] = available
@@ -244,12 +295,14 @@ class CoordinatorDialogue:
     def run(self, plan):
         origin, case, context, stamps = plan
         text, model = self.compose(case)
+        direct = case['kind'] == 'executor_status'
+        budget_key = 'dialogue_status_budget' if direct else 'dialogue_budget'
         now = self.clock()
         if self.ready_origin() != origin:
             return False
         with self.ap._lock, self.store._lock:
             if (self.ap.pending_report or not self.enabled() or self.case(origin) != case
-                    or self.store.get_setting('coordinator_last_hash', '') != context
+                    or (not direct and self.store.get_setting('coordinator_last_hash', '') != context)
                     or (model and (not self.b.local_inference_allowed() or not self.b.aml_enabled()
                                    or self.store.get_setting('nexus_dialog_mode', 'local') != 'local'))):
                 return False
@@ -262,10 +315,13 @@ class CoordinatorDialogue:
                 if self.store.get_setting('pending_report_json'):
                     return False
                 for key in case['keys']:
-                    self.store.db.execute('INSERT INTO settings(key,value) VALUES(?,?)', ('dialogue_seen:'+key, rid))
+                    if direct:
+                        self.store.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)', ('dialogue_seen:'+key, rid))
+                    else:
+                        self.store.db.execute('INSERT INTO settings(key,value) VALUES(?,?)', ('dialogue_seen:'+key, rid))
                 self.store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)', [
                     ('pending_report_json', json.dumps(report, ensure_ascii=False)),
-                    ('dialogue_budget', json.dumps({'times': stamps + [now]}))])
+                    (budget_key, json.dumps({'times': stamps + [now]}))])
                 self.store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
                                       (now, None, 'DIALOGUE_QUEUED', rid + '\n' + (model or 'Reguli locale') + '\n' + text))
             self.ap.pending_report = report

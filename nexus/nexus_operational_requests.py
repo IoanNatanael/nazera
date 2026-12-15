@@ -10,34 +10,70 @@ def _fold(text):
                    if not unicodedata.combining(c))
 
 
-def executor_availability_request(text):
-    """Recognize requests for local executor status, not prompts inside missions."""
+def _request_parts(text):
+    """Only top-level operational metadata; never inspect a worker prompt."""
     if not isinstance(text, str):
-        return False
+        return '', set()
     value = text.strip()
+    explicit = set()
     if any(c in value for c in ('{', '}', '```')):
         try:
             if value.startswith('```'):
                 value = re.sub(r'^\x60{3}(?:json)?\s*|\s*\x60{3}$', '', value, flags=re.I)
             obj = json.loads(value)
         except (ValueError, TypeError):
-            return False
+            return '', set()
         if not isinstance(obj, dict):
-            return False
+            return '', set()
         parts = []
         for key in ('nexus_request', 'reason', 'blocker', 'next_mission'):
             field = obj.get(key)
             if isinstance(field, str):
                 parts.append(field)
             elif isinstance(field, dict):
-                parts.extend(field.get(k, '') for k in ('required_action', 'objective', 'request')
+                parts.extend(field.get(k, '') for k in ('required_action', 'objective', 'request', 'question')
                              if isinstance(field.get(k), str))
+                if key == 'nexus_request' and isinstance(field.get('type'), str):
+                    explicit.add(field['type'])
         value = '\n'.join(parts)
-    folded = _fold(value)
-    target = re.search(r'\b(?:executor\w*|executant\w*|agent\w*|codex|ollama|nemotron|opencode|ornith)\b', folded)
-    availability = re.search(r'\b(?:disponibil\w*|eligibil\w*|cota|buget\w*|readiness|availability|available|quota|status|starea)\b', folded)
-    request = re.search(r'\b(?:raport\w*|verific\w*|confirm\w*|spune\w*|precizeaz\w*|comunic\w*|indica\w*|transmit\w*|furnizeaz\w*|lista|report|check|confirm|list|tell|which|what)\b', folded)
-    return bool(target and availability and (request or '?' in folded or re.search(r'\b(?:ce|care)\s+(?:agent|executor|executant)\w*', folded)))
+    return _fold(value), explicit
+
+
+REQUEST_TYPES = frozenset(('executor_status', 'mission_status', 'report_status',
+                           'conversation_status', 'progress_status'))
+
+
+def operational_request_types(text):
+    """Return bounded read-only capabilities, not execution instructions."""
+    folded, explicit = _request_parts(text)
+    types = explicit & REQUEST_TYPES
+    ask = bool('?' in folded or re.search(
+        r'\b(?:raport\w*|verific\w*|confirm\w*|spune\w*|precizeaz\w*|comunic\w*|indica\w*|transmit\w*|furnizeaz\w*|arata\w*|enumera\w*|explica\w*|lista|report|check|confirm|list|tell|which|what|why|care|cate|cat|de ce)\b', folded))
+    if not ask:
+        return sorted(types)
+    def has(pattern):
+        return bool(re.search(pattern, folded))
+    if (has(r'\b(?:executor\w*|executant\w*|agent\w*|codex(?:_\d+)?|ollama(?:_local)?|nemotron|opencode|ornith)\b')
+            and has(r'\b(?:disponibil\w*|eligibil\w*|cota|buget\w*|readiness|availability|available|quota|status|starea|alternativ\w*)\b')):
+        types.add('executor_status')
+    if has(r'\b(?:misiun\w*|mandat\w*|sarcin\w*|tasks?|missions?)\b') and has(
+            r'\b(?:nerezolvat\w*|restant\w*|lips\w*|blocat\w*|activ\w*|esuat\w*|starea|status|pending|unresolved|failed|ramas\w*|independent\w*)\b'):
+        types.add('mission_status')
+    if has(r'\b(?:raport\w*|rezultat\w*|reports?|results?|artefact\w*)\b') and has(
+            r'\b(?:neconfirmat\w*|netrimis\w*|livrat\w*|primir\w*|ajuns|tardiv\w*|deferred|undelivered|unconfirmed|restant\w*|lips\w*|blocat\w*)\b'):
+        types.add('report_status')
+    if has(r'\b(?:conversat\w*|chat\w*|file|tab\w*)\b') and has(
+            r'\b(?:limita|epuizat\w*|blocat\w*|activ\w*|indisponibil\w*|starea|status|rotation|rotir\w*|offline|limit\w*)\b'):
+        types.add('conversation_status')
+    if has(r'\b(?:progres\w*|proiect\w*|autopilot|standby|roadmap\w*|activitat\w*)\b') and has(
+            r'\b(?:oprit|oprire|blocat\w*|stagn\w*|progres\w*|continua\w*|independent\w*|status|starea|inactiv\w*|stuck|progress|idle|standby)\b'):
+        types.add('progress_status')
+    return sorted(types)
+
+
+def executor_availability_request(text):
+    """Backward-compatible predicate."""
+    return 'executor_status' in operational_request_types(text)
 
 
 def availability_report(backend, now=None):
@@ -115,4 +151,113 @@ def availability_report(backend, now=None):
     lines.append('Nu am pornit executori, nu am consumat inferență și nu am executat teste. '
                  'Disponibilitatea observată nu demonstrează calificarea pentru o sarcină sau model. '
                  'Coordonatorul poate emite mandate compatibile sau cere o verificare explicită.')
+    return '\n'.join(lines)
+
+
+def _label(value):
+    value = str(value or '')
+    return value if re.fullmatch(r'[A-Za-z0-9_.:-]{1,100}', value) else 'UNKNOWN'
+
+
+def operational_report(backend, kinds, now=None):
+    """Read-only facts for the requested categories, from the existing registry."""
+    from nexus_governance import ACTIVE_STATES
+    now = time.time() if now is None else float(now)
+    kinds = set(kinds) & REQUEST_TYPES
+    if kinds == {'executor_status'}:
+        return availability_report(backend, now)
+    store, ap = backend.store, backend.autopilot
+    with ap._lock:
+        enabled = ap.enabled
+        pending = dict(ap.pending_report or {})
+        complete = ap.roadmap_completed
+    with store._lock:
+        rows = store.list_missions(include_local_chat=False)
+        held = [m for m in rows if store.report_held(m) and m['state'] != 'REPORTED']
+        try:
+            receipt = json.loads(store.get_setting('coordinator_last_receipt', '{}'))
+            if not isinstance(receipt, dict):
+                receipt = {}
+        except (ValueError, TypeError):
+            receipt = {}
+        rotations = []
+        for key, raw in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'chat_handover:%'").fetchall():
+            try:
+                record = json.loads(raw)
+                if isinstance(record, dict):
+                    rotations.append((key.removeprefix('chat_handover:'), record))
+            except (TypeError, ValueError):
+                continue
+        deferred = []
+        for key, raw in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'deferred_report:%'").fetchall():
+            rid = key.removeprefix('deferred_report:')
+            if store.get_setting('report_reply:' + rid):
+                continue
+            try:
+                record = json.loads(raw)
+                if isinstance(record, dict):
+                    deferred.append((rid, record))
+            except (TypeError, ValueError):
+                continue
+    ids = {m['id'] for m in rows}
+    missing = [mid for mid in receipt.get('pending_missing', []) or [] if isinstance(mid, str) and mid not in ids]
+    active = [m for m in rows if m['state'] in ACTIVE_STATES]
+    unresolved = [m for m in rows if m['state'] in ('UNCERTAIN', 'FAILED', 'BLOCKED', 'CANCELLED')]
+    ready = [m for m in rows if m['state'] == 'RESULT_READY']
+    def mission_line(m):
+        return ' / '.join(_label(m.get(k)) for k in ('id', 'agent', 'state'))
+    def show(lines, name, items):
+        lines.append(name + ' (' + str(len(items)) + '):')
+        lines.extend('- ' + x for x in items[:40])
+        if len(items) > 40:
+            lines.append('... încă ' + str(len(items)-40) + '; lista este parțială.')
+    lines = ['Răspuns direct NEXUS — situație operațională, fără mandat nou.',
+             'Snapshot: ' + time.strftime('%Y-%m-%d %H:%M:%S %z', time.localtime(now))]
+    if 'executor_status' in kinds:
+        lines.append(availability_report(backend, now))
+    if kinds & {'mission_status', 'progress_status'}:
+        show(lines, 'Misiuni active', [mission_line(m) for m in active])
+        show(lines, 'Incidente locale (nu reprezintă verdictul Coordonatorului)', [mission_line(m) for m in unresolved])
+        show(lines, 'ID-uri indicate restante, absente local', [_label(mid) for mid in missing])
+    if kinds & {'report_status', 'progress_status'}:
+        show(lines, 'Rezultate pregătite local', [mission_line(m) for m in ready])
+        show(lines, 'Rezultate cu raport reținut', [mission_line(m) for m in held])
+        show(lines, 'Rapoarte amânate fără receipt original', [
+            _label(rid) + ' / ' + ', '.join(_label(mid) for mid in r.get('mission_ids', []) or [])
+            for rid, r in deferred])
+        lines.append('Raport curent: ' + (_label(pending.get('id')) if pending else 'niciunul'))
+    if 'conversation_status' in kinds:
+        bridge = backend.bridge
+        with bridge._trace_lock:
+            polls = dict(bridge.tab_polls)
+        roles = set(backend.desk.mapping()) | {role for role, _ in rotations}
+        rotation_map = dict(rotations)
+        status = []
+        for role in sorted(roles):
+            poll = polls.get(role, {})
+            handover = rotation_map.get(role, {})
+            try:
+                fresh = 0 <= now - float(poll.get('ts', 0)) <= 30
+            except (TypeError, ValueError):
+                fresh = False
+            if handover and not handover.get('done'):
+                state = 'limită chat / transfer de identitate nefinalizat'
+            elif fresh:
+                state = 'poll recent / ' + _label(poll.get('stage'))
+            else:
+                state = 'fără poll recent / stare necunoscută'
+            status.append(_label(role) + ': ' + state)
+        show(lines, 'Conversații', status)
+    if 'progress_status' in kinds:
+        lines.append('Autopilot: ' + ('ON' if enabled else 'OFF') +
+                     '; indicator roadmap local: ' + ('COMPLET' if complete else 'nefinalizat'))
+        lines.append('Ultima decizie locală: ' + _label(receipt.get('outcome')))
+        if pending:
+            lines.append('Canalul de raportare este ocupat; nu implică oprirea tuturor workerilor.')
+        if active:
+            lines.append('Există activități active; eligibilitatea și dependențele se verifică prin fluxul normal.')
+        else:
+            lines.append('Nu există mandate active locale. Coordonatorul trebuie să confirme închiderea sau să emită activități independente eligibile.')
+    lines.append('Nu am executat misiuni, teste, inferență sau modificări. Starea necunoscută nu înseamnă disponibilitate. '
+                 'Deciziile și mandatele rămân la Coordonator.')
     return '\n'.join(lines)

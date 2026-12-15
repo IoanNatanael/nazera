@@ -74,12 +74,23 @@ def queue_operational_continuity(ap, now=None):
                 if not replacement or not store.get(replacement):
                     unresolved.setdefault(m['id'], m['state'] + ': încă indicată restantă')
         active = [m for m in rows if m['state'] in ACTIVE_STATES]
-        # CONTINUE without a mandate is not a terminal decision. Ask explicitly
-        # whether Project Control still owns unresolved work, even if the local
-        # registry contains no incident. An explicit idle/approval pause is left intact.
+        # A non-final idle decision warrants a bounded reconciliation even
+        # when NEXUS has no local incident: Project Control may still own work.
+        # Explicit operator/approval/blocker states remain authoritative.
+        status = str(last.get('status') or '').upper()
         idle_continue = (not active and not ap.roadmap_completed and
-                         last.get('status') == 'CONTINUE' and
-                         last.get('outcome') != 'MISSIONS_RECEIVED')
+                         status in ('CONTINUE', 'STANDBY') and
+                         last.get('outcome') not in ('MISSIONS_RECEIVED', 'BLOCKED', 'ROADMAP_COMPLET')
+                         and not last.get('blocker'))
+        if idle_continue:
+            # Give a queued direct read-only question precedence over an idle
+            # nudge. An unresolved mission can still trigger consultation.
+            for key, raw in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'operational_request:%'").fetchall():
+                request_id = key.removeprefix('operational_request:')
+                reply_id = store.get_setting('dialogue_seen:op:' + request_id)
+                if not reply_id or not store.get_setting('report_reply:' + reply_id):
+                    idle_continue = False
+                    break
         if not missing and not unresolved and not idle_continue:
             return False
 
@@ -106,7 +117,7 @@ def queue_operational_continuity(ap, now=None):
         for mid, detail in sorted(unresolved.items()):
             lines.append('- ' + mid + ': ' + detail)
         if idle_continue:
-            lines.append('Coordonatorul a indicat CONTINUE fără mandate disponibile. '
+            lines.append('Coordonatorul a indicat continuare/așteptare fără mandate disponibile. '
                          'Există misiuni nerezolvate în registrul tău?')
         if active:
             lines.append('Misiuni active (nu duplica): ' + ', '.join(

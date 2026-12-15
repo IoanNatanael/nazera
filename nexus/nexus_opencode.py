@@ -213,6 +213,18 @@ def fallback_preflight(store, cancel=None):
         return fail('MISSING_ISOLATED_CLI', 'Executabilul OpenCode izolat lipsește.')
     if not shutil.which('wsl.exe'):
         return fail('MISSING_WSL', 'WSL nu este disponibil pentru sandboxul OpenCode.')
+    # The same read-only ledger used by reporting and the actual reservation
+    # guard can establish a hard daily block without launching an executor.
+    # Unknown or temporarily rate-limited counters are not a daily block.
+    try:
+        from aml.provider_budget import gemini_quota_snapshot
+        snapshot = gemini_quota_snapshot(default_budget_path(), time.time())
+        models = snapshot['models']
+        if models and all(r['state'] in ('DISABLED', 'LOCAL_DAILY_LIMIT', 'DAILY_LIMIT_OBSERVED')
+                          for r in models):
+            return fail('DAILY_LIMIT', 'Toate modelele Gemini din ruta configurată sunt dezactivate sau la limita zilnică.')
+    except (OSError, ValueError, TypeError, KeyError, ImportError):
+        pass  # The actual transactional budget guard remains authoritative.
     return None
 
 

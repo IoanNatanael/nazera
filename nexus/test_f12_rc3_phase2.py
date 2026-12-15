@@ -124,5 +124,21 @@ class HistoricalCurrentTests(unittest.TestCase):
         self.assertIsNone(self.store.get('M-126'))
 
 
+    def test_late_uncertain_report_ack_keeps_uncertain_state(self):
+        self.add('DEMO-1')
+        self.store.mark_dispatched('DEMO-1')
+        self.store.record_result('DEMO-1', '', state='UNCERTAIN', error='fixture timeout')
+        self.ap.step_once()
+        rep = self.ap.pending_report
+        self.assertIn('DEMO-1', rep['mission_ids'])
+        self.assertTrue(self.store.claim_send_intent(rep['id'], self.coord))
+        self.assertTrue(self.ap.defer_pending_report(rep['id'], 'fixture timeout'))
+        self.assertTrue(self.response(rep, '{"missions": []}')['reconciled'])
+        self.assertEqual(self.store.get('DEMO-1')['state'], 'UNCERTAIN')
+        self.assertTrue(self.store.get_setting('report_reply:' + rep['id']))
+        self.assertTrue(self.store.report_held(self.store.get('DEMO-1')))
+        self.assertNotIn(rep['id'], self.store.deferred_report_context())
+
+
 if __name__ == '__main__':
     unittest.main()

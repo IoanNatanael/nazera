@@ -1901,6 +1901,9 @@ def coordinator_receipt(store, extracted, result):
     added = result.get('added', [])
     skipped = result.get('skipped', [])
     outcome = decision.get('outcome', 'NO_NEW_MISSIONS')
+    blocked_executor = decision.get('blocked_executor')
+    if isinstance(blocked_executor, dict) and not parsed and outcome == 'UNCERTAIN':
+        outcome = 'BLOCKED'
     if parsed:
         if outcome != 'UNCERTAIN':
             outcome = 'MISSIONS_RECEIVED' if added else 'ALREADY_REGISTERED'
@@ -1912,7 +1915,8 @@ def coordinator_receipt(store, extracted, result):
     elif outcome == 'ROADMAP_COMPLET':
         message = 'Coordonator: finalizare explicită a roadmapului'
     elif outcome == 'BLOCKED':
-        message = 'Coordonator: blocat · verifică motivul'
+        message = ('BLOCKED_EXECUTOR · niciun executant autorizat disponibil'
+                   if blocked_executor else 'Coordonator: blocat · verifică motivul')
     elif outcome == 'RESUME_EXISTING_WORK':
         message = 'Reluare: nicio misiune nouă'
     elif outcome == 'UNCERTAIN':
@@ -1925,10 +1929,13 @@ def coordinator_receipt(store, extracted, result):
         message += ' · lipsesc din registru: ' + ', '.join(missing)
     elif existing:
         message += ' · în registru: ' + ', '.join(r['id'] for r in existing)
-    return {'outcome': outcome, 'status': decision.get('status', ''),
-            'reason': decision.get('reason', ''), 'pending_existing': existing,
-            'pending_missing': missing, 'blocker': decision.get('blocker'),
-            'next_mission': decision.get('next_mission'), 'message': message}
+    receipt = {'outcome': outcome, 'status': 'BLOCKED_EXECUTOR' if blocked_executor else decision.get('status', ''),
+               'reason': decision.get('reason', ''), 'pending_existing': existing,
+               'pending_missing': missing, 'blocker': decision.get('blocker'),
+               'next_mission': decision.get('next_mission'), 'message': message}
+    if blocked_executor:
+        receipt['blocked_executor'] = blocked_executor
+    return receipt
 
 
 class AutopilotController:
@@ -4211,6 +4218,14 @@ class LocalBridgeServer:
                                 model=bridge.get_model(),
                                 valid_agents=set(bridge.store.dynamic_agents()),
                             )
+                        # Retain a rejected delegated mandate independently of its
+                        # receipt and subsequent Coordinator turns. This is evidence,
+                        # never a dispatch or authorization to change executors.
+                        blocked_executor = extracted.get('decision', {}).get('blocked_executor')
+                        if live and isinstance(blocked_executor, dict):
+                            from nexus_continuity_supervisor import remember_blocked_delegation
+                            remember_blocked_delegation(bridge.store, blocked_executor, h, text,
+                                                        _norm_url(origin_url))
                         # Contradictory status must not silently approve new work.
                         if extracted.get('decision', {}).get('outcome') == 'UNCERTAIN':
                             auto_approve = False

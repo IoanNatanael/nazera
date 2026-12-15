@@ -175,7 +175,8 @@ class CoordinatorDialogue:
         return f'{component}-{name}-{location}-{version}'
 
     def failure(self, component, exc=None):
-        with self.guard:
+        # Match the existing dialogue transaction lock order.
+        with self.store._lock,self.guard:
             if exc is None:
                 previous=self.errors.pop(component,None)
                 if previous:
@@ -424,8 +425,12 @@ class CoordinatorDialogue:
         if case.get('retry_id'):
             from nexus_continuity_supervisor import restore_unsent_report
             rid=case['retry_id']
+            if self.ready_origin()!=origin:
+                return False
             with self.ap._lock,self.store._lock:
-                if self.ap.pending_report or self.ready_origin()!=origin or self.case(origin)!=case:
+                from nexus_operational_directives import outbound_allowed
+                if (not self.enabled() or not outbound_allowed(self.store)
+                        or self.ap.pending_report or self.case(origin)!=case):
                     return False
                 old=read_dict(self.store,'deferred_report:'+rid)
                 report=dict(old,ts=self.clock())

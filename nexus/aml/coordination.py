@@ -8,7 +8,10 @@ import uuid
 
 import nexus_ollama
 from nexus_redaction import redact_secrets
-from nexus_operational_requests import operational_request_types, operational_report
+from nexus_operational_requests import (
+    operational_request_types, operational_report, explicit_executor_request,
+    quota_work_pending, compact_quota_summary,
+)
 
 CODE = re.compile(r'[A-Za-z0-9_-]{1,70}')
 PLAN = ('Pentru discuții răspunde în text liber. Pentru sarcini noi emite un singur JSON cu missions, '
@@ -83,13 +86,19 @@ class CoordinatorDialogue:
         if not origin or not self.enabled():
             return
         kinds = operational_request_types(text) if outcome != 'UNCERTAIN' else []
+        explicit_quota = 'executor_status' in kinds and explicit_executor_request(text)
+        if 'executor_status' in kinds and not explicit_quota:
+            kinds = [kind for kind in kinds if kind != 'executor_status']
+            if not kinds:
+                return  # An ACK/reason mentioning quotas is not another question.
         if kinds:
             # A request to NEXUS is not a worker mission. Persist it independently
             # of the latest Coordinator receipt, which may change before delivery.
             delivery = str((report or {}).get('id') or '')
             request_id = hashlib.sha256((delivery + ':' + digest).encode()).hexdigest() if delivery else digest
             record = dict(digest=digest, request_id=request_id, origin=origin, at=self.clock(),
-                          kinds=kinds, text=redact_secrets(text)[:2400])
+                          kinds=kinds, executor_explicit=explicit_quota,
+                          text=redact_secrets(text)[:2400])
             with self.store._lock, self.store.db:
                 inserted = self.store.db.execute(
                     'INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
@@ -155,6 +164,36 @@ class CoordinatorDialogue:
                 issues.append(key + '-' + status)
         return sorted(issues)
 
+    def _quota_request_current(self, digest, stamp, now):
+        """One genuine idle question can unblock planning; routine quota travels with REP."""
+        try:
+            if not 0 <= now - float(stamp) <= 180:
+                return False
+        except (ValueError, TypeError):
+            return False
+        if digest != self.store.get_setting('coordinator_last_hash') or quota_work_pending(self.store):
+            return False
+        attached = read_dict(self.store, 'last_mission_quota_report')
+        rid = attached.get('id')
+        if rid and attached.get('at', 0) >= float(stamp) and (
+                self.store.get_setting('delivery_intent:' + rid) or self.store.get_setting('report_reply:' + rid)):
+            return False
+        return True
+
+    def _quota_standalone_allowed(self, record, previous, now):
+        if previous:
+            return False  # Never regenerate a separate quota reply after an uncertain send.
+        explicit = record.get('executor_explicit')
+        if explicit is None:
+            explicit = explicit_executor_request(record.get('text', ''))
+        if not explicit or not self._quota_request_current(record.get('digest'), record.get('at'), now):
+            return False
+        last = read_dict(self.store, 'dialogue_quota_only_last').get('at')
+        try:
+            return last is None or now - float(last) >= 600
+        except (TypeError, ValueError):
+            return False
+
     def case(self, origin):
         now = self.clock()
         # Answer explicit operational requests before generic model-led dialogue.
@@ -177,6 +216,11 @@ class CoordinatorDialogue:
                 if not kinds:
                     continue
                 previous = self.store.get_setting('dialogue_seen:op:' + digest)
+                if 'executor_status' in kinds and not self._quota_standalone_allowed(record, previous, now):
+                    # Preserve any independently requested reconciliation/status categories.
+                    kinds = [kind for kind in kinds if kind != 'executor_status']
+                if not kinds:
+                    continue
                 if previous:
                     if self.store.get_setting('report_reply:' + previous):
                         continue
@@ -185,7 +229,8 @@ class CoordinatorDialogue:
                         continue
                 return dict(kind='executor_status' if kinds == ['executor_status'] else 'operational_status',
                             keys=['op:' + digest], depth=0, kinds=kinds,
-                            question=record.get('text', ''), request_digest=digest)
+                            question=record.get('text', ''), request_digest=digest,
+                            quota_digest=record.get('digest'), quota_at=record.get('at'))
         incoming = read_dict(self.store, 'dialogue_incoming')
         if (incoming.get('ask') and incoming.get('origin') == origin and incoming.get('depth', 0) < 2
                 and 0 <= now - incoming['at'] < 900
@@ -219,9 +264,12 @@ class CoordinatorDialogue:
                 or (report.get('dialog_kind') not in ('executor_status', 'operational_status') and
                     report.get('dialog_context') != self.store.get_setting('coordinator_last_hash', ''))):
             return False
-        if report['dialog_kind'] in ('executor_status', 'operational_status'):
-            # Read-only answer: no new execution authority and no dependence on
-            # the latest Coordinator turn, but still the same registered origin.
+        if report['dialog_kind'] == 'executor_status':
+            # Suppress old standalone quota messages queued before this policy.
+            # The bridge does not retract a delivery whose send intent already exists.
+            return bool(report.get('quota_idle_explicit') and self._quota_request_current(
+                report.get('quota_digest'), report.get('quota_at'), self.clock()))
+        if report['dialog_kind'] == 'operational_status':
             return True
         if report['dialog_kind'] == 'reports':
             candidates = {r['id'] for r in self.store.historical_reports(origin)}
@@ -261,7 +309,14 @@ class CoordinatorDialogue:
 
     def compose(self, case):
         if case['kind'] in ('executor_status', 'operational_status'):
-            return operational_report(self.b, case.get('kinds', ['executor_status'])), ''
+            kinds = case.get('kinds', ['executor_status'])
+            other = [k for k in kinds if k != 'executor_status']
+            parts = [operational_report(self.b, other)] if other else []
+            if 'executor_status' in kinds:
+                with self.ap._lock:
+                    quota, cooldown = dict(self.ap.quota), self.ap.codex_blocked_until
+                parts.append(compact_quota_summary(self.store, quota, cooldown, self.clock()))
+            return '\n\n'.join(parts), ''
         available = sorted(self.b.dialogue_executors())
         context = {k: v for k, v in case.items() if k not in ('keys','depth')}
         context['executors'] = available
@@ -318,6 +373,10 @@ class CoordinatorDialogue:
             report = dict(id=rid, text=text, mission_ids=[], ts=now, dialog_kind=case['kind'],
                           dialog_origin=origin, dialog_keys=case['keys'], dialog_depth=case['depth'],
                           dialog_context=context, dialog_model=model)
+            quota_answer = direct and 'executor_status' in case.get('kinds', [])
+            if quota_answer:
+                report.update(quota_idle_explicit=True, quota_digest=case.get('quota_digest'),
+                              quota_at=case.get('quota_at'))
             with self.store.db:
                 self.store.db.execute('BEGIN IMMEDIATE')
                 if self.store.get_setting('pending_report_json'):
@@ -330,6 +389,9 @@ class CoordinatorDialogue:
                 self.store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)', [
                     ('pending_report_json', json.dumps(report, ensure_ascii=False)),
                     (budget_key, json.dumps({'times': stamps + [now]}))])
+                if quota_answer:
+                    self.store.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+                                          ('dialogue_quota_only_last', json.dumps(dict(at=now, id=rid))))
                 self.store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
                                       (now, None, 'DIALOGUE_QUEUED', rid + '\n' + (model or 'Reguli locale') + '\n' + text))
             self.ap.pending_report = report

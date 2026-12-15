@@ -138,14 +138,15 @@ def classic_context(context,model):
     export_guard.checked_record(context)
     return json.loads(json.dumps(context,allow_nan=False))
 
-def _classic_effective(model,context,seconds,catalog):
+def _classic_effective(model,context,seconds,catalog,estimated=None):
     meta=catalog['catalog'].get(model,{})
     if (not catalog.get('updated') or meta.get('present') is not True
             or meta.get('candidate') is not True or meta.get('alias') is not False
             or meta.get('version')!=context['catalog_version']
             or type(meta.get('output')) is not int or meta['output']<=0
             or type(meta.get('input')) is not int or meta['input']<=0
-            or type(seconds) is not int or seconds<=0):
+            or type(seconds) is not int or seconds<=0
+            or (estimated is not None and (type(estimated) is not int or estimated>meta['input']))):
         raise ValueError('Classic catalog/authority mismatch')
     settings=classic_settings()
     settings['max_output_tokens']=min(settings['max_output_tokens'],meta['output'])
@@ -182,7 +183,13 @@ def generate(prompt,test=False,model=None,mission=None,cap=60,metrics=None,bench
         import intelligence_lab as il
         if prompt!=il.TESTS[context['test']]['prompt']:
             raise ValueError('Classic prompt mismatch')
-        settings=_classic_effective(selected,context,active.seconds,registry.load())
+        if type(metrics) is not dict:
+            raise ValueError('Classic metrics must be a dict')
+        metrics.clear()
+        metrics['requests']=0
+        capture.update(mode=CLASSIC_MODE,context=context,execution_id=active.execution_id,
+                       reserved=False,attempted=False,response_received=False)
+        settings=_classic_effective(selected,context,active.seconds,registry.load(),quotas.estimate_input(prompt))
         authority.provider_sink('gemini:'+selected,prompt,settings)
         return _generate_impl(prompt,test,selected,mission,cap,metrics,settings,checked=True,
                               qualification=context,capture=capture)
@@ -204,32 +211,52 @@ def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None
     if qualification is not None:
         import execution_authority as authority
         active=authority.recheck()
-        final=_classic_effective(model,qualification,active.seconds,catalog)
+        final=_classic_effective(model,qualification,active.seconds,catalog,estimated)
         if (not checked or final!=benchmark_settings or maxout!=final['max_output_tokens']
                 or body['generationConfig']!={'maxOutputTokens':final['max_output_tokens'],'temperature':final['temperature']}
                 or authority.effect_payload()['settings']!=final):
             raise ValueError('Classic bound request changed')
-        capture.update(context=qualification,effective=final,execution_id=active.execution_id,
-                       captured_at=time.time(),capture_method=CLASSIC_ADAPTER)
+        capture['execution_id']=active.execution_id
     req=Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',data=json.dumps(body).encode(),headers={'Content-Type':'application/json','x-goog-api-key':key})
     for i in range(1):
         if checked:
             import execution_authority as authority
             ident=authority.provider_reservation('gemini:'+model)
             call=quotas.reserve(model,estimated,mission,cap,execution_id=ident)
+            if qualification is not None:
+                capture.update(reserved=True,quota_receipt='gemini:'+str(call))
             authority.record_quota('gemini:'+model,'gemini:'+str(call))
         else:call=quotas.reserve(model,estimated,mission,cap)
         try:
-            with LOCK: USAGE['requests']+=1
-            if metrics is not None and benchmark_settings is not None:metrics['requests']=metrics.get('requests',0)+1
+            if qualification is None:
+                with LOCK: USAGE['requests']+=1
+                if metrics is not None and benchmark_settings is not None:metrics['requests']=metrics.get('requests',0)+1
             if checked:
                 import execution_authority as authority
                 authority.recheck()
             if qualification is not None:
                 active=authority.recheck()
-                if _classic_effective(model,qualification,active.seconds,registry.load())!=benchmark_settings:
-                    raise ValueError('Classic catalog changed before transport')
+                latest=registry.load()
+                final=_classic_effective(model,qualification,active.seconds,latest,estimated)
+                if (final!=benchmark_settings or authority.effect_payload()['settings']!=final
+                        or active.arguments.get('qualification')!=qualification
+                        or json.loads(req.data)!=body
+                        or body['generationConfig']!={'maxOutputTokens':final['max_output_tokens'],'temperature':final['temperature']}):
+                    raise ValueError('Classic bound request changed before transport')
+                with LOCK:
+                    if KEY!=key or not FREE or model not in ENABLED:
+                        raise ValueError('Classic configuration changed before transport')
+                    USAGE['requests']+=1
+                observed=latest['catalog'][model]
+                capture.update(effective=final,captured_at=time.time(),capture_method=CLASSIC_ADAPTER,
+                    caps={'input':observed['input'],'output':observed['output'],'estimated_input':estimated,
+                          'authority_seconds':active.seconds,'catalog_version':observed['version'],
+                          'catalog_updated':latest['updated']},attempted=True)
+                metrics['requests']=1
             with urlopen(req,timeout=(benchmark_settings or {}).get('timeout_seconds',120)) as r: obj=json.load(r)
+            if qualification is not None:
+                capture['response_received']=True
+                capture['transport_started']=active.transport_claimed
             break
         except HTTPError as exc:
             if exc.code in (429,500,502,503,504):
@@ -251,10 +278,15 @@ def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None
         if isinstance(obj.get('modelVersion'),str):metrics['modelVersion']=obj['modelVersion']
         if candidates and isinstance(candidates[0].get('finishReason'),str):metrics['finishReason']=candidates[0]['finishReason']
     if qualification is not None:
-        version=metrics.get('modelVersion')
+        version=obj.get('modelVersion')
         version=version if isinstance(version,str) and version.strip() else None
+        reason=candidates[0].get('finishReason') if candidates else None
+        reason=reason if isinstance(reason,str) and reason.strip() else None
+        for k,v in (('modelVersion',version),('finishReason',reason)):
+            metrics.pop(k,None)
+            if v is not None:metrics[k]=v
         capture['reported_model_version']=version
-        capture['finish_reason']=metrics.get('finishReason')
+        capture['finish_reason']=reason
         capture['identity_digest']=classic_identity(qualification,capture['effective'],version) if version else None
     output='\n'.join(p['text'] for p in parts if isinstance(p.get('text'),str) and not p.get('thought'))
     if not output.strip(): raise ModelUnavailable(f'{model}: răspuns fără text final')

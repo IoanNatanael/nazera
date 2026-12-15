@@ -306,30 +306,49 @@ def plan_run(provider,model,tids=None):
 
 
 def qualification_record(provider,model,tid,capture,usage,error,outcome):
-    """Allowlisted diagnostic provenance; never infer missing effective evidence."""
+    """Validate observations without replacing them with expected values."""
     context=gemini_api.classic_context(capture['context'],model)
     if provider!='gemini' or tid!=context['test']:
         raise ValueError('Classic record scope mismatch')
     rec={'mode':gemini_api.CLASSIC_MODE,'context':context,'nominal':gemini_api.classic_settings(),
          'timing_method':'Lab monotonic elapsed; not classic E2E or P95','eligible':False}
-    effective=capture.get('effective')
-    if effective==context['expected_effective']:
-        rec['effective']=dict(context['expected_effective'])
-    for k in ('execution_id','capture_method','reported_model_version','finish_reason','identity_digest'):
+    valid_mode=capture.get('mode')==gemini_api.CLASSIC_MODE
+    rec['source_mode_valid']=valid_mode and capture.get('source_mode_valid',True) is True
+    e=capture.get('effective')
+    valid_effective=(type(e) is dict and set(e)==set(gemini_api.classic_settings())
+        and type(e['max_output_tokens']) is int and type(e['timeout_seconds']) is int
+        and type(e['temperature']) is float and e==context['expected_effective'])
+    if valid_effective:rec['effective']=dict(e)
+    for k in ('execution_id','capture_method','reported_model_version','finish_reason','identity_digest','quota_receipt'):
         v=capture.get(k)
-        if type(v) is str and 0<len(v)<=200:
+        if type(v) is str and v.strip() and len(v)<=200 and not any(ord(c)<32 for c in v):
             rec[k]=v
+    for k in ('reserved','attempted','response_received','transport_started'):
+        if type(capture.get(k)) is bool:rec[k]=capture[k]
     stamp=capture.get('captured_at')
     if type(stamp) in (float,int) and math.isfinite(stamp) and stamp>0:
         rec['captured_at']=stamp
+    caps=capture.get('caps')
+    if (type(caps) is dict and set(caps)=={'input','output','estimated_input','authority_seconds','catalog_version','catalog_updated'}
+        and all(type(caps[k]) is int and caps[k]>0 for k in ('input','output','estimated_input','authority_seconds'))
+        and type(caps['catalog_updated']) in (int,float) and math.isfinite(caps['catalog_updated']) and caps['catalog_updated']>0
+        and caps['catalog_version']==context['catalog_version'] and caps['estimated_input']<=caps['input']
+        and valid_effective and e['max_output_tokens']==min(4096,caps['output'])
+        and e['timeout_seconds']==min(120,caps['authority_seconds'])):
+        rec['caps']=dict(caps)
+    rec['attempt_state']=('response_received' if rec.get('response_received') else
+        'attempt_uncertain' if rec.get('attempted') else
+        'reserved_refused' if rec.get('reserved') else 'preflight_refused')
     version=rec.get('reported_model_version')
-    rec['eligible']=bool(not error and outcome=='scored' and usage.get('requests')==1
+    rec['eligible']=bool(rec['source_mode_valid'] and not error and outcome=='scored'
+        and type(usage.get('requests')) is int and usage['requests']==1
         and version==context['expected_model_version']==usage.get('modelVersion')
         and rec.get('finish_reason')==usage.get('finishReason')=='STOP'
         and rec.get('capture_method')==gemini_api.CLASSIC_ADAPTER
-        and rec.get('execution_id') and rec.get('captured_at')
-        and 'effective' in rec and rec.get('identity_digest')==
-            gemini_api.classic_identity(context,rec['effective'],version))
+        and all(rec.get(k) is True for k in ('reserved','attempted','response_received','transport_started'))
+        and re.fullmatch(r'gemini:[1-9][0-9]*',rec.get('quota_receipt',''))
+        and rec.get('execution_id') and rec.get('captured_at') and 'caps' in rec
+        and valid_effective and rec.get('identity_digest')==gemini_api.classic_identity(context,e,version))
     return rec
 
 def run(provider,model,tid,*,authorized=False,mode=bp.POLICY,context=None):
@@ -433,7 +452,7 @@ def classic_profiles(rows=None):
     eligible=[]
     for r in rows:
         q=r.get('qualification')
-        if not q or r['suite']!=VERSION or r['test'] not in ('E03','E04') or r['score'] is None:
+        if type(q) is not dict or q.get('mode')!=gemini_api.CLASSIC_MODE or r['suite']!=VERSION or r['test'] not in ('E03','E04') or r['score'] is None:
             continue
         if r['prompt_hash']!=hashlib.sha256(TESTS[r['test']]['prompt'].encode()).hexdigest():
             continue
@@ -571,6 +590,7 @@ def _export_impl(fmt):
     if fmt=='csv':
         b=io.StringIO();w=csv.writer(b);w.writerow(['model','version','test','score','automatic','manual','seconds','input_tokens','output_tokens','reasoning_tokens','requests','error','id','suite','outcome','finish_reason','max_output_tokens','timeout_seconds'])
         for r in rows:
+            if 'qualification' in r:continue  # CSV is the historical projection; JSON retains qualification evidence.
             u=r['usage'];g=r['grade'];ev=r['evaluation'] or {};w.writerow([r['model_key'],u.get('modelVersion'),r['test'],r['score'],ev.get('automatic'),g['points'] if g else None,r['seconds'],u.get('promptTokenCount'),u.get('candidatesTokenCount'),u.get('thoughtsTokenCount'),u.get('requests'),r['error'],r['id'],r['suite'],r['outcome'],u.get('finishReason'),r['settings'].get('max_output_tokens'),r['settings'].get('timeout_seconds')])
         return b.getvalue()
     if fmt=='md':

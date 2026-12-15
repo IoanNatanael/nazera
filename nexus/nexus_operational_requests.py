@@ -34,10 +34,10 @@ def executor_availability_request(text):
                              if isinstance(field.get(k), str))
         value = '\n'.join(parts)
     folded = _fold(value)
-    target = re.search(r'\b(?:executori?l?o?r?i?|executorilor|executant\w*|agent\w*|codex|ollama|nemotron|opencode|ornith)\b', folded)
+    target = re.search(r'\b(?:executor\w*|executant\w*|agent\w*|codex|ollama|nemotron|opencode|ornith)\b', folded)
     availability = re.search(r'\b(?:disponibil\w*|eligibil\w*|cota|buget\w*|readiness|availability|available|quota|status|starea)\b', folded)
-    request = re.search(r'\b(?:raporteaz\w*|verific\w*|confirm\w*|spune\w*|precizeaz\w*|comunic\w*|indica\w*|transmit\w*|furnizeaz\w*|lista|report|check|confirm|list|tell|which|what)\b', folded)
-    return bool(target and availability and (request or '?' in folded))
+    request = re.search(r'\b(?:raport\w*|verific\w*|confirm\w*|spune\w*|precizeaz\w*|comunic\w*|indica\w*|transmit\w*|furnizeaz\w*|lista|report|check|confirm|list|tell|which|what)\b', folded)
+    return bool(target and availability and (request or '?' in folded or re.search(r'\b(?:ce|care)\s+(?:agent|executor|executant)\w*', folded)))
 
 
 def availability_report(backend, now=None):
@@ -54,7 +54,8 @@ def availability_report(backend, now=None):
              'Date observate/configurate la ' + time.strftime('%Y-%m-%d %H:%M:%S %z', time.localtime(now)) + '.']
     def age(stamp):
         try:
-            return max(0, int(now - float(stamp)))
+            delta = now - float(stamp)
+            return int(delta) if 0 <= delta < float('inf') else None
         except (ValueError, TypeError, OverflowError):
             return None
     def add(agent, status):
@@ -78,6 +79,9 @@ def availability_report(backend, now=None):
         codex = 'CLI detectat; ultima cotă neepuizată (observată acum %ss)' % quota_age
     add('CODEX_1', codex)
     add('CODEX_2', codex + '; aceeași cotă Codex locală')
+    from nexus_ui.quota_display import quota_rows
+    lines.append('Cotă Codex observată: ' + ' | '.join(
+        label + ': ' + summary for label, summary, _ in quota_rows(quota, now=now)))
 
     if backend.primary_provider() != 'ollama' and not backend.local_fallback_allowed():
         ollama = 'rută nepermisă de politica actuală'

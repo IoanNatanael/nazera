@@ -68,13 +68,20 @@ def queue_operational_continuity(ap, now=None):
             if (m and m['state'] in ('REPORTED', 'FAILED', 'BLOCKED', 'CANCELLED')
                     and not stop_fenced(store, m)):
                 unresolved.setdefault(m['id'], m['state'] + ': încă indicată restantă')
-        if not missing and not unresolved:
+        active = [m for m in rows if m['state'] in ACTIVE_STATES]
+        # CONTINUE without a mandate is not a terminal decision. Ask explicitly
+        # whether Project Control still owns unresolved work, even if the local
+        # registry contains no incident. An explicit idle/approval pause is left intact.
+        idle_continue = (not active and not ap.roadmap_completed and
+                         last.get('status') == 'CONTINUE' and
+                         last.get('outcome') != 'MISSIONS_RECEIVED')
+        if not missing and not unresolved and not idle_continue:
             return False
 
         # A stale completion indication cannot hide unresolved evidence.
         ap.roadmap_completed = False
         fingerprint = sha256_text(json.dumps(
-            [sorted(missing), sorted(unresolved.items())], ensure_ascii=False))
+            [sorted(missing), sorted(unresolved.items()), idle_continue], ensure_ascii=False))
         try:
             previous = json.loads(store.get_setting('continuity_last_query', '{}'))
             if not isinstance(previous, dict):
@@ -93,7 +100,9 @@ def queue_operational_continuity(ap, now=None):
             lines.append('- ' + mid + ': lipsește din registrul local' + detail)
         for mid, detail in sorted(unresolved.items()):
             lines.append('- ' + mid + ': ' + detail)
-        active = [m for m in rows if m['state'] in ACTIVE_STATES]
+        if idle_continue:
+            lines.append('Coordonatorul a indicat CONTINUE fără mandate disponibile. '
+                         'Există misiuni nerezolvate în registrul tău?')
         if active:
             lines.append('Misiuni active (nu duplica): ' + ', '.join(
                 m['id'] + '/' + m['state'] for m in active))

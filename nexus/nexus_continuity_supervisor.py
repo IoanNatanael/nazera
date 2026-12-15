@@ -41,7 +41,7 @@ def blocked_delegations(store, last, by_id):
     # Upgrade existing RC3 installations without requiring resubmission or
     # guessing an executor. The old receipt had only this exact reason string.
     if last.get('outcome') == 'UNCERTAIN':
-        reason = last.get('reason') or ''
+        reason = str(last.get('reason') or '')
         match = re.fullmatch(r'([A-Za-z0-9][A-Za-z0-9_-]{0,47}) nu are nicio opțiune validă, disponibilă și autorizată pentru domeniul cerut\.', reason)
         if match:
             mid = match[1]
@@ -132,7 +132,10 @@ def queue_operational_continuity(ap, now=None):
                          status in ('CONTINUE', 'STANDBY') and
                          last.get('outcome') not in ('MISSIONS_RECEIVED', 'BLOCKED', 'ROADMAP_COMPLET')
                          and not last.get('blocker'))
-        if idle_continue:
+        uncertain_receipt = (not active and not ap.roadmap_completed and not rejected
+                             and last.get('outcome') == 'UNCERTAIN'
+                             and status not in ('BLOCKED_REQUIRES_OPERATOR', 'STOP', 'PAUSE'))
+        if idle_continue or uncertain_receipt:
             # Give a queued direct read-only question precedence over an idle
             # nudge. An unresolved mission can still trigger consultation.
             for key, raw in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'operational_request:%'").fetchall():
@@ -146,14 +149,18 @@ def queue_operational_continuity(ap, now=None):
                 if (recent and store.get_setting('nexus_dialog_mode', 'local') in ('local', 'rules')
                         and (not reply_id or not store.get_setting('report_reply:' + reply_id))):
                     idle_continue = False
+                    uncertain_receipt = False
                     break
-        if not missing and not unresolved and not idle_continue and not rejected:
+        if not missing and not unresolved and not idle_continue and not rejected and not uncertain_receipt:
             return False
 
         # A stale completion indication cannot hide unresolved evidence.
         ap.roadmap_completed = False
         fingerprint = sha256_text(json.dumps(
-            [sorted(missing), sorted(unresolved.items()), idle_continue, sorted(rejected.items())], ensure_ascii=False))
+            [sorted(missing), sorted(unresolved.items()), idle_continue,
+             str(last.get('reason') or '') if uncertain_receipt else '',
+             [(mid, record.get('requested'), record.get('available'), record.get('reason'), record.get('group_ids'))
+              for mid, record in sorted(rejected.items())]], ensure_ascii=False))
         try:
             previous = json.loads(store.get_setting('continuity_last_query', '{}'))
             if not isinstance(previous, dict):
@@ -183,6 +190,10 @@ def queue_operational_continuity(ap, now=None):
             lines.append('  Nicio execuție pornită. Nu substitui executantul, nu relansa mandatul. '
                          'Raportez BLOCKED_EXECUTOR; emite activități independente eligibile sau confirmă dispoziția. '
                          'Reemiterea se face numai dacă există o rută calificată și autorizată, cu ID nou.')
+        if uncertain_receipt:
+            lines.append('Decizie neprocesată; motiv observat: ' + str(last.get('reason') or 'necunoscut')[:600])
+            lines.append('Nicio misiune nu este autorizată de acest răspuns. Corectează decizia sau emite activități independente. '
+                         'Nu retrimite automat o sarcină neeligibilă.')
         if idle_continue:
             lines.append('Coordonatorul a indicat continuare/așteptare fără mandate disponibile. '
                          'Există misiuni nerezolvate în registrul tău?')

@@ -357,8 +357,11 @@ class OrchestratorStore:
             if granted and report is not None:
                 if report.get('id')!=delivery_id:
                     raise ValueError('Identitate raport diferită.')
-                from nexus_operational_directives import bind
+                from nexus_operational_directives import bind, read, write
                 bind(self,report,origin)
+                write(self,'delivery_authority:'+delivery_id,dict(origin=origin,
+                    hash=self.get_setting('coordinator_last_hash',''),
+                    seq=read(self,'coordinator_last_receipt').get('authority_seq',0)))
             return granted
 
     def get(self, mission_id):
@@ -594,7 +597,7 @@ class OrchestratorStore:
                         raise ValueError('Decizie contradictorie; grup respins.')
                     if not decision_origin or not decision_digest or not reply_text or sha256_text(reply_text) != decision_digest:
                         raise ValueError('Decizie fără proveniență și hash verificabile.')
-                    if live_directives and not verified_deferred and source=='bridge:json_direct':
+                    if live_directives and source=='bridge:json_direct':
                         from nexus_operational_directives import apply
                         apply(self,reply_text,decision_digest,decision_origin,now,
                               valid_group=decision.get('outcome')!='UNCERTAIN',turn_id=directive_turn)
@@ -744,8 +747,11 @@ class OrchestratorStore:
                     info['pending_missing']=sorted(mid for mid in missing
                         if isinstance(mid,str) and not self.get(mid) and not mission_retired(self,mid))
                     rid=report_reply[0].removeprefix('report_reply:') if report_reply else ''
+                    seq=old_receipt.get('authority_seq',0)
+                    if type(seq) is not int or seq<0:
+                        seq=0
                     payload=dict(info,receipt_hash=decision_digest,report_id=rid,
-                                 control_status=control,roadmap_complete=complete)
+                                 control_status=control,roadmap_complete=complete,authority_seq=seq+1)
                     self.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
                         [('coordinator_last_receipt',json.dumps(payload,ensure_ascii=False)),
                          ('coordinator_last_hash',decision_digest)])
@@ -3374,7 +3380,22 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
                 "SELECT 1 FROM settings WHERE substr(key,1,?)=? AND key<>? LIMIT 1",
                 (len(prefix), prefix, key)).fetchone():
             raise ValueError('Există mai multe răspunsuri. Operatorul trebuie să verifice tura corectă.')
+        from nexus_operational_directives import parse, read
+        historical=historical or bool(store.get_setting('historical_reply:'+report_id+':'+response_hash))
+        exact_turn=bool(historical and saved_origin==origin and
+                        store.get_setting('historical_reply:'+report_id+':'+response_hash))
+        sent_authority=read(store,'delivery_authority:'+report_id)
+        current_seq=read(store,'coordinator_last_receipt').get('authority_seq',0)
+        directive_current=bool(exact_turn and sent_authority.get('origin')==origin
+            and type(sent_authority.get('seq')) is int
+            and sent_authority['seq']==current_seq
+            and sent_authority.get('hash')==store.get_setting('coordinator_last_hash',''))
+        commands,unclear_directive=parse(text)
         extracted = try_parse_json_missions(text, valid_agents=set(store.dynamic_agents()))
+        if not extracted and exact_turn and (commands or unclear_directive) and not text.lstrip().startswith(('{','```')):
+            # An exact reply establishes receipt, but only unchanged authority
+            # at the original send permit may change communication policy.
+            extracted={'missions':[],'decision':{'outcome':'REPLY_RECEIVED','structured':False}}
         if not extracted:
             # Natural discussion can establish receipt, never execution authority.
             if re.search(r'[{}\[\]]|```|\bmissions\s*:', text, re.I):
@@ -3417,8 +3438,10 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
         result = store.add_missions(extracted['missions'], source='bridge:json_direct',
                                     auto_approve=auto_approve and bool(saved_origin) and (not historical or current_historical),
                                     report_reply=(receipt_key,response_hash),verified_deferred=report,reply_text=text,
-                                    decision=(extracted['decision'] if baseline_current and extracted['decision'].get('structured') else None),
-                                    decision_origin=origin,decision_digest=response_hash)
+                                    decision=(extracted['decision'] if (directive_current and (commands or unclear_directive))
+                                              or (baseline_current and extracted['decision'].get('structured')) else None),
+                                    decision_origin=origin,decision_digest=response_hash,
+                                    live_directives=directive_current, directive_turn='report:'+report_id)
         result['decision'] = coordinator_receipt(store, extracted, result)
         return result
 

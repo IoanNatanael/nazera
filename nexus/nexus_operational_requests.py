@@ -256,6 +256,9 @@ def availability_report(backend, now=None):
         codex = 'CLI detectat; ultima cotă neepuizată (observată acum %ss)' % quota_age
     add('CODEX_1', codex)
     add('CODEX_2', codex + '; aceeași cotă Codex locală')
+    lines.append('Sursa cotei: cache local codex_limits_v1 / snapshot runtime; observație: ' +
+        (time.strftime('%Y-%m-%d %H:%M:%S %z',time.localtime(float(quota['at']))) if quota_age is not None else 'UNKNOWN')+
+        '; nu am lansat o probă.')
     from nexus_ui.quota_display import quota_rows
     lines.append('Cotă Codex observată: ' + ' | '.join(
         label + ': ' + summary for label, summary, _ in quota_rows(quota, now=now)))

@@ -130,6 +130,10 @@ COORDINATOR_PROTOCOL = (
     '}\n'
     '```\n'
     'REGULĂ LIVRARE FIȘIERE: Livrările operaționale NAZERA se publică exclusiv în repository-ul GitHub autorizat, cu branch, commit și căi verificabile. Nu utiliza atașamente din chat, Google Drive sau Canvas drept livrare finală. Dacă publicarea sau accesul destinatarului nu poate fi confirmat, declară BLOCKED_ARTIFACT_DELIVERY. Nu acorda permisiuni suplimentare, nu face merge neautorizat. Patch-urile ZIP pentru dezvoltarea NEXUS, în afara fluxului operațional NAZERA, rămân permise cu aprobarea operatorului.\n'
+    'Instrucțiuni operaționale directe: {"operational_directives":["WAIT_FOR_REPORT","REFRESH_CODEX"],"missions":[]}. '
+    'Comenzi acceptate: WAIT_FOR_REPORT, RESUME_COMMUNICATION, CONTINUE_INDEPENDENT, REFRESH_CODEX. '
+    'WAIT_FOR_REPORT suspendă mesajele către Coordonator, nu execuția autorizată sau verificarea; se încheie numai la primirea confirmată a unui raport eligibil ori prin RESUME_COMMUNICATION. '
+    'Nu pune directive în prompturi de worker. STOP/PAUSE rămân independente.\n'
     'Dacă nu ai misiuni noi de distribuit, răspunde cu `{"missions": [], "status": "Nici o misiune noua"}`.'
 )
 

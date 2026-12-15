@@ -275,7 +275,7 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
         lines=['NEXUS — continuare / reconciliere. Nicio relansare implicită.']
         if clarifications:
             lines.append('Clarifică instrucțiunile neacceptate (SHA-256): '+', '.join(clarifications)+
-                         '. Folosește operational_directives cu comenzi explicite.')
+                         '. Folosește operational_directives cu WAIT_FOR_REPORT, RESUME_COMMUNICATION, CONTINUE_INDEPENDENT sau REFRESH_CODEX.')
         if missing:
             lines.append('Mandate indicate restante, absente local: '+', '.join(missing)+'.')
         if conserved:

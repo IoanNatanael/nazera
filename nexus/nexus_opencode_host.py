@@ -66,7 +66,7 @@ def mandate(m):
         }
         fields={}
         for line in prompt.splitlines():
-            line=line.strip().lstrip("#-* ").replace("**","").replace("\`","")
+            line=line.strip().lstrip("#-* ").replace("**","").replace(chr(96),"")
             label,sep,value=line.partition(":")
             key=labels.get(label.strip().casefold())
             if not sep or not key or not value.strip():
@@ -185,9 +185,15 @@ def _host_config(config_path, spec, job, cancel):
         raise HostBlocked("HOST_PROJECT_PATHS_OVERLAP")
     def outside(p):
         return not any(_under(p, root) for root in roots.values())
-    cli = _private_file(raw["cli"])
+    try:
+        cli = _private_file(raw["cli"])
+    except (HostBlocked, KeyError):
+        raise HostBlocked("OPENCODE_CLI_UNAVAILABLE",True) from None
     policy = _private_file(raw["policy_program"])
-    observation = _private_file(raw["provider_observation"])
+    try:
+        observation = _private_file(raw["provider_observation"])
+    except (HostBlocked, KeyError):
+        raise HostBlocked("PROVIDER_OBSERVATION_UNAVAILABLE") from None
     stop = Path(raw["stop_file"])
     pause = Path(raw["pause_file"])
     if not stop.is_absolute() or not pause.is_absolute():
@@ -311,6 +317,11 @@ def _source_pin(conf,spec,cancel):
         raise HostBlocked("STOP_OR_PAUSE")
     ref = "refs/heads/" + spec["source_ref"]
     try:
+        bare = subprocess.check_output(["git","--git-dir",str(conf.mirror),"rev-parse","--is-bare-repository"],
+                     env={"PATH":os.defpath,"GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":os.devnull},
+                     stderr=subprocess.DEVNULL,timeout=10).decode().strip()
+        if bare!="true":
+            raise HostBlocked("BARE_MIRROR_REQUIRED")
         actual = subprocess.check_output(
             ["git","-c","core.hooksPath="+os.devnull,"--git-dir",str(conf.mirror),
              "show-ref","--verify","--hash",ref],env={"PATH":os.defpath,

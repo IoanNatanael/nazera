@@ -2756,8 +2756,9 @@ class AutopilotController:
                 self.on_change()
                 chain = 'Codex: ' + reason_msg + ' | OpenCode: ' + op_reason
                 if not self.store.local_fallback_allowed():
-                    self.store.record_result(mid, '', state='BLOCKED',
-                                             error=chain + ' | Ornith: rezervă locală dezactivată prin politică.')
+                    full_error = chain + ' | Ornith: rezervă locală dezactivată prin politică.'
+                    self.store.record_result(mid, '', state='BLOCKED', error=full_error)
+                    self._queue_codex_notice(m, full_error, ollama_model)
                     self.on_change()
                     return
                 elig, elig_reason = check_ollama_fallback_eligibility(
@@ -2765,8 +2766,9 @@ class AutopilotController:
                     available_tools=self.available_tools, artifact_store=self.store.artifacts)
                 if not elig:
                     self.store.log(mid, 'FALLBACK_INELIGIBLE', elig_reason)
-                    self.store.record_result(mid, '', state='BLOCKED',
-                                             error=chain + ' | Ornith: ' + elig_reason)
+                    full_error = chain + ' | Ornith: ' + elig_reason
+                    self.store.record_result(mid, '', state='BLOCKED', error=full_error)
+                    self._queue_codex_notice(m, full_error, ollama_model)
                     self.on_change()
                     return
                 self.store.log(mid, 'CODEX_FALLBACK_OLLAMA', chain)
@@ -2988,6 +2990,11 @@ class AutopilotController:
                 else:
                     from nexus_ollama import format_raw_report
                     report_text = format_raw_report(ready)
+            routes = [f"- {r['id']} / {r.get('actual_executor') or r['agent']}: "
+                      + redact_secrets(str(r['reallocation_reason']))
+                      for r in ready if r.get('reallocation_reason')]
+            if routes:
+                report_text += '\n\nRealocări și motive observate (nu sunt dovezi de succes):\n' + '\n'.join(routes)
             nemotron_evidence = format_nemotron_execution_evidence(self.store, ready)
             if nemotron_evidence:
                 report_text += '\n\nTelemetrie executant NEMOTRON (configurat versus observat):\n' + nemotron_evidence

@@ -274,7 +274,10 @@ def reconcile_saved_attempt(ap,mission,cancel):
     if saved and saved.status!='UNCERTAIN' and saved.effect!='UNKNOWN':
         return saved
     # M153 owns this optional native/WSL reader. Never substitute run_host.
-    import nexus_opencode_host
+    try:
+        import nexus_opencode_host
+    except (ImportError,OSError):
+        return saved
     lookup=getattr(nexus_opencode_host,'lookup_saved_attempt',None)
     if not callable(lookup) or cancel.is_set():
         return saved
@@ -288,11 +291,23 @@ def reconcile_saved_attempt(ap,mission,cancel):
     # Recheck the exact attempt and job after the read-only I/O.
     with store._lock, store.db:
         current=store.get(mission['id'])
+        try:
+            current_digest=job_digest(json.loads(store.get_setting('engineering_job:'+attempt) or '{}'))
+        except (ValueError,TypeError):
+            return None
         if (not current or current['attempt_id']!=attempt or current['actual_executor']!='OPENCODE'
                 or current.get('prompt')!=job['prompt'] or current.get('scope')!=job['scope']
-                or job_digest(json.loads(store.get_setting('engineering_job:'+attempt) or '{}'))!=digest):
+                or current_digest!=digest):
             return None
         data=redact_obj(asdict(result))
+        # Never overwrite a concurrently persisted final local result with a
+        # partial journal observation.
+        try:
+            latest=valid_result(json.loads(store.get_setting('engineering_result:'+attempt) or '{}'))
+        except (ValueError,TypeError):
+            latest=None
+        if latest and latest.status!='UNCERTAIN' and latest.effect!='UNKNOWN':
+            return latest
         store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
             [('engineering_result:'+attempt,json.dumps(data,ensure_ascii=False)),
              ('engineering_result_job_digest:'+attempt,digest)])

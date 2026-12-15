@@ -177,13 +177,30 @@ class CoordinatorDialogue:
     def failure(self, component, exc=None):
         with self.guard:
             if exc is None:
-                self.errors.pop(component, None)
+                previous=self.errors.pop(component,None)
+                if previous:
+                    self.store.log(None,'DIALOGUE_FAULT_CLEARED',previous[0])
                 return
             identity=self.fault_identity(component,exc)
-            old,count,_=self.errors.get(component,('',0,0))
-            count=count+1 if old==identity else 1
-            self.errors[component]=(identity,count,self.clock())
-        if count==2:
+            now=self.clock()
+            old,count,stamp=self.errors.get(component,('',0,0))
+            if old!=identity or not 0<=now-stamp<180:
+                count=0
+                # Recover the last observation through the existing event
+                # ledger, not a second registry. A later clear breaks recurrence.
+                with self.store._lock:
+                    prior=self.store.db.execute(
+                        "SELECT event,detail,at FROM events WHERE event IN "
+                        "('DIALOGUE_FAULT_OBSERVED','DIALOGUE_FAULT_CLEARED','DIALOGUE_INCIDENT') "
+                        "AND substr(detail,1,?)=? ORDER BY seq DESC LIMIT 1",
+                        (len(identity),identity)).fetchone()
+                if prior and prior['event']!='DIALOGUE_FAULT_CLEARED' and 0<=now-prior['at']<180:
+                    count=1
+            count+=1
+            self.errors[component]=(identity,count,now)
+        if count==1:
+            self.store.log(None,'DIALOGUE_FAULT_OBSERVED',identity)
+        elif count==2:
             self.store.log(None,'DIALOGUE_INCIDENT',identity+'. Recurență observată; cauza rădăcină încă neconfirmată.')
 
     def live_issues(self):
@@ -280,7 +297,26 @@ class CoordinatorDialogue:
             return None
         # Held reports and missing mandates are owned by ContinuitySupervisor.
         # This channel retains only explicit questions and distinct component faults.
-        issues = [k for k in self.live_issues() if not self.store.get_setting('dialogue_seen:err:' + k)][:4]
+        live=self.live_issues()
+        # One same-ID retry of a known unclicked maintenance consultation.
+        # An unrelated reply or restart must not consume the request forever.
+        for identity in self.maintenance_faults(live):
+            rid=self.store.get_setting('dialogue_seen:err:'+identity)
+            if (not rid or self.store.get_setting('delivery_intent:'+rid)
+                    or self.store.get_setting('report_reply:'+rid)
+                    or self.store.get_setting('coordinator_report_archive:'+rid)
+                    or self.store.get_setting('delivery_retry:'+rid)):
+                continue
+            old=read_dict(self.store,'deferred_report:'+rid)
+            keys=old.get('dialog_keys') or []
+            if (old.get('id')==rid and old.get('dialog_origin')==origin
+                    and old.get('dialog_kind')=='incident' and keys
+                    and set(keys)<={'err:'+k for k in live}
+                    and now-float(old.get('deferred_at') or now)>=60):
+                return dict(kind='incident',keys=keys,depth=0,
+                            incidents=[k[4:] for k in keys],maintenance=self.maintenance_faults(live),
+                            retry_id=rid)
+        issues = [k for k in live if not self.store.get_setting('dialogue_seen:err:' + k)][:4]
         if issues:
             return dict(kind='incident', keys=['err:' + k for k in issues],depth=0,
                         incidents=issues,maintenance=self.maintenance_faults(issues))
@@ -290,7 +326,7 @@ class CoordinatorDialogue:
         from nexus_operational_directives import outbound_allowed
         if (not outbound_allowed(self.store,report) or not self.enabled() or report.get('dialog_origin') != origin
                 or self.clock() - report['ts'] > 180
-                or (report.get('dialog_kind') not in ('executor_status', 'operational_status') and
+                or (report.get('dialog_kind') not in ('executor_status','operational_status','incident') and
                     report.get('dialog_context') != self.store.get_setting('coordinator_last_hash', ''))):
             return False
         if report['dialog_kind'] == 'executor_status':
@@ -385,6 +421,22 @@ class CoordinatorDialogue:
 
     def run(self, plan):
         origin, case, context, stamps = plan
+        if case.get('retry_id'):
+            from nexus_continuity_supervisor import restore_unsent_report
+            rid=case['retry_id']
+            with self.ap._lock,self.store._lock:
+                if self.ap.pending_report or self.ready_origin()!=origin or self.case(origin)!=case:
+                    return False
+                old=read_dict(self.store,'deferred_report:'+rid)
+                report=dict(old,ts=self.clock())
+                report.pop('deferred_at',None)
+                report.pop('deferred_reason',None)
+                if not restore_unsent_report(self.store,report,old,'delivery_retry:'+rid,str(self.clock())):
+                    return False
+                self.ap.pending_report=report
+                self.ap.pending_report_ts=report['ts']
+            self.ap.on_change()
+            return True
         text, model = self.compose(case)
         direct = case['kind'] in ('executor_status', 'operational_status')
         budget_key = 'dialogue_status_budget' if direct else 'dialogue_budget'

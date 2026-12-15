@@ -2811,6 +2811,17 @@ class AutopilotController:
             result=reconcile_saved_attempt(self,row,ReadCancel())
             if result is not None:
                 changed+=bool(record_dispatch_result(self,row['id'],row['attempt_id'],result,recovery=True))
+                continue
+            with self.store._lock:
+                current=self.store.get(row['id'])
+                if (not current or current['attempt_id']!=row['attempt_id'] or current['state']!='UNCERTAIN'
+                        or current.get('response') or mission_retired(self.store,row['id'])):
+                    continue
+                note='Dovada finală a încercării OpenCode lipsește sau nu este verificabilă; păstrez UNCERTAIN, fără reexecuție.'
+                if note not in (current.get('error') or ''):
+                    self.store.record_result(row['id'],'',state='UNCERTAIN',
+                        error=((current.get('error') or '')+' '+note).strip())
+                    changed+=1
         return changed
 
     def _run_step(self, cancel_event):

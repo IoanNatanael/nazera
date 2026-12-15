@@ -51,6 +51,9 @@ def queue_operational_continuity(ap, now=None):
                 if item['id'] not in by_id:
                     conserved[item['id']] = rid
         missing.update(conserved)
+        # A registered replacement resolves the missing mandate, not the old
+        # result's receipt. Preserve and report held results independently.
+        missing = {mid for mid in missing if not (replacement := store.get_setting('mission_replaced_by:' + mid)) or not store.get(replacement)}
 
         unresolved = {}
         for m in rows:
@@ -67,7 +70,9 @@ def queue_operational_continuity(ap, now=None):
             m = by_id.get(item.get('id'))
             if (m and m['state'] in ('REPORTED', 'FAILED', 'BLOCKED', 'CANCELLED')
                     and not stop_fenced(store, m)):
-                unresolved.setdefault(m['id'], m['state'] + ': încă indicată restantă')
+                replacement = store.get_setting('mission_replaced_by:' + m['id'])
+                if not replacement or not store.get(replacement):
+                    unresolved.setdefault(m['id'], m['state'] + ': încă indicată restantă')
         active = [m for m in rows if m['state'] in ACTIVE_STATES]
         # CONTINUE without a mandate is not a terminal decision. Ask explicitly
         # whether Project Control still owns unresolved work, even if the local
@@ -133,5 +138,43 @@ def queue_operational_continuity(ap, now=None):
         ap.pending_report = report
         ap.pending_report_ts = now
     ap._set_status('Continuitate: solicit decizia Coordonatorului pentru misiunile nerezolvate.')
+    ap.on_change()
+    return True
+
+
+def recover_current_historical(ap, desk):
+    """Retry a conserved exact historical turn when later authority confirms it.
+
+    No browser send, no reapproval of existing IDs, no speculative mandate.
+    A failure leaves original evidence intact for the continuity consultation.
+    """
+    from nexus_orchestrator import reconcile_deferred_reply, _norm_url
+    store = ap.store
+    with ap._lock, store._lock:
+        if (not ap.enabled or ap.report_load_error or ap.pending_report is not None
+                or store.get_setting('auto_sync_coordinator', '1') != '1'):
+            return False
+        origin = _norm_url(desk.mapping().get('COORDONATOR'))
+        if not origin:
+            return False
+        # The exact-turn marker is written only by the validated historical
+        # ingest path. Never try to promote a watch-only response.
+        for key, _ in store.db.execute(
+                "SELECT key,value FROM settings WHERE key LIKE 'historical_reply:%' ORDER BY rowid DESC").fetchall():
+            rid, sep, digest = key.removeprefix('historical_reply:').partition(':')
+            if not sep or store.get_setting('report_reply:' + rid):
+                continue
+            if store.get_setting('deferred_reply_origin:' + rid + ':' + digest) != origin:
+                continue
+            try:
+                result = reconcile_deferred_reply(store, desk, rid, digest, origin,
+                                                  auto_approve=True, historical=True)
+            except (ValueError, KeyError, TypeError):
+                continue
+            store.log(None, 'HISTORICAL_CURRENT_RECOVERED', rid + ': ' +
+                      ','.join(result.get('added', [])))
+            break
+        else:
+            return False
     ap.on_change()
     return True

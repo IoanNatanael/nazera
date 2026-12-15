@@ -649,6 +649,8 @@
             });
           });
           if (dlInfo && dlInfo.ok && dlInfo.url) {
+            if (historical && !/^(?:blob:https:\/\/chatgpt\.com\/|https:\/\/(?:[A-Za-z0-9-]+\.)*oaiusercontent\.com\/|https:\/\/chatgpt\.com\/(?:backend-api\/)?estuary\/content)/i.test(dlInfo.url))
+              throw new Error("URL de descărcare istoric neacceptat");
             if (!fname) fname = dlInfo.filename || dlInfo.url.split("?")[0].split("/").pop();
             const fetched = await new Promise((resolve) => {
               const timer = setTimeout(() => resolve({ ok: false }), 45000);
@@ -669,6 +671,11 @@
         const labelZip = cand.txt.match(/([\w.-]+\.zip)(?=\W|$)/iu);
         if (labelZip) fname = labelZip[1];
         else if (promised.length === 1 && (!fname || !/\.zip$/i.test(fname))) fname = promised[0];
+        if (historical && (!fname || !fname.includes("."))) {
+          const hint=cand.txt.match(/([\w.-]+\.(?:zip|tar\.gz|tgz|json|patch|diff|pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|txt|md))\b/i);
+          if (!hint) throw new Error("Numele original al fișierului nu este verificabil");
+          fname=hint[1];
+        }
         if (!fname || !fname.includes(".")) {
           const hint = cand.txt.replace(/^(?:descarc\S*|download)\s+/iu, "").trim();
           fname = sanitizeFilename(hint ? `${hint}.zip` : `${missionId}-artifact.zip`);
@@ -1609,16 +1616,18 @@
         }
         const evidence = { id:item.id,attempt_id:item.attempt_id,prompt:item.prompt,response:turn.text,
           msg_id:turn.msgId,prev_msg_id:turn.prevMsgId,conversation_url:location.href };
-        const post = (pending,ids) => apiJson("/api/worker/recover_result", {method:"POST",
-          headers:{"Content-Type":"application/json"},body:JSON.stringify({...evidence,artifact_pending:pending,artifact_ids:ids})});
+        const post = (pending,ids,errors=null) => apiJson("/api/worker/recover_result", {method:"POST",
+          headers:{"Content-Type":"application/json"},body:JSON.stringify({...evidence,artifact_pending:pending,artifact_ids:ids,
+            capture_finished:errors!==null,artifact_errors:errors})});
         // Save text before attempting file transfers. A failed transfer must
         // never hide the actual worker response.
         let response = await post(turn.filesPending===true,[]);
-        if (response?.ok && response.uncertain && turn.filesPending && !old.artifactTried) {
+        if (response?.ok && response.uncertain && turn.filesPending && !old.artifactTried &&
+            (item.result_msg_id!==turn.msgId || (item.file_attempts||0)<2)) {
           old.artifactTried=true;
           const art=await captureAssistantArtifacts(item.id,item.agent,statusLbl,turn.msgId,item.attempt_id,{prompt:item.prompt});
           if (location.href===evidence.conversation_url && !screenBusy())
-            response=await post(Boolean(art.failedErrors.length || !art.uploaded.length),art.uploaded);
+            response=await post(Boolean(art.failedErrors.length || !art.uploaded.length),art.uploaded,art.failedErrors);
         }
         if (response?.ok) {
           if (!response.uncertain) lateCandidates.delete(item.attempt_id);
@@ -1666,8 +1675,10 @@
           statusLbl.textContent="Conversație originală · numai recuperare, fără mandate noi";
           return;
         }
-        if (data.recoverable?.length && !screenBusy() &&
+        if (data.action==="idle" && data.recoverable?.length && !screenBusy() &&
             await reconcileLateResults(data.recoverable)) return;
+        if (data.action==="send_report" && data.historical_reports?.length && !screenBusy() &&
+            await checkReportHistory(data.historical_reports,scanNow)) return;
         if (isConversationLimitReached()) {
           if (!data.role) {
             statusLbl.textContent = "Limită · fila veche nu mai este asociată.";

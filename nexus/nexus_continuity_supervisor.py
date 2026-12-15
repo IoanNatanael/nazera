@@ -135,6 +135,28 @@ def consultation_due(previous, fingerprint, now):
         return True
 
 
+def restore_unsent_report(store,report,old,marker_key,marker_value):
+    """Move a conserved, positively unclicked intent back to the existing slot.
+    Keep the old exact evidence, but remove the deferred admission fence so
+    the normal live reply path can receive the same ID after restart.
+    Caller holds the store/controller locks.
+    """
+    rid=report['id']
+    with store.db:
+        store.db.execute('BEGIN IMMEDIATE')
+        if (store.get_setting('pending_report_json') or store.get_setting('delivery_intent:'+rid)
+                or store.get_setting('report_reply:'+rid)
+                or report_archived(store,rid)
+                or store.get_setting('deferred_report:'+rid)!=json.dumps(old,ensure_ascii=False)):
+            return False
+        store.db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
+                         ('retry_source:'+rid,json.dumps(old,ensure_ascii=False)))
+        store.db.execute('DELETE FROM settings WHERE key=?',('deferred_report:'+rid,))
+        store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+            [('pending_report_json',json.dumps(report,ensure_ascii=False)),(marker_key,marker_value)])
+    return True
+
+
 def queue_operational_continuity(ap, now=None, *, operator_requested=False):
     """Single automatic owner of continuation and reconciliation consultations."""
     now = time.time() if now is None else float(now)
@@ -227,9 +249,8 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                 report=dict(rep,ts=now)
                 report.pop('deferred_at',None)
                 report.pop('deferred_reason',None)
-                with store.db:
-                    store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-                        [('pending_report_json',json.dumps(report,ensure_ascii=False)),('delivery_retry:'+rid,str(now))])
+                if not restore_unsent_report(store,report,rep,'delivery_retry:'+rid,str(now)):
+                    continue
                 ap.pending_report=report
                 ap.pending_report_ts=now
                 return True
@@ -240,12 +261,9 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
             report=dict(old,ts=now)
             report.pop('deferred_at',None)
             report.pop('deferred_reason',None)
-            with store.db:
-                store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-                    [('pending_report_json',json.dumps(report,ensure_ascii=False)),
-                     ('delivery_retry:'+rid,str(now))])
-                store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
-                                 (now,None,'REPORT_RETRY_UNSENT',rid))
+            if not restore_unsent_report(store,report,old,'delivery_retry:'+rid,str(now)):
+                return False
+            store.log(None,'REPORT_RETRY_UNSENT',rid)
             ap.pending_report=report
             ap.pending_report_ts=now
             return True
@@ -276,10 +294,8 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                 report=dict(id=rid,text=deferred['text'],mission_ids=[],ts=now,
                             authority_hash=deferred.get('authority_hash',''))
                 previous.update(at=now,retried=True)
-                with store.db:
-                    store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-                        [('pending_report_json',json.dumps(report,ensure_ascii=False)),
-                         ('continuity_last_query',json.dumps(previous))])
+                if not restore_unsent_report(store,report,deferred,'continuity_last_query',json.dumps(previous)):
+                    return False
                 ap.pending_report=report
                 ap.pending_report_ts=now
                 return True

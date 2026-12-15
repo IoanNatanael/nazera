@@ -1,0 +1,242 @@
+"""M147 project engineering adapter. Trusted host only; never import into the worker."""
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+import hashlib
+import json
+import os
+import queue
+import re
+import signal
+import stat
+import subprocess
+import tempfile
+import threading
+import time
+
+REPO = "IoanNatanael/nazera"
+VERSION = "1.0"
+HEX = re.compile(r"[0-9a-f]{40}\Z")
+BRANCH = re.compile(r"candidate/[A-Za-z0-9][A-Za-z0-9._/-]{0,150}\Z")
+ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}\Z")
+MAX_LINE = 2_000_000
+
+
+@dataclass(frozen=True)
+class Request:
+    mission_id: str
+    attempt_id: str
+    repo: str
+    worktree: Path
+    branch: str
+    prompt: str
+    deadline: float  # epoch seconds
+    calls: int
+
+
+@dataclass(frozen=True)
+class Authority:
+    # Construct only from external trusted runtime, not mission text or repo config.
+    worktree: Path
+    branch: str
+    base_sha: str
+    cli: Path
+    cli_sha256: str
+    cli_version: str
+    model: str
+    max_calls: int
+    expires: float
+    # Recheck STOP/PAUSE, free-only provider readiness, and data clearance.
+    ready: Callable[[], bool]
+    # Called by the host, never by model tools. Must reserve quota before send.
+    relay: Callable[[dict, float], dict]
+    # Independent scoped publisher: bundle, exact branch/base, deadline, cancel.
+    # Returns independently verified remote SHA; raises on any uncertainty.
+    publish: Callable[[Path, str, str, float, object], str]
+
+
+@dataclass(frozen=True)
+class Result:
+    status: str
+    effect: str
+    fallback_safe: bool
+    reason_code: str
+    model: str = ""
+    cli_version: str = ""
+    calls: int = 0  # relay attempts, not provider-reported token consumption
+    commit: str = ""
+    evidence: dict = field(default_factory=dict)
+    version: str = VERSION
+
+
+def _valid_branch(branch):
+    return bool(BRANCH.fullmatch(branch) and ".." not in branch and "//" not in branch
+                and all(p and not p.startswith(".") and not p.endswith((".", ".lock"))
+                        for p in branch.split("/")))
+
+
+def _file_sha(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _check(req, auth):
+    if (req.repo != REPO or req.branch != auth.branch or not _valid_branch(req.branch)
+            or not ID.fullmatch(req.mission_id) or not ID.fullmatch(req.attempt_id)
+            or not HEX.fullmatch(auth.base_sha) or type(req.calls) is not int
+            or not 1 <= req.calls <= auth.max_calls or not req.prompt
+            or len(req.prompt.encode()) > 180000):
+        return "AUTHORITY_MISMATCH"
+    root = auth.worktree.resolve(strict=True)
+    if req.worktree.resolve(strict=True) != root or root == Path(root.anchor):
+        return "PROJECT_SCOPE"
+    if not (root / ".git").is_dir() or (root / ".git").is_symlink():
+        return "ISOLATED_CLONE_REQUIRED"
+    # The trusted provisioner must exclude confidential data/history, mount
+    # aliases, external alternates and shared hardlinks before granting ready().
+    if (not auth.cli.is_file() or auth.cli.is_symlink()
+            or _file_sha(auth.cli) != auth.cli_sha256):
+        return "CLI_INTEGRITY"
+    if not auth.model or not auth.cli_version or not auth.ready():
+        return "READINESS_UNKNOWN"
+    return None
+
+
+def _command(auth, out, worker):
+    # Linux namespace; Windows must host the adapter inside a dedicated WSL
+    # Linux environment. No Windows host drive, network, or user home mounted.
+    return ["/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
+            "--die-with-parent", "--new-session", "--ro-bind", "/usr", "/usr",
+            "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
+            "--symlink", "usr/lib64", "/lib64", "--proc", "/proc", "--dev", "/dev",
+            "--tmpfs", "/tmp", "--dir", "/etc", "--clearenv", "--setenv", "HOME", "/tmp",
+            "--setenv", "PATH", "/usr/bin", "--setenv", "LANG", "C.UTF-8",
+            "--bind", str(auth.worktree.resolve()), "/project",
+            "--bind", str(out), "/out", "--ro-bind", str(auth.cli.resolve()), "/opencode",
+            "--ro-bind", str(worker.resolve()), "/worker.py",
+            "--chdir", "/project", "/usr/bin/python3", "/worker.py"]
+
+
+def _terminate(proc):
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    proc.wait(timeout=5)
+
+
+def execute(req: Request, auth: Authority, cancel) -> Result:
+    """No automatic retries. After launch, unknown effects prohibit fallback."""
+    started = False
+    calls = 0
+    code = "EXECUTION_UNKNOWN"
+    proc = None
+    def stopped():
+        return cancel.is_set() or time.time() >= min(req.deadline, auth.expires)
+    def result(status, effect, reason, fallback=False, commit="", **evidence):
+        return Result(status, effect, fallback, reason, auth.model, auth.cli_version,
+                      calls, commit, evidence)
+    try:
+        if stopped():
+            return result("CANCELLED", "NONE", "STOP_OR_DEADLINE")
+        problem = _check(req, auth)
+        if problem:
+            # Authority, data and billing failures are not eligible fallbacks.
+            return result("BLOCKED", "NONE", problem)
+        if os.name != "posix" or not Path("/usr/bin/bwrap").is_file():
+            return result("BLOCKED", "NONE", "ISOLATION_UNAVAILABLE", True)
+        worker = Path(__file__).parent / "qualification" / "nx_project_worker.py"
+        with tempfile.TemporaryDirectory(prefix="nx-project-output-") as tmp:
+            out = Path(tmp)
+            proc = subprocess.Popen(_command(auth, out, worker), stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    env={}, start_new_session=True)
+            started = True
+            rows = queue.Queue(maxsize=32)
+            def reader():
+                try:
+                    while True:
+                        line = proc.stdout.readline(MAX_LINE + 1)
+                        if not line or len(line) > MAX_LINE:
+                            break
+                        rows.put(line, timeout=1)
+                except (OSError, ValueError, queue.Full):
+                    pass
+                finally:
+                    try:
+                        rows.put(None, timeout=1)
+                    except queue.Full:
+                        pass
+            threading.Thread(target=reader, daemon=True).start()
+            def send(obj):
+                proc.stdin.write(json.dumps(obj).encode() + b"\n")
+                proc.stdin.flush()
+            send(dict(prompt=req.prompt, branch=req.branch, base=auth.base_sha,
+                      model=auth.model, version=auth.cli_version))
+            completed = False
+            try:
+                while not stopped() and auth.ready():
+                    try:
+                        line = rows.get(timeout=.2)
+                    except queue.Empty:
+                        if proc.poll() is not None:
+                            break
+                        continue
+                    if line is None:
+                        break
+                    msg = json.loads(line)
+                    if "call" in msg:
+                        if calls >= req.calls:
+                            code = "ATTEMPT_BUDGET"
+                            break
+                        body = msg["call"]
+                        if (not isinstance(body, dict) or body.get("model") != auth.model
+                                or body.get("stream") is not True):
+                            code = "INVALID_PROVIDER_REQUEST"
+                            break
+                        calls += 1
+                        # Relay must independently enforce credential exclusion,
+                        # billing proof, exact endpoint/model and transactional quota.
+                        reply = auth.relay(body, min(req.deadline, auth.expires))
+                        if stopped() or not auth.ready():
+                            break
+                        send(reply)
+                    elif msg == {"completed": True}:
+                        completed = True
+                    else:
+                        code = "INVALID_WORKER_EVENT"
+                        break
+                if completed and not stopped() and auth.ready():
+                    proc.wait(timeout=3)
+                if stopped():
+                    return result("CANCELLED", "UNKNOWN", "STOP_OR_DEADLINE")
+                if not auth.ready():
+                    return result("BLOCKED", "UNKNOWN", "READINESS_REVOKED")
+                if not completed or proc.poll() != 0:
+                    return result("UNCERTAIN", "UNKNOWN", code)
+            finally:
+                _terminate(proc)
+                proc.stdin.close()
+                proc.stdout.close()
+            # Never run host Git against mutable clone configuration. Only the
+            # external publisher can import this candidate into a clean repo.
+            bundle = out / "candidate.bundle"
+            info = bundle.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 128_000_000:
+                return result("UNCERTAIN", "UNKNOWN", "INVALID_BUNDLE")
+            if stopped() or not auth.ready():
+                return result("CANCELLED", "UNKNOWN", "STOP_BEFORE_PUBLICATION")
+            commit = auth.publish(bundle, req.branch, auth.base_sha,
+                                  min(req.deadline, auth.expires), cancel)
+            if not HEX.fullmatch(commit) or commit == auth.base_sha:
+                return result("UNCERTAIN", "UNKNOWN", "PUBLICATION_UNVERIFIED")
+            return result("SUCCESS", "CONFIRMED", "REMOTE_COMMIT_VERIFIED",
+                          commit=commit, bundle_sha256=_file_sha(bundle),
+                          tests="NOT_INDEPENDENTLY_VERIFIED", usage="LOCAL_ATTEMPTS_ONLY")
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
+        return result("UNCERTAIN" if started else "BLOCKED",
+                      "UNKNOWN" if started else "NONE", "ADAPTER_ERROR")
+    finally:
+        if proc is not None and proc.poll() is None:
+            _terminate(proc)

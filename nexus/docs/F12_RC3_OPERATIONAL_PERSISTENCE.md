@@ -72,3 +72,14 @@ Operator requested one fixed numbered execution route, without the legacy princi
 Operational Center: remove its duplicate Codex quota panel and one-second UI refresh timer. Quota bars/countdowns remain in Settings → Codex; provider quota monitoring itself is unaffected. Existing mission filters, incident triage and KPI counts remain. This is the interpretation of the request to remove bars; the attached follow-up image available to the assistant was the earlier Coordinator screenshot, so the exact intended bars could not be visually confirmed.
 
 Updated existing static UI regression contracts for fixed numbered route and quota panel placement; tests NOT_RUN and no rendered Qt screenshot or local installation verification. No merge or deployment.
+
+
+## Post-install incident M-133 — rejected delegated mandate
+
+Runtime evidence supplied by operator: Autopilot active, 8/8 browser tabs connected, M-133 rejected with “nu are nicio opțiune validă, disponibilă și autorizată pentru domeniul cerut”; generic JSON clarification sent once, then zero work. Issue #80 explicitly authorizes CODEX_1/CODEX_2 for offline qualification; Gemini would require a separately qualified agentic route, and automatic Ornith/Nemotron substitution is prohibited. The precise local cause of Codex unavailability is not established by the screenshot.
+
+Static diagnosis: a rejected NEXUS delegation returned an empty UNCERTAIN group, which erased the mission identity from the normal registry. The previous generic clarification path limits consecutive synchronizations to one. The continuity supervisor did not classify an uncertain decision with no registered mission as actionable.
+
+Hotfix: preserve rejected delegation evidence in SQLite, independent of subsequent receipts; distinguish BLOCKED_EXECUTOR from malformed JSON, report requested/observed eligible executors and known Codex policy or cooldown; migrate the exact legacy rejection receipt; consult for eligible independent work without silently retrying or expanding executor authority. Generic UNCERTAIN decisions with no active mission also receive bounded follow-up (60s changed evidence, 300s unchanged). STOP/auto-sync policy remains authoritative. No mission is fabricated or executed from the incident record. Explicit replacement lineage/registration resolves the corresponding missing blocked ID; full general disposition handling remains incomplete.
+
+Regression fixture: test_f12_rc3_m133.py. No full runtime verification or deployment; tests authored, NOT_RUN at publication. The hotfix addresses the communication dead end, not the actual availability of Codex or the missing qualified Gemini engineering route.

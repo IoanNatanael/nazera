@@ -45,9 +45,7 @@ class ContinuityTests(unittest.TestCase):
         self.mission('M-126', 'Uncertain')
         self.store.record_result('M-126', '', state='UNCERTAIN')
         self.store.mark_reported(['M-126'])
-        self.ap.roadmap_completed = True
         self.ap.step_once()
-        self.assertFalse(self.ap.roadmap_completed)
         self.assertIn('UNCERTAIN', self.ap.pending_report['text'])
         self.assertEqual(self.store.get('M-126')['state'], 'UNCERTAIN')
 
@@ -80,10 +78,10 @@ class ContinuityTests(unittest.TestCase):
         self.ap.ack_report(rid)
         ap = AutopilotController(self.store, background=False)
         ap.enabled = True
-        self.assertTrue(queue_operational_continuity(ap, 1001))
+        self.assertFalse(queue_operational_continuity(ap,1001))
         self.assertIsNone(ap.pending_report)
-        self.assertTrue(queue_operational_continuity(ap, 1301))
-        self.assertNotEqual(ap.pending_report['id'], rid)
+        self.assertFalse(queue_operational_continuity(ap,1301))
+        self.assertIsNone(ap.pending_report)
 
     def test_disabled_autopilot_or_auto_sync_never_queues(self):
         self.store.set_setting('coordinator_last_receipt',
@@ -95,9 +93,10 @@ class ContinuityTests(unittest.TestCase):
         self.assertFalse(queue_operational_continuity(self.ap, 1000))
         self.assertIsNone(self.ap.pending_report)
 
-    def test_clean_standby_unchanged(self):
-        self.assertFalse(queue_operational_continuity(self.ap, 1000))
-        self.assertIsNone(self.ap.pending_report)
+    def test_initial_idle_requests_continuation(self):
+        self.assertTrue(queue_operational_continuity(self.ap,1000))
+        self.assertTrue(self.ap.pending_report['id'].startswith('SYNC-'))
+        self.assertFalse(queue_operational_continuity(self.ap,1300))
 
     def test_explicit_idle_request_is_not_a_mission_and_stale_question_is_suppressed(self):
         origin = 'https://chatgpt.com/c/coordinator'

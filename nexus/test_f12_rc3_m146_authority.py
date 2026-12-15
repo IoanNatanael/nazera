@@ -108,6 +108,25 @@ class AuthorityTests(unittest.TestCase):
             msg_id='msg2',prev_msg_id='msg1',conversation_url=origin,expected_url=origin,
             artifact_pending=True))
 
+    def test_unsent_result_retry_keeps_id_and_revision(self):
+        import time
+        mid='M-X7'
+        self.store.add_missions([self.mission(mid)],auto_approve=True)
+        self.store.record_result(mid,'fixture',state='FAILED')
+        ap=AutopilotController(self.store,background=False)
+        ap.enabled=True
+        rid='REP-fixture-retry'
+        version=self.store.get(mid)['updated']
+        self.assertTrue(ap._queue_report(rid,'fixture result',[mid],result_versions={mid:version}))
+        self.assertTrue(ap.defer_pending_report(rid,'unsent'))
+        self.assertTrue(queue_operational_continuity(ap,time.time()+65))
+        self.assertEqual(ap.pending_report['id'],rid)
+        self.assertEqual(ap.pending_report['result_versions'],{mid:version})
+        self.assertTrue(ap.defer_pending_report(rid,'unsent retry'))
+        self.assertTrue(self.store.get_setting('delivery_retry:'+rid))
+        queue_operational_continuity(ap,time.time()+130)
+        self.assertNotEqual((ap.pending_report or {}).get('id'),rid)
+
     def test_archive_not_ack(self):
         rid='REP-fixture'
         self.store.set_setting('deferred_report:'+rid,json.dumps(dict(id=rid)))

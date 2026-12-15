@@ -78,7 +78,7 @@ class CoordinatorDialogue:
         self.guard = threading.Lock()
 
     def enabled(self):
-        return (not self.b._closed and self.ap.enabled and not self.ap.roadmap_completed
+        return (not self.b._closed and self.ap.enabled and not read_dict(self.store,'coordinator_last_receipt').get('roadmap_complete',False)
                 and not self.ap.report_load_error
                 and self.store.get_setting('nexus_dialog_mode', 'local') in ('local', 'rules')
                 and self.store.get_setting('auto_sync_coordinator', '1') == '1')
@@ -241,19 +241,8 @@ class CoordinatorDialogue:
                         question=incoming['text'], previous=incoming.get('previous', ''))
         if now - self.started < 45:
             return None
-        groups = {}
-        for item in self.store.historical_reports(origin):
-            rid = item['id']
-            if not CODE.fullmatch(rid) or self.store.get_setting('dialogue_seen:' + rid):
-                continue
-            r = read_dict(self.store, 'deferred_report:' + rid)
-            if now - float(r.get('deferred_at', now)) < 45:
-                continue
-            if self.bridge.report_scan_status(origin, rid) in ('STABILIZING', 'BUSY', 'OFFLINE'):
-                continue
-            groups[rid] = [m for m in r['mission_ids'] if CODE.fullmatch(m)]
-        if groups:
-            return dict(kind='reports', keys=sorted(groups), depth=0, groups=groups)
+        # Held reports and missing mandates are owned by ContinuitySupervisor.
+        # This channel retains only explicit questions and distinct component faults.
         issues = [k for k in self.live_issues() if not self.store.get_setting('dialogue_seen:err:' + k)][:4]
         if issues:
             return dict(kind='incident', keys=['err:' + k for k in issues], depth=0, incidents=issues)
@@ -273,8 +262,7 @@ class CoordinatorDialogue:
         if report['dialog_kind'] == 'operational_status':
             return True
         if report['dialog_kind'] == 'reports':
-            candidates = {r['id'] for r in self.store.historical_reports(origin)}
-            return set(report['dialog_keys']) <= candidates
+            return False  # Old queued consultation: replaced by continuity supervisor.
         if report['dialog_kind'] == 'incident':
             return set(report['dialog_keys']) <= {'err:' + k for k in self.live_issues()}
         return report['dialog_kind'] == 'question'
@@ -319,12 +307,7 @@ class CoordinatorDialogue:
         context['recent'] = [{'id': m['id'], 'state': m['state'], 'agent': m['agent']}
                              for m in self.store.list_missions(include_local_chat=False)[:8]
                              if CODE.fullmatch(m['id']) and CODE.fullmatch(m['agent'])]
-        if case['kind'] == 'reports':
-            facts = 'Am rezultate cu primire neconfirmată pentru aceste rapoarte.\n' + '\n'.join(
-                rid + ' · ' + ', '.join(ids) for rid, ids in case['groups'].items())
-            request = ('Verifică ce mesaje originale ai primit. Pentru fiecare indică dovada sau „neconfirmat”. '
-                       'Nu relansa misiunile. Această întrebare nu retransmite rapoartele.')
-        elif case['kind'] == 'incident':
+        if case['kind'] == 'incident':
             facts = 'Am detectat un blocaj operațional persistent. ' + ', '.join(case['incidents']) + '.'
             request = ('Propun diagnostic fără modificări. Dacă NEXUS necesită corecții, '
                        'poți mandata Codex pentru analiză și propunere de remediere. Ce decizi?')

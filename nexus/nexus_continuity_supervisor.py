@@ -100,6 +100,28 @@ def blocked_delegations(store, last, by_id):
     return {mid:r for mid,r in result.items() if mid not in by_id and not mission_retired(store,mid)}
 
 
+def conserved_missing_mandates(store, by_id):
+    """Report exact conserved evidence of absent mandates; never import it."""
+    groups={}
+    for key,text in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'deferred_reply:%'").fetchall():
+        rid,sep,digest=key.removeprefix('deferred_reply:').partition(':')
+        if (not sep or report_archived(store,rid) or store.get_setting('report_reply:'+rid)
+                or not store.get_setting('deferred_report:'+rid) or not store.get_setting('delivery_intent:'+rid)
+                or store.saved_reply_exists(rid,dismissed=True)):
+            continue
+        origin=store.get_setting('delivery_origin:'+rid)
+        if (not origin or store.get_setting('deferred_reply_origin:'+rid+':'+digest)!=origin
+                or hashlib.sha256(text.encode('utf-8')).hexdigest()!=digest):
+            continue
+        parsed=try_parse_json_missions(text,valid_agents=set(store.dynamic_agents()))
+        if not parsed or parsed.get('decision',{}).get('outcome')=='UNCERTAIN':
+            continue
+        ids=[m['id'] for m in parsed['missions'] if m['id'] not in by_id and not mission_retired(store,m['id'])]
+        if ids:
+            groups.setdefault(rid,set()).update(ids)
+    return {rid:sorted(ids) for rid,ids in groups.items()}
+
+
 def consultation_due(previous, fingerprint, now):
     """One consultation for a stable situation. Retry once only after a genuinely
     changed situation; the same answered/no-progress consultation is not work.
@@ -139,11 +161,14 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
             return not mission_retired(store,mid) and not store.get_setting('mission_replaced_by:'+mid)
         missing=sorted(mid for mid in set(last.get('pending_missing') or [])
                        if isinstance(mid,str) and mid not in by_id and eligible(mid))
+        conserved=conserved_missing_mandates(store,by_id)
+        missing=sorted(set(missing)|{mid for ids in conserved.values() for mid in ids})
         rejected=blocked_delegations(store,last,by_id)
         active=[m for m in rows if m['state'] in ('DISPATCHED','RUNNING','VALIDATING')
                 or (m['state'] in ('APPROVED','QUEUED') and eligible(m['id']) and not is_held(store,m))]
         # Current version, not all historic deferred records, determines an incident.
         held={}
+        unsent=[]
         for key, raw in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'deferred_report:%'").fetchall():
             rid=key.removeprefix('deferred_report:')
             if (not rid.startswith('REP-') or report_archived(store,rid)
@@ -159,6 +184,13 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
             mids=[mid for mid in rep['mission_ids'] if mid in by_id and (eligible(mid) or by_id[mid].get('attempt_id')) and not stop_fenced(store,by_id[mid])]
             if mids:
                 held[rid]=mids
+                try:
+                    due=now-float(rep.get('deferred_at') or now)>=60
+                except (ValueError,TypeError):
+                    due=False
+                if (due and not store.get_setting('delivery_intent:'+rid)
+                        and not store.get_setting('delivery_retry:'+rid)):
+                    unsent.append((rid,rep))
         unresolved={m['id']:m['state'] for m in rows if m['state']=='UNCERTAIN'
                     and eligible(m['id']) and not stop_fenced(store,m)}
         for item in last.get('pending_existing') or []:
@@ -180,6 +212,22 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                and not store.report_held(m) and not (m['state']=='CANCELLED' and mission_retired(store,m['id']) and not m.get('attempt_id'))]
         if ready:
             return False
+        if unsent:
+            # One retry of the original report revision under the original ID,
+            # only if the durable send permit was never granted.
+            rid,old=min(unsent,key=lambda pair:pair[0])
+            report=dict(old,ts=now)
+            report.pop('deferred_at',None)
+            report.pop('deferred_reason',None)
+            with store.db:
+                store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                    [('pending_report_json',json.dumps(report,ensure_ascii=False)),
+                     ('delivery_retry:'+rid,str(now))])
+                store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
+                                 (now,None,'REPORT_RETRY_UNSENT',rid))
+            ap.pending_report=report
+            ap.pending_report_ts=now
+            return True
         idle=not active
         if not (missing or rejected or unresolved or held or resolved or idle):
             return False
@@ -189,7 +237,7 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                   if not mission_retired(store,m['id'])]
         artifact=(resolved['artifact']['artifact_id'],resolved['artifact']['sha256']) if resolved else None
         fingerprint=sha256_text(json.dumps([sorted(progress),missing,sorted(rejected),
-            sorted(unresolved.items()),sorted(held.items()),artifact],ensure_ascii=False))
+            sorted(unresolved.items()),sorted(held.items()),sorted(conserved.items()),artifact],ensure_ascii=False))
         previous=read('continuity_last_query')
         if not operator_requested and not consultation_due(previous,fingerprint,now):
             # Retry one time under the SAME ID only if no delivery intent exists.
@@ -223,6 +271,9 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
         lines=['NEXUS — continuare / reconciliere. Nicio relansare implicită.']
         if missing:
             lines.append('Mandate indicate restante, absente local: '+', '.join(missing)+'.')
+        if conserved:
+            lines.append('Mandate istorice conservate, fără autorizare de relansare: '+ '; '.join(
+                rid+'/'+','.join(ids) for rid,ids in sorted(conserved.items()))+'.')
         for mid,r in sorted(rejected.items()):
             lines.append(mid+' BLOCKED_EXECUTOR; '+str(r.get('reason') or '')[:240]+
                          '; executori autorizați: '+(', '.join(r.get('requested') or []) or 'UNKNOWN')+'.')

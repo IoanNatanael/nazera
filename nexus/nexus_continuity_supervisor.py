@@ -187,6 +187,8 @@ def queue_operational_continuity(ap, now=None):
                 lines.append('  Executori autorizați prin mandat: ' + ', '.join(record.get('requested') or []))
                 lines.append('  Executori eligibili observați la recepție: ' + (', '.join(record.get('available') or []) or 'niciunul'))
                 lines.append('  Grup neimportat: ' + ', '.join(record.get('group_ids') or [mid]))
+                if record.get('codex_detail'):
+                    lines.append('  Diagnostic Codex: ' + str(record['codex_detail']))
             lines.append('  Nicio execuție pornită. Nu substitui executantul, nu relansa mandatul. '
                          'Raportez BLOCKED_EXECUTOR; emite activități independente eligibile sau confirmă dispoziția. '
                          'Reemiterea se face numai dacă există o rută calificată și autorizată, cu ID nou.')

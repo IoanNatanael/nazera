@@ -2274,10 +2274,31 @@ class AutopilotController:
         """Called with the controller lock held. Publish only after SQLite commits."""
         if self.pending_report is not None or self.report_load_error:
             return False
-        report = {'id': report_id, 'text': text, 'mission_ids': mission_ids, 'ts': time.time()}
+        stamp = time.time()
+        # The mission result is the primary communication. Append one compact
+        # snapshot, never a separate recurring quota message. This method already
+        # holds the non-reentrant controller lock, so use the cached quota directly.
+        quota_attached = bool(mission_ids and result_versions is not None)
+        if quota_attached:
+            try:
+                from nexus_operational_requests import compact_quota_summary
+                text += '\n\n' + compact_quota_summary(
+                    self.store, dict(self.quota), self.codex_blocked_until, stamp)
+            except Exception:
+                text += '\n\nCote executori: UNKNOWN (telemetrie indisponibilă).'
+        report = {'id': report_id, 'text': text, 'mission_ids': mission_ids, 'ts': stamp}
         if result_versions is not None:
             report['result_versions'] = result_versions
-        self.store.set_setting('pending_report_json', json.dumps(report, ensure_ascii=False))
+        if quota_attached:
+            # Associate the snapshot with the actual report without claiming
+            # that it has been received. Preserve the existing receipt protocol.
+            with self.store._lock, self.store.db:
+                self.store.db.executemany(
+                    'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                    [('pending_report_json', json.dumps(report, ensure_ascii=False)),
+                     ('last_mission_quota_report', json.dumps(dict(id=report_id, at=stamp)))])
+        else:
+            self.store.set_setting('pending_report_json', json.dumps(report, ensure_ascii=False))
         self.pending_report = report
         self.pending_report_ts = report['ts']
         return True

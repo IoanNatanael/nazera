@@ -420,9 +420,14 @@ class MissionInspectorWidget(QFrame):
             self.tabs.setCurrentWidget(self.diag_view)
 
     def _on_approve(self) -> None:
-        if self._current_mid:
+        if not self._current_mid:
+            return
+        try:
             self.backend.store.approve(self._current_mid)
-            self.backend.missions_changed.emit()
+        except (ValueError, PermissionError) as exc:
+            QMessageBox.warning(self, "Autorizare necesară", str(exc))
+            return
+        self.backend.missions_changed.emit()
 
     def _on_run_local(self) -> None:
         if self._current_mid:
@@ -441,7 +446,11 @@ class MissionInspectorWidget(QFrame):
             )
             if reply != QMessageBox.StandardButton.Yes:
                 return
-        self.backend.store.approve(self._current_mid)
+        try:
+            self.backend.store.approve(self._current_mid)
+        except (ValueError, PermissionError) as exc:
+            QMessageBox.warning(self, "Autorizare necesară", str(exc))
+            return
         self.backend.missions_changed.emit()
 
     def _on_approve_handoff(self) -> None:

@@ -32,6 +32,12 @@ def mission_retired(store, mid):
             "SELECT 1 FROM events WHERE lower(mission)=lower(?) AND event='DELETED' LIMIT 1", (mid,)).fetchone())
 
 
+def coordinator_execution_paused(store):
+    """Persisted Coordinator admission gate; desktop STOP remains independent."""
+    receipt=_read(store,'coordinator_last_receipt')
+    return isinstance(receipt,dict) and receipt.get('control_status',receipt.get('status')) in ('STOP','PAUSE')
+
+
 def is_held(store, row):
     """Only a matching mission incarnation can carry an operator hold."""
     return _read(store, HOLD_PREFIX + row['id']) == row['created']

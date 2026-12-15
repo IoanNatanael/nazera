@@ -129,8 +129,9 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                 return {}
         last=read('coordinator_last_receipt')
         status=str(last.get('status') or '').upper()
-        if (last.get('outcome')=='ROADMAP_COMPLET'
-                or status in ('STOP','PAUSE','BLOCKED_REQUIRES_OPERATOR','OPERATOR_REQUIRED')):
+        if (last.get('roadmap_complete',last.get('outcome')=='ROADMAP_COMPLET')
+                or last.get('control_status',status) in ('STOP','PAUSE')
+                or status in ('BLOCKED_REQUIRES_OPERATOR','OPERATOR_REQUIRED')):
             return False
         rows=store.list_missions(include_local_chat=False)
         by_id={m['id']:m for m in rows}
@@ -155,7 +156,7 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                 continue
             if not isinstance(rep,dict) or not store.held_report_current(rep,followup=True):
                 continue
-            mids=[mid for mid in rep['mission_ids'] if mid in by_id and eligible(mid) and not stop_fenced(store,by_id[mid])]
+            mids=[mid for mid in rep['mission_ids'] if mid in by_id and (eligible(mid) or by_id[mid].get('attempt_id')) and not stop_fenced(store,by_id[mid])]
             if mids:
                 held[rid]=mids
         unresolved={m['id']:m['state'] for m in rows if m['state']=='UNCERTAIN'
@@ -176,7 +177,7 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
         # Avoid occupying the report slot for an ordinary consultation when
         # a genuine result can be delivered instead.
         ready=[m for m in rows if m['state'] in ('RESULT_READY','FAILED','BLOCKED','CANCELLED','UNCERTAIN')
-               and not store.report_held(m) and not (m['state']=='CANCELLED' and mission_retired(store,m['id']))]
+               and not store.report_held(m) and not (m['state']=='CANCELLED' and mission_retired(store,m['id']) and not m.get('attempt_id'))]
         if ready:
             return False
         idle=not active

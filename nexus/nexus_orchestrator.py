@@ -23,7 +23,7 @@ from urllib.request import urlopen
 
 import nexus_rotation
 from aml.operational import normalize_screen_signals
-from aml.operation_actions import mission_retired, is_held, HOLD_PREFIX, REVIEW_PREFIX, review_requested, pending_review_notice, NOTICE_QUEUED_PREFIX, _version
+from aml.operation_actions import coordinator_execution_paused, mission_retired, is_held, HOLD_PREFIX, REVIEW_PREFIX, review_requested, pending_review_notice, NOTICE_QUEUED_PREFIX, _version
 from aml.stop_control import OperatorStop, stop_fenced
 
 from nexus_governance import (
@@ -287,12 +287,9 @@ class OrchestratorStore:
                         recovered.append(mid)
                     else:
                         msg = f'Stare incertă ({exec_agent}) după întreruperea aplicației; necesită verificare înainte de reluare.'
-                        browser_pending = (exec_agent == r['agent'] and exec_agent in WORKER_AGENTS
-                                           and not exec_agent.startswith('CODEX') and exec_agent not in ('OLLAMA_LOCAL', 'NEMOTRON')
-                                           and r['attempt_id'] and self.get_setting('delivery_intent:' + r['attempt_id']))
                         self.db.execute(
                             "UPDATE missions SET state=?, error=?, updated=? WHERE id=?",
-                            ('UNCERTAIN' if browser_pending or exec_agent=='OPENCODE' else 'BLOCKED', msg, now, mid),
+                            ('UNCERTAIN', msg, now, mid),
                         )
                         self.db.execute(
                             'INSERT INTO events(at, mission, event, detail) VALUES(?,?,?,?)',
@@ -588,12 +585,13 @@ class OrchestratorStore:
                 missions = list(missions)
                 # One transaction for live dispositions, new mandates and receipt.
                 if decision is not None:
-                    if decision.get('outcome') == 'UNCERTAIN':
+                    if decision.get('outcome') == 'UNCERTAIN' and missions:
                         raise ValueError('Decizie contradictorie; grup respins.')
                     if not decision_origin or not decision_digest or not reply_text or sha256_text(reply_text) != decision_digest:
                         raise ValueError('Decizie fără proveniență și hash verificabile.')
                     from nexus_continuity_supervisor import apply_dispositions
-                    apply_dispositions(self, decision, decision_digest, decision_origin, now)
+                    if decision.get('structured') and decision.get('outcome') != 'UNCERTAIN':
+                        apply_dispositions(self,decision,decision_digest,decision_origin,now)
                 ids = [m['id'].casefold() for m in missions]
                 if len(ids) != len(set(ids)) or any(mission_retired(self,m['id']) for m in missions):
                     raise ValueError('Grup duplicat sau ID retras; emite ID nou cu supersedes.')
@@ -712,6 +710,38 @@ class OrchestratorStore:
                         self.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
                             (now, mid, 'MISSION_REPLACEMENT_IMPORTED', 'supersedes=' + previous))
                     added.append(mid)
+                if decision is not None:
+                    # Commit current authority and evidence together with import.
+                    info=coordinator_receipt(self,{'missions':missions,'decision':decision},
+                                             {'added':added,'skipped':skipped})
+                    try:
+                        old_receipt=json.loads(self.get_setting('coordinator_last_receipt','{}'))
+                    except (TypeError,ValueError):
+                        old_receipt={}
+                    if not isinstance(old_receipt,dict):
+                        old_receipt={}
+                    control=old_receipt.get('control_status',old_receipt.get('status',''))
+                    complete=bool(old_receipt.get('roadmap_complete',
+                                      old_receipt.get('outcome')=='ROADMAP_COMPLET'))
+                    if decision.get('structured') and decision.get('outcome')!='UNCERTAIN':
+                        status=decision.get('status','')
+                        if status in ('STOP','PAUSE','CONTINUE','RESUME_EXISTING_WORK'):
+                            control=status
+                        if decision.get('outcome')=='ROADMAP_COMPLET':
+                            complete=True
+                        elif status in ('CONTINUE','RESUME_EXISTING_WORK') or missions:
+                            complete=False
+                    missing=set(old_receipt.get('pending_missing') or []) | set(info.get('pending_missing') or [])
+                    info['pending_missing']=sorted(mid for mid in missing
+                        if isinstance(mid,str) and not self.get(mid) and not mission_retired(self,mid))
+                    rid=report_reply[0].removeprefix('report_reply:') if report_reply else ''
+                    payload=dict(info,receipt_hash=decision_digest,report_id=rid,
+                                 control_status=control,roadmap_complete=complete)
+                    self.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                        [('coordinator_last_receipt',json.dumps(payload,ensure_ascii=False)),
+                         ('coordinator_last_hash',decision_digest)])
+                    self.db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
+                                    ('coordinator_decision:'+decision_digest,json.dumps(dict(origin=decision_origin,text=reply_text),ensure_ascii=False)))
                 if report_reply:
                     if verified_deferred:
                         # Keep import, receipt, held result versions and audit in ONE transaction.
@@ -784,7 +814,7 @@ class OrchestratorStore:
                     if (browser_retry or approval.get('identity')!=row['prompt_hash']
                             or approval.get('attempt')!=int(row['attempts'] or 0)+1):
                         raise ValueError('OpenCode necesită autorizare locală pentru această încercare.')
-                allowed = ('DISPATCHED',) if browser_retry else ('PENDING_APPROVAL', 'FAILED', 'BLOCKED', 'UNCERTAIN', 'CANCELLED')
+                allowed = ('DISPATCHED',) if browser_retry else ('PENDING_APPROVAL','FAILED','BLOCKED','CANCELLED')
                 if row['state'] not in allowed or (browser_retry and (
                     row['agent'].startswith('CODEX') or row['agent'] in ('OLLAMA_LOCAL', 'NEMOTRON')
                 )):
@@ -819,11 +849,11 @@ class OrchestratorStore:
                     raise ValueError('Misiune inexistentă.')
                 if row['source'] in ('ui:local_chat', 'chat_ui'):
                     raise ValueError('Sesiunea locală se pornește numai din Chat.')
-                if mission_retired(self,mission_id) or stop_fenced(self,row) or is_held(self,row):
+                if coordinator_execution_paused(self) or mission_retired(self,mission_id) or stop_fenced(self,row) or is_held(self,row):
                     return None
                 allowed = ('APPROVED', 'QUEUED')
                 if allow_manual and row['agent'] != 'UNKNOWN':
-                    allowed += ('PENDING_APPROVAL', 'FAILED', 'BLOCKED', 'UNCERTAIN', 'CANCELLED')
+                    allowed += ('PENDING_APPROVAL','FAILED','BLOCKED','CANCELLED')
                 can_replace = replaces_attempt and row['state'] == 'DISPATCHED' and row['attempt_id'] == replaces_attempt
                 if row['state'] not in allowed and not can_replace:
                     return None
@@ -1042,8 +1072,11 @@ class OrchestratorStore:
                             or active.get('mission_ids') != mission_ids or active.get('result_versions') != result_versions
                             or (mission_ids and (not isinstance(result_versions, dict) or set(mission_ids) != set(result_versions)))):
                         raise ValueError('Confirmare fără dovadă sau raport schimbat. Verifică registrul.')
+                outcomes={}
                 for mid in mission_ids:
-                    row = self.db.execute('SELECT state, updated FROM missions WHERE id=?', (mid,)).fetchone()
+                    row=self.db.execute('SELECT state,updated,attempt_id,result_hash FROM missions WHERE id=?',(mid,)).fetchone()
+                    if row and (result_versions is None or row['updated']==result_versions.get(mid)):
+                        outcomes[mid]=dict(row)
                     if row and row['state'] == 'UNCERTAIN':
                         if result_versions is None or row['updated'] == result_versions.get(mid):
                             self.db.execute(
@@ -1070,7 +1103,7 @@ class OrchestratorStore:
                     if receipt:
                         # Keep a lightweight receipt even when the pending slot is reused.
                         summary = dict(id=report_id, mission_ids=list(mission_ids),
-                                       result_versions=result_versions or {}, digest=receipt, at=now)
+                                       result_versions=result_versions or {}, outcomes=outcomes,digest=receipt,at=now)
                         self.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
                                         ('confirmed_report:' + report_id, json.dumps(summary)))
                     self.db.executemany(
@@ -1187,6 +1220,8 @@ class OrchestratorStore:
 
     def next_for_agent(self, agent, claim=False):
         with self._lock:
+            if claim and coordinator_execution_paused(self):
+                return None
             if claim and self.db.execute(
                 "SELECT 1 FROM missions WHERE agent=? AND state IN ('DISPATCHED', 'RUNNING', 'VALIDATING') "
                 "AND source NOT IN ('ui:local_chat','chat_ui') LIMIT 1", (agent,),
@@ -2228,40 +2263,6 @@ class AutopilotController:
             parts.append(f'{label} · {left}% rămas · resetare {when}')
         return ' | '.join(parts) or ('Cotă epuizată' if q.get('limited') else 'Execuție reușită')
 
-    def _publish_status(self, rid, msg, versions, key, value):
-        report = dict(id=rid, text=msg, mission_ids=list(versions), result_versions=versions, ts=time.time())
-        with self.store._lock, self.store.db:
-            self.store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
-                                      [('pending_report_json',json.dumps(report)),(key,value)])
-            if key.startswith('followed:'):
-                self.store.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)', ('followed:'+rid,'final'))
-        self.pending_report = report
-        self.pending_report_ts = report['ts']
-
-    def _follow_superseded(self):
-        with self._lock, self.store._lock:
-            if not self.enabled or self.pending_report:
-                return
-            for raw, in self.store.db.execute("SELECT value FROM settings WHERE key LIKE 'deferred_report:REP-%' AND value LIKE '%DELIVERY_SUPERSEDED%'").fetchall():
-                try:
-                    rep = json.loads(raw)
-                except ValueError:
-                    continue
-                if not isinstance(rep,dict) or 'DELIVERY_SUPERSEDED' not in str(rep.get('deferred_reason')):
-                    continue
-                old = rep['id']
-                key = 'followed:' + old
-                if (self.store.get_setting(key) or self.store.get_setting('report_reply:'+old)
-                        or self.store.get_setting('coordinator_report_archive:'+old)
-                        or not self.store.held_report_current(rep, followup=True) or not rep.get('result_versions')):
-                    continue
-                rid = 'REP-' + uuid.uuid4().hex
-                msg = ('Revin cu rezultatele neconfirmate din ' + old +
-                       '. UNCERTAIN înseamnă nevalidat. Decide explicit, fără relansare automată.\n' + rep['text'])
-                self._publish_status(rid,msg,rep['result_versions'],key,rid)
-                # Follow-up IDs are marked in the same transaction.
-                return
-
     def reset_codex_block(self):
         with self._lock:
             self.codex_blocked_until = 0.0
@@ -2344,7 +2345,9 @@ class AutopilotController:
             return False
         with self._lock:
             if not self.pending_report or self.pending_report['id'] != report_id:
-                return report_id == self.store.get_setting('last_acknowledged_report')
+                return bool(self.store.get_setting('confirmed_report:'+report_id)
+                            or self.store.get_setting('deferred_report:'+report_id)
+                            or report_id==self.store.get_setting('last_acknowledged_report'))
             self.store.mark_reported(
                 self.pending_report['mission_ids'], report_id=report_id,
                 result_versions=self.pending_report.get('result_versions'),
@@ -2487,7 +2490,6 @@ class AutopilotController:
                 return
             cancel_event = self._step_cancel = threading.Event()
         try:
-            self._follow_superseded()
             if not self.independent_limits:
                 self._check_limits()
             if not cancel_event.is_set():
@@ -2560,7 +2562,7 @@ class AutopilotController:
             return
 
         # 1. Check approved local missions
-        approved = self.store.list_missions('APPROVED', include_local_chat=False)
+        approved = [] if coordinator_execution_paused(self.store) else self.store.list_missions('APPROVED',include_local_chat=False)
         local_missions = []
         for m in approved:
             if mission_retired(self.store,m['id']) or stop_fenced(self.store,m) or is_held(self.store,m):
@@ -3986,8 +3988,7 @@ class LocalBridgeServer:
                             report_reply=(receipt_key, h) if receipt_key else None, reply_text=text,
                             decision=(extracted.get('decision') if
                                       origin_url and _norm_url(origin_url)==_norm_url(coord_url)
-                                      and not historical and extracted.get('decision',{}).get('structured')
-                                      and extracted.get('decision',{}).get('outcome')!='UNCERTAIN' else None),
+                                      and not historical else None),
                             decision_origin=_norm_url(origin_url), decision_digest=h,
                         )
                         info = coordinator_receipt(bridge.store, extracted, res)
@@ -3997,7 +3998,8 @@ class LocalBridgeServer:
                             return
                         n_parsed = len(extracted['missions'])
                         receipt_payload = dict(info, receipt_hash=h, report_id=report_id)
-                        bridge.store.set_setting('coordinator_last_receipt', json.dumps(receipt_payload, ensure_ascii=False))
+                        if not origin_url:
+                            bridge.store.set_setting('coordinator_legacy_receipt',json.dumps(receipt_payload,ensure_ascii=False))
                         if n_parsed == 0:
                             if info['outcome'] in ('WAITING', 'STANDBY', 'RESUME_EXISTING_WORK', 'ROADMAP_COMPLET') and not info.get('pending_missing'):
                                 bridge.store.set_setting('coord_sync_streak', '0')
@@ -4017,7 +4019,6 @@ class LocalBridgeServer:
                             elif bridge.autopilot:
                                 bridge.autopilot.empty_nudge_count = 0
                             bridge.store.log(None, 'COORD_INGEST', info['message'])
-                        bridge.store.set_setting('coordinator_last_hash', h)
                         bridge._last_coord_hash = h
                         if live:
                             dialog.observe(text, h, _norm_url(origin_url), active_report if report_id else None, info['outcome'])
@@ -4147,7 +4148,9 @@ class LocalBridgeServer:
                                                  for rmid in report.get('mission_ids') or []))
                                 else:
                                     m = bridge.store.get(mid)
-                                    valid = bool(m and m['state'] == 'DISPATCHED' and m['attempt_id'] == did
+                                    valid = bool(m and not coordinator_execution_paused(bridge.store)
+                                                  and not mission_retired(bridge.store,mid) and not stop_fenced(bridge.store,m)
+                                                  and m['state']=='DISPATCHED' and m['attempt_id']==did
                                                  and m['agent'] in WORKER_AGENTS and not m['agent'].startswith('CODEX')
                                                  and m['agent'] not in ('OLLAMA_LOCAL', 'NEMOTRON') and _norm_url(team.get(m['agent'])) == url)
                                 if not valid:

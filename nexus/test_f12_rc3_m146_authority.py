@@ -79,6 +79,17 @@ class AuthorityTests(unittest.TestCase):
         self.store.set_setting('coordinator_last_receipt',json.dumps(dict(outcome='ROADMAP_COMPLET')))
         self.assertFalse(queue_operational_continuity(ap,1600))
 
+    def test_pause_survives_restart(self):
+        mid='M-X5'
+        self.store.add_missions([self.mission(mid)],auto_approve=True)
+        self.decision(status='PAUSE')
+        self.assertIsNone(self.store.mark_dispatched(mid))
+        self.store.close()
+        self.store=OrchestratorStore(self.path)
+        self.assertIsNone(self.store.next_for_agent('ARHITECT_II',claim=True))
+        self.decision(status='CONTINUE')
+        self.assertIsNotNone(self.store.mark_dispatched(mid))
+
     def test_archive_not_ack(self):
         rid='REP-fixture'
         self.store.set_setting('deferred_report:'+rid,json.dumps(dict(id=rid)))

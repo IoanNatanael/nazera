@@ -103,16 +103,93 @@ def benchmark(model,prompt):
     start=time.monotonic();metrics={};answer=generate(prompt,model=model,metrics=metrics)
     return registry.save_benchmark(model,prompt,answer,time.monotonic()-start,metrics)
 
-def generate(prompt,test=False,model=None,mission=None,cap=60,metrics=None,benchmark_settings=None):
+CLASSIC_MODE='classic-compatible/1.0'
+CLASSIC_MODEL='gemini-3.5-flash-lite'
+CLASSIC_ADAPTER='gemini-rest-generateContent/classic-capture-1'
+CLASSIC_FORM='single-user-text/no-tools/no-grounding/no-explicit-cache'
+CLASSIC_DEFAULTS='provider-default-unspecified'
+
+def classic_settings():
+    return {'max_output_tokens':4096,'temperature':.2,'timeout_seconds':120}
+
+def classic_context(context,model):
+    """Validate independent operator evidence; references are not authenticated by this helper."""
+    fields={'provider','model','test','expected_model_version','catalog_version',
+            'config_ref','adapter_revision','method_revision','authorization_ref',
+            'expected_effective','request_form','defaults'}
+    if type(context) is not dict or set(context)!=fields:
+        raise ValueError('Incomplete classic qualification context')
+    for k in fields-{'expected_effective'}:
+        v=context[k]
+        if type(v) is not str or not v.strip() or len(v)>200 or any(ord(c)<32 for c in v):
+            raise ValueError('Invalid qualification reference')
+    if (model!=CLASSIC_MODEL or context['model']!=model or context['provider']!='gemini'
+            or context['test'] not in ('E03','E04') or context['adapter_revision']!=CLASSIC_ADAPTER
+            or context['method_revision']!='classic-capture-1' or context['request_form']!=CLASSIC_FORM
+            or context['defaults']!=CLASSIC_DEFAULTS or context['expected_model_version']=='unreported'):
+        raise ValueError('Invalid classic qualification identity')
+    e=context['expected_effective']
+    if (type(e) is not dict or set(e)!=set(classic_settings())
+            or type(e['max_output_tokens']) is not int or not 1<=e['max_output_tokens']<=4096
+            or type(e['timeout_seconds']) is not int or not 1<=e['timeout_seconds']<=120
+            or type(e['temperature']) is not float or e['temperature']!=.2):
+        raise ValueError('Invalid expected effective settings')
+    import export_guard
+    export_guard.checked_record(context)
+    return json.loads(json.dumps(context,allow_nan=False))
+
+def _classic_effective(model,context,seconds,catalog):
+    meta=catalog['catalog'].get(model,{})
+    if (not catalog.get('updated') or meta.get('present') is not True
+            or meta.get('candidate') is not True or meta.get('alias') is not False
+            or meta.get('version')!=context['catalog_version']
+            or type(meta.get('output')) is not int or meta['output']<=0
+            or type(meta.get('input')) is not int or meta['input']<=0
+            or type(seconds) is not int or seconds<=0):
+        raise ValueError('Classic catalog/authority mismatch')
+    settings=classic_settings()
+    settings['max_output_tokens']=min(settings['max_output_tokens'],meta['output'])
+    settings['timeout_seconds']=min(settings['timeout_seconds'],seconds)
+    if settings!=context['expected_effective']:
+        raise ValueError('Classic effective settings mismatch')
+    return settings
+
+def classic_identity(context,effective,version):
+    from resource_management.contracts import digest
+    # RM canonical values exclude floats. Fixed .2 is encoded in millionths.
+    return digest({'provider':'gemini','native_model':context['model'],
+        'model_version':version,'catalog_version':context['catalog_version'],
+        'config_ref':context['config_ref'],'adapter_revision':context['adapter_revision'],
+        'method_revision':context['method_revision'],'request_form':context['request_form'],
+        'defaults':context['defaults'],'effective':{
+            'max_output_tokens':effective['max_output_tokens'],
+            'temperature_millionths':int(round(effective['temperature']*1000000)),
+            'timeout_seconds':effective['timeout_seconds']}})
+
+def generate(prompt,test=False,model=None,mission=None,cap=60,metrics=None,benchmark_settings=None,qualification=None,capture=None):
     import execution_authority as authority
     with LOCK: selected=model or MODEL
     active=authority.recheck()
     settings=dict(benchmark_settings or {'max_output_tokens':4096,'temperature':.2})
     settings['timeout_seconds']=min(settings.get('timeout_seconds',120),active.seconds)
+    if qualification is not None:
+        context=classic_context(qualification,selected)
+        if (type(capture) is not dict or capture or metrics is None or test or mission is not None
+                or benchmark_settings!=classic_settings() or active.action!='delegate'
+                or not active.mission_id.startswith('operator:')
+                or active.arguments.get('qualification')!=context):
+            raise ValueError('Classic qualification requires one explicit operator item')
+        import intelligence_lab as il
+        if prompt!=il.TESTS[context['test']]['prompt']:
+            raise ValueError('Classic prompt mismatch')
+        settings=_classic_effective(selected,context,active.seconds,registry.load())
+        authority.provider_sink('gemini:'+selected,prompt,settings)
+        return _generate_impl(prompt,test,selected,mission,cap,metrics,settings,checked=True,
+                              qualification=context,capture=capture)
     authority.provider_sink('gemini:'+selected,prompt,settings)
     return _generate_impl(prompt,test,selected,mission,cap,metrics,settings,checked=True)
 
-def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None,benchmark_settings=None,checked=False):
+def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None,benchmark_settings=None,checked=False,qualification=None,capture=None):
     global TESTED
     with LOCK: key,model=KEY,model or MODEL;allowed=FREE and model in ENABLED
     if not key or not allowed: raise RuntimeError('Configurează cheia și confirmă Free Tier / modelul permis')
@@ -124,6 +201,16 @@ def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None
     if meta.get('input') and estimated>meta['input']:raise ModelUnavailable(f'{model}: context prea mare')
     body={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'maxOutputTokens':maxout}}
     if benchmark_settings is not None:body['generationConfig']['temperature']=benchmark_settings['temperature']
+    if qualification is not None:
+        import execution_authority as authority
+        active=authority.recheck()
+        final=_classic_effective(model,qualification,active.seconds,catalog)
+        if (not checked or final!=benchmark_settings or maxout!=final['max_output_tokens']
+                or body['generationConfig']!={'maxOutputTokens':final['max_output_tokens'],'temperature':final['temperature']}
+                or authority.effect_payload()['settings']!=final):
+            raise ValueError('Classic bound request changed')
+        capture.update(context=qualification,effective=final,execution_id=active.execution_id,
+                       captured_at=time.time(),capture_method=CLASSIC_ADAPTER)
     req=Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',data=json.dumps(body).encode(),headers={'Content-Type':'application/json','x-goog-api-key':key})
     for i in range(1):
         if checked:
@@ -138,6 +225,10 @@ def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None
             if checked:
                 import execution_authority as authority
                 authority.recheck()
+            if qualification is not None:
+                active=authority.recheck()
+                if _classic_effective(model,qualification,active.seconds,registry.load())!=benchmark_settings:
+                    raise ValueError('Classic catalog changed before transport')
             with urlopen(req,timeout=(benchmark_settings or {}).get('timeout_seconds',120)) as r: obj=json.load(r)
             break
         except HTTPError as exc:
@@ -159,6 +250,12 @@ def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None
     if metrics is not None and benchmark_settings is not None:
         if isinstance(obj.get('modelVersion'),str):metrics['modelVersion']=obj['modelVersion']
         if candidates and isinstance(candidates[0].get('finishReason'),str):metrics['finishReason']=candidates[0]['finishReason']
+    if qualification is not None:
+        version=metrics.get('modelVersion')
+        version=version if isinstance(version,str) and version.strip() else None
+        capture['reported_model_version']=version
+        capture['finish_reason']=metrics.get('finishReason')
+        capture['identity_digest']=classic_identity(qualification,capture['effective'],version) if version else None
     output='\n'.join(p['text'] for p in parts if isinstance(p.get('text'),str) and not p.get('thought'))
     if not output.strip(): raise ModelUnavailable(f'{model}: răspuns fără text final')
     with LOCK:
@@ -177,7 +274,7 @@ def routed(prompt,role,profile,mission=None,cap=60,allowed=None):
         import execution_authority as authority
         if not order:raise authority.SecurityDenied('route_denied')
         model=order[0]
-        settings={'max_output_tokens':4096,'temperature':.2,'timeout_seconds':120}
+        settings=classic_settings()
         answer=authority.classic_call(mission,'delegate',{'prompt':prompt,'settings':settings},
             lambda:generate(prompt,model=model,mission=mission,cap=cap,benchmark_settings=settings),
             route='gemini:'+model)

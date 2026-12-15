@@ -258,7 +258,7 @@ def evaluate(tid,answer):
     return {**result,'automatic_max':maxauto,'manual_max':100-maxauto}
 
 
-def store(provider,model,tid,answer,seconds=None,usage=None,error=None,settings=None):
+def store(provider,model,tid,answer,seconds=None,usage=None,error=None,settings=None,*,qualification=None):
     import export_guard
     key=model_id(provider,model);t=test(tid)
     if error is not None:error=export_guard.diagnostic(error)
@@ -271,6 +271,8 @@ def store(provider,model,tid,answer,seconds=None,usage=None,error=None,settings=
     evaluation=evaluate(tid,answer) if delivery=='delivered' else None
     outcome=evaluation['state'] if evaluation is not None else delivery
     rec={'id':uuid.uuid4().hex,'created':time.time(),'suite':VERSION,'test':tid,'model_key':key,'provider':provider,'model':model,'prompt_hash':hashlib.sha256(t['prompt'].encode()).hexdigest(),'answer':answer,'seconds':seconds,'usage':usage,'settings':settings or {},'error':error,'outcome':outcome,'evaluation':evaluation}
+    if qualification is not None:
+        rec['qualification']=qualification_record(provider,model,tid,qualification,usage,error,outcome)
     with db() as c:c.execute('INSERT INTO results VALUES (?,?,?)',(rec['id'],rec['created'],export_guard.checked_record(rec)))
     return rec
 
@@ -303,7 +305,38 @@ def plan_run(provider,model,tids=None):
             'blocked':[t for t in tids if (provider,model,t) in blocked]}
 
 
-def run(provider,model,tid,*,authorized=False):
+def qualification_record(provider,model,tid,capture,usage,error,outcome):
+    """Allowlisted diagnostic provenance; never infer missing effective evidence."""
+    context=gemini_api.classic_context(capture['context'],model)
+    if provider!='gemini' or tid!=context['test']:
+        raise ValueError('Classic record scope mismatch')
+    rec={'mode':gemini_api.CLASSIC_MODE,'context':context,'nominal':gemini_api.classic_settings(),
+         'timing_method':'Lab monotonic elapsed; not classic E2E or P95','eligible':False}
+    effective=capture.get('effective')
+    if effective==context['expected_effective']:
+        rec['effective']=dict(context['expected_effective'])
+    for k in ('execution_id','capture_method','reported_model_version','finish_reason','identity_digest'):
+        v=capture.get(k)
+        if type(v) is str and 0<len(v)<=200:
+            rec[k]=v
+    stamp=capture.get('captured_at')
+    if type(stamp) in (float,int) and math.isfinite(stamp) and stamp>0:
+        rec['captured_at']=stamp
+    version=rec.get('reported_model_version')
+    rec['eligible']=bool(not error and outcome=='scored' and usage.get('requests')==1
+        and version==context['expected_model_version']==usage.get('modelVersion')
+        and rec.get('finish_reason')==usage.get('finishReason')=='STOP'
+        and rec.get('capture_method')==gemini_api.CLASSIC_ADAPTER
+        and rec.get('execution_id') and rec.get('captured_at')
+        and 'effective' in rec and rec.get('identity_digest')==
+            gemini_api.classic_identity(context,rec['effective'],version))
+    return rec
+
+def run(provider,model,tid,*,authorized=False,mode=bp.POLICY,context=None):
+    if mode==gemini_api.CLASSIC_MODE:
+        return run_classic(provider,model,tid,authorized=authorized,context=context)
+    if mode!=bp.POLICY or context is not None:
+        raise ValueError('Unknown benchmark mode')
     if authorized is not True:
         raise RuntimeError('Explicit operator benchmark authorization required')
     import execution_authority as authority
@@ -342,6 +375,30 @@ def run(provider,model,tid,*,authorized=False):
     return store(provider,model,tid,answer,round(time.monotonic()-start,3),metrics,error,settings)
 
 
+def run_classic(provider,model,tid,*,authorized=False,context=None):
+    """One trusted operator invocation; no plan, repeat, retry or fallback."""
+    if authorized is not True or provider!='gemini' or tid not in ('E03','E04'):
+        raise ValueError('Explicit single-item classic qualification required')
+    context=gemini_api.classic_context(context,model)
+    if context['test']!=tid:
+        raise ValueError('Classic item mismatch')
+    import execution_authority as authority
+    settings=gemini_api.classic_settings()
+    metrics={'requests':0};capture={};answer='';error=None
+    start=time.monotonic()
+    def effect():
+        nonlocal answer
+        answer=gemini_api.generate(TESTS[tid]['prompt'],model=model,metrics=metrics,
+            benchmark_settings=settings,qualification=context,capture=capture)
+        return answer
+    try:
+        answer=authority.operator_call('delegate',{'prompt':TESTS[tid]['prompt'],'model':model,
+            'settings':settings,'qualification':context},effect,route='gemini:'+model)
+    except Exception as exc:
+        error=str(exc)[:400]
+    return store(provider,model,tid,answer,round(time.monotonic()-start,3),metrics,error,
+        {**settings,'policy':gemini_api.CLASSIC_MODE},qualification={**capture,'context':context})
+
 def get(rid):
     with db() as c:
         r=c.execute('SELECT payload FROM results WHERE id=?',(rid,)).fetchone()
@@ -368,7 +425,30 @@ def records():
 
 
 def profiles(rows=None):
-    rows=records() if rows is None else rows;groups={}
+    rows=records() if rows is None else rows
+    return _profiles([r for r in rows if 'qualification' not in r])
+
+def classic_profiles(rows=None):
+    rows=records() if rows is None else rows
+    eligible=[]
+    for r in rows:
+        q=r.get('qualification')
+        if not q or r['suite']!=VERSION or r['test'] not in ('E03','E04') or r['score'] is None:
+            continue
+        if r['prompt_hash']!=hashlib.sha256(TESTS[r['test']]['prompt'].encode()).hexdigest():
+            continue
+        try:
+            checked=qualification_record(r['provider'],r['model'],r['test'],q,r['usage'],r['error'],r['outcome'])
+        except (ValueError,TypeError,KeyError):
+            continue
+        if not checked['eligible']:
+            continue
+        eligible.append({**r,'settings':{'policy':gemini_api.CLASSIC_MODE,
+            'identity_digest':checked['identity_digest'],'effective':checked['effective']}})
+    return [{**p,'qualification_only':True,'uncertainty':'UNKNOWN'} for p in _profiles(eligible)]
+
+def _profiles(rows):
+    groups={}
     for r in rows:
         if r['suite']!=VERSION:continue
         groups.setdefault(r['model_key'],[]).append(r)
@@ -404,6 +484,7 @@ def write_memory():
 
 
 def approve(pid):
+    # Only legacy profiles may be approved by this entry point.
     p=next((x for x in profiles() if x['id']==pid),None)
     if not p or not p['scores']:raise ValueError('Profil fără scoruri complete pe cel puțin un domeniu')
     p={**p,'approved_at':time.time(),'suite':VERSION,'catalog_version':gemini_api.registry.load()['catalog'].get(p['model'],{}).get('version','') if p['provider']=='gemini' else ''}
@@ -501,6 +582,7 @@ def main():
     p=argparse.ArgumentParser(description='Engineering benchmark; no automatic API execution.');s=p.add_subparsers(dest='cmd',required=True)
     s.add_parser('suite');s.add_parser('status')
     a=s.add_parser('run');a.add_argument('--provider',choices=['gemini','ollama','codex',*xp.PROVIDERS],required=True);a.add_argument('--model',required=True);a.add_argument('--tests',nargs='+',choices=list(TESTS),required=True);a.add_argument('--execute',action='store_true');a.add_argument('--repeat',action='store_true',help='Explicitly repeat completed/blocked tests');a.add_argument('--pause',type=float,default=13)
+    a=s.add_parser('classic-run');a.add_argument('--model',required=True);a.add_argument('--test',choices=['E03','E04'],required=True);a.add_argument('--context',required=True);a.add_argument('--execute',action='store_true',required=True)
     a=s.add_parser('import');a.add_argument('--provider',default='manual',choices=['manual','gemini','ollama','codex',*xp.PROVIDERS]);a.add_argument('--model',required=True);a.add_argument('--test',choices=list(TESTS),required=True);a.add_argument('--file',required=True)
     a=s.add_parser('grade');a.add_argument('id');a.add_argument('points',type=float);a.add_argument('--notes',required=True)
     a=s.add_parser('approve');a.add_argument('id');a=s.add_parser('export');a.add_argument('--format',choices=['json','csv','md','blind'],default='json');a.add_argument('--file')
@@ -519,6 +601,10 @@ def main():
                 r=run(a.provider,a.model,tid,authorized=True);print(export_guard.checked_text(json.dumps({k:v for k,v in r.items() if k!='answer'},ensure_ascii=False)),flush=True)
                 if r['outcome'] not in bp.DELIVERED:break
             return
+    elif a.cmd=='classic-run':
+        context=parse(Path(a.context).read_text(encoding='utf-8'))
+        r=run('gemini',a.model,a.test,authorized=a.execute,mode=gemini_api.CLASSIC_MODE,context=context)
+        o={k:v for k,v in r.items() if k!='answer'}
     elif a.cmd=='import':o=store(a.provider,a.model,a.test,Path(a.file).read_text(encoding='utf-8'),settings={'source':'external/manual','parameters':'unreported'})
     elif a.cmd in ('grade','approve'):
         import execution_authority as authority

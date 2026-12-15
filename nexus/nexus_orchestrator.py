@@ -1246,6 +1246,32 @@ def _extract_codex_output(stdout_bytes, out_file_path):
     return final_text, session_id, errors
 
 
+def _codex_execution_started(stdout_bytes):
+    """Distinguish a quota rejection from a turn that may have used tools.
+
+    A thread ID alone is not evidence that a command or edit ran.
+    Unknown or malformed events are conservative: do not replay.
+    """
+    for line in stdout_bytes.decode('utf-8', errors='replace').splitlines():
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return True
+        if not isinstance(event, dict):
+            return True
+        kind = event.get('type')
+        if kind in ('thread.started', 'turn.started', 'turn.failed', 'error'):
+            continue
+        if kind in ('item.started', 'item.updated', 'item.completed'):
+            item = event.get('item')
+            if isinstance(item, dict) and item.get('type') in ('reasoning', 'reasoning_summary'):
+                continue
+        return True
+    return False
+
+
 def _codex_event_for_trace(event):
     if not isinstance(event, dict):
         return None
@@ -1701,6 +1727,7 @@ def run_codex_mission(
                 'response': final_text,
                 'session_id': found_session,
                 'error': err_msg[:1500],
+                'execution_started': bool(trace_errors) or _codex_execution_started(proc.stdout or b''),
                 'trace_error': trace_error,
                 'effective_telemetry': effective,
             }
@@ -2325,6 +2352,12 @@ class AutopilotController:
         if self.store.get_setting('report_reply:' + rid):
             self.ack_report(rid)
             return
+        # Old quota-only messages may remain on disk after an update. Never
+        # send one that has not obtained its original delivery intent.
+        if (rid.startswith('CODEX-QUOTA-') and not report.get('mission_ids')
+                and not self.store.get_setting('delivery_intent:' + rid)):
+            self.defer_pending_report(rid, 'Notificare cotă veche; înlocuită de anexa raportului de misiune.')
+            return
         # A queued report may outlive deletion, reapproval, or a new result.
         # Never pass stale versions off as current coordinator input.
         versions = report.get('result_versions') or {}
@@ -2801,7 +2834,7 @@ class AutopilotController:
                     self._next_limits = time.monotonic() + 60
                     # A quota error after a partial answer/session may have
                     # followed real operations; never replay an uncertain attempt.
-                    if res.get('response') or res.get('session_id'):
+                    if res.get('response') or res.get('execution_started', bool(res.get('session_id'))):
                         self.store.record_result(mid, res.get('response', ''), session_id=res.get('session_id'),
                                                  state='UNCERTAIN', error='Cotă Codex epuizată după începerea execuției; ' + str(res['error']))
                     else:
@@ -3811,6 +3844,10 @@ class LocalBridgeServer:
                                 )
                     elif auto_on and role == 'COORDONATOR':
                         rep = bridge.autopilot.pending_report
+                        if (rep and rep['id'].startswith('CODEX-QUOTA-') and not rep.get('mission_ids')
+                                and not bridge.store.get_setting('delivery_intent:' + rep['id'])):
+                            bridge.autopilot.defer_pending_report(rep['id'], 'Notificare cotă veche; înlocuită de anexa raportului.')
+                            rep = None
                         if (rep and rep['id'].startswith('DLG-')
                                 and not bridge.store.get_setting('delivery_intent:' + rep['id'])
                                 and (not bridge.dialogue or not bridge.dialogue.current(rep, tab_url))):
@@ -4093,11 +4130,8 @@ class LocalBridgeServer:
                             from nexus_continuity_supervisor import remember_blocked_delegation
                             # Existing observations only; do not launch a new probe.
                             if any(x.startswith('CODEX_') for x in blocked_executor.get('requested', [])):
-                                mode = bridge.store.get_setting('codex_mode', 'primary')
                                 until = getattr(bridge.autopilot, 'codex_blocked_until', 0)
-                                if mode == 'disabled':
-                                    blocked_executor['codex_detail'] = 'Codex dezactivat prin configurare.'
-                                elif isinstance(until, (int, float)) and until > time.time():
+                                if isinstance(until, (int, float)) and until > time.time():
                                     blocked_executor['codex_detail'] = 'Cooldown Codex activ până la ' + time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(until))
                                 elif not any(x.startswith('CODEX_') for x in blocked_executor.get('available', [])):
                                     blocked_executor['codex_detail'] = 'Codex nu apare în setul eligibil; cauza individuală este UNKNOWN.'

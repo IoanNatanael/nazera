@@ -430,8 +430,7 @@ class BackendAdapter(QObject):
             codex_path = find_codex()
         except (OSError, ValueError):
             codex_path = None
-        if (self.codex_mode() != 'disabled' and time.time() >= self.autopilot.codex_blocked_until
-                and codex_path):
+        if time.time() >= self.autopilot.codex_blocked_until and codex_path:
             eligible.update(('CODEX_1', 'CODEX_2'))
         # Retired independent executors are not offered to Project Control.
         # Ornith remains the internal last-resort route, not a blanket grant

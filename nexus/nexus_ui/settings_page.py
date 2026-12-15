@@ -349,8 +349,10 @@ class SettingsPage(QWidget):
         f_main.setVerticalSpacing(3)
         self._executor_original = (self.backend.primary_provider(), self.backend.codex_mode())
         try:
-            self._codex_detected = bool(find_codex())
+            codex_exe = find_codex()
+            self._codex_detected = bool(codex_exe)
         except (OSError, ValueError):
+            codex_exe = None
             self._codex_detected = False
         from nexus_opencode import LAB
         self._opencode_detected = (LAB / "opencode").is_file()

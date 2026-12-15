@@ -169,35 +169,24 @@ def availability_report(backend, now=None):
     lines.append('Cotă Codex observată: ' + ' | '.join(
         label + ': ' + summary for label, summary, _ in quota_rows(quota, now=now)))
 
-    if backend.primary_provider() != 'ollama' and not backend.local_fallback_allowed():
-        ollama = 'rută nepermisă de politica actuală'
-    else:
-        health = getattr(backend, '_ollama_health', None)
-        seconds = age(health[1]) if health else None
-        if seconds is None or seconds > 120:
-            ollama = 'starea serviciului neconfirmată recent'
-        else:
-            ollama = ('serviciu accesibil' if health[0] else 'serviciu inaccesibil') + ' (observație %ss)' % seconds
-    add('OLLAMA_LOCAL', ollama)
+    lines.extend(opencode_status_lines(store, now))
+    # Ornith is the logical executor; Ollama is only a possible runtime.
     health = getattr(backend, '_ornith_health', None)
     seconds = age(health[1]) if health else None
-    add('ORNITH', ('runtime accesibil' if health[0] else 'runtime inaccesibil') +
-        ' (observație %ss; nu echivalează cu executor calificat)' % seconds
-        if seconds is not None and seconds <= 120 else 'runtime neconfirmat recent; calificare nedemonstrată aici')
-
-    nemo = getattr(backend, '_nemotron_status_cache', None)
-    nemo_age = time.monotonic() - getattr(backend, '_nemotron_status_cache_at', 0)
-    if not nemo or not 0 <= nemo_age <= 60:
-        add('NEMOTRON', 'stare runtime neconfirmată recent')
-    elif nemo.get('authorization_error'):
-        add('NEMOTRON', 'blocat de politica de autorizare')
-    elif not nemo.get('configured'):
-        add('NEMOTRON', 'configurație incompletă')
-    elif nemo.get('connected'):
-        add('NEMOTRON', 'gateway accesibil conform observației recente; cotă/model neconfirmate aici')
+    local_health = getattr(backend, '_ollama_health', None)
+    local_age = age(local_health[1]) if local_health else None
+    if not backend.local_fallback_allowed():
+        ornith = 'ultima rezervă dezactivată sau indisponibilă prin politica orară'
+    elif seconds is not None and seconds <= 120 and health[0]:
+        ornith = 'runtime dedicat accesibil (observație %ss)' % seconds
+    elif local_age is not None and local_age <= 120 and local_health[0]:
+        ornith = 'serviciu Ollama accesibil; modelul Ornith nu este confirmat încă'
     else:
-        add('NEMOTRON', 'configurat; gateway neconfirmat accesibil')
-    lines.extend(opencode_status_lines(store, now))
+        ornith = 'runtime Ornith neconfirmat recent sau inaccesibil'
+    if 'OLLAMA_LOCAL' in busy:
+        ornith += '; runtime local ocupat sau încercare nerezolvată'
+    add('ORNITH', ornith + '; ultima rezervă; calificarea pentru mandat nu este demonstrată')
+    lines.append('Ordine operațională: Codex → OpenCode → Ornith. Mandatele cu restricții explicite păstrează lista de executori autorizați.')
     lines.append('Nu am pornit executori, nu am consumat inferență și nu am executat teste. '
                  'Disponibilitatea observată nu demonstrează calificarea pentru o sarcină sau model. '
                  'Coordonatorul poate emite mandate compatibile sau cere o verificare explicită.')

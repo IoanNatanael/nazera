@@ -45,6 +45,28 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertIn('l_exec.addWidget(c_main)', self.source)
         self.assertIn('l_exec.addWidget(brain)', self.source)
 
+    def test_codex_path_initialized_on_success_missing_and_detection_error(self):
+        # Execute the actual initialization and display expression from the
+        # page, without launching Qt or Codex.
+        setup = next(n for n in self.methods['_build_pages'].body
+                     if isinstance(n, ast.Try) and any(
+                         isinstance(x, ast.Name) and x.id == 'find_codex'
+                         for x in ast.walk(n)))
+        display = next(n for n in ast.walk(self.methods['_build_pages'])
+                       if isinstance(n, ast.JoinedStr) and any(
+                           isinstance(x, ast.Name) and x.id == 'codex_exe'
+                           for x in ast.walk(n)))
+        for result in ('fixture-codex.exe', None, OSError('fixture'), ValueError('fixture')):
+            with self.subTest(result=result):
+                finder = Mock(side_effect=result) if isinstance(result, Exception) else Mock(return_value=result)
+                page = SimpleNamespace()
+                namespace = {'find_codex': finder, 'self': page}
+                exec(compile(ast.Module(body=[setup], type_ignores=[]), str(SOURCE), 'exec'), namespace)
+                label = eval(compile(ast.Expression(body=display), str(SOURCE), 'eval'), namespace)
+                expected = result if isinstance(result, str) else 'Nedetectat'
+                self.assertEqual(label, 'Executabil Codex CLI · ' + expected)
+                self.assertEqual(page._codex_detected, isinstance(result, str))
+
     def test_sections_share_scoped_flat_style(self):
         self.assertIn('return self._executor_card(title)', ast.unparse(self.methods['_make_group_card']))
         self.assertIn('QFrame#SettingsSection', self.source)

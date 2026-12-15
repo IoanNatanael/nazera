@@ -268,6 +268,10 @@ def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None
         except (URLError,TimeoutError) as exc:
             if isinstance(getattr(exc,'reason',exc),TimeoutError):raise ModelUnavailable(f'{model}: timp de răspuns API depășit') from None
             raise ModelUnavailable(f'{model}: conexiune indisponibilă') from None
+        finally:
+            if qualification is not None:
+                # Local first-send claim, including failures; not a provider receipt.
+                capture['transport_started']=active.transport_claimed
     u=obj.get('usageMetadata',{})
     if metrics is not None:metrics.update({k:v for k,v in u.items() if k in ('promptTokenCount','candidatesTokenCount','totalTokenCount','thoughtsTokenCount','cachedContentTokenCount') and type(v) is int})
     quotas.settle(call,int(u.get('promptTokenCount',0)))

@@ -336,6 +336,8 @@ def qualification_record(provider,model,tid,capture,usage,error,outcome):
         and valid_effective and e['max_output_tokens']==min(4096,caps['output'])
         and e['timeout_seconds']==min(120,caps['authority_seconds'])):
         rec['caps']=dict(caps)
+    for k in ('reported_model_version','finish_reason'):
+        rec.setdefault(k,None)  # Explicitly unknown, never inferred from expected context.
     rec['attempt_state']=('response_received' if rec.get('response_received') else
         'attempt_uncertain' if rec.get('attempted') else
         'reserved_refused' if rec.get('reserved') else 'preflight_refused')

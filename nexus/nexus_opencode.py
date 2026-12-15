@@ -198,23 +198,34 @@ def run(model,remaining,reserve,spent=0,*,job=None,cancel=None):
     if job: return finished and (folder/"checkpoint.json").exists() and proc.returncode==0
     return finished and all((folder/f).is_file() for f in FILES)
 
-def text_fallback_detailed(store, prompt, cancel=None):
-    """Text-only fallback with safe diagnostic codes. Never expose API keys or raw logs."""
-    import tempfile, sqlite3, shutil
-
+def fallback_preflight(store, cancel=None):
+    """Shared OpenCode fallback prerequisites, before either execution path."""
+    import shutil
     def fail(code, detail):
         return dict(ok=False, response='', code=code, detail=detail)
-
     if cancel and cancel.is_set():
         return fail('CANCELLED', 'Operator STOP.')
     if store.get_setting('opencode_text_fallback', '0') != '1':
-        return fail('NOT_AUTHORIZED', 'OpenCode/Gemini nu este autorizat în Configurare → Prima rezervă.')
-    if not os.environ.get('GEMINI_API_KEY'):
+        return fail('NOT_AUTHORIZED', 'OpenCode/Gemini nu este autorizat în Configurare → Ordine de fallback.')
+    if not os.environ.get('GEMINI_API_KEY', '').strip():
         return fail('MISSING_API_KEY', 'GEMINI_API_KEY lipsește din mediul NEXUS.')
     if not (LAB/'opencode').is_file():
         return fail('MISSING_ISOLATED_CLI', 'Executabilul OpenCode izolat lipsește.')
     if not shutil.which('wsl.exe'):
         return fail('MISSING_WSL', 'WSL nu este disponibil pentru sandboxul OpenCode.')
+    return None
+
+
+def text_fallback_detailed(store, prompt, cancel=None):
+    """Text-only fallback with safe diagnostic codes. Never expose API keys or raw logs."""
+    import tempfile, sqlite3
+
+    def fail(code, detail):
+        return dict(ok=False, response='', code=code, detail=detail)
+
+    rejected = fallback_preflight(store, cancel)
+    if rejected:
+        return rejected
     if len(prompt.encode()) > 180000:
         return fail('PROMPT_TOO_LARGE', 'Textul depășește limita autorizată.')
     try:

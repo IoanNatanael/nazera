@@ -1647,7 +1647,19 @@
       polling = true;
       try {
         if (await transfer.resume()) return;
-        if (handlePendingRotation()) return;
+        if (handlePendingRotation()) {
+          // A legacy handover hold must not suppress original-turn readback.
+          // Explicit recovery-only poll cannot claim or send a mandate.
+          if (!screenBusy()) {
+            const page=location.href;
+            const data=await apiJson("/api/autopilot/poll?recovery_only=1&observe=1&url="+encodeURIComponent(page));
+            if (data.autopilot && page===location.href) {
+              if (data.historical_reports?.length) await checkReportHistory(data.historical_reports,performance.now());
+              else await reconcileLateResults(data.recoverable||[]);
+            }
+          }
+          return;
+        }
         const attemptKey = `nexus_active_worker:${location.pathname}`;
         const attempt = sessionStorage.getItem(attemptKey) || "";
         const limited = isConversationLimitReached();
@@ -1668,6 +1680,9 @@
           statusLbl.textContent = "Autopilot OFF";
           return;
         }
+        if (data.recovery_origins?.length && typeof chrome!=="undefined" && chrome.runtime?.sendMessage) {
+          chrome.runtime.sendMessage({type:"NEXUS_RECOVERY_ORIGINS",urls:data.recovery_origins},()=>{void chrome.runtime.lastError;});
+        }
         if (data.action==="recover_original") {
           if (screenBusy()) return;
           if (data.historical_reports?.length) await checkReportHistory(data.historical_reports,scanNow);
@@ -1675,7 +1690,7 @@
           statusLbl.textContent="Conversație originală · numai recuperare, fără mandate noi";
           return;
         }
-        if (data.action==="idle" && data.recoverable?.length && !screenBusy() &&
+        if (["idle","rotation_pending"].includes(data.action) && data.recoverable?.length && !screenBusy() &&
             await reconcileLateResults(data.recoverable)) return;
         if (data.action==="send_report" && data.historical_reports?.length && !screenBusy() &&
             await checkReportHistory(data.historical_reports,scanNow)) return;

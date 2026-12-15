@@ -147,7 +147,14 @@ def restore_unsent_report(store,report,old,marker_key,marker_value):
         if (store.get_setting('pending_report_json') or store.get_setting('delivery_intent:'+rid)
                 or store.get_setting('report_reply:'+rid)
                 or report_archived(store,rid)
-                or store.get_setting('deferred_report:'+rid)!=json.dumps(old,ensure_ascii=False)):
+                or not store.get_setting('deferred_report:'+rid)):
+            return False
+        try:
+            if json.loads(store.get_setting('deferred_report:'+rid))!=old:
+                return False
+        except (ValueError,TypeError):
+            return False
+        if report.get('id')!=old.get('id') or report.get('text')!=old.get('text') or report.get('result_versions')!=old.get('result_versions'):
             return False
         store.db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
                          ('retry_source:'+rid,json.dumps(old,ensure_ascii=False)))

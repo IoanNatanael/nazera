@@ -28,6 +28,34 @@ function downloadMatches(item, source, expectedUrl, expectedName, startedAt) {
 const ROTATIONS = "nexus_project_rotations_v1";
 const PROJECT_CHAT = /^(https:\/\/chatgpt\.com\/g\/g-p-[a-fA-F0-9]{32}-nazera)\/c\/[A-Za-z0-9_-]+$/;
 let rotationQueue = Promise.resolve();
+let recoveryOpenQueue = Promise.resolve();
+
+// Reuse the existing extension tab/wake path. Only known original URLs from
+// the local ledger, one per invocation, never focus or send a prompt.
+async function openRecoveryOrigin(msg,sender) {
+  const tab=sender?.tab;
+  if (!Number.isInteger(tab?.id) || (sender.frameId!=null && sender.frameId!==0)) return {ok:false};
+  const source=PROJECT_CHAT.exec(rotationUrl(tab.url));
+  if (!source || !Array.isArray(msg.urls)) return {ok:false};
+  const current=await chrome.tabs.get(tab.id);
+  if (rotationUrl(current.url)!==rotationUrl(tab.url)) return {ok:false};
+  const session=chrome.storage.session;
+  const key="nexus_recovery_opened_v1";
+  const opened=(await session.get(key))[key]||{};
+  const tabs=await chrome.tabs.query({url:["https://chatgpt.com/*"]});
+  const visible=new Set((tabs||[]).map(t=>rotationUrl(t.pendingUrl||t.url)));
+  for (const raw of msg.urls.slice(0,8)) {
+    const url=rotationUrl(raw);
+    const target=PROJECT_CHAT.exec(url);
+    if (!target || target[1]!==source[1] || url===rotationUrl(tab.url) || visible.has(url) || opened[url]) continue;
+    // Reserve before opening; a failed/ambiguous tab creation will not loop.
+    opened[url]=Date.now();
+    await session.set({[key]:opened});
+    await chrome.tabs.create({windowId:tab.windowId,url,active:false});
+    return {ok:true,opened:true};
+  }
+  return {ok:true,opened:false};
+}
 
 function rotationUrl(url) {
   return typeof url === "string" ? url.split(/[?#]/, 1)[0].replace(/\/$/, "") : "";
@@ -134,6 +162,11 @@ async function rotationMessage(msg, sender) {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg) return false;
+  if (msg.type==="NEXUS_RECOVERY_ORIGINS") {
+    recoveryOpenQueue=recoveryOpenQueue.then(()=>openRecoveryOrigin(msg,sender)).catch(()=>({ok:false}));
+    recoveryOpenQueue.then(sendResponse);
+    return true;
+  }
   if (["NEXUS_ROTATION_OPEN", "NEXUS_ROTATION_CONTEXT", "NEXUS_ROTATION_FINISH"].includes(msg.type)) {
     // Serialize the read-reserve-create-bind sequence across concurrent notices.
     rotationQueue = rotationQueue.then(() => rotationMessage(msg, sender)).catch(() => ({

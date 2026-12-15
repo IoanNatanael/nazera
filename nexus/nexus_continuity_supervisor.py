@@ -1,12 +1,57 @@
 """Deterministic F12 RC3 continuity supervisor; no model, dispatch or approval."""
 import hashlib
 import json
+import re
 import time
 import uuid
 
 from aml.stop_control import stop_fenced
 from nexus_governance import ACTIVE_STATES, sha256_text
 from nexus_ollama import try_parse_json_missions
+
+
+def remember_blocked_delegation(store, evidence, digest, text, origin):
+    """Preserve valid unavailable-executor incidents; never import a mandate."""
+    mid = evidence.get('id')
+    if not isinstance(mid, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,47}', mid):
+        return
+    if hashlib.sha256(text.encode('utf-8')).hexdigest() != digest or not origin:
+        return
+    record = dict(evidence, digest=digest, origin=origin)
+    with store._lock, store.db:
+        store.db.executemany(
+            'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+            [('blocked_delegation:' + mid, json.dumps(record, ensure_ascii=False)),
+             ('blocked_delegation_source:' + digest, text)])
+        store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
+                         (time.time(), None, 'BLOCKED_EXECUTOR', mid + ': ' + str(evidence.get('reason', ''))))
+
+
+def blocked_delegations(store, last, by_id):
+    """Read durable incidents and the exact legacy M-133 receipt form."""
+    blocked = {}
+    for key, raw in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'blocked_delegation:%'").fetchall():
+        try:
+            record = json.loads(raw)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(record, dict) or record.get('id') != key.removeprefix('blocked_delegation:'):
+            continue
+        blocked[record['id']] = record
+    # Upgrade existing RC3 installations without requiring resubmission or
+    # guessing an executor. The old receipt had only this exact reason string.
+    if last.get('outcome') == 'UNCERTAIN':
+        reason = last.get('reason') or ''
+        match = re.fullmatch(r'([A-Za-z0-9][A-Za-z0-9_-]{0,47}) nu are nicio opțiune validă, disponibilă și autorizată pentru domeniul cerut\.', reason)
+        if match:
+            mid = match[1]
+            record = dict(id=mid, group_ids=[mid], reason=reason, legacy=True)
+            if mid not in blocked and mid not in by_id:
+                store.set_setting('blocked_delegation:' + mid, json.dumps(record, ensure_ascii=False))
+                blocked[mid] = record
+    # Never resend an old task or claim that a missing execution succeeded.
+    return {mid: record for mid, record in blocked.items() if mid not in by_id
+            and not ((replacement := store.get_setting('mission_replaced_by:' + mid)) and store.get(replacement))}
 
 
 def queue_operational_continuity(ap, now=None):
@@ -74,6 +119,11 @@ def queue_operational_continuity(ap, now=None):
                 if not replacement or not store.get(replacement):
                     unresolved.setdefault(m['id'], m['state'] + ': încă indicată restantă')
         active = [m for m in rows if m['state'] in ACTIVE_STATES]
+        rejected = blocked_delegations(store, last, by_id)
+        # Explicit operator pause and explicit project closure remain authoritative.
+        if (str(last.get('status') or '').upper() in ('BLOCKED_REQUIRES_OPERATOR', 'STOP', 'PAUSE')
+                or last.get('outcome') == 'ROADMAP_COMPLET'):
+            rejected = {}
         # A non-final idle decision warrants a bounded reconciliation even
         # when NEXUS has no local incident: Project Control may still own work.
         # Explicit operator/approval/blocker states remain authoritative.
@@ -97,13 +147,13 @@ def queue_operational_continuity(ap, now=None):
                         and (not reply_id or not store.get_setting('report_reply:' + reply_id))):
                     idle_continue = False
                     break
-        if not missing and not unresolved and not idle_continue:
+        if not missing and not unresolved and not idle_continue and not rejected:
             return False
 
         # A stale completion indication cannot hide unresolved evidence.
         ap.roadmap_completed = False
         fingerprint = sha256_text(json.dumps(
-            [sorted(missing), sorted(unresolved.items()), idle_continue], ensure_ascii=False))
+            [sorted(missing), sorted(unresolved.items()), idle_continue, sorted(rejected.items())], ensure_ascii=False))
         try:
             previous = json.loads(store.get_setting('continuity_last_query', '{}'))
             if not isinstance(previous, dict):
@@ -122,6 +172,17 @@ def queue_operational_continuity(ap, now=None):
             lines.append('- ' + mid + ': lipsește din registrul local' + detail)
         for mid, detail in sorted(unresolved.items()):
             lines.append('- ' + mid + ': ' + detail)
+        for mid, record in sorted(rejected.items()):
+            lines.append('- ' + mid + ': BLOCKED_EXECUTOR / mandat neexecutat; ' + str(record.get('reason') or ''))
+            if record.get('legacy'):
+                lines.append('  Receipt istoric: lista și cauza individuală a indisponibilității nu sunt conservate în acest receipt.')
+            else:
+                lines.append('  Executori autorizați prin mandat: ' + ', '.join(record.get('requested') or []))
+                lines.append('  Executori eligibili observați la recepție: ' + (', '.join(record.get('available') or []) or 'niciunul'))
+                lines.append('  Grup neimportat: ' + ', '.join(record.get('group_ids') or [mid]))
+            lines.append('  Nicio execuție pornită. Nu substitui executantul, nu relansa mandatul. '
+                         'Raportez BLOCKED_EXECUTOR; emite activități independente eligibile sau confirmă dispoziția. '
+                         'Reemiterea se face numai dacă există o rută calificată și autorizată, cu ID nou.')
         if idle_continue:
             lines.append('Coordonatorul a indicat continuare/așteptare fără mandate disponibile. '
                          'Există misiuni nerezolvate în registrul tău?')

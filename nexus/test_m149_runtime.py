@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import sys
 import time
 import unittest
@@ -100,7 +101,7 @@ class RuntimeTests(unittest.TestCase):
                          ("DAILY_LIMIT", "NONE", True))
         self.assertEqual(self.launch.call_count, 2)
         self.assertEqual(self.opener.open.call_count, 2)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM local_attempts").fetchone()[0], 2)
         self.assertNotIn(self.branch, self.git(self.remote, "show-ref"))
 

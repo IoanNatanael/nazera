@@ -2,6 +2,7 @@
 import base64
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import tempfile
 import threading
 import time
@@ -62,7 +63,7 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(req.full_url, ENDPOINT)
         self.assertNotIn(self.key.encode(), req.data)
         self.assertEqual(req.get_header("Authorization"), "Bearer " + self.key)
-        with sqlite3.connect(self.ledger) as db:
+        with closing(sqlite3.connect(self.ledger)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM local_attempts").fetchone()[0], 2)
             self.assertEqual(db.execute("SELECT count(*) FROM nx_agent_calls").fetchone()[0], 2)
 

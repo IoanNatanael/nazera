@@ -2702,54 +2702,75 @@ class AutopilotController:
                     self._queue_codex_notice(m, reason_msg, ollama_model)
                     self.on_change()
                     return
-                elig, elig_reason = check_ollama_fallback_eligibility(
-                    m,
-                    ws,
-                    sb,
-                    initial_state_uncertain=False,
-                    available_tools=self.available_tools,
-                    artifact_store=self.store.artifacts,
-                )
-                if elig:
-                    from nexus_local_agent import mission_required_tools
-                    from nexus_opencode import text_fallback
-                    if (not required and not mission_required_tools(m['prompt'])
-                            and m.get('depends_on') in (None, '', '[]', [])
-                            and not re.search(r'(?i)\b(?:git|workspace|fișier\w*|fisier\w*|folder\w*|repo\w*|terminal|shell|commit|push|deploy|instalează|rulează|execută|modifică|editează|șterge|salvează)\b', m['prompt'])
-                            and self.store.get_setting('opencode_text_fallback', '0') == '1'):
-                        replacement = self.store.mark_dispatched(
-                            mid, 'OpenCode · text', actual_executor='OPENCODE',
-                            reallocation_reason='Codex indisponibil', replaces_attempt=attempt_id)
-                        if not replacement:
-                            return
-                        attempt_id = replacement
-                        self._step_claim = (mid, replacement)
-                        self._set_status(f'OpenCode · Gemini execută {mid}')
-                        self.on_change()
-                        answer = text_fallback(self.store, m['prompt'], cancel_event)
-                        if cancel_event.is_set():
-                            self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
-                            self.on_change()
-                            return
-                        if answer:
-                            self.store.record_result(mid, answer, state='RESULT_READY')
-                            self.on_change()
-                            return
-                        self.store.log(mid, 'OPENCODE_UNAVAILABLE', 'Fără răspuns text utilizabil.')
-                    else:
-                        self.store.log(mid, 'OPENCODE_INELIGIBLE', 'Transfer text neautorizat sau cerere cu resurse locale.')
-                    if not self.store.local_fallback_allowed():
-                        self.store.record_result(mid, '', state='BLOCKED', error='OpenCode indisponibil și rezerva locală dezactivată.')
+                # OpenCode has its own eligibility and authorization. Do not
+                # use the last-resort Ornith preflight as a gate for OpenCode.
+                from nexus_local_agent import mission_required_tools
+                from nexus_opencode import text_fallback_detailed
+                reason_msg = redact_secrets(str(reason_msg))[:600]
+                self.store.log(mid, 'CODEX_UNAVAILABLE', reason_msg)
+                self.store.add_chat_msg(mid, 'err', 'Codex indisponibil: ' + reason_msg)
+                op_reason = ''
+                if self.store.get_setting('opencode_text_fallback', '0') != '1':
+                    op_reason = 'NOT_AUTHORIZED: OpenCode/Gemini nu este autorizat în Prima rezervă.'
+                elif (required or mission_required_tools(m['prompt'])
+                        or m.get('depends_on') not in (None, '', '[]', [])
+                        or re.search(r'(?i)\b(?:git|workspace|fișier\w*|fisier\w*|files?|folder\w*|repo\w*|terminal|shell|commit|push|deploy|instaleaz[ăa]|ruleaz[ăa]|execut[ăa]|execute|run|modific[ăa]|editeaz[ăa]|șterge|salveaz[ăa])\b', m['prompt'])):
+                    op_reason = ('LOCAL_RESOURCES_REQUIRED: mandatul necesită acces local/Git/instrumente; '
+                                 'OpenCode text-only nu poate prelua. Pentru execuție izolată sunt necesare '
+                                 'autorizarea fișierelor și bugetului în fluxul engineering.')
+                elif redact_secrets(m['prompt']) != m['prompt']:
+                    op_reason = 'SENSITIVE_TEXT: transferul extern al textului a fost refuzat.'
+                elif not cancel_event.is_set():
+                    replacement = self.store.mark_dispatched(
+                        mid, 'OpenCode · prima rezervă', actual_executor='OPENCODE',
+                        reallocation_reason='Codex indisponibil: ' + reason_msg, replaces_attempt=attempt_id)
+                    if not replacement:
+                        return
+                    attempt_id = replacement
+                    self._step_claim = (mid, replacement)
+                    self.store.log(mid, 'OPENCODE_FALLBACK_STARTED', 'Prima rezervă · text izolat · maximum 3 apeluri.')
+                    self._set_status(f'OpenCode · Gemini execută {mid}')
+                    self.on_change()
+                    try:
+                        result = text_fallback_detailed(self.store, m['prompt'], cancel_event)
+                    except Exception as exc:
+                        result = dict(ok=False, code=type(exc).__name__, detail='Eroare transport OpenCode.')
+                    if cancel_event.is_set() or result.get('code') == 'CANCELLED':
+                        self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
                         self.on_change()
                         return
-                    self.store.log(mid, 'CODEX_FALLBACK_OLLAMA', 'OpenCode indisponibil sau neeligibil · Ornith 9B')
-                    _run_with_ollama('Ornith 9B', reallocation_reason='Codex și OpenCode indisponibile sau neeligibile')
-                else:
-                    self.store.log(mid, 'FALLBACK_INELIGIBLE', elig_reason)
-                    full_err = f'{reason_msg} | Fallback OLLAMA_LOCAL respins: {elig_reason}'
-                    self.store.record_result(mid, '', state='BLOCKED', error=full_err)
-                    self._queue_codex_notice(m, full_err, ollama_model)
+                    if result.get('ok') and result.get('response'):
+                        self.store.record_result(mid, result['response'], state='RESULT_READY')
+                        self.on_change()
+                        return
+                    op_reason = str(result.get('code') or 'NO_USABLE_RESULT') + ': ' + str(result.get('detail') or 'Fără rezultat.')
+                if cancel_event.is_set():
+                    self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
                     self.on_change()
+                    return
+                # Record the exact reason BEFORE considering the final fallback.
+                op_reason = redact_secrets(op_reason or 'NO_USABLE_RESULT: fără rezultat OpenCode.')[:900]
+                self.store.log(mid, 'OPENCODE_FALLBACK_FAILED', op_reason)
+                self.store.add_chat_msg(mid, 'err', 'OpenCode indisponibil: ' + op_reason)
+                self._set_status(f'OpenCode indisponibil [{mid}]: {op_reason}')
+                self.on_change()
+                chain = 'Codex: ' + reason_msg + ' | OpenCode: ' + op_reason
+                if not self.store.local_fallback_allowed():
+                    self.store.record_result(mid, '', state='BLOCKED',
+                                             error=chain + ' | Ornith: rezervă locală dezactivată prin politică.')
+                    self.on_change()
+                    return
+                elig, elig_reason = check_ollama_fallback_eligibility(
+                    m, ws, sb, initial_state_uncertain=False,
+                    available_tools=self.available_tools, artifact_store=self.store.artifacts)
+                if not elig:
+                    self.store.log(mid, 'FALLBACK_INELIGIBLE', elig_reason)
+                    self.store.record_result(mid, '', state='BLOCKED',
+                                             error=chain + ' | Ornith: ' + elig_reason)
+                    self.on_change()
+                    return
+                self.store.log(mid, 'CODEX_FALLBACK_OLLAMA', chain)
+                _run_with_ollama('Ornith 9B', reallocation_reason=chain)
 
             if m['agent'] == 'NEMOTRON':
                 nemo_model = (
@@ -2846,10 +2867,10 @@ class AutopilotController:
                 self.on_change()
                 return
             if m['agent'] != 'NEMOTRON' and codex_mode == 'disabled':
-                self.store.log(mid, 'CODEX_DISABLED_OLLAMA', 'Codex dezactivat; executat cu OLLAMA_LOCAL.')
-                _run_with_ollama('Ollama Local (Codex dezactivat)', reallocation_reason='Codex dezactivat în setări')
+                _try_codex_fallback('Codex dezactivat în setări')
                 return
-            if m['agent'] != 'NEMOTRON' and codex_mode == 'secondary' and not dynamic_codex and not delegated:
+            if (m['agent'] != 'NEMOTRON' and not m['agent'].startswith('CODEX') and
+                    codex_mode == 'secondary' and not dynamic_codex and not delegated):
                 elig, _elig_reason = check_ollama_fallback_eligibility(
                     m,
                     ws,
@@ -2905,6 +2926,11 @@ class AutopilotController:
                 if is_codex_quota_error(err_str):
                     self._quota_update(True)
                     self._next_limits = time.monotonic() + 60
+                    _try_codex_fallback(err_str)
+                    return
+                elif err_str == 'Codex CLI nu a fost găsit pe sistem.':
+                    # Proven pre-launch failure; unlike arbitrary execution
+                    # errors, it cannot have modified the workspace.
                     _try_codex_fallback(err_str)
                     return
                 else:

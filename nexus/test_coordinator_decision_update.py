@@ -107,6 +107,20 @@ class TestCoordinatorDecision(unittest.TestCase):
         ap.step_once()
         self.assertIsNone(ap.pending_report)
         self.assertIn("Coordonator: așteptare", ap.status_text)
+        # An unrelated acknowledgement must not erase the wait instruction.
+        import hashlib
+        origin='https://chatgpt.com/c/fixture-coordinator'
+        raw='Am primit raportul.'
+        self.store.add_missions([],decision=dict(outcome='REPLY_RECEIVED',structured=False),
+            decision_origin=origin,decision_digest=hashlib.sha256(raw.encode()).hexdigest(),reply_text=raw)
+        ap.step_once()
+        self.assertIsNone(ap.pending_report)
+        # An actual authorized continuation releases standby, not a timer.
+        raw='{"missions":[],"status":"CONTINUE"}'
+        self.store.add_missions([],decision=parse(json.loads(raw))['decision'],
+            decision_origin=origin,decision_digest=hashlib.sha256(raw.encode()).hexdigest(),reply_text=raw)
+        ap.step_once()
+        self.assertTrue(ap.pending_report['id'].startswith('SYNC-'))
         ap.stop()
     def test_http_empty_resume_is_receipt_not_dispatch_or_nudge(self):
         ap = AutopilotController(self.store, background=False)
@@ -131,7 +145,12 @@ class TestCoordinatorDecision(unittest.TestCase):
                    "pending_missions":[{"id":"M-044"}]}
             legacy=post(obj,origin=None)
             self.assertTrue(legacy['ok'])
+            self.assertTrue(legacy['diagnostic_only'])
             self.assertIsNone(self.store.get_setting('coordinator_last_receipt'))
+            unknown=post({"missions":[{"id":"M-UNMAPPED","agent":"ARHITECT_II","scope":"REVIEW","prompt":"Review"}]},origin=None)
+            self.assertTrue(unknown['diagnostic_only'])
+            self.assertIsNone(self.store.get('M-UNMAPPED'))
+            self.assertFalse(ap.roadmap_completed)
             first = post(obj)
             self.assertTrue(first["ok"])
             self.assertEqual(first["decision"]["pending_missing"],["M-044"])

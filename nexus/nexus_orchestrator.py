@@ -733,6 +733,8 @@ class OrchestratorStore:
                     if not isinstance(old_receipt,dict):
                         old_receipt={}
                     control=old_receipt.get('control_status',old_receipt.get('status',''))
+                    if not control and (old_receipt.get('status')=='STANDBY' or old_receipt.get('outcome')=='STANDBY'):
+                        control='STANDBY'
                     complete=bool(old_receipt.get('roadmap_complete',
                                       old_receipt.get('outcome')=='ROADMAP_COMPLET'))
                     if decision.get('structured') and decision.get('outcome')!='UNCERTAIN':
@@ -4236,7 +4238,10 @@ class LocalBridgeServer:
                                     raise ValueError('Rezultate modificate. Verificare manuală necesară.')
                         if receipt and receipt != h:
                             raise ValueError('Raportul are deja un alt răspuns înregistrat.')
-                        if receipt == h or (not receipt_key and body.get('dedup', False) and h == (bridge._last_coord_hash or bridge.store.get_setting('coordinator_last_hash'))):
+                        # Unmapped diagnostic traffic must not consume the
+                        # deduplication identity of a later authorized turn.
+                        if receipt == h or (not receipt_key and origin_url and body.get('dedup', False)
+                                and h == bridge.store.get_setting('coordinator_last_hash')):
                             previous = try_parse_json_missions(text) or {'missions': []}
                             info = coordinator_receipt(bridge.store, previous, {
                                 'added': [], 'skipped': [m['id'] for m in previous['missions']]
@@ -4302,6 +4307,15 @@ class LocalBridgeServer:
                                 if isinstance(obj,dict) and set(obj)=={'operational_directives'}:
                                     extracted['decision']=dict(outcome='REPLY_RECEIVED',structured=False,
                                         reason='Instrucțiune operațională structurată conservată.')
+                        # Legacy unmapped ingress can describe a decision, not
+                        # import authority or mutate the live Coordinator state.
+                        if not origin_url and not source_delivery:
+                            info=coordinator_receipt(bridge.store,extracted,{'added':[],'skipped':[]})
+                            bridge.store.set_setting('coordinator_legacy_receipt',json.dumps(
+                                dict(info,receipt_hash=h,report_id=''),ensure_ascii=False))
+                            self._send_json(200,{'ok':True,'parsed':len(extracted['missions']),
+                                'added':[],'skipped':[],'decision':info,'diagnostic_only':True})
+                            return
                         # Retain a rejected delegated mandate independently of its
                         # receipt and subsequent Coordinator turns. This is evidence,
                         # never a dispatch or authorization to change executors.

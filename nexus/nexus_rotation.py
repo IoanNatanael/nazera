@@ -35,7 +35,11 @@ def identity(store, role, rid, brief):
     if role == 'COORDONATOR':
         items.append('Ulterior tu decizi, iar NEXUS propune și distribuie. Discuții în text liber. Mandatele se emit '
                      'într-un singur obiect JSON cu missions, id, agent, scope, prompt. Pentru agent NEXUS adaugă executors. '
-                     'O discuție nu confirmă livrarea raportărilor restante.')
+                     'O discuție nu confirmă livrarea raportărilor restante. '
+                     'Instrucțiuni operaționale: {"operational_directives":["WAIT_FOR_REPORT","REFRESH_CODEX"],"missions":[]}; '
+                     'comenzi WAIT_FOR_REPORT, RESUME_COMMUNICATION, CONTINUE_INDEPENDENT, REFRESH_CODEX. '
+                     'Suspendarea comunicării nu suspendă execuția autorizată sau recuperarea. '
+                     'Fișierele indisponibile sunt raportate ca parțiale; cotele necunoscute rămân UNKNOWN.')
     else:
         items.append('Ulterior lucrează numai pe mandatul Coordonatorului primit prin NEXUS. '
                      'Predă în GitHub autorizat cu referințe verificabile. Nu autoriza singur commit, push, merge, CI sau delegări. '

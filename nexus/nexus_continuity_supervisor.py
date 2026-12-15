@@ -212,6 +212,27 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                and not store.report_held(m) and not (m['state']=='CANCELLED' and mission_retired(store,m['id']) and not m.get('attempt_id'))]
         if ready:
             return False
+        from nexus_operational_directives import outbound_allowed
+        if outbound_allowed(store):
+            # Resume the same unclicked explicit message after quiet, rather
+            # than losing it or issuing a replacement ID. Automatic stale
+            # consultations are reconsidered by their existing owner.
+            for key,raw in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'deferred_report:OPMSG-%' ORDER BY rowid").fetchall():
+                rid=key.removeprefix('deferred_report:')
+                rep=read(key)
+                if (rep.get('id')!=rid or not str(rep.get('deferred_reason','')).startswith('DIRECTIVE_QUIET')
+                        or store.get_setting('delivery_intent:'+rid) or store.get_setting('report_reply:'+rid)
+                        or store.get_setting('delivery_retry:'+rid) or report_archived(store,rid)):
+                    continue
+                report=dict(rep,ts=now)
+                report.pop('deferred_at',None)
+                report.pop('deferred_reason',None)
+                with store.db:
+                    store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                        [('pending_report_json',json.dumps(report,ensure_ascii=False)),('delivery_retry:'+rid,str(now))])
+                ap.pending_report=report
+                ap.pending_report_ts=now
+                return True
         if unsent:
             # One retry of the original report revision under the original ID,
             # only if the durable send permit was never granted.

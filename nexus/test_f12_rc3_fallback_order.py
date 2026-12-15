@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 from nexus_orchestrator import AutopilotController, OrchestratorStore, _codex_execution_started
 from nexus_opencode import text_fallback_detailed
+from nexus_opencode_project import Result
 
 
 class FallbackOrderTests(unittest.TestCase):
@@ -25,7 +26,7 @@ class FallbackOrderTests(unittest.TestCase):
         self.calls = []
         def codex(*args, **kwargs):
             self.calls.append('CODEX')
-            return dict(ok=False, response='', session_id=None,
+            return dict(ok=False, response='', session_id=None,execution_started=False,
                         error='Usage limit reached for Codex')
         def local(*args, **kwargs):
             self.calls.append('ORNITH')
@@ -43,10 +44,14 @@ class FallbackOrderTests(unittest.TestCase):
             scope='LOCAL_AND_GIT', prompt=prompt)], auto_approve=True)
 
     def run_with(self, result):
-        def opencode(*args, **kwargs):
+        def opencode(job,cancel):
             self.calls.append('OPENCODE')
-            return result
-        with patch('nexus_opencode.text_fallback_detailed', side_effect=opencode):
+            self.assertEqual(job['mode'],'TEXT')
+            if result['ok']:
+                return Result('SUCCESS','CONFIRMED',False,'TEXT_ONLY_OBSERVED',
+                              evidence={'delivery':'TEXT_ONLY','text':result['response']})
+            return Result('BLOCKED','NONE',True,result['code'])
+        with patch('nexus_opencode_host.run_host', side_effect=opencode):
             self.ap.step_once()
 
     def test_explicit_codex_even_when_configured_secondary(self):
@@ -69,21 +74,22 @@ class FallbackOrderTests(unittest.TestCase):
         self.ap.codex_runner = Mock(return_value=dict(ok=True, response='Done',
             session_id=None, error=None))
         self.add()
-        with patch('nexus_opencode.text_fallback_detailed') as opencode:
+        with patch('nexus_opencode_host.run_host') as opencode:
             self.ap.step_once()
         opencode.assert_not_called()
         self.assertEqual(self.store.get('M-FALLBACK')['actual_executor'], 'CODEX_1')
 
     def test_coding_fallback_uses_existing_engineering_executor(self):
-        self.add('Modify files in the authorized workspace.')
-        self.store.set_setting('engineering:M-FALLBACK', '{"fixture":"local authorization"}')
-        with patch('nexus_opencode.fallback_preflight', return_value=None), patch(
-                'nexus_engineering.dispatch', return_value=True) as engineering, patch(
-                'nexus_opencode.text_fallback_detailed') as text:
+        self.add('NEXUS_ENGINEERING: {"source_ref":"main","source_path":"nexus/code.py"}\nModify files in the authorized workspace.')
+        outcome=Result('SUCCESS','CONFIRMED',False,'LOCAL_EXECUTION_OBSERVED')
+        with patch('nexus_opencode_host.run_host',return_value=outcome) as engineering:
             self.ap.step_once()
         engineering.assert_called_once()
-        self.assertEqual(engineering.call_args.kwargs['replaces_attempt'], 'M-FALLBACK-ATT-1')
-        text.assert_not_called()
+        job=engineering.call_args.args[0]
+        self.assertEqual(job['mode'],'ENGINEERING')
+        self.assertEqual(job['attempt_id'],'M-FALLBACK-ATT-2')
+        row=self.store.get('M-FALLBACK')
+        self.assertEqual((row['actual_executor'],row['state']),('OPENCODE','RESULT_READY'))
         self.assertEqual(self.calls, ['CODEX'])
 
     def test_quota_rejection_with_thread_but_no_work_can_fallback(self):
@@ -104,7 +110,7 @@ class FallbackOrderTests(unittest.TestCase):
         self.ap.codex_runner = Mock(return_value=dict(ok=False, response='', session_id='fixture',
             execution_started=True, error='Usage limit reached for Codex'))
         self.add()
-        with patch('nexus_opencode.text_fallback_detailed') as opencode:
+        with patch('nexus_opencode_host.run_host') as opencode:
             self.ap.step_once()
         opencode.assert_not_called()
         self.assertEqual(self.store.get('M-FALLBACK')['state'], 'UNCERTAIN')
@@ -153,9 +159,15 @@ class FallbackOrderTests(unittest.TestCase):
 
     def test_local_resources_are_not_silently_transmitted(self):
         self.add('Verifică fișierele din workspace.')
-        self.run_with(dict(ok=True, response='Must not run', code='OK'))
-        self.assertEqual(self.calls, ['CODEX', 'ORNITH'])
-        self.assertIn('LOCAL_RESOURCES_REQUIRED', self.store.get('M-FALLBACK')['reallocation_reason'])
+        with patch('nexus_opencode_host.run_host') as host:
+            self.ap.step_once()
+        host.assert_not_called()
+        # The integrated route requires a source contract for engineering.
+        # Neither text-only OpenCode nor unpinned Ornith may reinterpret it.
+        self.assertEqual(self.calls,['CODEX'])
+        row=self.store.get('M-FALLBACK')
+        self.assertEqual(row['state'],'BLOCKED')
+        self.assertIn('COORDINATOR_SOURCE_CONTRACT_REQUIRED',row['response'])
 
     def test_last_reserve_disabled_keeps_failure_reason(self):
         self.store.set_setting('ollama_fallback', '0')
@@ -170,7 +182,7 @@ class FallbackOrderTests(unittest.TestCase):
         self.ap.codex_runner = Mock(return_value=dict(ok=False, response='partial',
             session_id=None, error='Execution failed'))
         self.add()
-        with patch('nexus_opencode.text_fallback_detailed') as opencode:
+        with patch('nexus_opencode_host.run_host') as opencode:
             self.ap.step_once()
         opencode.assert_not_called()
         self.assertEqual(self.store.get('M-FALLBACK')['state'], 'FAILED')

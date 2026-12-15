@@ -13,7 +13,7 @@ from nexus_opencode_project import HEX, _valid_branch
 
 def prepare_clone(source: Path, destination: Path, branch: str, base: str,
                   *, deadline: float, cancel, data_clearance,
-                  source_branch=None, requested_path=None, expected_blob=None):
+                  source_branch=None, requested_path=None, expected_blob=None, receipt=None):
     """Clone a trusted local NAZERA mirror; caller owns source authorization.
 
     data_clearance(clone, base) is a standing policy check of the committed
@@ -86,12 +86,15 @@ def prepare_clone(source: Path, destination: Path, branch: str, base: str,
                 if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)
                         or stat.S_ISLNK(info.st_mode)):
                     raise ValueError("special file")
-        if requested_path is not None:
-            file_evidence(destination, base, requested_path, expected_blob, git)
+        requested = (file_evidence(destination, base, requested_path, expected_blob, git)
+                     if requested_path is not None else None)
         if data_clearance(destination, base) is not True:
             raise ValueError("data clearance unavailable")
         if cancel.is_set() or time.time() >= deadline:
             raise RuntimeError("cancelled")
+        if receipt is not None:
+            receipt.update(source_ref=source_branch, source_commit=base, work_branch=branch,
+                           requested_file=requested)
         return destination
     except BaseException:
         if made:

@@ -685,7 +685,7 @@ class OrchestratorStore:
                         skipped.append(mid)
                         continue
 
-                    state = 'APPROVED' if (auto_approve and agent not in ('UNKNOWN','OPENCODE')) else 'PENDING_APPROVAL'
+                    state = 'APPROVED' if (auto_approve and agent != 'UNKNOWN') else 'PENDING_APPROVAL'
                     self.db.execute(
                         'INSERT INTO missions(id, agent, requested_agent, actual_executor, scope, model, reasoning, '
                         'prompt, prompt_hash, depends_on, reason, state, source, attempts, created, updated) '
@@ -828,11 +828,8 @@ class OrchestratorStore:
                     raise ValueError('Misiunea este retrasă, înlocuită sau oprită.')
                 if row['agent'] == 'UNKNOWN':
                     raise ValueError('Atribuie un agent valid înainte de aprobare.')
-                if row['agent']=='OPENCODE':
-                    approval=json.loads(self.get_setting('engineering:'+mission_id) or '{}')
-                    if (browser_retry or approval.get('identity')!=row['prompt_hash']
-                            or approval.get('attempt')!=int(row['attempts'] or 0)+1):
-                        raise ValueError('OpenCode necesită autorizare locală pentru această încercare.')
+                if row['agent']=='OPENCODE' and (browser_retry or int(row['attempts'] or 0)):
+                    raise ValueError('OpenCode: încercarea existentă necesită reconciliere sau mandat nou.')
                 allowed = ('DISPATCHED',) if browser_retry else ('PENDING_APPROVAL','FAILED','BLOCKED','CANCELLED')
                 if row['state'] not in allowed or (browser_retry and (
                     row['agent'].startswith('CODEX') or row['agent'] in ('OLLAMA_LOCAL', 'NEMOTRON')
@@ -850,7 +847,7 @@ class OrchestratorStore:
     def approve_all(self):
         count = 0
         for row in self.list_missions('PENDING_APPROVAL', include_local_chat=False):
-            if row['agent'] not in ('UNKNOWN','OPENCODE'):
+            if row['agent'] != 'UNKNOWN':
                 self.approve(row['id'])
                 count += 1
         return count
@@ -2648,9 +2645,11 @@ class AutopilotController:
                 self.on_change()
                 return
             if m['agent']=='OPENCODE':
-                from nexus_engineering import dispatch
+                from nexus_engineering import dispatch, record_dispatch_result
                 if not cancel_event.is_set():
-                    dispatch(self,m,cancel_event)
+                    attempt, outcome = dispatch(self,m,cancel_event)
+                    if attempt:
+                        record_dispatch_result(self,mid,attempt,outcome)
                 return
             # One mission route: Codex → OpenCode → Ornith. Legacy primary/
             # secondary provider presets do not participate in dispatch.
@@ -2667,17 +2666,6 @@ class AutopilotController:
                 self._set_status(f'Blocat preflight [{mid}]: {artifact_reason}')
                 self.on_change()
                 return
-            for art in required:
-                if art['name'].lower().endswith('.zip'):
-                    try:
-                        self.store.artifacts.transfer_artifact(art['artifact_id'], ws, m['agent'])
-                    except (OSError, ValueError) as exc:
-                        reason = f'Transfer obligatoriu eșuat: {exc}'
-                        self.store.log(mid, 'PREFLIGHT_FAILED', reason)
-                        self.store.record_result(mid, '', state='BLOCKED', error=reason)
-                        self._set_status(f'Blocat preflight [{mid}]: {reason}')
-                        self.on_change()
-                        return
             attempt_id = self.store.mark_dispatched(mid, 'Autopilot', actual_executor=m['agent'])
             if not attempt_id:
                 return
@@ -2686,16 +2674,6 @@ class AutopilotController:
             m = dict(m, attempt_id=attempt_id)
             execution_prompt = operational_delivery_prompt(m, self.store)
 
-            # NX-17: Mandatory preflight before local execution
-            pre_ok, pre_reason = preflight_local_execution(
-                m, ws, sb, available_tools=self.available_tools, artifact_store=self.store.artifacts
-            )
-            if not pre_ok:
-                self.store.log(mid, 'PREFLIGHT_FAILED', pre_reason)
-                self.store.record_result(mid, '', state='BLOCKED', error=f'Preflight eșuat: {pre_reason}')
-                self._set_status(f'Blocat preflight [{mid}]: {pre_reason}')
-                self.on_change()
-                return
 
             def _run_ornith(reallocation_reason):
                 if cancel_event.is_set():
@@ -2826,66 +2804,84 @@ class AutopilotController:
                     self.store.record_result(mid, '', state='BLOCKED', error=reason_msg)
                     self.on_change()
                     return
-                # OpenCode has its own eligibility and authorization. Do not
-                # use the last-resort Ornith preflight as a gate for OpenCode.
+                # OpenCode's full project route does not depend on Codex's
+                # active checkout or the final Ornith preflight.
                 from nexus_local_agent import mission_required_tools
-                from nexus_opencode import text_fallback_detailed
+                from nexus_opencode_host import MARKER, blocked
+                from nexus_engineering import dispatch as dispatch_engineering, record_dispatch_result
+                from nexus_opencode import text_fallback_detailed, fallback_preflight
                 reason_msg = redact_secrets(str(reason_msg))[:600]
                 self.store.log(mid, 'CODEX_UNAVAILABLE', reason_msg)
                 self.store.add_chat_msg(mid, 'err', 'Codex indisponibil: ' + reason_msg)
-                op_reason = ''
-                if self.store.get_setting('opencode_text_fallback', '0') != '1':
-                    op_reason = 'NOT_AUTHORIZED: OpenCode/Gemini nu este autorizat în Prima rezervă.'
-                elif (required or mission_required_tools(m['prompt'])
+                local_task = (MARKER in m['prompt'] or bool(required or mission_required_tools(m['prompt']))
                         or m.get('depends_on') not in (None, '', '[]', [])
-                        or re.search(r'(?i)\b(?:git|workspace|fișier\w*|fisier\w*|files?|folder\w*|repo\w*|terminal|shell|commit|push|deploy|instaleaz[ăa]|ruleaz[ăa]|execut[ăa]|execute|run|modific[ăa]|editeaz[ăa]|șterge|salveaz[ăa])\b', m['prompt'])):
-                    # Use the same engineering executor as an explicit OPENCODE
-                    # mission, if a local snapshot approval is already bound to
-                    # the original Codex attempt. Never export arbitrary files.
-                    from nexus_opencode import fallback_preflight
-                    from nexus_engineering import dispatch as dispatch_engineering
-                    if redact_secrets(m['prompt']) != m['prompt']:
-                        op_reason = 'SENSITIVE_TEXT: transferul extern al mandatului a fost refuzat.'
-                    elif self.store.get_setting('engineering:'+mid):
-                        rejected = fallback_preflight(self.store, cancel_event)
-                        if rejected:
-                            op_reason = rejected['code'] + ': ' + rejected['detail']
-                        elif dispatch_engineering(self, m, cancel_event, replaces_attempt=attempt_id,
-                                                  reallocation_reason='Codex indisponibil: ' + reason_msg):
-                            # The engineering executor claimed the attempt and
-                            # owns its result. Do not replay an uncertain effect.
-                            return
-                        else:
-                            op_reason = 'ENGINEERING_AUTHORIZATION_INVALID: snapshot, mandat sau încercare neconforme.'
-                    else:
-                        op_reason = ('LOCAL_RESOURCES_REQUIRED: OpenCode engineering necesită snapshotul local '
-                                     'autorizat pentru acest mandat; nu transfer implicit fișierele.')
-                elif redact_secrets(m['prompt']) != m['prompt']:
-                    op_reason = 'SENSITIVE_TEXT: transferul extern al textului a fost refuzat.'
-                elif not cancel_event.is_set():
-                    replacement = self.store.mark_dispatched(
-                        mid, 'OpenCode · prima rezervă', actual_executor='OPENCODE',
-                        reallocation_reason='Codex indisponibil: ' + reason_msg, replaces_attempt=attempt_id)
+                        or re.search(r'(?i)\b(?:git|workspace|fișier\w*|fisier\w*|files?|folder\w*|repo\w*|terminal|shell|commit|push|deploy|instaleaz[ăa]|ruleaz[ăa]|execut[ăa]|execute|run|modific[ăa]|editeaz[ăa]|șterge|salveaz[ăa])\b', m['prompt']))
+                op_reason = ''
+                if re.search(r'(?i)\b(?:no\s+(?:opencode|gemini)|f[aă]r[aă]\s+(?:opencode|gemini)|nu\s+realoca\s+(?:spre|la)\s+(?:opencode|gemini))\b',m['prompt']):
+                    op_reason='OPENCODE_EXCLUDED_BY_MANDATE'
+                elif local_task:
+                    replacement,outcome=dispatch_engineering(
+                        self,m,cancel_event,replaces_attempt=attempt_id,
+                        reallocation_reason='Codex indisponibil: '+reason_msg)
                     if not replacement:
+                        # No authority to claim a replacement is not permission
+                        # to launch another executor.
                         return
-                    attempt_id = replacement
-                    self._step_claim = (mid, replacement)
-                    self.store.log(mid, 'OPENCODE_FALLBACK_STARTED', 'Prima rezervă · text izolat · maximum 3 apeluri.')
-                    self._set_status(f'OpenCode · Gemini execută {mid}')
+                    attempt_id=replacement
+                    if not (outcome.status=='BLOCKED' and outcome.effect=='NONE' and outcome.fallback_safe):
+                        record_dispatch_result(self,mid,attempt_id,outcome)
+                        return
+                    op_reason=outcome.reason_code
+                    # Ornith's current tool route cannot guarantee the pinned
+                    # source tree or GIT branch of this engineering mandate.
+                    # Never silently reinterpret it as a different workspace.
+                    record_dispatch_result(self,mid,attempt_id,outcome)
+                    self.store.log(mid,'FALLBACK_INELIGIBLE','ORNITH_SOURCE_CONTRACT_UNSUPPORTED: '+op_reason)
+                    return
+                elif self.store.get_setting('opencode_text_fallback','0')!='1':
+                    op_reason='NOT_AUTHORIZED: OpenCode text-only disabled.'
+                elif redact_secrets(m['prompt'])!=m['prompt']:
+                    self.store.record_result(mid,'',state='BLOCKED',error='SENSITIVE_TEXT')
                     self.on_change()
-                    try:
-                        result = text_fallback_detailed(self.store, m['prompt'], cancel_event)
-                    except Exception as exc:
-                        result = dict(ok=False, code=type(exc).__name__, detail='Eroare transport OpenCode.')
-                    if cancel_event.is_set() or result.get('code') == 'CANCELLED':
-                        self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
-                        self.on_change()
-                        return
-                    if result.get('ok') and result.get('response'):
-                        self.store.record_result(mid, result['response'], state='RESULT_READY')
-                        self.on_change()
-                        return
-                    op_reason = str(result.get('code') or 'NO_USABLE_RESULT') + ': ' + str(result.get('detail') or 'Fără rezultat.')
+                    return
+                else:
+                    # Explicitly text-only legacy transport, never an engineering
+                    # result. Require independent free-only readiness before it.
+                    from nexus_opencode_host import text_readiness
+                    rejected=text_readiness()
+                    if rejected:
+                        op_reason=rejected
+                        if rejected not in ('DAILY_LIMIT','RPM_LIMIT','TPM_LIMIT','QUOTA_COOLDOWN','PROVIDER_UNAVAILABLE','MISSING_WSL','MISSING_ISOLATED_CLI','WSL_HOST_NOT_CONFIGURED'):
+                            self.store.record_result(mid,'',state='BLOCKED',error=op_reason)
+                            self.on_change()
+                            return
+                    else:
+                        pre=fallback_preflight(self.store,cancel_event)
+                        if pre:
+                            op_reason=str(pre['code'])+': '+str(pre['detail'])
+                        elif not cancel_event.is_set():
+                            replacement=self.store.mark_dispatched(
+                                mid,'OpenCode · text only',actual_executor='OPENCODE',
+                                reallocation_reason='Codex indisponibil: '+reason_msg,replaces_attempt=attempt_id)
+                            if not replacement:
+                                return
+                            attempt_id=replacement
+                            self._step_claim=(mid,replacement)
+                            self.store.log(mid,'OPENCODE_FALLBACK_STARTED','Text-only; no engineering tools.')
+                            try:
+                                result=text_fallback_detailed(self.store,m['prompt'],cancel_event)
+                            except Exception:
+                                result=dict(ok=False,code='TRANSPORT_UNKNOWN')
+                            if cancel_event.is_set() or result.get('code')=='CANCELLED':
+                                self.store.record_result(mid,'',state='CANCELLED',error='Oprit de utilizator')
+                            elif result.get('ok') and result.get('response'):
+                                self.store.record_result(mid,result['response'],state='RESULT_READY')
+                            else:
+                                # Legacy text transport does not attest whether
+                                # execution began; do not infer no effect.
+                                self.store.record_result(mid,'',state='UNCERTAIN',error='OpenCode text: '+str(result.get('code') or 'UNKNOWN'))
+                            self.on_change()
+                            return
                 if cancel_event.is_set():
                     self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
                     self.on_change()
@@ -2897,7 +2893,7 @@ class AutopilotController:
                 self._set_status(f'OpenCode indisponibil [{mid}]: {op_reason}')
                 self.on_change()
                 chain = 'Codex: ' + reason_msg + ' | OpenCode: ' + op_reason
-                if not self.store.local_fallback_allowed() or re.search(
+                if required or not self.store.local_fallback_allowed() or re.search(
                         r'(?i)\b(?:no\s+(?:ollama|ornith)|f[aă]r[aă]\s+(?:ollama|ornith)|nu\s+realoca\s+(?:spre|la)\s+(?:ollama|ornith))\b', m['prompt']):
                     full_error = chain + ' | Ornith: rezervă locală dezactivată sau interzisă prin mandat.'
                     self.store.record_result(mid, '', state='BLOCKED', error=full_error)
@@ -2919,6 +2915,27 @@ class AutopilotController:
                 _try_codex_fallback(self.codex_block_reason or 'Codex fără credite / limită de utilizare atinsă')
                 return
 
+            for art in required:
+                if art['name'].lower().endswith('.zip'):
+                    try:
+                        self.store.artifacts.transfer_artifact(art['artifact_id'], ws, m['agent'])
+                    except (OSError, ValueError) as exc:
+                        reason = f'Transfer obligatoriu eșuat: {exc}'
+                        self.store.log(mid, 'PREFLIGHT_FAILED', reason)
+                        self.store.record_result(mid, '', state='BLOCKED', error=reason)
+                        self._set_status(f'Blocat preflight [{mid}]: {reason}')
+                        self.on_change()
+                        return
+            # NX-17: Mandatory preflight before local execution
+            pre_ok, pre_reason = preflight_local_execution(
+                m, ws, sb, available_tools=self.available_tools, artifact_store=self.store.artifacts
+            )
+            if not pre_ok:
+                self.store.log(mid, 'PREFLIGHT_FAILED', pre_reason)
+                self.store.record_result(mid, '', state='BLOCKED', error=f'Preflight eșuat: {pre_reason}')
+                self._set_status(f'Blocat preflight [{mid}]: {pre_reason}')
+                self.on_change()
+                return
             default_cm = self.store.get_setting('codex_model', 'default')
             default_cr = self.store.get_setting('codex_reasoning', 'default')
             m_model = m.get('model') if (m.get('model') and m.get('model') != 'default') else default_cm

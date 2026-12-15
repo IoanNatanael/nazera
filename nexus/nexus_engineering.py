@@ -1,4 +1,4 @@
-"""Operator-approved, explicit public file snapshots for the OpenCode executor."""
+"""Project engineering dispatch; historical snapshot helpers are qualification-only."""
 import base64, hashlib, json, os, re, subprocess, time, uuid
 from pathlib import Path
 from nexus_opencode import run, sandbox, LAB
@@ -78,6 +78,125 @@ def authorize(store,mid,*,root,read,write,criteria,restrictions,remaining,reserv
     return data
 
 def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None):
+    """Claim the existing ledger attempt, run M149, and return a typed outcome.
+
+    A fallback caller may continue ONLY on a proven no-effect eligible block.
+    No file snapshot or per-mission approval is consumed by this route.
+    """
+    from dataclasses import asdict, replace
+    from aml.operation_actions import coordinator_execution_paused, mission_retired, is_held
+    from aml.stop_control import stop_fenced
+    from nexus_governance import is_coordinator_source
+    from nexus_opencode_host import mandate, HostBlocked, blocked, run_host, CombinedCancel
+    from nexus_redaction import redact_obj, redact_secrets
+    store,mid=ap.store,m['id']
+    def fenced():
+        row=store.get(mid)
+        return (not row or coordinator_execution_paused(store)
+                or mission_retired(store,mid) or stop_fenced(store,row) or is_held(store,row))
+    combined=CombinedCancel(cancel.is_set,fenced)
+    if combined.is_set():
+        return None,blocked('STOP_OR_PAUSE',status='CANCELLED')
+    if not is_coordinator_source(m.get('source')):
+        return None,blocked('MANDATE_AUTHORITY_MISMATCH')
+    attempt=store.mark_dispatched(mid,'OpenCode · project engineering',actual_executor='OPENCODE',
+                                  replaces_attempt=replaces_attempt,reallocation_reason=reallocation_reason)
+    if not attempt:
+        return None,blocked('ATTEMPT_NOT_CLAIMED')
+    ap._step_claim=(mid,attempt)
+    result=blocked('ENGINEERING_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
+    try:
+        # Dependencies that are not in the authorized source tree cannot be
+        # silently copied into a Gemini workspace.
+        from nexus_orchestrator import required_artifacts_preflight
+        ready,_,required=required_artifacts_preflight(store.artifacts,m)
+        if not ready or required or m.get('depends_on') not in (None,'','[]',[]):
+            result=blocked('COORDINATOR_DEPENDENCIES_REQUIRED')
+        elif redact_secrets(m['prompt'])!=m['prompt']:
+            result=blocked('SENSITIVE_MANDATE')
+        else:
+            mandate(m)  # malformed source/delivery contracts are typed blocks
+            if combined.is_set():
+                result=blocked('STOP_OR_PAUSE',status='CANCELLED')
+            else:
+                job=dict(mission_id=mid,attempt_id=attempt,scope=m['scope'],prompt=m['prompt'],
+                         model=m.get('model','default') if m['agent']=='OPENCODE' else 'default',
+                         deadline=time.time()+3600)
+                # Record the exact dispatch identity for recovery; this is
+                # metadata in the existing store, not a second authority ledger.
+                store.set_setting('engineering_job:'+attempt,json.dumps(job,ensure_ascii=False))
+                store.log(mid,'OPENCODE_STARTED',attempt)
+                ap._set_status(f'OpenCode · Gemini execută {mid}')
+                ap.on_change()
+                result=run_host(job,combined)
+    except HostBlocked as exc:
+        result=blocked(exc.code,exc.fallback)
+    except Exception:
+        result=blocked('ENGINEERING_EXECUTION_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
+    if combined.is_set():
+        # A confirmed result remains available as evidence, but must not be
+        # reported as accepted/completed after withdrawal or STOP.
+        result=replace(result,status='CANCELLED',fallback_safe=False,
+                       reason_code='STOP_OR_PAUSE',evidence=dict(result.evidence,original_status=result.status,
+                       original_reason=result.reason_code))
+    try:
+        data=redact_obj(asdict(result))
+        store.set_setting('engineering_result:'+attempt,json.dumps(data,ensure_ascii=False))
+    except Exception:
+        result=blocked('ENGINEERING_RESULT_PERSISTENCE_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
+    return attempt,result
+
+
+def record_dispatch_result(ap,mid,attempt,result):
+    """Normal mission result/report pipeline; fence stale attempt writes."""
+    from dataclasses import asdict
+    from nexus_redaction import redact_obj
+    from aml.operation_actions import mission_retired
+    from aml.stop_control import stop_fenced
+    state={'SUCCESS':'RESULT_READY','FAILED':'FAILED','BLOCKED':'BLOCKED',
+           'UNCERTAIN':'UNCERTAIN','CANCELLED':'CANCELLED'}.get(result.status,'UNCERTAIN')
+    if result.effect=='UNKNOWN' and state not in ('CANCELLED','UNCERTAIN'):
+        state='UNCERTAIN'
+    if result.status=='SUCCESS' and result.effect!='CONFIRMED':
+        state='UNCERTAIN'
+    data=redact_obj(asdict(result))
+    detail='OpenCode/Gemini — engineering evidence (not Coordinator acceptance)\n'+json.dumps(
+        data,ensure_ascii=False,indent=2)
+    if result.reason_code.startswith('COORDINATOR_'):
+        detail+='\nCoordinator: supply one NEXUS_ENGINEERING: JSON line with source_ref, optional source_commit/source_path/source_blob, work_branch (required for GIT), delivery LOCAL/GIT, tests argv lists, refresh_source; or resolve required dependencies. No operator approval requested.'
+    store=ap.store
+    with store._lock:
+        row=store.get(mid)
+        if (row and row['attempt_id']==attempt and row['state'] in ('DISPATCHED','RUNNING')
+                and not mission_retired(store,mid) and not stop_fenced(store,row)):
+            store.record_result(mid,detail,state=state,error=None if state=='RESULT_READY' else result.reason_code)
+        else:
+            store.log(mid,'OPENCODE_RESULT_RETAINED',attempt+': '+result.reason_code)
+    ap.on_change()
+
+
+def reconcile_saved_attempt(ap,mission,cancel):
+    """Read-only integration hook for M150 recovery; never call an executor.
+
+    Return False when exact attempt/identity/final evidence is unavailable.
+    Worker I owns the transition from UNCERTAIN to an observed result.
+    """
+    from nexus_opencode_project import Result
+    attempt=mission.get('attempt_id')
+    if not attempt or mission.get('actual_executor')!='OPENCODE':
+        return None
+    try:
+        job=json.loads(ap.store.get_setting('engineering_job:'+attempt) or '{}')
+        saved=json.loads(ap.store.get_setting('engineering_result:'+attempt) or '{}')
+        if (job.get('mission_id')!=mission['id'] or job.get('attempt_id')!=attempt
+                or job.get('prompt')!=mission.get('prompt') or job.get('scope')!=mission.get('scope')):
+            return None
+        return Result(**saved)
+    except (ValueError,TypeError,KeyError):
+        return None
+
+
+def dispatch_snapshot_fixture(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None):
     """The one engineering executor, also usable for an authorized Codex fallback.
 
     Return False before dispatch if the fallback has no current exact snapshot

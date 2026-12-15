@@ -1,6 +1,7 @@
 """Operational dialogue over the existing Coordinator channel. No model tools or dispatch."""
 import hashlib
 import json
+from pathlib import Path
 import re
 import threading
 import time
@@ -78,7 +79,9 @@ class CoordinatorDialogue:
         self.guard = threading.Lock()
 
     def enabled(self):
-        return (not self.b._closed and self.ap.enabled and not read_dict(self.store,'coordinator_last_receipt').get('roadmap_complete',False)
+        receipt=read_dict(self.store,'coordinator_last_receipt')
+        return (not self.b._closed and self.ap.enabled and not receipt.get('roadmap_complete',False)
+                and receipt.get('control_status',receipt.get('status')) not in ('STOP','PAUSE')
                 and not self.ap.report_load_error
                 and self.store.get_setting('nexus_dialog_mode', 'local') in ('local', 'rules')
                 and self.store.get_setting('auto_sync_coordinator', '1') == '1')
@@ -148,26 +151,56 @@ class CoordinatorDialogue:
                 lines.append(time.strftime('%d.%m %H:%M', time.localtime(stamp)) + '  ' + label + '\n' + redact_secrets(detail))
             return '\n\n'.join(lines)
 
+    def fault_identity(self,component,exc):
+        """Only source location and exception type; never message or locals."""
+        root=Path(__file__).resolve().parents[1]
+        name=type(exc).__name__
+        location='unknown'
+        version='unknown'
+        tb=exc.__traceback__
+        while tb:
+            try:
+                path=Path(tb.tb_frame.f_code.co_filename).resolve()
+                relative=path.relative_to(root)
+                if path.suffix=='.py':
+                    location=str(relative).replace('\\','/')+':'+str(tb.tb_lineno)
+                    version=hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+            except (OSError,ValueError):
+                pass
+            tb=tb.tb_next
+        if version=='unknown':
+            # For a synthetic/no-traceback observation, pin the monitoring
+            # code itself. No claims about a diagnosed root cause.
+            version=hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:16]
+        return f'{component}-{name}-{location}-{version}'
+
     def failure(self, component, exc=None):
         with self.guard:
             if exc is None:
                 self.errors.pop(component, None)
                 return
-            name = type(exc).__name__
-            old, count, _ = self.errors.get(component, ('', 0, 0))
-            count = count + 1 if old == name else 1
-            self.errors[component] = (name, count, self.clock())
-        if count == 2:
-            self.store.log(None, 'DIALOGUE_INCIDENT', f'{component} · {name}. Verific din nou înainte de escaladare.')
+            identity=self.fault_identity(component,exc)
+            old,count,_=self.errors.get(component,('',0,0))
+            count=count+1 if old==identity else 1
+            self.errors[component]=(identity,count,self.clock())
+        if count==2:
+            self.store.log(None,'DIALOGUE_INCIDENT',identity+'. Recurență observată; cauza rădăcină încă neconfirmată.')
 
     def live_issues(self):
         with self.guard:
-            issues = [k + '-' + name for k, (name, count, stamp) in self.errors.items()
-                      if count >= 2 and 0 <= self.clock() - stamp < 180]
+            issues = [identity for identity,count,stamp in self.errors.values()
+                      if count>=2 and 0<=self.clock()-stamp<180]
         for key, status in self.b._self_heal.snapshot().items():
             if key != 'tab:COORDONATOR' and status in ('EXHAUSTED', 'FAILED', 'WARNING') and re.fullmatch(r'(?:tab:[A-Z0-9_-]{1,40}|ollama)',key):
                 issues.append(key + '-' + status)
         return sorted(issues)
+
+    def maintenance_faults(self, issues):
+        # Runtime faults only; a missing tab/heartbeat/provider is not a
+        # proven software defect and must not trigger a code-change mandate.
+        with self.guard:
+            software={identity for identity,count,stamp in self.errors.values() if count>=2}
+        return sorted(set(issues)&software)
 
     def _quota_request_current(self, digest, stamp, now):
         """One genuine idle question can unblock planning; routine quota travels with REP."""
@@ -249,7 +282,8 @@ class CoordinatorDialogue:
         # This channel retains only explicit questions and distinct component faults.
         issues = [k for k in self.live_issues() if not self.store.get_setting('dialogue_seen:err:' + k)][:4]
         if issues:
-            return dict(kind='incident', keys=['err:' + k for k in issues], depth=0, incidents=issues)
+            return dict(kind='incident', keys=['err:' + k for k in issues],depth=0,
+                        incidents=issues,maintenance=self.maintenance_faults(issues))
         return None
 
     def current(self, report, origin):
@@ -317,8 +351,15 @@ class CoordinatorDialogue:
                              if CODE.fullmatch(m['id']) and CODE.fullmatch(m['agent'])]
         if case['kind'] == 'incident':
             facts = 'Am detectat un blocaj operațional persistent. ' + ', '.join(case['incidents']) + '.'
-            request = ('Propun diagnostic fără modificări. Dacă NEXUS necesită corecții, '
-                       'poți mandata Codex pentru analiză și propunere de remediere. Ce decizi?')
+            if case.get('maintenance'):
+                request=('Solicit un singur mandat de mentenanță NEXUS pentru recurențele: '
+                    + ', '.join(case['maintenance'])+
+                    '. Analizează cauza, reproduce defectul și, numai dacă se confirmă, remediază într-o ramură '
+                    'candidate/ dedicată dintr-o bază exactă, cu teste și raport. Utilizează executanții și mandatul '
+                    'de engineering obișnuit. Fără instalare, activare, merge, modificarea STOP/PAUSE sau extinderea autorității. '
+                    'Confirmă ori refuză explicit; nu relansa misiunile inițiale.')
+            else:
+                request=('Propun verificarea conexiunii/observației existente fără modificări de cod. Ce decizi?')
         else:
             facts = 'Răspund la întrebarea ta din ultima tură.'
             request = 'Propun să păstrăm sarcinile în curs și să clarificăm următorul pas.'
@@ -327,7 +368,7 @@ class CoordinatorDialogue:
                     m['id'] + ' ' + m['state'] for m in context['recent'][:4]) + '.'
         model = ''
         suggestion = ''
-        if (self.store.get_setting('nexus_dialog_mode', 'local') == 'local' and self.b.aml_enabled()
+        if (case['kind']!='incident' and self.store.get_setting('nexus_dialog_mode', 'local') == 'local' and self.b.aml_enabled()
                 and self.b.local_inference_allowed() and not self.b._brain_busy):
             try:
                 model = self.b.orchestrator_model()

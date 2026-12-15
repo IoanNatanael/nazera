@@ -471,6 +471,7 @@ class BackendAdapter(QObject):
             try:
                 self.autopilot.supervise_pending_report(time.time())
                 self.autopilot.supervise_browser_workers()
+                self.autopilot.recover_saved_engineering()
                 self.autopilot.queue_priority_review()
                 if not (self.dialogue and self.dialogue.busy):
                     self._tick_brain_auto()

@@ -2783,8 +2783,39 @@ class AutopilotController:
                     self.store.log(dm['id'], 'DISPATCHED_TIMEOUT', msg)
                 self.on_change()
 
+    def recover_saved_engineering(self, *, now=None):
+        """Read-only periodic recovery; never claim or launch an executor."""
+        from nexus_engineering import reconcile_saved_attempt, record_dispatch_result
+        now=time.monotonic() if now is None else now
+        with self._lock:
+            if not self.enabled or now<getattr(self,'_engineering_recovery_next',0):
+                return 0
+            self._engineering_recovery_next=now+60
+        rows=[m for m in self.store.list_missions('UNCERTAIN',include_local_chat=False)
+              if m.get('actual_executor')=='OPENCODE' and m.get('attempt_id')]
+        if not rows:
+            return 0
+        # Rotate a bounded batch so absent journal evidence does not starve
+        # other attempts. Local saved results work even during quiet/PAUSE.
+        rows.sort(key=lambda m:(m['created'],m['id']))
+        offset=getattr(self,'_engineering_recovery_offset',0)%len(rows)
+        batch=(rows[offset:]+rows[:offset])[:4]
+        self._engineering_recovery_offset=(offset+len(batch))%len(rows)
+        class ReadCancel:
+            def is_set(inner):
+                return not self.enabled or self._stop_ev.is_set()
+        changed=0
+        for row in batch:
+            if not self.enabled:
+                break
+            result=reconcile_saved_attempt(self,row,ReadCancel())
+            if result is not None:
+                changed+=bool(record_dispatch_result(self,row['id'],row['attempt_id'],result,recovery=True))
+        return changed
+
     def _run_step(self, cancel_event):
         now = time.time()
+        self.recover_saved_engineering()
         self.supervise_pending_report(now)
         self.supervise_browser_workers(now)
         if self.queue_priority_review():

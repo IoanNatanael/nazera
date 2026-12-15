@@ -155,7 +155,10 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
                          deadline=time.time()+3600,mode=mode)
                 # Record the exact dispatch identity for recovery; this is
                 # metadata in the existing store, not a second authority ledger.
-                store.set_setting('engineering_job:'+attempt,json.dumps(job,ensure_ascii=False))
+                with store._lock, store.db:
+                    store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+                        [('engineering_job:'+attempt,json.dumps(job,ensure_ascii=False)),
+                         ('engineering_job_digest:'+attempt,job_digest(job))])
                 store.log(mid,'OPENCODE_STARTED',attempt+' '+mode)
                 ap._set_status(f'OpenCode · Gemini execută {mid}')
                 ap.on_change()
@@ -172,7 +175,10 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
                        original_reason=result.reason_code))
     try:
         data=redact_obj(asdict(result))
-        store.set_setting('engineering_result:'+attempt,json.dumps(data,ensure_ascii=False))
+        with store._lock, store.db:
+            store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+                [('engineering_result:'+attempt,json.dumps(data,ensure_ascii=False)),
+                 ('engineering_result_job_digest:'+attempt,store.get_setting('engineering_job_digest:'+attempt,'') or '')])
     except Exception:
         result=blocked('ENGINEERING_RESULT_PERSISTENCE_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
     finally:
@@ -180,7 +186,7 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
     return attempt,result
 
 
-def record_dispatch_result(ap,mid,attempt,result):
+def record_dispatch_result(ap,mid,attempt,result,*,recovery=False):
     """Normal mission result/report pipeline; fence stale attempt writes."""
     from dataclasses import asdict
     from nexus_redaction import redact_obj
@@ -201,33 +207,96 @@ def record_dispatch_result(ap,mid,attempt,result):
     store=ap.store
     with store._lock:
         row=store.get(mid)
-        if (row and row['attempt_id']==attempt and row['state'] in ('DISPATCHED','RUNNING')
-                and not mission_retired(store,mid) and not stop_fenced(store,row)):
-            store.record_result(mid,detail,state=state,error=None if state=='RESULT_READY' else result.reason_code)
-        else:
+        if not row or row['attempt_id']!=attempt or row['actual_executor']!='OPENCODE':
+            if not recovery:
+                store.log(mid,'OPENCODE_RESULT_RETAINED',attempt+': '+result.reason_code)
+            return False
+        retired=mission_retired(store,mid) or stop_fenced(store,row)
+        if recovery:
+            if row['state']!='UNCERTAIN':
+                return False
+            if retired:
+                state='UNCERTAIN'
+                detail+='\nMandat închis/oprit; dovezi tardive numai pentru informare, fără reactivare.'
+        elif retired or row['state'] not in ('DISPATCHED','RUNNING'):
             store.log(mid,'OPENCODE_RESULT_RETAINED',attempt+': '+result.reason_code)
+            return False
+        error=None if state=='RESULT_READY' else result.reason_code
+        if row.get('response')==detail and row.get('error')==error and row['state']==state:
+            return False
+        store.record_result(mid,detail,state=state,error=error)
     ap.on_change()
+    return True
+
+
+def job_digest(job):
+    return sha(json.dumps(job,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode('utf-8'))
 
 
 def reconcile_saved_attempt(ap,mission,cancel):
-    """Read-only integration hook for M150 recovery; never call an executor.
-
-    Return False when exact attempt/identity/final evidence is unavailable.
-    Worker I owns the transition from UNCERTAIN to an observed result.
-    """
+    """Recover exact persisted evidence. Optional host lookup is read-only."""
+    from dataclasses import asdict
     from nexus_opencode_project import Result
+    from nexus_redaction import redact_obj
+    from nexus_governance import is_coordinator_source
+    store=ap.store
     attempt=mission.get('attempt_id')
-    if not attempt or mission.get('actual_executor')!='OPENCODE':
+    if not attempt or mission.get('actual_executor')!='OPENCODE' or not is_coordinator_source(mission.get('source')):
         return None
-    try:
-        job=json.loads(ap.store.get_setting('engineering_job:'+attempt) or '{}')
-        saved=json.loads(ap.store.get_setting('engineering_result:'+attempt) or '{}')
-        if (job.get('mission_id')!=mission['id'] or job.get('attempt_id')!=attempt
-                or job.get('prompt')!=mission.get('prompt') or job.get('scope')!=mission.get('scope')):
+
+    def valid_result(raw):
+        try:
+            result=Result(**raw)
+        except (TypeError,ValueError):
             return None
-        return Result(**saved)
+        if (result.status not in ('SUCCESS','FAILED','BLOCKED','UNCERTAIN','CANCELLED')
+                or result.effect not in ('NONE','CONFIRMED','UNKNOWN')
+                or type(result.fallback_safe) is not bool or not isinstance(result.evidence,dict)
+                or not isinstance(result.reason_code,str) or not re.fullmatch(r'[A-Z0-9_]{1,120}',result.reason_code)
+                or (result.status=='SUCCESS' and result.effect!='CONFIRMED')):
+            return None
+        return result
+
+    try:
+        job=json.loads(store.get_setting('engineering_job:'+attempt) or '{}')
+        if (not isinstance(job,dict) or job.get('mission_id')!=mission['id'] or job.get('attempt_id')!=attempt
+                or job.get('prompt')!=mission.get('prompt') or job.get('scope')!=mission.get('scope')
+                or job.get('mode') not in ('ENGINEERING','TEXT')):
+            return None
+        digest=job_digest(job)
+        bound=store.get_setting('engineering_job_digest:'+attempt)
+        result_bound=store.get_setting('engineering_result_job_digest:'+attempt)
+        if (bound and bound!=digest) or (result_bound and result_bound!=digest):
+            return None
+        saved=valid_result(json.loads(store.get_setting('engineering_result:'+attempt) or '{}'))
     except (ValueError,TypeError,KeyError):
         return None
+    if saved and saved.status!='UNCERTAIN' and saved.effect!='UNKNOWN':
+        return saved
+    # M153 owns this optional native/WSL reader. Never substitute run_host.
+    import nexus_opencode_host
+    lookup=getattr(nexus_opencode_host,'lookup_saved_attempt',None)
+    if not callable(lookup) or cancel.is_set():
+        return saved
+    try:
+        observed=lookup(job,cancel)
+        result=valid_result(asdict(observed)) if isinstance(observed,Result) else None
+    except Exception:
+        return saved
+    if result is None:
+        return saved
+    # Recheck the exact attempt and job after the read-only I/O.
+    with store._lock, store.db:
+        current=store.get(mission['id'])
+        if (not current or current['attempt_id']!=attempt or current['actual_executor']!='OPENCODE'
+                or current.get('prompt')!=job['prompt'] or current.get('scope')!=job['scope']
+                or job_digest(json.loads(store.get_setting('engineering_job:'+attempt) or '{}'))!=digest):
+            return None
+        data=redact_obj(asdict(result))
+        store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+            [('engineering_result:'+attempt,json.dumps(data,ensure_ascii=False)),
+             ('engineering_result_job_digest:'+attempt,digest)])
+    return result
 
 
 def dispatch_snapshot_fixture(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None):

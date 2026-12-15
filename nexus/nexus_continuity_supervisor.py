@@ -228,8 +228,12 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
             ap.pending_report=report
             ap.pending_report_ts=now
             return True
+        from nexus_operational_directives import outbound_allowed, clarification_ids
+        if not outbound_allowed(store):
+            return False
+        clarifications=clarification_ids(store)
         idle=not active
-        if not (missing or rejected or unresolved or held or resolved or idle):
+        if not (missing or rejected or unresolved or held or resolved or idle or clarifications):
             return False
         # Work progress is the generation, not a changing reply hash, timestamps
         # in prose or the number of SYNC/DLG messages.
@@ -237,7 +241,7 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                   if not mission_retired(store,m['id'])]
         artifact=(resolved['artifact']['artifact_id'],resolved['artifact']['sha256']) if resolved else None
         fingerprint=sha256_text(json.dumps([sorted(progress),missing,sorted(rejected),
-            sorted(unresolved.items()),sorted(held.items()),sorted(conserved.items()),artifact],ensure_ascii=False))
+            sorted(unresolved.items()),sorted(held.items()),sorted(conserved.items()),artifact,clarifications],ensure_ascii=False))
         previous=read('continuity_last_query')
         if not operator_requested and not consultation_due(previous,fingerprint,now):
             # Retry one time under the SAME ID only if no delivery intent exists.
@@ -269,6 +273,9 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                                      (now,None,'CONTINUITY_BLOCKED',rid+': livrare neconfirmată; fără retransmitere oarbă.'))
             return False
         lines=['NEXUS — continuare / reconciliere. Nicio relansare implicită.']
+        if clarifications:
+            lines.append('Clarifică instrucțiunile neacceptate (SHA-256): '+', '.join(clarifications)+
+                         '. Folosește operational_directives cu comenzi explicite.')
         if missing:
             lines.append('Mandate indicate restante, absente local: '+', '.join(missing)+'.')
         if conserved:
@@ -302,6 +309,9 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
         with store.db:
             store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
                 [('pending_report_json',json.dumps(report,ensure_ascii=False)),('continuity_last_query',marker)])
+            for digest in clarifications:
+                store.db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
+                                 ('directive_clarification:'+digest,rid))
             store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
                              (now,None,'COORD_CONTINUITY_QUERY',rid))
         ap.pending_report=report

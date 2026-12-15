@@ -49,7 +49,7 @@ def operational_request_types(text):
     folded, explicit = _request_parts(text)
     types = explicit & REQUEST_TYPES
     ask = bool('?' in folded or re.search(
-        r'\b(?:raport\w*|verific\w*|confirm\w*|spune\w*|precizeaz\w*|comunic\w*|indica\w*|transmit\w*|furnizeaz\w*|arata\w*|enumera\w*|explica\w*|lista|report|check|confirm|list|tell|which|what|why|care|cate|cat|de ce)\b', folded))
+        r'\b(?:actualizeaz\w*|refresh|update|raport\w*|verific\w*|confirm\w*|spune\w*|precizeaz\w*|comunic\w*|indica\w*|transmit\w*|furnizeaz\w*|arata\w*|enumera\w*|explica\w*|lista|report|check|confirm|list|tell|which|what|why|care|cate|cat|de ce)\b', folded))
     if not ask:
         return sorted(types)
     def has(pattern):
@@ -113,7 +113,7 @@ def explicit_executor_request(text):
             continue
         direct = re.match(
             r'^(?:nexus\s*[,:\-]?\s*)?(?:te rog\s+)?'
-            r'(?:raport\w*|verific\w*|confirm\w*|spune\w*|precizeaz\w*|'
+            r'(?:actualizeaz\w*|refresh|update|raport\w*|verific\w*|confirm\w*|spune\w*|precizeaz\w*|'
             r'comunic\w*|indica\w*|transmit\w*|furnizeaz\w*|arata\w*|'
             r'enumera\w*|raspunde\w*|lista|ce|care|cat\w*|report|check|'
             r'confirm|list|tell|which|what|how)\b', _fold(item).strip())
@@ -247,7 +247,7 @@ def availability_report(backend, now=None):
     if not installed:
         codex = 'CLI nedetectat'
     elif cooldown > now:
-        codex = 'în pauză de cotă'
+        codex = 'în pauză de cotă până la ' + time.strftime('%Y-%m-%d %H:%M:%S %z',time.localtime(cooldown))
     elif quota_age is None or quota_age > 660 or type(quota.get('limited')) is not bool:
         codex = 'CLI detectat; cotă neconfirmată sau veche'
     elif quota['limited']:

@@ -101,6 +101,9 @@ def begin(bridge, body, briefs, snapshot):
         raise ValueError('Autopilot indisponibil.')
     with ap._lock, store._lock:
         _check(bridge, role, old)
+        from nexus_operational_directives import outbound_allowed
+        if role=='COORDONATOR' and not outbound_allowed(store):
+            raise ValueError('Rotire Coordonator suspendată prin directivă.')
         mid = body.get('mission_id')
         if mid and role != 'COORDONATOR':
             mission = store.get(mid)
@@ -173,6 +176,9 @@ def context(bridge, body, *, claim=False):
                 raise ValueError('Pagina nu corespunde transferului NAZERA.')
         granted = False
         if claim and not r.get('intent'):
+            from nexus_operational_directives import outbound_allowed
+            if r['role']=='COORDONATOR' and not outbound_allowed(store):
+                raise ValueError('Comunicare Coordonator suspendată.')
             r['intent'] = time.time()
             store.set_setting(PREFIX+r['role'],json.dumps(r,ensure_ascii=False))
             granted = True

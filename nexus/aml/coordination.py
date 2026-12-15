@@ -86,6 +86,10 @@ class CoordinatorDialogue:
     def observe(self, text, digest, origin, report, outcome):
         if not origin or not self.enabled():
             return
+        from nexus_operational_directives import parse
+        commands, _ = parse(text)
+        if 'REFRESH_CODEX' in commands:
+            return
         kinds = operational_request_types(text) if outcome != 'UNCERTAIN' else []
         explicit_quota = 'executor_status' in kinds and explicit_executor_request(text)
         if 'executor_status' in kinds and not explicit_quota:
@@ -217,13 +221,13 @@ class CoordinatorDialogue:
                 if not kinds:
                     continue
                 previous = self.store.get_setting('dialogue_seen:op:' + digest)
-                if 'executor_status' in kinds and not self._quota_standalone_allowed(record, previous, now):
+                if 'executor_status' in kinds and not record.get('durable_refresh') and not self._quota_standalone_allowed(record, previous, now):
                     # Preserve any independently requested reconciliation/status categories.
                     kinds = [kind for kind in kinds if kind != 'executor_status']
                 if not kinds:
                     continue
                 if previous:
-                    if self.store.get_setting('report_reply:' + previous):
+                    if self.store.get_setting('report_reply:' + previous) or (record.get('durable_refresh') and self.store.get_setting('delivery_intent:'+previous)):
                         continue
                     deferred = read_dict(self.store, 'deferred_report:' + previous)
                     if not deferred or now - float(deferred.get('deferred_at') or now) < 60:
@@ -231,7 +235,7 @@ class CoordinatorDialogue:
                 return dict(kind='executor_status' if kinds == ['executor_status'] else 'operational_status',
                             keys=['op:' + digest], depth=0, kinds=kinds,
                             question=record.get('text', ''), request_digest=digest,
-                            quota_digest=record.get('digest'), quota_at=record.get('at'))
+                            quota_digest=record.get('digest'), quota_at=record.get('at'), durable_refresh=bool(record.get('durable_refresh')))
         incoming = read_dict(self.store, 'dialogue_incoming')
         if (incoming.get('ask') and incoming.get('origin') == origin and incoming.get('depth', 0) < 2
                 and 0 <= now - incoming['at'] < 900
@@ -249,7 +253,8 @@ class CoordinatorDialogue:
         return None
 
     def current(self, report, origin):
-        if (not self.enabled() or report.get('dialog_origin') != origin
+        from nexus_operational_directives import outbound_allowed
+        if (not outbound_allowed(self.store,report) or not self.enabled() or report.get('dialog_origin') != origin
                 or self.clock() - report['ts'] > 180
                 or (report.get('dialog_kind') not in ('executor_status', 'operational_status') and
                     report.get('dialog_context') != self.store.get_setting('coordinator_last_hash', ''))):
@@ -257,6 +262,8 @@ class CoordinatorDialogue:
         if report['dialog_kind'] == 'executor_status':
             # Suppress old standalone quota messages queued before this policy.
             # The bridge does not retract a delivery whose send intent already exists.
+            if report.get('durable_refresh'):
+                return True
             return bool(report.get('quota_idle_explicit') and self._quota_request_current(
                 report.get('quota_digest'), report.get('quota_at'), self.clock()))
         if report['dialog_kind'] == 'operational_status':
@@ -268,7 +275,8 @@ class CoordinatorDialogue:
         return report['dialog_kind'] == 'question'
 
     def ready_origin(self):
-        if not self.enabled() or self.ap.pending_report:
+        from nexus_operational_directives import outbound_allowed
+        if not outbound_allowed(self.store) or not self.enabled() or self.ap.pending_report:
             return ''
         with self.bridge._trace_lock:
             poll = self.bridge.tab_polls.get('COORDONATOR', {})
@@ -343,7 +351,8 @@ class CoordinatorDialogue:
         if self.ready_origin() != origin:
             return False
         with self.ap._lock, self.store._lock:
-            if (self.ap.pending_report or not self.enabled() or self.case(origin) != case
+            from nexus_operational_directives import outbound_allowed
+            if (not outbound_allowed(self.store) or self.ap.pending_report or not self.enabled() or self.case(origin) != case
                     or (not direct and self.store.get_setting('coordinator_last_hash', '') != context)
                     or (model and (not self.b.local_inference_allowed() or not self.b.aml_enabled()
                                    or self.store.get_setting('nexus_dialog_mode', 'local') != 'local'))):
@@ -354,7 +363,7 @@ class CoordinatorDialogue:
                           dialog_context=context, dialog_model=model)
             quota_answer = direct and 'executor_status' in case.get('kinds', [])
             if quota_answer:
-                report.update(quota_idle_explicit=True, quota_digest=case.get('quota_digest'),
+                report.update(quota_idle_explicit=True,durable_refresh=case.get('durable_refresh',False), quota_digest=case.get('quota_digest'),
                               quota_at=case.get('quota_at'))
             with self.store.db:
                 self.store.db.execute('BEGIN IMMEDIATE')

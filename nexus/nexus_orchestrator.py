@@ -346,7 +346,7 @@ class OrchestratorStore:
         return bool(isinstance(agent, dict) and agent.get('type') == 'ChatGPT Browser'
                     and self.is_dynamic_agent_available(role))
 
-    def claim_send_intent(self, delivery_id, origin=None):
+    def claim_send_intent(self, delivery_id, origin=None, *, report=None):
         """One persistent click permit per delivery, even across browser reloads."""
         with self._lock, self.db:
             changed = self.db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
@@ -354,6 +354,9 @@ class OrchestratorStore:
             granted = bool(changed.rowcount)
             if granted and origin:
                 self.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)', ('delivery_origin:' + delivery_id, origin))
+            if granted and report is not None:
+                from nexus_operational_directives import bind
+                bind(self,report,origin)
             return granted
 
     def get(self, mission_id):
@@ -561,7 +564,7 @@ class OrchestratorStore:
                     self.db.execute('UPDATE missions SET title=? WHERE id=?', (str(title)[:120], mission_id))
 
     def add_missions(self, missions, source='coordinator', auto_approve=False, *, report_reply=None,
-                     verified_deferred=False, reply_text=None, decision=None, decision_origin=None, decision_digest=None):
+                     verified_deferred=False, reply_text=None, decision=None, decision_origin=None, decision_digest=None, live_directives=False):
         if not is_coordinator_source(source):
             raise ValueError(
                 f'NX-02: Sursa "{source}" nu este autorizată să emită misiuni. Doar Coordonatorul poate autoriza misiuni.'
@@ -589,6 +592,10 @@ class OrchestratorStore:
                         raise ValueError('Decizie contradictorie; grup respins.')
                     if not decision_origin or not decision_digest or not reply_text or sha256_text(reply_text) != decision_digest:
                         raise ValueError('Decizie fără proveniență și hash verificabile.')
+                    if live_directives and not verified_deferred and source=='bridge:json_direct':
+                        from nexus_operational_directives import apply
+                        apply(self,reply_text,decision_digest,decision_origin,now,
+                              valid_group=decision.get('outcome')!='UNCERTAIN')
                     from nexus_continuity_supervisor import apply_dispositions
                     if decision.get('structured') and decision.get('outcome') != 'UNCERTAIN':
                         apply_dispositions(self,decision,decision_digest,decision_origin,now)
@@ -770,6 +777,9 @@ class OrchestratorStore:
                         self.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
                                         (now, None, 'DEFERRED_REPLY_RECONCILED', rid))
                     self.db.execute('INSERT INTO settings(key, value) VALUES(?, ?)', report_reply)
+                    if verified_deferred:
+                        from nexus_operational_directives import release
+                        release(self,verified_deferred,now)
                     if reply_text:
                         # Keep the actual reply accessible to Brain without replacing the latest
                         # operational decision with a historical one.
@@ -1119,6 +1129,9 @@ class OrchestratorStore:
                     receipt = self.get_setting('report_reply:' + report_id)
                     if receipt:
                         # Keep a lightweight receipt even when the pending slot is reused.
+                        if set(outcomes)==set(mission_ids):
+                            from nexus_operational_directives import release
+                            release(self,active,now)
                         summary = dict(id=report_id, mission_ids=list(mission_ids),
                                        result_versions=result_versions or {}, outcomes=outcomes,digest=receipt,at=now)
                         self.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
@@ -2355,6 +2368,9 @@ class AutopilotController:
                   'authority_hash':self.store.get_setting('coordinator_last_hash','')}
         if result_versions is not None:
             report['result_versions'] = result_versions
+        from nexus_operational_directives import outbound_allowed
+        if not outbound_allowed(self.store,report):
+            return False
         if quota_attached:
             # Associate the snapshot with the actual report without claiming
             # that it has been received. Preserve the existing receipt protocol.
@@ -2415,6 +2431,10 @@ class AutopilotController:
         rid = report['id']
         if self.store.get_setting('report_reply:' + rid):
             self.ack_report(rid)
+            return
+        from nexus_operational_directives import outbound_allowed
+        if not outbound_allowed(self.store,report):
+            self.defer_pending_report(rid,'DIRECTIVE_QUIET: comunicare suspendată; mesaj conservat.')
             return
         # Old quota-only messages may remain on disk after an update. Never
         # send one that has not obtained its original delivery intent.
@@ -2489,6 +2509,9 @@ class AutopilotController:
             else:
                 # A held report is never reopened or acknowledged by a new reply.
                 # Only a separate, explicitly authorized metadata-only notice is allowed.
+                from nexus_operational_directives import outbound_allowed
+                if not outbound_allowed(self.store):
+                    return False
                 row = next((m for m in issues if pending_review_notice(self.store,m)),None)
                 if row is None:
                     return False
@@ -3026,7 +3049,12 @@ class AutopilotController:
             if queue_operational_continuity(self, now):
                 return
             uncertain_missions = self.store.list_missions('UNCERTAIN', include_local_chat=False)
-            if in_progress:
+            from nexus_operational_directives import quiet
+            if quiet(self.store):
+                self._set_status('Comunicare suspendată: aștept raport cu primire confirmată. '
+                    + (f'{len(in_progress)} misiuni active; verificarea continuă.' if in_progress else
+                       'Nicio execuție activă; niciun raport eligibil disponibil. Verificarea locală continuă.'))
+            elif in_progress:
                 self._set_status(f'Autopilot ACTIV — {len(in_progress)} misiuni în desfășurare...')
             elif uncertain_missions:
                 self._set_status(
@@ -3663,7 +3691,8 @@ class LocalBridgeServer:
                             payload['dispatched_mission_id'] = active[0]['id']
                             payload['dispatched_attempt_id'] = active[0]['attempt_id']
                     rotating = (qs.get('chat_limit') == ['1'] or nexus_rotation.pending(bridge.store, role, tab_url))
-                    if rotating:
+                    from nexus_operational_directives import quiet, outbound_allowed
+                    if rotating and not (role=='COORDONATOR' and quiet(bridge.store)):
                         payload['action'] = 'rotation_pending'
                     elif is_hb:
                         payload['action'] = 'heartbeat'
@@ -3711,6 +3740,9 @@ class LocalBridgeServer:
                                 and not bridge.store.get_setting('delivery_intent:' + rep['id'])
                                 and (not bridge.dialogue or not bridge.dialogue.current(rep, tab_url))):
                             bridge.autopilot.defer_pending_report(rep['id'], 'Consultare oprită înainte de trimitere. Context schimbat.')
+                            rep = None
+                        if rep and not outbound_allowed(bridge.store,rep):
+                            bridge.autopilot.supervise_pending_report(time.time())
                             rep = None
                         if rep:
                             payload['recovery_only'] = bool(rep.get('recovery_only'))
@@ -3982,6 +4014,23 @@ class LocalBridgeServer:
                                 extracted = {'missions': [], 'source': 'json_direct', 'decision': {
                                     'outcome': 'UNCERTAIN', 'structured': False,
                                     'reason': 'Răspuns fără mandat JSON valid.'}}
+                        from nexus_operational_directives import parse
+                        commands, unclear_directive = parse(text)
+                        directive_live = bool(origin_url and coord_url and
+                            _norm_url(origin_url)==_norm_url(coord_url) and not historical
+                            and (not source_delivery or report_id))
+                        if directive_live and (commands or unclear_directive) and not extracted['missions']:
+                            if not extracted.get('decision',{}).get('structured') and not text.lstrip().startswith(('{','```')):
+                                extracted['decision'] = dict(outcome='REPLY_RECEIVED',structured=False,
+                                    reason='Instrucțiune operațională directă conservată.')
+                            elif commands and not extracted.get('decision',{}).get('structured'):
+                                try:
+                                    obj=json.loads(text.strip())
+                                except ValueError:
+                                    obj={}
+                                if isinstance(obj,dict) and set(obj)=={'operational_directives'}:
+                                    extracted['decision']=dict(outcome='REPLY_RECEIVED',structured=False,
+                                        reason='Instrucțiune operațională structurată conservată.')
                         # Retain a rejected delegated mandate independently of its
                         # receipt and subsequent Coordinator turns. This is evidence,
                         # never a dispatch or authorization to change executors.
@@ -4028,7 +4077,7 @@ class LocalBridgeServer:
                             decision=(extracted.get('decision') if
                                       origin_url and _norm_url(origin_url)==_norm_url(coord_url)
                                       and not historical else None),
-                            decision_origin=_norm_url(origin_url), decision_digest=h,
+                            decision_origin=_norm_url(origin_url), decision_digest=h, live_directives=directive_live,
                         )
                         info = coordinator_receipt(bridge.store, extracted, res)
                         if res.get('deduplicated'):
@@ -4179,6 +4228,9 @@ class LocalBridgeServer:
                                         if not target or _version(target) != ap.pending_report.get('review_revision'):
                                             raise ValueError('Notificarea de verificare nu mai corespunde țintei autorizate.')
                                     report = ap.pending_report
+                                    from nexus_operational_directives import outbound_allowed
+                                    if not outbound_allowed(bridge.store,report):
+                                        raise ValueError('Comunicare suspendată până la raport.')
                                     if did.startswith('DLG-') and (not bridge.dialogue or not bridge.dialogue.current(report, url)):
                                         raise ValueError('Consultarea a expirat sau situația s-a schimbat.')
                                     versions = report.get('result_versions') or {}
@@ -4197,7 +4249,8 @@ class LocalBridgeServer:
                                 original_url = bridge.store.get_setting('delivery_protocol:' + did)
                                 if original_url and original_url != url:
                                     raise ValueError('Conversația inițială a livrării nu corespunde.')
-                                granted = bridge.store.claim_send_intent(did, url)
+                                granted = bridge.store.claim_send_intent(did,url,
+                                    report=ap.pending_report if mid==did and ap.pending_report and ap.pending_report['id']==did else None)
                         self._send_json(200, {'ok': True, 'granted': granted})
                         return
                     if parsed.path == '/api/autopilot/report_defer':

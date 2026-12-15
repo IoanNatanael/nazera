@@ -53,8 +53,8 @@ def operational_request_types(text):
         return sorted(types)
     def has(pattern):
         return bool(re.search(pattern, folded))
-    if (has(r'\b(?:executor\w*|executant\w*|agent\w*|codex(?:_\d+)?|ollama(?:_local)?|nemotron|opencode|ornith)\b')
-            and has(r'\b(?:disponibil\w*|eligibil\w*|cota|buget\w*|readiness|availability|available|quota|status|starea|alternativ\w*)\b')):
+    if (has(r'\b(?:executor\w*|executant\w*|agent\w*|codex(?:_\d+)?|ollama(?:_local)?|nemotron|opencode|gemini|ornith)\b')
+            and has(r'\b(?:disponibil\w*|eligibil\w*|cot[ae]\w*|limite?\w*|buget\w*|readiness|availability|available|quota|status|starea|alternativ\w*)\b')):
         types.add('executor_status')
     if has(r'\b(?:misiun\w*|mandat\w*|sarcin\w*|tasks?|missions?)\b') and has(
             r'\b(?:nerezolvat\w*|restant\w*|lips\w*|blocat\w*|activ\w*|esuat\w*|starea|status|pending|unresolved|failed|ramas\w*|independent\w*)\b'):
@@ -74,6 +74,56 @@ def operational_request_types(text):
 def executor_availability_request(text):
     """Backward-compatible predicate."""
     return 'executor_status' in operational_request_types(text)
+
+
+def opencode_status_lines(store, now):
+    """Report configured prerequisites and local quota evidence without a probe."""
+    import os
+    import shutil
+    import sqlite3
+    lines = []
+    try:
+        from nexus_opencode import LAB
+        consent = store.get_setting('opencode_text_fallback', '0') == '1'
+        binary = (LAB / 'opencode').is_file()
+        key = bool(os.environ.get('GEMINI_API_KEY', '').strip())
+        wsl = bool(shutil.which('wsl.exe'))
+        lines.append('OpenCode: text-only; autorizare FREE_ONLY/transfer ' +
+                     ('DA' if consent else 'NU') + '; CLI izolat ' +
+                     ('detectat' if binary else 'nedetectat') + '; cheie Gemini ' +
+                     ('prezentă' if key else 'absentă') + '; WSL ' +
+                     ('detectat' if wsl else 'nedetectat') + '.')
+        lines.append('Precondiții locale: ' + ('prezente' if all((consent, binary, key, wsl)) else 'incomplete') +
+                     '; integritatea CLI, sandboxul, accesul API și calificarea engineering nu sunt confirmate de acest snapshot.')
+    except (OSError, ValueError, TypeError, AttributeError, ImportError) as exc:
+        lines.append('OpenCode: inventar local UNKNOWN (' + type(exc).__name__ + ').')
+    try:
+        from aml.provider_budget import default_budget_path, gemini_quota_snapshot
+        snapshot = gemini_quota_snapshot(default_budget_path(), now)
+        states = {
+            'DISABLED': 'dezactivat prin limite',
+            'DAILY_LIMIT_OBSERVED': 'limită zilnică semnalată de provider',
+            'LOCAL_DAILY_LIMIT': 'limită zilnică locală atinsă',
+            'LOCAL_RPM_LIMIT': 'limită locală RPM atinsă',
+            'LOCAL_TPM_LIMIT': 'limită locală TPM atinsă',
+            'LOCAL_HEADROOM': 'marjă locală, nu disponibilitate API confirmată',
+            'UNKNOWN': 'consum local necunoscut',
+        }
+        lines.append('Cote OpenCode/Gemini — limite configurate și încercări rezervate local, în ordinea fallback:')
+        for row in snapshot['models']:
+            used = row['used']
+            daily = (f"{used}/{row['rpd']} utilizate; {row['remaining']} rămase conform contorului local"
+                     if used is not None else f"consum UNKNOWN; plafon local {row['rpd']} RPD")
+            minute = (f"{row['calls_60s']}/{row['rpm']} apeluri în 60s; "
+                      f"{row['estimated_tokens_60s']}/{row['tpm']} tokeni estimați în 60s"
+                      if row['calls_60s'] is not None else f"limite locale {row['rpm']} RPM / {row['tpm']} TPM")
+            lines.append(f"- {row['name']} ({row['model']}): {daily}; {minute}; {states[row['state']]}.")
+        seconds = max(0, int(snapshot['reset_at'] - now))
+        lines.append(f"Reset zilnic: 00:00 America/Los_Angeles; peste {seconds//3600}h {(seconds%3600)//60}min.")
+        lines.append('Cota reală a proiectului Google și consumul din alte aplicații: UNKNOWN; nu am efectuat apel API.')
+    except (OSError, ValueError, TypeError, KeyError, ImportError, sqlite3.Error) as exc:
+        lines.append('Cote OpenCode: date locale indisponibile (' + type(exc).__name__ + '); cotă Google UNKNOWN.')
+    return lines
 
 
 def availability_report(backend, now=None):
@@ -147,7 +197,7 @@ def availability_report(backend, now=None):
         add('NEMOTRON', 'gateway accesibil conform observației recente; cotă/model neconfirmate aici')
     else:
         add('NEMOTRON', 'configurat; gateway neconfirmat accesibil')
-    add('OPENCODE', 'disponibilitate și cotă neconfirmate din acest snapshot')
+    lines.extend(opencode_status_lines(store, now))
     lines.append('Nu am pornit executori, nu am consumat inferență și nu am executat teste. '
                  'Disponibilitatea observată nu demonstrează calificarea pentru o sarcină sau model. '
                  'Coordonatorul poate emite mandate compatibile sau cere o verificare explicită.')

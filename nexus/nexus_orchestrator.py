@@ -4224,13 +4224,24 @@ class LocalBridgeServer:
                         blocked_executor = extracted.get('decision', {}).get('blocked_executor')
                         if live and isinstance(blocked_executor, dict):
                             from nexus_continuity_supervisor import remember_blocked_delegation
+                            # Existing observations only; do not launch a new probe.
+                            if any(x.startswith('CODEX_') for x in blocked_executor.get('requested', [])):
+                                mode = bridge.store.get_setting('codex_mode', 'primary')
+                                until = getattr(bridge.autopilot, 'codex_blocked_until', 0)
+                                if mode == 'disabled':
+                                    blocked_executor['codex_detail'] = 'Codex dezactivat prin configurare.'
+                                elif isinstance(until, (int, float)) and until > time.time():
+                                    blocked_executor['codex_detail'] = 'Cooldown Codex activ până la ' + time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(until))
+                                elif not any(x.startswith('CODEX_') for x in blocked_executor.get('available', [])):
+                                    blocked_executor['codex_detail'] = 'Codex nu apare în setul eligibil; cauza individuală este UNKNOWN.'
                             remember_blocked_delegation(bridge.store, blocked_executor, h, text,
                                                         _norm_url(origin_url))
                         # Contradictory status must not silently approve new work.
                         if extracted.get('decision', {}).get('outcome') == 'UNCERTAIN':
                             auto_approve = False
                             if report_id.startswith('REP-') and not receipt:
-                                reason = 'Decizie contradictorie sau JSON invalid. Verifică răspunsul înainte de confirmare.'
+                                reason = ('BLOCKED_EXECUTOR: mandat delegat fără executant autorizat disponibil; raportul anterior rămâne neconfirmat.'
+                                          if blocked_executor else 'Decizie contradictorie sau JSON invalid. Verifică răspunsul înainte de confirmare.')
                                 if bridge.autopilot.defer_pending_report(report_id, reason):
                                     bridge.store.set_setting('deferred_reply:' + report_id + ':' + h, text)
                                     bridge.store.set_setting('deferred_reply_origin:' + report_id + ':' + h, _norm_url(origin_url))

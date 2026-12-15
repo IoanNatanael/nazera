@@ -2509,6 +2509,17 @@ class AutopilotController:
         if local_missions:
             m = local_missions[0]
             mid = m['id']
+            # Legacy executor identities remain readable for historical evidence,
+            # but are no longer independent execution routes.
+            if m['agent'] in ('NEMOTRON', 'OLLAMA_LOCAL'):
+                reason = ('EXECUTOR_RETIRED: ' + m['agent'] +
+                          ' nu mai este executant independent. Ordine: Codex → OpenCode → Ornith. '
+                          'Solicită mandat nou eligibil; nu realoca implicit.')
+                self.store.log(mid, 'EXECUTOR_RETIRED', reason)
+                self.store.record_result(mid, '', state='BLOCKED', error=reason)
+                self._set_status(reason)
+                self.on_change()
+                return
             if m['agent']=='OPENCODE':
                 from nexus_engineering import dispatch
                 if not cancel_event.is_set():

@@ -126,7 +126,9 @@ class ContinuityTests(unittest.TestCase):
         self.assertEqual(report['dialog_kind'], 'executor_status')
         self.assertEqual(report['mission_ids'], [])
         self.assertIn('în pauză de cotă', report['text'])
-        self.assertIn('serviciu accesibil', report['text'])
+        self.assertIn('serviciu Ollama accesibil', report['text'])
+        self.assertNotIn('\nOLLAMA_LOCAL:', report['text'])
+        self.assertNotIn('\nNEMOTRON:', report['text'])
         self.assertIn('neconfirmată', report['text'])
         self.assertFalse(self.store.list_missions())
         infer.assert_not_called()
@@ -163,7 +165,7 @@ class RequestRecognitionTests(unittest.TestCase):
             _nemotron_status_cache=None)
         text = availability_report(backend, now)
         self.assertIn('cotă neconfirmată sau veche', text)
-        self.assertIn('starea serviciului neconfirmată recent', text)
+        self.assertIn('runtime Ornith neconfirmat recent sau inaccesibil', text)
         self.assertNotIn('serviciu accesibil (observație', text)
 
 

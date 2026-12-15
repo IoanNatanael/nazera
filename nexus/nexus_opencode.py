@@ -1,22 +1,9 @@
 """NEXUS controlled OpenCode transport for approved engineering and qualification."""
 import argparse, base64, json, os, subprocess, time, urllib.request as web
 import hashlib, uuid, threading
+from nexus_provider_transport import Direct
 from pathlib import Path
-from aml.provider_budget import ProbeBudget, default_budget_path, _claim, PROBE_NAMES, mark_daily_limit
-from contextlib import closing
-
-def agent_call(budget,job,model,tokens,remaining,reserve,cap=20):
-    with closing(budget._connect(create=True)) as db, db:
-        db.execute('BEGIN IMMEDIATE')
-        db.execute('CREATE TABLE IF NOT EXISTS nx_agent_calls(job TEXT,model TEXT,ts REAL)')
-        used=db.execute('SELECT count(*) FROM nx_agent_calls WHERE job=?',(job,)).fetchone()[0]
-        if used>=cap or (model!='nemotron' and (remaining-used<=reserve or reserve<0)):
-            return 'AGENT_LIMIT'
-        now=budget.clock()
-        blocked=_claim(db,now,'nvidia' if model=='nemotron' else 'gemini',model,tokens)
-        if blocked: return blocked
-        db.execute('INSERT INTO nx_agent_calls VALUES(?,?,?)',(job,model,now))
-        return 'ATTEMPT_RESERVED'
+from aml.provider_budget import ProbeBudget, default_budget_path, PROBE_NAMES, mark_daily_limit, agent_call
 
 ROOT=Path(__file__).resolve().parent
 LAB = ROOT / 'NX_E8_live'
@@ -58,9 +45,6 @@ def qualification_summary():
         rows.append(f"{item['label']} · {item['passed']}/{item['tests']} teste · {item['score']}/100")
     return "NX-TEST-001 · probe izolate, fără calificare autonomă\n" + "\n".join(rows)
 
-
-class Direct(web.HTTPRedirectHandler):
-    def redirect_request(self,*args): return None
 
 def linux(p):
     p=p.resolve()

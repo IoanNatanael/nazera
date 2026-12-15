@@ -1,0 +1,107 @@
+"""Host-only Gemini relay for the M147 OpenCode namespace.
+
+No provider availability, billing state or quota is inferred from model names.
+Never load this module into the untrusted project process.
+"""
+import base64
+import json
+import sqlite3
+import time
+import urllib.error
+import urllib.request
+
+from aml.provider_budget import PROBE_NAMES, mark_daily_limit, agent_call
+from nexus_provider_transport import Direct
+from nexus_opencode_project import RelayFailure
+from nexus_redaction import redact_secrets
+
+ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+MAX_REQUEST = 900_000
+MAX_RESPONSE = 2_500_000
+LIMIT_CODES = {"AGENT_LIMIT", "DAILY_LIMIT", "RPM_LIMIT", "TPM_LIMIT", "TOKEN_ESTIMATE_REQUIRED"}
+
+
+def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
+                 free_ready, data_allowed, credential, cancel):
+    """Factory called from trusted runtime; no request parameters grant authority.
+
+    free_ready() must independently establish free-only billing, auth and current
+    provider/model/quota eligibility. data_allowed(serialized) must approve every
+    outbound request for the cleared project. credential() returns host-only key.
+    Existing ledger is a local reservation, not Google's reported usage.
+    """
+    if (model not in PROBE_NAMES or not mission_key or type(cap) is not int
+            or not 1 <= cap <= 40 or type(remaining) is not int
+            or type(reserve) is not int or not 0 <= reserve <= remaining):
+        raise ValueError("configured budget/model")
+
+    def send(body, deadline):
+        def ready():
+            return not cancel.is_set() and time.time() < deadline and free_ready() is True
+        if not ready():
+            raise RelayFailure("FREE_OR_QUOTA_UNVERIFIED")
+        if (not isinstance(body, dict) or body.get("model") != model
+                or body.get("stream") is not True or not isinstance(body.get("messages"), list)):
+            raise RelayFailure("INVALID_PROVIDER_REQUEST")
+        raw = json.dumps(body, ensure_ascii=False, allow_nan=False)
+        data = raw.encode()
+        # This is defense in depth, NOT a proof of secret absence. Only a
+        # cleared clone and external outbound data policy may authorize sending.
+        key = credential()
+        if not isinstance(key, str) or not key or any(c in key for c in "\r\n"):
+            raise RelayFailure("AUTH_UNVERIFIED")
+        if (len(data) > MAX_REQUEST or key in raw or redact_secrets(raw) != raw
+                or data_allowed(raw) is not True):
+            raise RelayFailure("OUTBOUND_DATA_REJECTED")
+        if not ready():
+            raise RelayFailure("FREE_OR_QUOTA_UNVERIFIED")
+        try:
+            state = agent_call(budget, mission_key, model, len(data)+8192,
+                               remaining, reserve, cap)
+        except (sqlite3.Error, OSError, ValueError, TypeError, KeyError):
+            raise RelayFailure("QUOTA_UNAVAILABLE") from None
+        if state != "ATTEMPT_RESERVED":
+            raise RelayFailure(state if state in LIMIT_CODES else "QUOTA_BLOCKED")
+        if not ready():
+            raise RelayFailure("STOP_AFTER_RESERVATION")
+        req = urllib.request.Request(ENDPOINT, data, {
+            "Authorization": "Bearer " + key, "Content-Type": "application/json",
+            "User-Agent": "NEXUS-OpenCode-M147/1.0"})
+        try:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({}), Direct()).open(
+                    req, timeout=max(.1, min(5, deadline-time.time()))) as response:
+                if response.status != 200:
+                    raise RelayFailure("PROVIDER_HTTP")
+                parts = []
+                size = 0
+                while ready():
+                    part = response.read1(min(65536, MAX_RESPONSE + 1 - size))
+                    if not part:
+                        break
+                    parts.append(part)
+                    size += len(part)
+                    if size > MAX_RESPONSE:
+                        raise RelayFailure("PROVIDER_RESPONSE_LIMIT")
+                if not ready():
+                    raise RelayFailure("STOP_DURING_PROVIDER")
+                content = b"".join(parts)
+                if key.encode() in content:
+                    raise RelayFailure("PROVIDER_RESPONSE_REJECTED")
+        except urllib.error.HTTPError as exc:
+            with exc:
+                if exc.code == 429:
+                    error = exc.read(65536).lower()
+                    if any(s in error for s in (b"perday", b"per_day", b"per day", b"requests/day")):
+                        try:
+                            mark_daily_limit(budget, model)
+                        except (sqlite3.Error, OSError):
+                            raise RelayFailure("QUOTA_UNAVAILABLE") from None
+                        raise RelayFailure("DAILY_LIMIT") from None
+                    raise RelayFailure("PROVIDER_RATE_LIMIT") from None
+                if exc.code in (401, 403):
+                    raise RelayFailure("AUTH_REJECTED") from None
+                raise RelayFailure("PROVIDER_HTTP") from None
+        except (urllib.error.URLError, TimeoutError, OSError):
+            raise RelayFailure("PROVIDER_TRANSPORT") from None
+        return {"status": 200, "body": base64.b64encode(content).decode("ascii")}
+    return send

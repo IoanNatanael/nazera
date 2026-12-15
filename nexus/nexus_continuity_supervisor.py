@@ -81,8 +81,7 @@ def queue_operational_continuity(ap, now=None):
             previous, elapsed = {}, float('inf')
         interval = 300 if previous.get('fingerprint') == fingerprint else 60
         if previous and 0 <= elapsed < interval:
-            ap._set_status('Continuitate: incidente urmărite; consultare în ' +
-                           str(max(1, int(interval - elapsed))) + ' s.')
+            # Controller lock is non-reentrant.
             return True
 
         lines = ['NEXUS — reconciliere operațională. Nu există autorizare implicită de relansare.']

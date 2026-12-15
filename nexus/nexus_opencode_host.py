@@ -164,7 +164,7 @@ def _under(path, root):
     return path == root or path.is_relative_to(root)
 
 
-def _host_config(config_path, spec, job, cancel):
+def _host_config(config_path, spec, job, cancel, *, offline=False):
     """Build concrete M149 HostConfig from external, host-owned config.
 
     The external policy executable and readiness observation are trust inputs,
@@ -189,11 +189,29 @@ def _host_config(config_path, spec, job, cancel):
         cli = _private_file(raw["cli"])
     except (HostBlocked, KeyError):
         raise HostBlocked("OPENCODE_CLI_UNAVAILABLE",True) from None
-    policy = _private_file(raw["policy_program"])
-    try:
-        observation = _private_file(raw["provider_observation"])
-    except (HostBlocked, KeyError):
-        raise HostBlocked("PROVIDER_OBSERVATION_UNAVAILABLE") from None
+    builtin = raw.get("policy_mode")=="STANDING_LOCAL_V1"
+    automatic = raw.get("provider_mode")=="ACCOUNT_METADATA_V1"
+    if builtin:
+        import nexus_opencode_policy as policy_module
+        policy = _private_file(Path(policy_module.__file__).resolve())
+    else:
+        policy = _private_file(raw["policy_program"])
+    observation = None
+    account_module_path = gcloud = None
+    if automatic:
+        import nexus_opencode_account as account_module
+        account_module_path = _private_file(Path(account_module.__file__).resolve())
+        gcloud = _private_file(raw["gcloud"])
+        if (_digest(account_module_path)!=raw["account_sha256"] or
+                _digest(gcloud)!=raw["gcloud_sha256"] or not os.access(gcloud,os.X_OK)):
+            raise HostBlocked("ACCOUNT_METADATA_INTEGRITY")
+        if raw.get("billing_lock_confirmed") is not True:
+            raise HostBlocked("DEDICATED_NONBILLABLE_PROJECT_REQUIRED")
+    else:
+        try:
+            observation = _private_file(raw["provider_observation"])
+        except (HostBlocked, KeyError):
+            raise HostBlocked("PROVIDER_OBSERVATION_UNAVAILABLE") from None
     stop = Path(raw["stop_file"])
     pause = Path(raw["pause_file"])
     if not stop.is_absolute() or not pause.is_absolute():
@@ -201,11 +219,11 @@ def _host_config(config_path, spec, job, cancel):
     stop,pause=stop.resolve(),pause.resolve()
     keyfile = _private_file(raw["gemini_key_file"]) if raw.get("gemini_key_file") else None
     budget = Path(raw.get("budget_db") or default_budget_path()).resolve()
-    if (not all(outside(p) for p in (path,cli,policy,observation,stop,pause,budget))
+    if (not all(outside(p) for p in (path,cli,policy,observation,stop,pause,budget,account_module_path,gcloud) if p is not None)
             or (keyfile and not outside(keyfile))):
         raise HostBlocked("HOST_TRUST_BOUNDARY")
     if (_digest(cli) != raw["cli_sha256"] or _digest(policy) != raw["policy_sha256"]
-            or not os.access(cli,os.X_OK) or not os.access(policy,os.X_OK)):
+            or not os.access(cli,os.X_OK) or (not builtin and not os.access(policy,os.X_OK))):
         raise HostBlocked("HOST_CLI_OR_POLICY_INTEGRITY")
     if spec is not None and (not Path("/usr/bin/bwrap").is_file() or os.name != "posix"):
         raise HostBlocked("ISOLATION_UNAVAILABLE", True)
@@ -240,12 +258,35 @@ def _host_config(config_path, spec, job, cancel):
         try:
             return (not combined.is_set() and time.time()<expiry
                     and _digest(_private_file(path))==initial
-                    and _digest(_private_file(policy))==raw["policy_sha256"])
+                    and _digest(_private_file(policy))==raw["policy_sha256"]
+                    and (not automatic or (_digest(_private_file(account_module_path))==raw["account_sha256"]
+                                           and _digest(_private_file(gcloud))==raw["gcloud_sha256"])))
         except Exception:
             return False
+    def read_credential():
+        if keyfile:
+            p = _private_file(keyfile)
+            if p.stat().st_mode & 0o077:
+                return ""
+            return p.read_text(encoding="utf-8").strip()
+        return os.environ.get("GEMINI_API_KEY","").strip()
+    bound_key = read_credential()
+    def credential():
+        return bound_key if read_credential()==bound_key else ""
+    standing = policy_module.StandingPolicy(raw,spec,roots,authorized,credential) if builtin else None
     def checked_policy(action, *args, data=None):
         if not authorized():
             return False
+        if standing is not None:
+            if action in ("project","text"):
+                return standing.project()
+            if action=="refresh":
+                return standing.refresh()
+            if action=="clone":
+                return standing.clone(*args)
+            if action=="data":
+                return standing.data(data)
+            return False  # no local grant for remote publication
         try:
             res = subprocess.run([str(policy), action, *map(str,args)],
                                  input=data, stdout=subprocess.DEVNULL,
@@ -256,20 +297,17 @@ def _host_config(config_path, spec, job, cancel):
             return False
     if combined.is_set():
         raise HostBlocked("STOP_OR_PAUSE")
+    if builtin and spec is not None and spec["delivery"]=="GIT":
+        raise HostBlocked("GIT_DELIVERY_REQUIRES_SCOPED_BROKER")
     if not (checked_policy("project",REPO,spec["source_ref"],work_branch,spec["delivery"])
             if spec is not None else checked_policy("text",REPO)):
         raise HostBlocked("PROJECT_POLICY_DENIED")
-    def credential():
-        if keyfile:
-            p = _private_file(keyfile)
-            if p.stat().st_mode & 0o077:
-                return ""
-            return p.read_text(encoding="utf-8").strip()
-        return os.environ.get("GEMINI_API_KEY","").strip()
     if not credential():
         raise HostBlocked("MISSING_API_KEY")
-    def provider_state():
+    def legacy_provider_state():
         try:
+            if not credential():
+                raise ValueError("credential changed")
             _, obs = _json_file(observation)
             if obs.get("repo") != REPO or obs.get("model") != model:
                 raise ValueError("observation scope")
@@ -281,6 +319,8 @@ def _host_config(config_path, spec, job, cancel):
                                  float(obs.get("cooldown_until",0)))
         except Exception:
             return ProviderState(False,False,False,False,None,0,0)
+    provider_state = (account_module.AccountReadiness(raw,credential,authorized,gcloud,offline=offline)
+                      if automatic else legacy_provider_state)
     def askpass(name):
         p = _private_file(raw[name])
         if not outside(p) or not os.access(p,os.X_OK):
@@ -312,7 +352,8 @@ def _host_config(config_path, spec, job, cancel):
                       authorized,provider_state,
                       lambda root,base: checked_policy("clone",root,base),
                       lambda text: checked_policy("data",data=text.encode()),
-                      credential,publish,work_branch,tuple(sources))
+                      credential,publish,work_branch,tuple(sources),
+                      provider_state.verify_send if automatic else None)
     return conf, combined, refresh
 
 
@@ -423,6 +464,8 @@ def _execute_text(job,conf,combined,config_path):
         from nexus_opencode_recovery import recover
         return recover(job,config_path)
     state=conf.provider_state()
+    evidence.update(quota_source=state.quota_source,availability_source=state.availability_source,
+                    remote_remaining_verified=False)
     reason=readiness(conf,state)
     if combined.is_set():
         result=blocked("STOP_OR_PAUSE",status="CANCELLED",**evidence)
@@ -440,7 +483,7 @@ def _execute_text(job,conf,combined,config_path):
         relay=gemini_relay(budget=ProbeBudget(conf.budget_db),mission_key=job["mission_id"],
                            model=conf.model,remaining=state.remaining,reserve=state.reserve,
                            cap=1,free_ready=ready,data_allowed=conf.data_allowed,
-                           credential=conf.credential,cancel=combined)
+                           credential=conf.credential,cancel=combined,before_send=conf.provider_send_ready)
         try:
             response=relay({"model":conf.model,"stream":True,"messages":[
                 {"role":"system","content":"Text only. No tools, repository, or actual execution. Do not claim any."},

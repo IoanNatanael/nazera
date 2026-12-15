@@ -3,6 +3,8 @@
 No provider availability, billing state or quota is inferred from model names.
 Never load this module into the untrusted project process.
 """
+from contextlib import closing
+from pathlib import Path
 import base64
 import json
 import sqlite3
@@ -21,8 +23,26 @@ MAX_RESPONSE = 2_500_000
 LIMIT_CODES = {"AGENT_LIMIT", "DAILY_LIMIT", "RPM_LIMIT", "TPM_LIMIT", "TOKEN_ESTIMATE_REQUIRED"}
 
 
+def cooldown_until(path, model):
+    """Use existing budget DB; no new authority or provider ledger."""
+    if not Path(path).exists():
+        return 0
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True,timeout=.2)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='opencode_cooldown'").fetchone():
+            return 0
+        row=db.execute('SELECT until FROM opencode_cooldown WHERE model=?',(model,)).fetchone()
+        return float(row[0]) if row else 0
+
+
+def observe_cooldown(budget, model, seconds):
+    with closing(budget._connect(create=True)) as db, db:
+        db.execute('CREATE TABLE IF NOT EXISTS opencode_cooldown(model TEXT PRIMARY KEY, until REAL NOT NULL)')
+        db.execute('INSERT INTO opencode_cooldown VALUES(?,?) ON CONFLICT(model) DO UPDATE SET until=max(until,excluded.until)',
+                   (model,budget.clock()+seconds))
+
+
 def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
-                 free_ready, data_allowed, credential, cancel):
+                 free_ready, data_allowed, credential, cancel, before_send=None):
     """Factory called from trusted runtime; no request parameters grant authority.
 
     free_ready() must independently establish free-only billing, auth and current
@@ -56,6 +76,8 @@ def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
         if not ready():
             raise RelayFailure("FREE_OR_QUOTA_UNVERIFIED")
         try:
+            if cooldown_until(budget.path,model)>budget.clock():
+                raise RelayFailure("QUOTA_COOLDOWN")
             state = agent_call(budget, mission_key, model, len(data)+8192,
                                remaining, reserve, cap)
         except (sqlite3.Error, OSError, ValueError, TypeError, KeyError):
@@ -63,6 +85,10 @@ def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
         if state != "ATTEMPT_RESERVED":
             raise RelayFailure(state if state in LIMIT_CODES else "QUOTA_BLOCKED")
         if not ready():
+            raise RelayFailure("STOP_AFTER_RESERVATION")
+        if before_send is not None and before_send() is not True:
+            raise RelayFailure("FREE_OR_QUOTA_UNVERIFIED_AFTER_RESERVATION")
+        if not ready() or credential()!=key:
             raise RelayFailure("STOP_AFTER_RESERVATION")
         req = urllib.request.Request(ENDPOINT, data, {
             "Authorization": "Bearer " + key, "Content-Type": "application/json",
@@ -97,8 +123,18 @@ def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
                         except (sqlite3.Error, OSError):
                             raise RelayFailure("QUOTA_UNAVAILABLE") from None
                         raise RelayFailure("DAILY_LIMIT") from None
+                    try:
+                        retry=exc.headers.get('Retry-After','') if exc.headers else ''
+                        seconds=max(60,min(86400,int(retry))) if retry.isdecimal() else 60
+                        observe_cooldown(budget,model,seconds)
+                    except (sqlite3.Error,OSError,ValueError):
+                        raise RelayFailure("QUOTA_UNAVAILABLE") from None
                     raise RelayFailure("PROVIDER_RATE_LIMIT") from None
-                if exc.code in (401, 403):
+                if exc.code in (401, 402, 403):
+                    try:
+                        observe_cooldown(budget,model,300)
+                    except (sqlite3.Error,OSError,ValueError):
+                        raise RelayFailure("QUOTA_UNAVAILABLE") from None
                     raise RelayFailure("AUTH_REJECTED") from None
                 raise RelayFailure("PROVIDER_HTTP") from None
         except (urllib.error.URLError, TimeoutError, OSError):

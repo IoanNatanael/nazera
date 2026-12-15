@@ -10,7 +10,7 @@ from aml.provider_budget import ProbeBudget, gemini_quota_snapshot, PROBE_NAMES
 from nexus_opencode_project import (REPO, HEX, ID, Request, Authority, Result,
                                     _valid_branch, execute)
 from nexus_opencode_workspace import prepare_clone, valid_source_branch
-from nexus_opencode_gemini_relay import gemini_relay
+from nexus_opencode_gemini_relay import gemini_relay, cooldown_until
 from nexus_opencode_attempt import Attempt
 
 
@@ -25,6 +25,9 @@ class ProviderState:
     reserve: int
     expires: float
     cooldown_until: float = 0
+    quota_source: str = "REMOTE_OBSERVATION"
+    availability_source: str = "EXTERNAL_OBSERVATION"
+    diagnostic: str = ""
 
 
 @dataclass(frozen=True)
@@ -51,12 +54,15 @@ class HostConfig:
     work_branch: str = ""
     # No per-file approvals: standing permission covers all cleared NAZERA refs.
     source_refs: tuple = ("*",)
+    provider_send_ready: Callable[[], bool] | None = None
 
 
 def readiness(config, state, now=None):
     now = time.time() if now is None else now
     if not isinstance(state, ProviderState) or not math.isfinite(state.expires) or state.expires <= now:
         return "READINESS_UNKNOWN"
+    if state.diagnostic:
+        return state.diagnostic
     if state.free_only is not True:
         return "FREE_ONLY_UNVERIFIED"
     if state.authenticated is not True or state.model_verified is not True:
@@ -73,6 +79,8 @@ def readiness(config, state, now=None):
     if state.remaining <= state.reserve:
         return "DAILY_LIMIT"
     try:
+        if cooldown_until(config.budget_db, config.model)>now:
+            return "QUOTA_COOLDOWN"
         snapshot = gemini_quota_snapshot(config.budget_db, now)
         row = next(r for r in snapshot["models"] if r["model"] == config.model)
     except Exception:
@@ -169,7 +177,7 @@ def run_task(req: Request, config: HostConfig, cancel) -> Result:
                                  remaining=state.remaining, reserve=state.reserve,
                                  cap=req.calls, free_ready=free_ready,
                                  data_allowed=config.data_allowed, credential=config.credential,
-                                 cancel=cancel)
+                                 cancel=cancel,before_send=config.provider_send_ready)
             def sink(event):
                 if not journal.record(event, config.data_allowed, (config.credential(),)):
                     raise ValueError("EVIDENCE_WITHHELD")
@@ -181,6 +189,8 @@ def run_task(req: Request, config: HostConfig, cancel) -> Result:
             result = execute(req, auth, cancel)
             result = replace(result, version="2.0",
                              evidence=dict(result.evidence, source=receipt,
+                                           quota_source=state.quota_source, availability_source=state.availability_source,
+                                           remote_remaining_verified=False,
                                            workspace_retained=workspace.exists()))
     except Exception as exc:
         known = {"SOURCE_MOVED", "INVALID_SOURCE_REF", "INVALID_SOURCE_PATH",

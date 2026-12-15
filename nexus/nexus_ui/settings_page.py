@@ -362,11 +362,11 @@ class SettingsPage(QWidget):
             1, "Codex CLI", "Executant principal pentru misiunile locale atribuite Codex.", reset)
         f_main.addRow(row)
 
-        self.opencode_text = QCheckBox("Autorizez transferul textului eligibil și confirm proiectul Gemini gratuit")
+        self.opencode_text = QCheckBox("Autorizez OpenCode / Gemini gratuit")
         self.opencode_text.setChecked(self.backend.store.get_setting("opencode_text_fallback", "0") == "1")
         self.opencode_text.setToolTip("Maximum 3 apeluri per transfer text. Fișierele și execuția engineering au aprobare separată.")
         row, self.route_opencode_state = self._route_row(
-            2, "OpenCode · Gemini", "Preia dacă Codex este indisponibil. În caz de eșec, NEXUS consemnează motivul.", self.opencode_text)
+            2, "OpenCode · Gemini", "Preia textul eligibil dacă Codex este indisponibil. Maximum 3 apeluri; transfer extern autorizat. NEXUS consemnează motivul eșecului.", self.opencode_text)
         f_main.addRow(row)
 
         self._reserve_stored = {k: self.backend.store.get_setting(k, default) for k, default in (
@@ -769,7 +769,7 @@ class SettingsPage(QWidget):
             widget_values = {k: read(w) for k, (w, read) in self._protected_widgets.items()}
             stored_values = {k: self.backend.store.get_setting(k) for k in self._protected_widgets}
             changes = plan_protected_settings(
-                (pp, cm), self._executor_original, "codex", self._executor_original != ("codex", "primary"),
+                (pp, cm), self._executor_original, "codex", (pp, cm) != ("codex", "primary"),
                 sb, self._sandbox_original, str(self.sandbox_combo.currentData()), self._sandbox_dirty,
                 widget_values, self._protected_initial, stored_values, self._protected_store,
             )

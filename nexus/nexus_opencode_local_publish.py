@@ -17,7 +17,7 @@ def local_publisher(remote: Path, authorized_branch: str, *, allow_create=False)
     return _publisher(remote, authorized_branch, lambda: True, None, local=True, allow_create=allow_create)
 
 
-def github_publisher(authorized_branch, *, askpass: Path, ready, allow_create=False):
+def github_publisher(authorized_branch, *, askpass: Path, ready, candidate_allowed, allow_create=False):
     """Requires an external branch-scoped credential/remote policy and lease.
 
     ready() must verify remote-side scope and standing authorization; the
@@ -27,10 +27,11 @@ def github_publisher(authorized_branch, *, askpass: Path, ready, allow_create=Fa
     askpass = askpass.resolve(strict=True)
     if not askpass.is_file():
         raise ValueError("trusted askpass required")
-    return _publisher(GITHUB_REMOTE, authorized_branch, ready, askpass, local=False, allow_create=allow_create)
+    return _publisher(GITHUB_REMOTE, authorized_branch, ready, askpass, local=False, allow_create=allow_create,
+                      candidate_allowed=candidate_allowed)
 
 
-def _publisher(remote, authorized_branch, ready, askpass, *, local, allow_create=False):
+def _publisher(remote, authorized_branch, ready, askpass, *, local, allow_create=False, candidate_allowed=None):
     if not _valid_branch(authorized_branch):
         raise ValueError("protected branch")
 
@@ -68,6 +69,8 @@ def _publisher(remote, authorized_branch, ready, askpass, *, local, allow_create
                 raise ValueError("remote base moved")
             names = git("diff", "--name-only", "-z", base, head, cwd=cwd)
             delta = git("diff", "--raw", "--no-abbrev", "-z", base, head, cwd=cwd)
+            if not local and (candidate_allowed is None or candidate_allowed(cwd, base, head) is not True):
+                raise ValueError("candidate data clearance required")
             # No force, no wildcard refspec, no tags, no other refs.
             git("push", "--no-follow-tags", remote, "refs/heads/candidate:" + ref, cwd=cwd)
             if git("ls-remote", "--refs", remote, ref, cwd=cwd).split() != [head, ref]:

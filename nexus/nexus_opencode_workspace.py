@@ -51,6 +51,12 @@ def prepare_clone(source: Path, destination: Path, branch: str, base: str,
             env=env, stderr=subprocess.DEVNULL,
             timeout=max(.1, min(30, deadline-time.time()))).decode().strip()
 
+    try:
+        actual = git("show-ref", "--verify", "--hash", "refs/heads/" + source_branch, cwd=source)
+    except subprocess.CalledProcessError:
+        raise ValueError("SOURCE_REF_NOT_FOUND") from None
+    if actual != base:
+        raise ValueError("SOURCE_MOVED")
     made = False
     try:
         # Reserve a fresh directory before any Git operation so cleanup never
@@ -126,9 +132,14 @@ def file_evidence(root, base, path, expected_blob, git):
     target = root / path
     if target.resolve() != target.absolute() or not target.is_file():
         raise ValueError("SOURCE_FILE_UNSAFE")
-    raw = target.read_bytes()
-    actual = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+    size = target.stat().st_size
+    git_hash = hashlib.sha1(b"blob " + str(size).encode() + b"\0")
+    sha = hashlib.sha256()
+    with target.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            git_hash.update(chunk)
+            sha.update(chunk)
+    actual = git_hash.hexdigest()
     if actual != blob or (expected_blob is not None and blob != expected_blob):
         raise ValueError("SOURCE_BLOB_MISMATCH")
-    return {"path": path, "blob": blob, "sha256": hashlib.sha256(raw).hexdigest(),
-            "bytes": len(raw)}
+    return {"path": path, "blob": blob, "sha256": sha.hexdigest(), "bytes": size}

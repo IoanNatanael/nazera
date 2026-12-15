@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 import hashlib
+import math
 import time
 
 from aml.provider_budget import ProbeBudget, gemini_quota_snapshot, PROBE_NAMES
@@ -10,7 +11,6 @@ from nexus_opencode_project import (REPO, HEX, ID, Request, Authority, Result,
                                     _valid_branch, execute)
 from nexus_opencode_workspace import prepare_clone, valid_source_branch
 from nexus_opencode_gemini_relay import gemini_relay
-from nexus_opencode_local_publish import github_publisher
 from nexus_opencode_attempt import Attempt
 
 
@@ -55,7 +55,7 @@ class HostConfig:
 
 def readiness(config, state, now=None):
     now = time.time() if now is None else now
-    if not isinstance(state, ProviderState) or state.expires <= now:
+    if not isinstance(state, ProviderState) or not math.isfinite(state.expires) or state.expires <= now:
         return "READINESS_UNKNOWN"
     if state.free_only is not True:
         return "FREE_ONLY_UNVERIFIED"
@@ -95,7 +95,8 @@ def run_task(req: Request, config: HostConfig, cancel) -> Result:
     eligible = {"PROVIDER_UNAVAILABLE", "QUOTA_COOLDOWN", "DAILY_LIMIT", "RPM_LIMIT", "TPM_LIMIT", "ISOLATION_UNAVAILABLE"}
     if stopped():
         return failure("STOP_OR_DEADLINE", status="CANCELLED")
-    if (config.authorized() is not True or req.repo != REPO or req.branch != config.work_branch
+    if (not math.isfinite(req.deadline) or not math.isfinite(config.expires)
+            or config.authorized() is not True or req.repo != REPO or req.branch != config.work_branch
             or not _valid_branch(req.branch) or not valid_source_branch(req.source_ref)
             or not HEX.fullmatch(req.source_commit) or not ID.fullmatch(req.mission_id)
             or not ID.fullmatch(req.attempt_id) or req.delivery not in ("LOCAL", "GIT")
@@ -114,7 +115,7 @@ def run_task(req: Request, config: HostConfig, cancel) -> Result:
                 return failure("WORKSPACE_SCOPE")
         identity = dict(mission=req.mission_id, attempt=req.attempt_id, source=req.source_ref,
                         source_commit=req.source_commit, branch=req.branch, delivery=req.delivery,
-                        prompt_sha256=hashlib.sha256(req.prompt.encode()).hexdigest())
+                        request_sha256=hashlib.sha256(repr(req).encode()).hexdigest())
         if not journal.claim(identity):
             prior = journal.prior()
             # Never grant fallback on duplicate delivery; coordinator reconciles
@@ -139,8 +140,10 @@ def run_task(req: Request, config: HostConfig, cancel) -> Result:
             prepare_clone(config.mirror, workspace, req.branch, req.source_commit,
                           deadline=min(req.deadline, config.expires), cancel=cancel,
                           data_clearance=config.data_clearance, source_branch=req.source_ref,
-                          requested_path=req.source_path or None, receipt=receipt)
-            journal.record(dict(kind="source", **receipt), config.data_allowed)
+                          requested_path=req.source_path or None, expected_blob=req.source_blob or None,
+                          receipt=receipt)
+            if not journal.record(dict(kind="source", **receipt), config.data_allowed):
+                raise ValueError("SOURCE_EVIDENCE_WITHHELD")
             def ready():
                 return not stopped() and config.authorized() is True
             def free_ready():
@@ -169,7 +172,8 @@ def run_task(req: Request, config: HostConfig, cancel) -> Result:
                                            workspace_retained=workspace.exists()))
     except Exception as exc:
         known = {"SOURCE_MOVED", "INVALID_SOURCE_REF", "INVALID_SOURCE_PATH",
-                 "SOURCE_FILE_NOT_FOUND", "SOURCE_BLOB_MISMATCH", "SOURCE_FILE_UNSAFE"}
+                 "SOURCE_FILE_NOT_FOUND", "SOURCE_REF_NOT_FOUND", "SOURCE_BLOB_MISMATCH",
+                 "SOURCE_FILE_UNSAFE", "SOURCE_EVIDENCE_WITHHELD", "INVALID_BLOB_PIN"}
         code = str(exc) if isinstance(exc, ValueError) and str(exc) in known else "PREPARATION_FAILED"
         result = failure("STOP_OR_DEADLINE" if stopped() else code,
                          status="CANCELLED" if stopped() else ("UNCERTAIN" if launched else "BLOCKED"),

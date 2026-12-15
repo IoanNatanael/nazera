@@ -44,6 +44,7 @@ class Request:
     source_ref: str = ""
     source_commit: str = ""
     source_path: str = ""
+    source_blob: str = ""
     delivery: str = "GIT"  # legacy default; v2 runtime requires explicit mode
     tests: tuple = ()  # tuple of argv tuples from trusted mandate
 
@@ -334,8 +335,8 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                     return result("UNCERTAIN", "UNKNOWN", "EVIDENCE_INCOMPLETE", **summary)
                 if cli_exit != 0 or any(observed["final"]):
                     return result("FAILED", "CONFIRMED", "CLI_OR_TEST_FAILED", **summary)
-                if req.delivery == "LOCAL":
-                    return result("SUCCESS", "CONFIRMED", "LOCAL_EXECUTION_OBSERVED", **summary)
+                if req.delivery == "LOCAL" or delta["changed_files"] == 0:
+                    return result("SUCCESS", "CONFIRMED", "LOCAL_EXECUTION_OBSERVED" if req.delivery == "LOCAL" else "NO_CHANGES_TO_PUBLISH", **summary)
             # Never run host Git against mutable clone configuration. Only the
             # external publisher can import this candidate into a clean repo.
             bundle = out / "candidate.bundle"

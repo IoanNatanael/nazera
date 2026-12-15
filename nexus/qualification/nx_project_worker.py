@@ -41,43 +41,62 @@ def git(*args):
 
 def observe(argv, phase, kind="test"):
     started = time.monotonic()
-    # Read bounded chunks, preserve exit and truncation rather than invent PASS.
-    with tempfile.TemporaryFile() as output:
-        try:
-            rc = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=output,
-                                stderr=subprocess.STDOUT).returncode
-        except OSError:
-            rc = 127
-        output.seek(0)
-        raw = output.read(131073)
-    event = {"kind": kind, "phase": phase, "argv": argv, "exit": rc,
+    size = 0
+    digest = hashlib.sha256()
+    prefix = bytearray()
+    try:
+        with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT) as proc:
+            for chunk in iter(lambda: proc.stdout.read1(8192), b""):
+                digest.update(chunk)
+                size += len(chunk)
+                keep = chunk[:max(0, 131072-len(prefix))]
+                prefix.extend(keep)
+                if kind == "cli_exit" and keep:
+                    emit({"evidence": {"kind": "cli_output",
+                                       "output": keep.decode("utf-8", "replace")}})
+            rc = proc.wait()
+    except OSError:
+        rc = 127
+    event = {"kind": kind, "phase": phase, "exit": rc,
              "duration_ms": round((time.monotonic()-started)*1000),
-             "output": raw[:131072].decode("utf-8", "replace"),
-             "truncated": len(raw)>131072}
+             "sha256": digest.hexdigest(), "bytes": size,
+             "truncated": size > len(prefix)}
+    if kind == "test":
+        event.update(argv=argv, output=bytes(prefix).decode("utf-8", "replace"))
     emit({"evidence": event})
     return rc
 
 
 def observe_delta(base):
-    # Include untracked ordinary files in the patch without committing them.
-    subprocess.run(["git", "add", "-N", "--", "."], check=True,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    args = ["git", "-c", "core.quotePath=true", "diff", "--no-ext-diff",
-            "--no-textconv", "--binary", base, "--"]
-    digest = hashlib.sha256()
-    prefix = bytearray()
-    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
-        for chunk in iter(lambda: p.stdout.read(65536), b""):
-            digest.update(chunk)
-            prefix.extend(chunk[:max(0, 131073-len(prefix))])
-        if p.wait():
-            raise RuntimeError("diff failed")
-    names = subprocess.check_output(["git", "diff", "--no-ext-diff", "--no-textconv",
-                                     "--name-only", "-z", base, "--"])
+    # A disposable index includes new files without changing the model's index.
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp)/"index"))
+        def run(*args):
+            subprocess.run(["git", *args], env=env, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        run("read-tree", "HEAD")
+        run("add", "-A", "--", ".")
+        args = ["git", "-c", "core.quotePath=true", "diff", "--cached", "--no-ext-diff",
+                "--no-textconv", "--binary", base, "--"]
+        digest = hashlib.sha256()
+        prefix = bytearray()
+        size = 0
+        with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
+            for chunk in iter(lambda: p.stdout.read(65536), b""):
+                digest.update(chunk)
+                size += len(chunk)
+                prefix.extend(chunk[:max(0, 131072-len(prefix))])
+            if p.wait():
+                raise RuntimeError("diff failed")
+        names = subprocess.check_output(["git", "diff", "--cached", "--no-ext-diff", "--no-textconv",
+                                         "--name-only", "-z", base, "--"], env=env)
+    count = names.count(b"\0")
     emit({"evidence": {"kind": "delta", "sha256": digest.hexdigest(),
-                       "changed_files": names.count(b"\0"),
-                       "output": bytes(prefix[:131072]).decode("utf-8", "replace"),
-                       "truncated": len(prefix)>131072}})
+                       "changed_files": count, "bytes": size,
+                       "output": bytes(prefix).decode("utf-8", "replace"),
+                       "truncated": size>len(prefix)}})
+    return count
 
 
 def main():
@@ -88,7 +107,7 @@ def main():
     os.environ.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null",
                       GIT_AUTHOR_NAME="NEXUS", GIT_AUTHOR_EMAIL="nx@example.invalid",
                       GIT_COMMITTER_NAME="NEXUS", GIT_COMMITTER_EMAIL="nx@example.invalid",
-                      NX_DUMMY="placeholder", OPENCODE_DISABLE_AUTOUPDATE="true",
+                      NX_DUMMY="placeholder", PYTHONDONTWRITEBYTECODE="1", OPENCODE_DISABLE_AUTOUPDATE="true",
                       OPENCODE_DISABLE_MODELS_FETCH="true", OPENCODE_DISABLE_LSP_DOWNLOAD="true")
     if git("rev-parse", "HEAD") != job["base"] or git("branch", "--show-current") != job["branch"]:
         raise RuntimeError("clone provenance")
@@ -123,24 +142,19 @@ def main():
     if evidence:
         for argv in job.get("tests", []):
             observe(argv, "baseline")
-        # Never put the prompt itself in the evidence record.
-        started = time.monotonic()
-        with tempfile.TemporaryFile() as output:
-            rc = subprocess.run(cli, stdin=subprocess.DEVNULL, stdout=output,
-                                stderr=subprocess.STDOUT).returncode
-            output.seek(0)
-            raw = output.read(131073)
-        emit({"evidence": {"kind": "cli_exit", "exit": rc,
-                           "duration_ms": round((time.monotonic()-started)*1000),
-                           "output": raw[:131072].decode("utf-8", "replace"),
-                           "truncated": len(raw)>131072}})
+        rc = observe(cli, "engineering", "cli_exit")
         finals = [observe(argv, "final") for argv in job.get("tests", [])]
-        observe_delta(job["base"])
+        changed = observe_delta(job["base"])
         if git("branch", "--show-current") != job["branch"]:
             raise RuntimeError("branch changed")
-        if local or rc or any(finals):
+        if local or rc or any(finals) or not changed:
             emit({"completed": True})
             return
+        if git("status", "--porcelain"):
+            subprocess.run(["git", "add", "-A", "--", "."], check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["git", "commit", "-m", "NEXUS authorized engineering candidate"],
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
         rc = subprocess.run(cli, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL).returncode

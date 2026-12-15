@@ -26,7 +26,8 @@ def _request_parts(text):
         if not isinstance(obj, dict):
             return '', set()
         parts = []
-        for key in ('nexus_request', 'reason', 'blocker', 'next_mission'):
+        # Narrative ACK/reason and next_mission descriptions are not requests.
+        for key in ('nexus_request', 'blocker'):
             field = obj.get(key)
             if isinstance(field, str):
                 parts.append(field)

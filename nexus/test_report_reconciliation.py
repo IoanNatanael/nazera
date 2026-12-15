@@ -119,8 +119,13 @@ class ReceiptTests(unittest.TestCase):
                 WHEN NEW.id='{second}' AND NEW.state='REPORTED' BEGIN SELECT RAISE(ABORT,'fixture'); END""")
         # Live watch-only evidence must not acknowledge a deferred group.
         self.assertTrue(self.response(r,txt,historical=False)['deferred_reply'])
+        prior_receipt=self.store.get_setting('coordinator_last_receipt')
+        prior_hash=self.store.get_setting('coordinator_last_hash')
         failed=self.response(r,txt)
         self.assertFalse(failed['ok'])
+        self.assertIn('fixture',failed['error'])
+        self.assertEqual(self.store.get_setting('coordinator_last_receipt'),prior_receipt)
+        self.assertEqual(self.store.get_setting('coordinator_last_hash'),prior_hash)
         self.assertFalse(self.store.get_setting('report_reply:'+rid))
         self.assertIsNone(self.store.get('DEMO-3'))
         self.assertTrue(self.store.held_report_current(r))

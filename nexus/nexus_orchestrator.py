@@ -3989,7 +3989,11 @@ class LocalBridgeServer:
                                 and (not bridge.dialogue or not bridge.dialogue.current(rep, tab_url))):
                             bridge.autopilot.defer_pending_report(rep['id'], 'Consultare oprită înainte de trimitere. Context schimbat.')
                             rep = None
-                        if rep and not outbound_allowed(bridge.store,rep):
+                        from nexus_continuity_supervisor import explicit_standby
+                        if rep and (not outbound_allowed(bridge.store,rep) or (
+                                rep['id'].startswith('SYNC-') and not rep.get('operator_requested')
+                                and not bridge.store.get_setting('delivery_intent:'+rep['id'])
+                                and explicit_standby(bridge.store))):
                             bridge.autopilot.supervise_pending_report(time.time())
                             rep = None
                         if rep:
@@ -4309,7 +4313,7 @@ class LocalBridgeServer:
                                         reason='Instrucțiune operațională structurată conservată.')
                         # Legacy unmapped ingress can describe a decision, not
                         # import authority or mutate the live Coordinator state.
-                        if not origin_url and not source_delivery:
+                        if not origin_url:
                             info=coordinator_receipt(bridge.store,extracted,{'added':[],'skipped':[]})
                             bridge.store.set_setting('coordinator_legacy_receipt',json.dumps(
                                 dict(info,receipt_hash=h,report_id=''),ensure_ascii=False))
@@ -4371,8 +4375,6 @@ class LocalBridgeServer:
                             return
                         n_parsed = len(extracted['missions'])
                         receipt_payload = dict(info, receipt_hash=h, report_id=report_id)
-                        if not origin_url:
-                            bridge.store.set_setting('coordinator_legacy_receipt',json.dumps(receipt_payload,ensure_ascii=False))
                         if n_parsed == 0:
                             if info['outcome'] in ('WAITING', 'STANDBY', 'RESUME_EXISTING_WORK', 'ROADMAP_COMPLET') and not info.get('pending_missing'):
                                 bridge.store.set_setting('coord_sync_streak', '0')

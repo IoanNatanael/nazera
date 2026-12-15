@@ -125,6 +125,25 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(self.store.get('M-1')['state'],'RESULT_READY')
         self.assertFalse(self.store.get_setting('report_reply:'+rep['id']))
 
+    def test_pending_automatic_sync_is_parked_on_explicit_standby(self):
+        self.ap.step_once()
+        rep=self.ap.pending_report
+        self.assertTrue(rep['id'].startswith('SYNC-'))
+        reply=dict(text='{"missions":[],"status":"STANDBY"}',
+                   conversation_url=self.coord,structured_only=True)
+        self.assertTrue(self.post('/api/coordinator/ingest',reply)['ok'])
+        permit=dict(delivery_id=rep['id'],mission_id=rep['id'],conversation_url=self.coord)
+        self.assertFalse(self.post('/api/autopilot/send_intent',permit)['ok'])
+        self.assertEqual(self.poll(self.coord)['action'],'watch_coordinator')
+        self.assertIsNone(self.ap.pending_report)
+        self.assertEqual(json.loads(self.store.get_setting('deferred_report:'+rep['id']))['text'],rep['text'])
+        self.assertFalse(self.store.get_setting('delivery_intent:'+rep['id']))
+        self.assertFalse(self.store.get_setting('report_reply:'+rep['id']))
+        self.ap.step_once()
+        self.assertIsNone(self.ap.pending_report)
+        self.add('M-INDEPENDENT')
+        self.assertEqual(self.poll()['mission_id'],'M-INDEPENDENT')
+
     def test_response_ack_loss_does_not_accept_twice_or_overwrite(self):
         self.add('M-1'); aid=self.poll()['attempt_id']
         payload={'id':'M-1','attempt_id':aid,'conversation_url':self.worker,'response':'Complete','msg_id':'new','prev_msg_id':'old'}

@@ -16,12 +16,18 @@ def _uncertain(reason):
             'decision': {'outcome': 'UNCERTAIN', 'structured': True, 'reason': reason}}
 
 
+def _valid_choices(row):
+    scope = row.get('scope')
+    choices = row.get('executors')
+    return (scope in ('LOCAL_AND_GIT', 'REVIEW') and isinstance(choices, list)
+            and bool(choices) and all(isinstance(c, str) and c in _EXECUTORS for c in choices)
+            and len(set(choices)) == len(choices))
+
+
 def _choose(row, store, available):
     scope = row.get('scope')
     choices = row.get('executors')
-    if (scope not in ('LOCAL_AND_GIT', 'REVIEW') or not isinstance(choices, list)
-            or not choices or any(not isinstance(c, str) or c not in _EXECUTORS for c in choices)
-            or len(set(choices)) != len(choices)):
+    if not _valid_choices(row):
         return None
     for candidate in choices:
         if candidate not in available or (scope == 'REVIEW' and candidate != 'NEMOTRON'):
@@ -97,7 +103,19 @@ def resolve_delegations(text, *, store, available):
             continue
         agent = _choose(row, store, available)
         if not agent:
-            return _uncertain(f'{mid} nu are nicio opțiune validă, disponibilă și autorizată pentru domeniul cerut.')
+            reason = f'{mid} nu are nicio opțiune validă, disponibilă și autorizată pentru domeniul cerut.'
+            result = _uncertain(reason)
+            if _valid_choices(row):
+                # A syntactically valid mandate can be blocked by availability.
+                # Preserve the withheld group; do not mistake it for invalid JSON
+                # or permit another executor outside the explicit list.
+                group_ids = sorted({r['id'] for r in rows if isinstance(r.get('id'), str)
+                                    and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,47}', r['id'])})
+                result['decision']['blocked_executor'] = dict(
+                    id=mid, group_ids=group_ids, requested=list(row['executors']),
+                    available=sorted(c for c in available if c in _EXECUTORS),
+                    scope=row['scope'], reason=reason)
+            return result
         row['agent'] = agent
         delegated[mid] = agent
 

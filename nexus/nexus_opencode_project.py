@@ -220,13 +220,38 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                         return
             threading.Thread(target=watch_stop, daemon=True).start()
             rows = queue.Queue(maxsize=32)
+            reader_stop = threading.Event()
+            reader_eof = threading.Event()
             def reader():
+                # A descendant may retain the write end even after the launcher
+                # exits. Never hold a BufferedReader lock across a blocking read.
+                pending = bytearray()
                 try:
-                    while True:
-                        line = proc.stdout.readline(MAX_LINE + 1)
-                        if not line or len(line) > MAX_LINE:
+                    fd = proc.stdout.fileno()
+                    os.set_blocking(fd, False)
+                    while not reader_stop.is_set():
+                        if not select.select([fd], [], [], .2)[0]:
+                            continue
+                        try:
+                            chunk = os.read(fd, 65536)
+                        except BlockingIOError:
+                            continue
+                        if not chunk:
+                            reader_eof.set()
+                            if pending:
+                                rows.put(bytes(pending), timeout=1)
                             break
-                        rows.put(line, timeout=1)
+                        pending.extend(chunk)
+                        while not reader_stop.is_set():
+                            end = pending.find(b"\n")
+                            if end < 0:
+                                if len(pending) > MAX_LINE:
+                                    return
+                                break
+                            if end + 1 > MAX_LINE:
+                                return
+                            rows.put(bytes(pending[:end + 1]), timeout=1)
+                            del pending[:end + 1]
                 except (OSError, ValueError, queue.Full):
                     pass
                 finally:
@@ -234,7 +259,8 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                         rows.put(None, timeout=1)
                     except queue.Full:
                         pass
-            threading.Thread(target=reader, daemon=True).start()
+            read_thread = threading.Thread(target=reader, daemon=True)
+            read_thread.start()
             def send(obj):
                 data = memoryview(json.dumps(obj).encode() + b"\n")
                 if len(data) > 4_000_000:
@@ -249,14 +275,14 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                             data = data[os.write(fd, data):]
                         except BlockingIOError:
                             pass
-            send(dict(prompt=req.prompt, branch=req.branch, base=auth.base_sha,
-                      model=auth.model, version=auth.cli_version, delivery=req.delivery,
-                      tests=req.tests, evidence=auth.evidence_sink is not None))
             completed = False
             observed = {"baseline": [], "final": []}
             cli_exit = None
             delta = None
             try:
+                send(dict(prompt=req.prompt, branch=req.branch, base=auth.base_sha,
+                          model=auth.model, version=auth.cli_version, delivery=req.delivery,
+                          tests=req.tests, evidence=auth.evidence_sink is not None))
                 while not stopped() and auth.ready() is True:
                     try:
                         line = rows.get(timeout=.2)
@@ -324,8 +350,18 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                     return result("UNCERTAIN", "UNKNOWN", code)
             finally:
                 cleanup_failed = not _terminate(proc)
+                done.set()
+                # Give the reader a bounded chance to observe actual EOF after
+                # launcher termination. A retained writer is not cleanup proof.
+                read_thread.join(timeout=1)
+                if read_thread.is_alive():
+                    reader_stop.set()
+                    read_thread.join(timeout=2.5)
+                cleanup_failed = (cleanup_failed or read_thread.is_alive()
+                                  or not reader_eof.is_set())
                 proc.stdin.close()
-                proc.stdout.close()
+                if not read_thread.is_alive():
+                    proc.stdout.close()
                 if cleanup_failed:
                     raise RuntimeError("namespace cleanup unverified")
             if auth.evidence_sink is not None:

@@ -47,18 +47,24 @@ class DialogueTests(unittest.TestCase):
             old=json.loads(self.store.get_setting(key))
             old['deferred_at']-=120
             self.store.set_setting(key,json.dumps(old))
-        self.assertTrue(self.d.run(self.d.plan()))
+        from nexus_continuity_supervisor import queue_operational_continuity
+        self.assertIsNone(self.d.plan())
+        self.infer.assert_not_called()
+        self.assertTrue(queue_operational_continuity(self.ap))
         message=self.ap.pending_report
+        self.assertTrue(message['id'].startswith('SYNC-'))
         self.assertEqual(message['mission_ids'],[])
-        self.assertEqual(len(message['dialog_keys']),3)
+        for g in groups:
+            self.assertIn(g['id'],message['text'])
+        for mid in ('DEMO-1','DEMO-2','DEMO-3','DEMO-4'):
+            self.assertIn(mid,message['text'])
         self.assertNotIn('Fixture',message['text'])
-        self.assertNotIn('Fixture',str(self.infer.call_args))
         rid=message['id']
         self.assertEqual(self.idle()['report_id'],rid)
         self.assertFalse(self.ingest('Răspuns fără intenție',rid)['ok'])
         self.assertTrue(self.permit(rid)['granted'])
         self.assertFalse(self.permit(rid)['granted'])
-        self.assertTrue(self.ingest('Am primit toate rezultatele.',rid)['ok'])
+        self.assertTrue(self.ingest('{"missions":[],"status":"CONTINUE"}',rid)['ok'])
         self.ap.supervise_pending_report(time.time())
         self.assertIsNone(self.ap.pending_report)
         self.assertEqual(len(self.store.list_missions('RESULT_READY')),4)
@@ -67,6 +73,9 @@ class DialogueTests(unittest.TestCase):
         other=CoordinatorDialogue(self.backend, infer=self.infer)
         other.started-=60
         self.assertIsNone(other.case(self.coord))
+        self.assertFalse(queue_operational_continuity(self.ap,time.time()+300))
+        self.assertIsNone(self.ap.pending_report)
+        self.infer.assert_not_called()
         self.assertEqual(self.store.db.execute('pragma integrity_check').fetchone()[0],'ok')
 
     def test_plain_dialogue_and_coordinator_delegation(self):

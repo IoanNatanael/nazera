@@ -96,6 +96,9 @@ class HistoricalCurrentTests(unittest.TestCase):
         rep = self.group('DEMO-1')
         body = json.dumps(dict(missions=[dict(id='M-126', agent='WORKER_GPT_I',
                     scope='REVIEW', prompt='Complete synthetic fixture')]))
+        self.assertTrue(self.post('/api/coordinator/ingest',dict(
+            text='{"missions":[],"status":"CONTINUE","reason":"Newer turn"}',
+            conversation_url=self.coord,structured_only=True))['ok'])
         self.assertTrue(self.response(rep, body)['deferred_reply'])
         self.assertIsNone(self.store.get('M-126'))
         self.assertFalse(recover_current_historical(self.ap, self.desk))
@@ -113,12 +116,20 @@ class HistoricalCurrentTests(unittest.TestCase):
         rep = self.group('DEMO-1')
         body = json.dumps(dict(missions=[dict(id='M-126', agent='WORKER_GPT_I',
                     scope='REVIEW', prompt='Complete synthetic fixture')]))
+        self.assertTrue(self.post('/api/coordinator/ingest',dict(
+            text='{"missions":[],"status":"CONTINUE","reason":"Newer turn"}',
+            conversation_url=self.coord,structured_only=True))['ok'])
         self.assertTrue(self.response(rep, body)['deferred_reply'])
         self.store.set_setting('coordinator_last_receipt', json.dumps(dict(
             pending_missing=['M-126'], status='CONTINUE', outcome='WAITING',
             receipt_hash='old')))
         self.store.set_setting('coordinator_last_hash', 'new')
         self.assertFalse(recover_current_historical(self.ap, self.desk))
+        self.assertTrue(self.post('/api/coordinator/ingest',dict(
+            text='{"missions":[],"status":"STOP","pending_missions":["M-126"]}',
+            conversation_url=self.coord,structured_only=True))['ok'])
+        self.assertFalse(recover_current_historical(self.ap,self.desk))
+        self.assertIsNone(self.store.get('M-126'))
         self.ap.enabled = False
         self.assertFalse(recover_current_historical(self.ap, self.desk))
         self.assertIsNone(self.store.get('M-126'))

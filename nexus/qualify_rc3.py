@@ -204,7 +204,7 @@ def main():
                 'QT_QPA_PLATFORM':'offscreen','GIT_CONFIG_NOSYSTEM':'1',
                 'GIT_CONFIG_GLOBAL':'/dev/null','GIT_ALLOW_PROTOCOL':'file','GIT_TERMINAL_PROMPT':'0',
             }
-            argv=['unshare','--user','--map-root-user','--net','--pid','--fork','--kill-child',
+            argv=['unshare','--user','--map-root-user','--net','--pid','--fork','--kill-child','--mount-proc',
                 sys.executable,'-B',str(entry),'--worker','--expect',head,'--output',str(out),
                 '--timeout',str(args.timeout)]
             with (out/'launcher.log').open('wb') as log:

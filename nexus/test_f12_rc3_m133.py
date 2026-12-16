@@ -43,8 +43,10 @@ class BlockedDelegationTests(unittest.TestCase):
         report = self.ap.pending_report
         self.assertIn('BLOCKED_EXECUTOR', report['text'])
         self.assertIn('M-133', report['text'])
-        self.assertIn('activități independente', report['text'])
-        self.assertIn('Nu substitui executantul', report['text'])
+        self.assertIn('misiuni independente', report['text'])
+        self.assertIn('Nicio relansare implicită', report['text'])
+        self.assertIn('CODEX_1, CODEX_2',report['text'])
+        self.assertIn('ID nou și supersedes',report['text'])
         self.assertEqual(report['mission_ids'], [])
         self.assertIsNone(self.store.get('M-133'))
 
@@ -58,10 +60,22 @@ class BlockedDelegationTests(unittest.TestCase):
                                json.dumps(dict(outcome='STANDBY', status='STANDBY')))
         ap = AutopilotController(self.store, background=False)
         ap.enabled = True
-        self.assertTrue(queue_operational_continuity(ap, 1001))
+        self.assertFalse(queue_operational_continuity(ap, 1001))
         self.assertIsNone(ap.pending_report)
-        self.assertTrue(queue_operational_continuity(ap, 1301))
-        self.assertIn('M-133', ap.pending_report['text'])
+        self.assertFalse(queue_operational_continuity(ap, 1301))
+        self.assertIsNone(ap.pending_report)
+        self.assertTrue(self.store.get_setting('blocked_delegation:M-133'))
+        self.assertIsNone(self.store.get('M-133'))
+        # A newer explicit continuation with no progress is not a reason to spam.
+        self.store.set_setting('coordinator_last_receipt',json.dumps(dict(status='CONTINUE')))
+        self.assertFalse(queue_operational_continuity(ap,1601))
+        self.assertIsNone(ap.pending_report)
+        self.store.add_missions([dict(id='M-INDEPENDENT',agent='ARHITECT_II',
+            scope='REVIEW',prompt='Independent work')],auto_approve=True)
+        self.assertTrue(queue_operational_continuity(ap,1901))
+        self.assertIn('M-133',ap.pending_report['text'])
+        self.assertIn('M-INDEPENDENT/APPROVED',ap.pending_report['text'])
+        self.assertIsNone(self.store.get('M-133'))
 
     def test_old_receipt_migrates_without_new_mandate(self):
         self.store.set_setting('coordinator_last_receipt', json.dumps(dict(

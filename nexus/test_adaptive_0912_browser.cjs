@@ -181,7 +181,10 @@ test('visible stop and modal block recovery even if Copy is present',()=>{
 });
 test('missing Copy or artifact link never auto-promotes historical result',()=>{
   const e=environment(); e.s.copy=[]; assert.equal(e.historicalEvidence('Review task','A-1'),null);
-  e.s.copy=[n()]; const link=n(); link.tagName='A'; link.getAttribute=k=>k==='href'?'sandbox:/mnt/data/report.zip':null; e.answer.links=[link]; assert.equal(e.historicalEvidence('Review task','A-1'),null);
+  e.s.copy=[n()]; const link=n(); link.tagName='A'; link.getAttribute=k=>k==='href'?'sandbox:/mnt/data/report.zip':null; e.answer.links=[link];
+  const partial=e.historicalEvidence('Review task','A-1');
+  assert.equal(partial.reply,e.answer); assert.equal(partial.msgId,'A1'); assert.equal(partial.filesPending,true);
+  const check={report:true}; assert.equal(e.historicalEvidence('Review task','A-1',check),null); assert.equal(check.reason,'FILES');
 });
 
 test('diagnostic metadata omits Copy and composer during busy generation',()=>{

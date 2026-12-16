@@ -91,9 +91,11 @@ class TestCoordinatorDecision(unittest.TestCase):
         ap.set_enabled(True)
         ap.step_once()
         self.assertIsNotNone(ap.pending_report)
-        self.assertIn("fără o misiune activă", ap.pending_report["text"])
-        self.assertIn("Este gata tot roadmapul", ap.pending_report["text"])
-        self.assertIn("îl întreb", ap.status_text)
+        self.assertTrue(ap.pending_report['id'].startswith('SYNC-'))
+        self.assertEqual(ap.pending_report['mission_ids'],[])
+        self.assertIn("Nu există execuții eligibile active",ap.pending_report["text"])
+        self.assertIn("roadmap_complete: true",ap.pending_report["text"])
+        self.assertIn("consultare unică",ap.status_text)
         ap.stop()
     def test_explicit_coordinator_standby_is_not_repeated(self):
         self.store.set_setting("coordinator_last_receipt", json.dumps({
@@ -105,23 +107,52 @@ class TestCoordinatorDecision(unittest.TestCase):
         ap.step_once()
         self.assertIsNone(ap.pending_report)
         self.assertIn("Coordonator: așteptare", ap.status_text)
+        # An unrelated acknowledgement must not erase the wait instruction.
+        import hashlib
+        origin='https://chatgpt.com/c/fixture-coordinator'
+        raw='Am primit raportul.'
+        self.store.add_missions([],decision=dict(outcome='REPLY_RECEIVED',structured=False),
+            decision_origin=origin,decision_digest=hashlib.sha256(raw.encode()).hexdigest(),reply_text=raw)
+        ap.step_once()
+        self.assertIsNone(ap.pending_report)
+        # An actual authorized continuation releases standby, not a timer.
+        raw='{"missions":[],"status":"CONTINUE"}'
+        self.store.add_missions([],decision=parse(json.loads(raw))['decision'],
+            decision_origin=origin,decision_digest=hashlib.sha256(raw.encode()).hexdigest(),reply_text=raw)
+        ap.step_once()
+        self.assertTrue(ap.pending_report['id'].startswith('SYNC-'))
         ap.stop()
     def test_http_empty_resume_is_receipt_not_dispatch_or_nudge(self):
         ap = AutopilotController(self.store, background=False)
         ap.set_enabled(True)
-        bridge = LocalBridgeServer(self.store, port=0, autopilot=ap)
+        from nexus_conversations import Desk
+        desk=Desk(Path(self.tmp.name)/'desk')
+        self.addCleanup(desk.close)
+        coord='https://chatgpt.com/c/44444444-aaaa-bbbb-cccc-444444444444'
+        desk.register('COORDONATOR',coord)
+        bridge = LocalBridgeServer(self.store, desk=desk, port=0, autopilot=ap)
         bridge.start()
         try:
-            def post(obj):
+            def post(obj,origin=coord):
                 req = urllib.request.Request(
                     f"http://127.0.0.1:{bridge.port}/api/coordinator/ingest",
-                    data=json.dumps({"text":json.dumps(obj),"dedup":True}).encode(),
+                    data=json.dumps({"text":json.dumps(obj),"dedup":True,"conversation_url":origin,
+                                     "structured_only":True}).encode(),
                     headers={"Content-Type":"application/json"})
                 with urllib.request.urlopen(req,timeout=5) as response:
                     return json.loads(response.read())
             obj = {"missions":[],"status":"RESUME_EXISTING_WORK","roadmap_complete":False,
                    "pending_missions":[{"id":"M-044"}]}
+            unknown=post({"missions":[{"id":"M-UNMAPPED","agent":"ARHITECT_II","scope":"REVIEW","prompt":"Review"}]},origin=None)
+            self.assertTrue(unknown['diagnostic_only'])
+            self.assertIsNone(self.store.get('M-UNMAPPED'))
+            self.assertFalse(ap.roadmap_completed)
+            legacy=post(obj,origin=None)
+            self.assertTrue(legacy['ok'])
+            self.assertTrue(legacy['diagnostic_only'])
+            self.assertIsNone(self.store.get_setting('coordinator_last_receipt'))
             first = post(obj)
+            self.assertFalse(first.get('deduplicated',False))
             self.assertTrue(first["ok"])
             self.assertEqual(first["decision"]["pending_missing"],["M-044"])
             self.assertEqual(first["added"],[])

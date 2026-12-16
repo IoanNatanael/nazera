@@ -22,13 +22,14 @@ class ReceiptTests(unittest.TestCase):
         self.ap.step_once()
         r = self.ap.pending_report
         self.assertEqual(set(r['mission_ids']), set(mids))
-        self.assertTrue(self.store.claim_send_intent(r['id'], self.coord))
+        permit=self.post('/api/autopilot/send_intent',dict(delivery_id=r['id'],mission_id=r['id'],conversation_url=self.coord))
+        self.assertTrue(permit['granted'])
         self.assertTrue(self.ap.defer_pending_report(r['id'], 'timeout'))
         return r
 
     def response(self, rep, text, **overrides):
         payload = dict(text=text, report_id=rep['id'], historical=True, structured_only=True,
-                       msg_id='reply', prev_msg_id='prior', prompt=rep['text'], conversation_url=self.coord)
+                       msg_id='reply-'+rep['id'], prev_msg_id='prior-'+rep['id'], prompt=rep['text'], conversation_url=self.coord)
         return self.post('/api/coordinator/ingest', {**payload, **overrides})
 
     def test_passive_request_respects_mapping_idle_and_does_not_ack_diagnostics(self):
@@ -91,6 +92,8 @@ class ReceiptTests(unittest.TestCase):
         reports = [self.group('DEMO-1'), self.group('DEMO-2'), self.group('DEMO-3', 'DEMO-4')]
         self.assertEqual(len(self.poll(self.coord, scan_reports=1)['historical_reports']), 3)
         self.assertFalse(self.poll(self.coord, scan_reports=1, observe=1).get('historical_reports'))
+        self.assertIsNone(self.ap.pending_report)
+        self.assertTrue(all(not self.store.get_setting('report_reply:'+r['id']) for r in reports))
         for report, txt in zip(reports, ('{"missions":[]}', 'Am primit raportul.', '{"status":"STANDBY","missions":[]}')):
             self.assertFalse(self.store.claim_send_intent(report['id'], self.coord))
             self.assertTrue(self.response(report, txt)['reconciled'])
@@ -114,14 +117,30 @@ class ReceiptTests(unittest.TestCase):
         with self.store.db:
             self.store.db.execute(f"""CREATE TRIGGER fail_second BEFORE UPDATE ON missions
                 WHEN NEW.id='{second}' AND NEW.state='REPORTED' BEGIN SELECT RAISE(ABORT,'fixture'); END""")
-        self.assertFalse(self.response(r, txt, historical=False)['ok'])
+        # Live watch-only evidence must not acknowledge a deferred group.
+        self.assertTrue(self.response(r,txt,historical=False)['deferred_reply'])
+        prior_receipt=self.store.get_setting('coordinator_last_receipt')
+        prior_hash=self.store.get_setting('coordinator_last_hash')
+        failed=self.response(r,txt)
+        self.assertFalse(failed['ok'])
+        self.assertIn('fixture',failed['error'])
+        self.assertEqual(self.store.get_setting('coordinator_last_receipt'),prior_receipt)
+        self.assertEqual(self.store.get_setting('coordinator_last_hash'),prior_hash)
         self.assertFalse(self.store.get_setting('report_reply:'+rid))
         self.assertIsNone(self.store.get('DEMO-3'))
         self.assertTrue(self.store.held_report_current(r))
+        self.assertEqual(len(self.store.list_missions('REPORTED')),0)
+        import hashlib
+        digest=hashlib.sha256(txt.encode()).hexdigest()
+        self.assertEqual(self.store.get_setting('deferred_reply:'+rid+':'+digest),txt)
+        self.assertTrue(self.store.get_setting('historical_reply:'+rid+':'+digest))
         with self.store.db:
             self.store.db.execute('DROP TRIGGER fail_second')
-        self.assertTrue(self.response(r, txt, historical=False)['ok'])
+        self.assertTrue(self.response(r,txt)['reconciled'])
         self.assertEqual(len(self.store.list_missions('REPORTED')),2)
+        self.assertEqual(self.store.get('DEMO-3')['state'],'APPROVED')
+        self.assertEqual(self.store.get('DEMO-3')['attempts'],0)
+        self.assertTrue(self.response(r,txt)['deduplicated'])
 
     def test_stale_origin_prompt_turn_and_changed_group_stop_recovery(self):
         r = self.group('DEMO-1','DEMO-2')
@@ -137,6 +156,10 @@ class ReceiptTests(unittest.TestCase):
                 '{"missions":[{"id":"NEW-1","agent":"WORKER_GPT_I","scope":"REVIEW","prompt":"Next"}]}',
                 'Nu este clar ce a ajuns.')):
             r = self.group(f'DEMO-{i}')
+            # A newer authorized turn makes the original send baseline stale.
+            newer=json.dumps(dict(missions=[],status='CONTINUE',reason='Newer turn '+str(i)))
+            self.assertTrue(self.post('/api/coordinator/ingest',dict(text=newer,
+                conversation_url=self.coord,structured_only=True))['ok'])
             self.assertTrue(self.response(r,txt)['deferred_reply'])
             self.assertFalse(self.store.get_setting('report_reply:'+r['id']))
             self.assertFalse(self.post('/api/coordinator/ingest',dict(source_delivery=r['id'], text=txt,
@@ -206,14 +229,24 @@ class ReceiptTests(unittest.TestCase):
         self.assertIsNone(self.ap.pending_report)
 
     def test_night_policy_blocks_fallback_and_local_inference(self):
-        self.add('DEMO-1','CODEX_1')
+        from nexus_opencode_project import Result
+        self.store.add_missions([dict(id='DEMO-1',agent='CODEX_1',scope='LOCAL_AND_GIT',
+            prompt='Explain feedback control.')],auto_approve=True)
         self.store.set_setting('local_fallback_night_off','1')
+        self.store.set_setting('opencode_text_fallback','1')
+        self.store.set_setting('ollama_fallback','1')
         self.ap.codex_blocked_until = time.time()+900
-        with patch('nexus_orchestrator.time.localtime') as lt, patch('nexus_ollama._post_json') as call:
+        self.ap.codex_runner=lambda *a,**kw:self.fail('unexpected Codex')
+        self.ap.local_agent_runner=lambda *a,**kw:self.fail('unexpected fallback')
+        with patch('nexus_orchestrator.time.localtime') as lt, patch('nexus_ollama._post_json') as call, patch(
+                'nexus_opencode_host.run_host',return_value=Result('BLOCKED','NONE',True,'QUOTA_COOLDOWN')) as host:
             lt.return_value.tm_hour = 23
-            self.ap.local_agent_runner = lambda *a,**kw: self.fail('unexpected fallback')
+            self.ap.step_once()
+            host.assert_called_once()
+            self.assertEqual(self.store.get('DEMO-1')['state'],'BLOCKED')
             self.ap.step_once()
             call.assert_not_called()
-        self.assertEqual(self.store.get('DEMO-1')['state'],'BLOCKED')
-        self.assertTrue(self.ap.pending_report)
-        self.assertIn('neconfirmată',self.ap.status_text)
+        self.assertEqual(self.ap.pending_report['mission_ids'],['DEMO-1'])
+        self.assertIn('BLOCKED',self.ap.pending_report['text'])
+        self.assertIn('QUOTA_COOLDOWN',self.ap.pending_report['text'])
+        self.assertFalse(self.store.get_setting('report_reply:'+self.ap.pending_report['id']))

@@ -134,6 +134,8 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
     control=dict(attempt_id=attempt,pause_event=threading.Event(),cancel_event=threading.Event(),
                  interventions=[],started_at=time.time(),supports_pause=True,
                  supports_stop=True,supports_intervention=False,terminal_pause=True)
+    if agy:
+        control['executor']=executor
     with ap._lock:
         ap._local_mission_controls[mid]=control
     def attempt_lost():

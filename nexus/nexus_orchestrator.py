@@ -2343,7 +2343,9 @@ class AutopilotController:
                 control["cancel_event"].set()
         self.store.log(mission_id, "LOCAL_MISSION_PAUSE_REQUESTED", attempt_id)
         if control.get("terminal_pause"):
-            return {"ok": True, "status": "PAUSE_REQUESTED", "message": "Oprire solicitată; confirmarea efectelor rămâne în așteptare. Reluarea necesită reconciliere."}
+            if control.get("executor") == "ANTIGRAVITY":
+                return {"ok": True, "status": "PAUSE_REQUESTED", "message": "Antigravity: oprire solicitată; efectele necesită reconciliere."}
+            return {"ok": True, "status": "PAUSE_REQUESTED", "message": "OpenCode: oprire sigură solicitată; dovezile se păstrează. Reluarea necesită reconciliere."}
         return {"ok": True, "status": "PAUSE_REQUESTED", "message": "Pauza va fi aplicată la următorul punct sigur."}
 
     def continue_local_mission(self, mission_id: str, attempt_id: str) -> dict[str, Any]:
@@ -2351,7 +2353,9 @@ class AutopilotController:
         if control is None:
             return {"ok": False, "status": "STALE", "message": "Execuția locală nu mai este activă; nicio modificare."}
         if control.get("terminal_pause"):
-            return {"ok": False, "status": "UNSUPPORTED", "message": "Executantul nu reia automat o încercare oprită; Coordonatorul reconciliază efectele."}
+            if control.get("executor") == "ANTIGRAVITY":
+                return {"ok": False, "status": "UNSUPPORTED", "message": "Antigravity nu reia automat o încercare oprită; Coordonatorul reconciliază efectele."}
+            return {"ok": False, "status": "UNSUPPORTED", "message": "OpenCode nu reia automat o încercare oprită; Coordonatorul reconciliază efectele."}
         if not control.get("supports_pause", True):
             return {"ok": False, "status": "UNSUPPORTED", "message": "CLI-ul Nemotron nu expune pauză sigură la punct intermediar."}
         with self._lock:

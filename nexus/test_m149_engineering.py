@@ -30,14 +30,16 @@ class EngineeringTests(unittest.TestCase):
         self.branch = "candidate/m149"
         self.cancel = threading.Event()
         self.git(self.src, "init", "-b", "main")
+        self.git(self.src, "config", "core.autocrlf", "false")
+        self.git(self.src, "config", "core.eol", "lf")
         self.git(self.src, "config", "user.name", "fixture")
         self.git(self.src, "config", "user.email", "fixture@example.invalid")
-        (self.src / "value.py").write_text("value = 1\n")
+        (self.src / "value.py").write_bytes(b"value = 1\n")
         self.git(self.src, "add", ".")
         self.git(self.src, "commit", "-m", "main")
         self.main = self.git(self.src, "rev-parse", "HEAD")
         self.git(self.src, "checkout", "-b", "feature/example")
-        (self.src / "value.py").write_text("value = 2\n")
+        (self.src / "value.py").write_bytes(b"value = 2\n")
         self.git(self.src, "commit", "-am", "feature")
         self.base = self.git(self.src, "rev-parse", "HEAD")
         self.git(self.src, "init", "--bare", str(self.remote))
@@ -57,17 +59,23 @@ class EngineeringTests(unittest.TestCase):
                              data_clearance=lambda *_: True, source_branch=source, **kw)
 
     def test_two_source_refs_and_exact_file(self):
-        for source, base, expected in (("main", self.main, "value = 1\n"),
-                                       ("feature/example", self.base, "value = 2\n")):
+        for source, base, expected_bytes in (("main", self.main, b"value = 1\n"),
+                                             ("feature/example", self.base, b"value = 2\n")):
             with self.subTest(source=source):
                 receipt = {}
+                expected_blob = hashlib.sha1(
+                    b"blob " + str(len(expected_bytes)).encode() + b"\0" + expected_bytes
+                ).hexdigest()
+                expected_sha256 = hashlib.sha256(expected_bytes).hexdigest()
                 blob = self.git(self.src, "rev-parse", base+":value.py")
+                self.assertEqual(blob, expected_blob)
                 work = self.clone(source, base, source.replace("/", "-"),
                                   requested_path="value.py", expected_blob=blob, receipt=receipt)
-                self.assertEqual((work/"value.py").read_text(), expected)
+                self.assertEqual((work/"value.py").read_bytes(), expected_bytes)
                 self.assertEqual(self.git(work, "branch", "--show-current"), self.branch)
-                self.assertEqual(receipt["requested_file"]["blob"], blob)
-                self.assertEqual(receipt["requested_file"]["sha256"], hashlib.sha256(expected.encode()).hexdigest())
+                self.assertEqual(receipt["requested_file"]["blob"], expected_blob)
+                self.assertEqual(receipt["requested_file"]["sha256"], expected_sha256)
+                self.assertEqual(receipt["requested_file"]["bytes"], len(expected_bytes))
                 self.assertEqual(self.git(work, "remote"), "")
         self.assertEqual(self.git(self.src, "rev-parse", "HEAD"), self.base)
 
@@ -117,9 +125,11 @@ class EngineeringTests(unittest.TestCase):
 
     def test_optional_new_branch_delivery(self):
         work = self.clone()
+        self.git(work, "config", "core.autocrlf", "false")
+        self.git(work, "config", "core.eol", "lf")
         self.git(work, "config", "user.name", "fixture")
         self.git(work, "config", "user.email", "fixture@example.invalid")
-        (work/"value.py").write_text("value = 3\n")
+        (work/"value.py").write_bytes(b"value = 3\n")
         self.git(work, "commit", "-am", "candidate")
         bundle = self.root/"candidate.bundle"
         self.git(work, "bundle", "create", str(bundle), self.branch)
@@ -187,7 +197,7 @@ class EngineeringTests(unittest.TestCase):
                 self.assertEqual(self.git(work, "rev-parse", "HEAD"), self.base)
                 publish.assert_not_called()
         self.assertIn("fixture CLI output", (self.journal.path/"events.jsonl").read_text())
-        self.assertNotIn(self.branch, self.git(self.remote, "show-ref"))
+        self.assertNotIn(self.branch, self.git(self.src, "--git-dir", self.remote, "show-ref"))
 
     def test_preflight_cooldown_does_not_launch(self):
         work = self.clone()

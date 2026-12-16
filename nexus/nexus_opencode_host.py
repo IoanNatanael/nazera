@@ -30,6 +30,8 @@ MARKER = "NEXUS_ENGINEERING:"
 FIELDS = {"source_ref", "source_commit", "source_path", "source_blob",
           "work_branch", "delivery", "tests", "refresh_source"}
 MAX_REPORT = 32000
+# Trusted parent launch metadata; never taken from job/prompt fields.
+_WINDOWS_LEDGER_BINDING = None
 
 
 class HostBlocked(ValueError):
@@ -254,6 +256,14 @@ def _host_config(config_path, spec, job, cancel, *, offline=False):
             and work_branch.startswith(p) for p in prefixes)):
         raise HostBlocked("WORK_BRANCH_NOT_AUTHORIZED")
     combined = CombinedCancel(cancel.is_set, stop.exists, pause.exists)
+    from nexus_ledger_bridge import WindowsLedger, require_native_ledger
+    try:
+        quota_bridge = (WindowsLedger(_WINDOWS_LEDGER_BINDING,budget,combined,expiry,tuple(roots.values()))
+                        if _WINDOWS_LEDGER_BINDING is not None else None)
+        if quota_bridge is None:
+            require_native_ledger(budget)
+    except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
+        raise HostBlocked('WINDOWS_NATIVE_LEDGER_REQUIRED') from None
     def authorized():
         try:
             return (not combined.is_set() and time.time()<expiry
@@ -353,7 +363,7 @@ def _host_config(config_path, spec, job, cancel, *, offline=False):
                       lambda root,base: checked_policy("clone",root,base),
                       lambda text: checked_policy("data",data=text.encode()),
                       credential,publish,work_branch,tuple(sources),
-                      provider_state.verify_send if automatic else None)
+                      provider_state.verify_send if automatic else None,quota_bridge)
     return conf, combined, refresh
 
 
@@ -480,10 +490,10 @@ def _execute_text(job,conf,combined,config_path):
                     and current.cooldown_until<=time.time()
                     and type(current.remaining) is int and type(current.reserve) is int
                     and 0<=current.reserve<current.remaining)
-        relay=gemini_relay(budget=ProbeBudget(conf.budget_db),mission_key=job["mission_id"],
+        relay=gemini_relay(budget=ProbeBudget(conf.budget_db) if conf.quota_bridge is None else None,mission_key=job["mission_id"],
                            model=conf.model,remaining=state.remaining,reserve=state.reserve,
                            cap=1,free_ready=ready,data_allowed=conf.data_allowed,
-                           credential=conf.credential,cancel=combined,before_send=conf.provider_send_ready)
+                           credential=conf.credential,cancel=combined,before_send=conf.provider_send_ready,ledger=conf.quota_bridge)
         try:
             response=relay({"model":conf.model,"stream":True,"messages":[
                 {"role":"system","content":"Text only. No tools, repository, or actual execution. Do not claim any."},
@@ -580,8 +590,16 @@ def _wsl(job,config_path,cancel,*,recover_only=False):
     # Entry is a trusted host deployment path, never a path from the mission.
     # No shell interpolation, no credentials in job JSON or command line.
     try:
-        proc=subprocess.Popen([wsl,"--distribution",distro,"--exec","/usr/bin/python3",
-                               "-B",entry,"--recover" if recover_only else "--host",config_path],
+        argv=[wsl,"--distribution",distro,"--exec","/usr/bin/python3",
+              "-B",entry,"--recover" if recover_only else "--host",config_path]
+        if not recover_only:
+            from nexus_ledger_bridge import windows_binding
+            try:
+                binding=windows_binding()
+            except (OSError,ValueError):
+                return blocked("WINDOWS_NATIVE_LEDGER_REQUIRED")
+            argv.append(json.dumps(binding,ensure_ascii=True))
+        proc=subprocess.Popen(argv,
                               stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
     except OSError:
         return blocked("WSL_LAUNCH_UNAVAILABLE",True)
@@ -654,8 +672,14 @@ def recover_host(job,cancel):
 
 
 def main():
-    if len(sys.argv)!=3 or sys.argv[1] not in ("--host","--recover"):
+    global _WINDOWS_LEDGER_BINDING
+    if len(sys.argv) not in (3,4) or sys.argv[1] not in ("--host","--recover"):
         raise SystemExit(2)
+    if len(sys.argv)==4:
+        from nexus_ledger_bridge import is_wsl
+        if sys.argv[1]!="--host" or not is_wsl():
+            raise SystemExit(2)
+        _WINDOWS_LEDGER_BINDING=json.loads(sys.argv[3])
     raw=sys.stdin.buffer.readline(500001)
     if not raw or len(raw)>500000:
         raise SystemExit(2)

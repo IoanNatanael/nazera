@@ -55,6 +55,7 @@ class HostConfig:
     # No per-file approvals: standing permission covers all cleared NAZERA refs.
     source_refs: tuple = ("*",)
     provider_send_ready: Callable[[], bool] | None = None
+    quota_bridge: object | None = None
 
 
 def readiness(config, state, now=None):
@@ -79,9 +80,12 @@ def readiness(config, state, now=None):
     if state.remaining <= state.reserve:
         return "DAILY_LIMIT"
     try:
-        if cooldown_until(config.budget_db, config.model)>now:
+        ledger = config.quota_bridge
+        until = (ledger.call("cooldown",model=config.model) if ledger is not None
+                 else cooldown_until(config.budget_db,config.model))
+        if until>now:
             return "QUOTA_COOLDOWN"
-        snapshot = gemini_quota_snapshot(config.budget_db, now)
+        snapshot = ledger.call("snapshot") if ledger is not None else gemini_quota_snapshot(config.budget_db, now)
         row = next(r for r in snapshot["models"] if r["model"] == config.model)
     except Exception:
         return "QUOTA_UNAVAILABLE"
@@ -172,12 +176,12 @@ def run_task(req: Request, config: HostConfig, cancel) -> Result:
                         and current.reachable is True and current.cooldown_until <= time.time()
                         and type(current.remaining) is int and type(current.reserve) is int
                         and 0 <= current.reserve < current.remaining)
-            relay = gemini_relay(budget=ProbeBudget(config.budget_db),
+            relay = gemini_relay(budget=ProbeBudget(config.budget_db) if config.quota_bridge is None else None,
                                  mission_key=req.mission_id, model=config.model,
                                  remaining=state.remaining, reserve=state.reserve,
                                  cap=req.calls, free_ready=free_ready,
                                  data_allowed=config.data_allowed, credential=config.credential,
-                                 cancel=cancel,before_send=config.provider_send_ready)
+                                 cancel=cancel,before_send=config.provider_send_ready,ledger=config.quota_bridge)
             def sink(event):
                 if not journal.record(event, config.data_allowed, (config.credential(),)):
                     raise ValueError("EVIDENCE_WITHHELD")

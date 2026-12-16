@@ -52,6 +52,8 @@ def save_rpd(values):
 
 
 def usage(path, now):
+    from nexus_ledger_bridge import require_native_ledger
+    require_native_ledger(path)
     if not Path(path).exists():
         return {}, set()
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro', uri=True, timeout=.2)) as db:
@@ -75,6 +77,8 @@ def gemini_quota_snapshot(path, now):
     Counts are local reserved attempts, not Google's remaining project quota.
     No database creation, reservation, pruning or provider request.
     """
+    from nexus_ledger_bridge import require_native_ledger
+    require_native_ledger(path)
     from datetime import timedelta
     policy = limits()['gemini']
     start = day_start(now)
@@ -202,6 +206,8 @@ class ProbeBudget:
         self.clock = clock
 
     def _connect(self, *, create=False):
+        from nexus_ledger_bridge import require_native_ledger
+        require_native_ledger(self.path)
         if create:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             return sqlite3.connect(str(self.path), timeout=2)
@@ -244,6 +250,8 @@ class ProbeBudget:
         if not self.path.is_file():
             return _result('BUDGET_REQUIRED')
         try:
+            from nexus_ledger_bridge import require_native_ledger
+            require_native_ledger(self.path)
             with closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=ro', uri=True, timeout=2)) as conn:
                 row = self._read(conn)
                 if row is None:

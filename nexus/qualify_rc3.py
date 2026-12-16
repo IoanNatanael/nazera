@@ -39,6 +39,7 @@ PYTHON_SUITES = (
     'test_m153_host',
     'test_m153_pilot',
     'test_m155_host',
+    'test_m159_ledger',
     'test_recovery_0911',
     'test_artifact_transfer_reliability',
     'test_report_reconciliation',

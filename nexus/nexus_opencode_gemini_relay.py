@@ -25,6 +25,8 @@ LIMIT_CODES = {"AGENT_LIMIT", "DAILY_LIMIT", "RPM_LIMIT", "TPM_LIMIT", "TOKEN_ES
 
 def cooldown_until(path, model):
     """Use existing budget DB; no new authority or provider ledger."""
+    from nexus_ledger_bridge import require_native_ledger
+    require_native_ledger(path)
     if not Path(path).exists():
         return 0
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True,timeout=.2)) as db:
@@ -42,7 +44,7 @@ def observe_cooldown(budget, model, seconds):
 
 
 def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
-                 free_ready, data_allowed, credential, cancel, before_send=None):
+                 free_ready, data_allowed, credential, cancel, before_send=None, ledger=None):
     """Factory called from trusted runtime; no request parameters grant authority.
 
     free_ready() must independently establish free-only billing, auth and current
@@ -76,14 +78,18 @@ def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
         if not ready():
             raise RelayFailure("FREE_OR_QUOTA_UNVERIFIED")
         try:
-            if cooldown_until(budget.path,model)>budget.clock():
-                raise RelayFailure("QUOTA_COOLDOWN")
-            state = agent_call(budget, mission_key, model, len(data)+8192,
-                               remaining, reserve, cap)
+            if ledger is not None:
+                state = ledger.call("reserve", job=mission_key, model=model, tokens=len(data)+8192,
+                                    remaining=remaining, reserve=reserve, cap=cap)
+            else:
+                if cooldown_until(budget.path,model)>budget.clock():
+                    raise RelayFailure("QUOTA_COOLDOWN")
+                state = agent_call(budget, mission_key, model, len(data)+8192,
+                                   remaining, reserve, cap)
         except (sqlite3.Error, OSError, ValueError, TypeError, KeyError):
             raise RelayFailure("QUOTA_UNAVAILABLE") from None
         if state != "ATTEMPT_RESERVED":
-            raise RelayFailure(state if state in LIMIT_CODES else "QUOTA_BLOCKED")
+            raise RelayFailure(state if state in LIMIT_CODES or state == 'QUOTA_COOLDOWN' else "QUOTA_BLOCKED")
         if not ready():
             raise RelayFailure("STOP_AFTER_RESERVATION")
         if before_send is not None and before_send() is not True:
@@ -119,20 +125,29 @@ def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
                     error = exc.read(65536).lower()
                     if any(s in error for s in (b"perday", b"per_day", b"per day", b"requests/day")):
                         try:
-                            mark_daily_limit(budget, model)
+                            if ledger is None:
+                                mark_daily_limit(budget, model)
+                            else:
+                                ledger.call('daily', model=model)
                         except (sqlite3.Error, OSError):
                             raise RelayFailure("QUOTA_UNAVAILABLE") from None
                         raise RelayFailure("DAILY_LIMIT") from None
                     try:
                         retry=exc.headers.get('Retry-After','') if exc.headers else ''
                         seconds=max(60,min(86400,int(retry))) if retry.isdecimal() else 60
-                        observe_cooldown(budget,model,seconds)
+                        if ledger is None:
+                            observe_cooldown(budget,model,seconds)
+                        else:
+                            ledger.call('observe',model=model,seconds=seconds)
                     except (sqlite3.Error,OSError,ValueError):
                         raise RelayFailure("QUOTA_UNAVAILABLE") from None
                     raise RelayFailure("PROVIDER_RATE_LIMIT") from None
                 if exc.code in (401, 402, 403):
                     try:
-                        observe_cooldown(budget,model,300)
+                        if ledger is None:
+                            observe_cooldown(budget,model,300)
+                        else:
+                            ledger.call('observe',model=model,seconds=300)
                     except (sqlite3.Error,OSError,ValueError):
                         raise RelayFailure("QUOTA_UNAVAILABLE") from None
                     raise RelayFailure("AUTH_REJECTED") from None

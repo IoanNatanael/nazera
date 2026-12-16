@@ -143,11 +143,7 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
                 or row.get('state') not in ('DISPATCHED','RUNNING'))
     combined=CombinedCancel(cancel.is_set,fenced,attempt_lost,control['cancel_event'].is_set,control['pause_event'].is_set)
     result=blocked('ENGINEERING_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
-    job=dict(mission_id=mid,attempt_id=attempt,scope=m['scope'],prompt=m['prompt'],
-             model=m.get('model','default') if m['agent']=='OPENCODE' else 'default',
-             deadline=time.time()+3600,mode=mode)
-    if agy:
-        job['executor']=executor
+    job=dict(mission_id=mid,attempt_id=attempt)
     try:
         # Dependencies that are not in the authorized source tree cannot be
         # silently copied into a Gemini workspace.
@@ -165,6 +161,11 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
             if combined.is_set():
                 result=blocked('STOP_OR_PAUSE',status='CANCELLED')
             else:
+                job=dict(mission_id=mid,attempt_id=attempt,scope=m['scope'],prompt=m['prompt'],
+                         model=m.get('model','default') if m['agent']=='OPENCODE' else 'default',
+                         deadline=time.time()+3600,mode=mode)
+                if agy:
+                    job['executor']=executor
                 # Record the exact dispatch identity for recovery; this is
                 # metadata in the existing store, not a second authority ledger.
                 with store._lock, store.db:
@@ -180,11 +181,16 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
     except Exception:
         result=blocked('ENGINEERING_EXECUTION_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
     if agy:
-        result=agy.normalize_result(result,job)
+        try:
+            result=agy.normalize_result(result,job)
+        except Exception:
+            from nexus_opencode_project import Result
+            result=Result('UNCERTAIN','UNKNOWN',False,'AGY_RESULT_IDENTITY_UNKNOWN',
+                          provider='antigravity',evidence=dict(mission_id=mid,attempt_id=attempt))
     if combined.is_set():
         # A confirmed result remains available as evidence, but must not be
         # reported as accepted/completed after withdrawal or STOP.
-        result=replace(result,status='CANCELLED',fallback_safe=False,
+        result=replace(result,status='UNCERTAIN' if agy and result.effect!='NONE' else 'CANCELLED',fallback_safe=False,
                        reason_code='STOP_OR_PAUSE',evidence=dict(result.evidence,original_status=result.status,
                        original_reason=result.reason_code))
     try:
@@ -194,7 +200,12 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
                 [('engineering_result:'+attempt,json.dumps(data,ensure_ascii=False)),
                  ('engineering_result_job_digest:'+attempt,store.get_setting('engineering_job_digest:'+attempt,'') or '')])
     except Exception:
-        result=blocked('ENGINEERING_RESULT_PERSISTENCE_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
+        if agy:
+            from nexus_opencode_project import Result
+            result=Result('UNCERTAIN','UNKNOWN',False,'AGY_RESULT_PERSISTENCE_UNKNOWN',
+                          provider='antigravity',evidence=dict(result.evidence))
+        else:
+            result=blocked('ENGINEERING_RESULT_PERSISTENCE_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
     finally:
         ap._finish_local_mission_control(mid,control)
     return attempt,result
@@ -247,7 +258,7 @@ def record_dispatch_result(ap,mid,attempt,result,*,recovery=False,executor='OPEN
         if row.get('response')==detail and row.get('error')==error and row['state']==state:
             return False
         if executor=='ANTIGRAVITY':
-            store.record_result(mid,detail,state=state,error=error,session_id=result.evidence.get('session_id'))
+            store.record_result(mid,detail,state=state,error=error,session_id=data['evidence'].get('session_id',''))
         else:
             store.record_result(mid,detail,state=state,error=error)
     ap.on_change()

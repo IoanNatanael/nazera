@@ -2829,8 +2829,10 @@ class AutopilotController:
                 break
             result=reconcile_saved_attempt(self,row,ReadCancel())
             if result is not None:
-                changed+=bool(record_dispatch_result(self,row['id'],row['attempt_id'],result,recovery=True,
-                                                     executor=row['actual_executor']))
+                if row['actual_executor']=='ANTIGRAVITY':
+                    changed+=bool(record_dispatch_result(self,row['id'],row['attempt_id'],result,recovery=True,executor='ANTIGRAVITY'))
+                else:
+                    changed+=bool(record_dispatch_result(self,row['id'],row['attempt_id'],result,recovery=True))
                 continue
             with self.store._lock:
                 current=self.store.get(row['id'])
@@ -3070,6 +3072,10 @@ class AutopilotController:
                     self.store.log(mid,'AGY_FALLBACK_SKIPPED',agy_reason)
                     self.store.add_chat_msg(mid,'err','Antigravity indisponibil: '+agy_reason)
                 chain_prefix='Codex: '+reason_msg+(' | Antigravity: '+agy_reason if agy_reason else '')
+                if cancel_event.is_set():
+                    self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
+                    self.on_change()
+                    return
                 if re.search(r'(?i)\b(?:no\s+(?:opencode|gemini)|f[aă]r[aă]\s+(?:opencode|gemini)|nu\s+realoca\s+(?:spre|la)\s+(?:opencode|gemini))\b',m['prompt']):
                     op_reason='OPENCODE_EXCLUDED_BY_MANDATE'
                 elif not local_task and self.store.get_setting('opencode_text_fallback','0')!='1':

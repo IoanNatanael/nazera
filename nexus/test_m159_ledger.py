@@ -107,6 +107,36 @@ class LedgerTests(unittest.TestCase):
         client.deadline=time.time()+15
         return client
 
+    def test_binding_path_and_hash_validation(self):
+        import shutil
+        from nexus_ledger_bridge import __file__ as source
+        root=self.root/"trusted"
+        (root/"aml").mkdir(parents=True)
+        helper=root/"nexus_ledger_bridge.py"
+        shutil.copyfile(source,helper)
+        shutil.copyfile(budget.__file__,root/"aml"/"provider_budget.py")
+        exe=root/"python.exe"
+        exe.write_bytes(b"synthetic interpreter")
+        db_win=r"C:\fixture\aml-data\provider_probe_budget.sqlite3"
+        py_win=r"C:\trusted\python.exe"
+        helper_win=r"C:\trusted\nexus_ledger_bridge.py"
+        b=dict(db=db_win,python=py_win,helper=helper_win,python_sha256=digest(exe),
+               helper_sha256=digest(helper),budget_sha256=digest(root/"aml"/"provider_budget.py"))
+        paths={py_win:str(exe),helper_win:str(helper)}
+        def translate(flag,path):
+            return paths[str(path)] if flag=="-u" else db_win
+        with patch("nexus_ledger_bridge._translate",side_effect=translate):
+            c=WindowsLedger(b,self.db,threading.Event(),time.time()+10)
+            self.assertEqual(c.budget,self.db)
+            with self.assertRaises(ValueError):
+                WindowsLedger(dict(b,db=r"D:\other\aml-data\provider_probe_budget.sqlite3"),
+                              self.db,threading.Event(),time.time()+10)
+            with self.assertRaises(ValueError):
+                WindowsLedger(b,self.db,threading.Event(),time.time()+10,(root,))
+            helper.write_bytes(b"changed")
+            with self.assertRaises(OSError):
+                c._verify()
+
     def test_reply_identity_and_ambiguous_reservation(self):
         client=self.client()
         def valid(req):
@@ -140,6 +170,7 @@ class LedgerTests(unittest.TestCase):
             launched.append(proc)
             return proc
         for script,window in (("import sys; sys.stdin.read(); print('invalid json')",5),
+                              ('import sys; sys.stdin.read(); print(\'{"value":1,"value":2}\')',5),
                               ("import time; time.sleep(20)",.4)):
             client.deadline=time.time()+window
             started=time.monotonic()
@@ -148,7 +179,7 @@ class LedgerTests(unittest.TestCase):
                     client.call("reserve",job="M-159",**ARGS)
             self.assertLess(time.monotonic()-started,4)
             self.assertIsNotNone(launched[-1].poll())
-        self.assertEqual(len(launched),2)
+        self.assertEqual(len(launched),3)
 
     def test_ambiguous_reservation_never_sends_or_falls_back(self):
         from nexus_opencode_gemini_relay import gemini_relay
@@ -196,7 +227,7 @@ def windows_wsl(nexus_dir,distro):
 sys.path.insert(0,sys.argv[1])
 from pathlib import Path
 from nexus_ledger_bridge import WindowsLedger,_translate,require_native_ledger
-b=json.load(sys.stdin); path=Path(_translate('-u',b['db']))
+b=json.loads(sys.argv[2]); path=Path(_translate('-u',b['db']))
 try:
     require_native_ledger(path)
 except OSError:
@@ -214,8 +245,8 @@ row=next(r for r in c.call('snapshot')['models'] if r['model']==a['model'])
 assert (row['used'],row['state'])==(2,'DAILY_LIMIT_OBSERVED')
 print('WSL_BRIDGE_PASS',flush=True)
 """
-        result=subprocess.run([wsl,"--distribution",distro,"--exec","/usr/bin/python3","-I","-B","-c",code,nexus_dir],
-                              input=json.dumps(bind),text=True,capture_output=True,timeout=120,check=True)
+        result=subprocess.run([wsl,"--distribution",distro,"--exec","/usr/bin/python3","-I","-B","-c",code,nexus_dir,json.dumps(bind,ensure_ascii=True)],
+                              stdin=subprocess.DEVNULL,text=True,capture_output=True,timeout=120,check=True)
         assert result.stdout.strip()=="WSL_BRIDGE_PASS",result.stdout
         row=next(r for r in op(db,"snapshot")["models"] if r["model"]==MODEL)
         assert (row["used"],row["state"])==(2,"DAILY_LIMIT_OBSERVED")

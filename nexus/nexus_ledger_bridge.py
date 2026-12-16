@@ -16,6 +16,19 @@ STATES = {"ATTEMPT_RESERVED", "AGENT_LIMIT", "DAILY_LIMIT", "RPM_LIMIT",
           "TPM_LIMIT", "TOKEN_ESTIMATE_REQUIRED", "QUOTA_COOLDOWN"}
 
 
+def _json_load(data):
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("duplicate ledger field")
+            result[key] = value
+        return result
+    def constant(_):
+        raise ValueError("nonfinite ledger field")
+    return json.loads(data, object_pairs_hook=pairs, parse_constant=constant)
+
+
 def digest(path):
     with Path(path).open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
@@ -135,7 +148,7 @@ class WindowsLedger:
                 data = output.read(MAX_REPLY+1)
                 if len(data)>MAX_REPLY:
                     raise OSError("ledger reply too large")
-                return json.loads(data)
+                return _json_load(data)
             finally:
                 if proc.poll() is None:
                     try:
@@ -165,11 +178,17 @@ class WindowsLedger:
             if op=="snapshot":
                 from aml.provider_budget import PROBE_NAMES
                 if (not isinstance(value,dict) or value.get("provider_quota_verified") is not False
+                        or set(value)!={"models","ledger","reset_at","provider_quota_verified"}
+                        or type(value["reset_at"]) not in (int,float) or not math.isfinite(value["reset_at"])
                         or value.get("ledger") not in ("OBSERVED","NO_ATTEMPT_TABLE")
                         or not isinstance(value.get("models"),list)
                         or {r["model"] for r in value["models"]}!=set(PROBE_NAMES)
                         or len(value["models"])!=len(PROBE_NAMES)
-                        or any(r["state"] not in {"DISABLED","DAILY_LIMIT_OBSERVED","LOCAL_DAILY_LIMIT",
+                        or any(not isinstance(r,dict) or set(r)!={"model","name","used","remaining","rpd","rpm","tpm","calls_60s","estimated_tokens_60s","state"}
+                            or r["name"]!=PROBE_NAMES[r["model"]]
+                            or any(type(r[k]) is not int or r[k]<0 for k in ("rpd","rpm","tpm"))
+                            or any(r[k] is not None and (type(r[k]) is not int or r[k]<0) for k in ("used","remaining","calls_60s","estimated_tokens_60s"))
+                            or r["state"] not in {"DISABLED","DAILY_LIMIT_OBSERVED","LOCAL_DAILY_LIMIT",
                             "LOCAL_RPM_LIMIT","LOCAL_TPM_LIMIT","UNKNOWN","LOCAL_HEADROOM"} for r in value["models"])):
                     raise ValueError("snapshot reply")
             return value
@@ -234,7 +253,7 @@ def main():
         raw=sys.stdin.buffer.read(8193)
         if len(raw)>8192:
             return 2
-        print(json.dumps(native_operation(db,json.loads(raw)),allow_nan=False),flush=True)
+        print(json.dumps(native_operation(db,_json_load(raw)),allow_nan=False),flush=True)
         return 0
     except Exception:
         return 2

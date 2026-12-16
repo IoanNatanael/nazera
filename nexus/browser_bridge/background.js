@@ -147,6 +147,9 @@ async function rotationMessage(msg, sender) {
     const saved=records.find(r=>r.binding===msg.resume_token && r.state!=="finished" && !bound(r));
     if (saved && (from===saved.project_url && !saved.new_url ||
         saved.new_url===from || (saved.send_state==="attempted" && PROJECT_CHAT.exec(from)?.[1]+"/project"===saved.project_url && from!==saved.old_url))) {
+      const matches=(await chrome.tabs.query({url:["https://chatgpt.com/*"]})).filter(t=>rotationUrl(t.pendingUrl||t.url)===from);
+      if(matches.length!==1 || matches[0].id!==tab.id)
+        return {ok:false,error:"Restaurarea filei este ambiguă; nu repet transferul."};
       saved.tab_id=tab.id; saved.window_id=tab.windowId;
       markLive(saved); await save(); record=saved;
     }

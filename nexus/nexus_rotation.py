@@ -259,6 +259,7 @@ def context(bridge, body, *, claim=False):
         granted = False
         legacy = bool(r.get('intent') and not r.get('action_id'))
         if claim:
+            _check(bridge,r['role'],r['old_url'])
             if stage != 'arm' or not r.get('prepared') or not allowed or registered or r.get('submitted') or legacy:
                 raise ValueError('Trimiterea nu este autorizată sau este incertă.')
             action = body.get('action_id')
@@ -275,6 +276,10 @@ def context(bridge, body, *, claim=False):
             if url != r['project_url'] or not allowed or legacy or r.get('submitted'):
                 raise ValueError('Ciorna nu este autorizată.')
             r['prepared'] = r.get('prepared') or time.time()
+        elif stage == 'action_fenced':
+            if not r.get('intent') or url != r['project_url']:
+                raise ValueError('Acțiune neconfirmată.')
+            r['action_fenced'] = r.get('action_fenced') or time.time()
         elif stage == 'submitted':
             _observe(r,body,url)
         elif stage == 'diagnostic':
@@ -294,6 +299,7 @@ def context(bridge, body, *, claim=False):
             _save(store,r)
         return dict(ok=True,granted=granted,allowed=allowed,sent=bool(r.get('submitted')),
                     intent=bool(r.get('intent')),legacy=legacy,action_id=r.get('action_id'),
+                    mapping_committed=registered,
                     prompt=r['prompt'],ack=r['ack'],title=r['role'])
 
 

@@ -166,7 +166,9 @@ class RotationTests(unittest.TestCase):
         sent=self.poll(OLD,protocol='0912')
         self.store.claim_send_intent(sent['attempt_id'],OLD)
         r=self.begin()['rotation']
-        self.assertTrue(self.complete(r,self.claim(r))['ok'])
+        p=self.claim(r)
+        self.assertTrue(self.observe(r,p)['ok'])
+        self.assertTrue(self.complete(r,p)['ok'])
         self.assertEqual(self.store.get('M-1')['state'],'UNCERTAIN')
         self.assertEqual(self.poll(NEW,protocol='0912',recover_active=1)['action'],'idle')
         self.assertEqual(self.store.get('M-1')['attempts'],1)

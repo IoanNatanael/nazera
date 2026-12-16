@@ -11,7 +11,7 @@
     const url = `${BRIDGE}${path}`;
     if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
       const resp = await new Promise((resolve) => {
-        const timer = setTimeout(() => resolve({ ok: false, error: "NEXUS bridge timeout" }), (path.startsWith("/api/autopilot/poll?") || path.startsWith("/api/brain/stop_")) ? 10000 : 145000);
+        const timer = setTimeout(() => resolve({ ok: false, error: "NEXUS bridge timeout" }), (path.startsWith("/api/autopilot/poll?") || path.startsWith("/api/brain/stop_") || path.startsWith("/api/chat/rotation_") || path==="/api/chat/rotate_new") ? 10000 : 145000);
         chrome.runtime.sendMessage({ type: "NEXUS_FETCH", url, options }, (r) => {
           clearTimeout(timer);
           if (chrome.runtime.lastError) {
@@ -1147,7 +1147,10 @@
   }
 
   async function rotationRPC(type, data = {}) {
-    const response = await chrome.runtime.sendMessage({type, ...data});
+    let timer;
+    const response = await Promise.race([chrome.runtime.sendMessage({type, ...data}),
+      new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error("Rotation RPC timeout")),8000);})])
+      .finally(()=>clearTimeout(timer));
     if (!response?.ok) throw new Error(response?.error || "Confirmarea filei lipsește.");
     return response;
   }
@@ -1200,7 +1203,8 @@
       if (!visible(a) || a.closest(ANY_MSG_CONTAINER_SELECTOR)) return false;
       try {
         const u=new URL(a.getAttribute("href"),location.origin);
-        return u.origin+u.pathname.replace(/\/$/,"")===page;
+        const path=u.pathname.replace(/\/$/,"");
+        return u.origin===location.origin && (u.origin+path===page || path==="/c/"+page.split("/").at(-1));
       } catch (_) {return false;}
     });
     return links.length===1 ? links[0] : null;
@@ -1315,6 +1319,7 @@
       if(rotationURL()!==page) return true;
       if(!state.done && page===r.project_url) {
         if(state.legacy || tab.send_state==="attempted" || state.sent) {
+          if(tab.send_state==="attempted" && state.intent && !state.legacy) await post("action_fenced");
           await diagnostic(state.legacy?"LEGACY_SEND_UNKNOWN":"SEND_ATTEMPT_UNKNOWN");
           return true; // no replay on ambiguous click, even with an intact draft
         }
@@ -1369,7 +1374,7 @@
         if(!sample || sample.id!==proof.msg_id || sample.user!==proof.user_msg_id || sample.page!==page) {
           sample={id:proof.msg_id,user:proof.user_msg_id,page,at:performance.now()};return true;
         }
-        if(performance.now()-sample.at<proof.stableMs || !state.allowed) return true;
+        if(performance.now()-sample.at<proof.stableMs || (!state.allowed && !state.mapping_committed)) return true;
         await rotationPost("rotate_new",{...payload,...proof});
         state=await post("context");
         if(!state.done) return true;

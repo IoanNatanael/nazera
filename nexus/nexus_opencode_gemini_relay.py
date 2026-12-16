@@ -73,6 +73,22 @@ def _http_diagnostic(status, body=b""):
     return diagnostic
 
 
+def _optional_error_body(response, deadline, cancel):
+    # Non-429 diagnostics must not introduce an unbounded drain of an error
+    # stream. Keep the existing transport timeout; stop after a short window.
+    end = time.monotonic() + min(1.0, max(0.0, deadline-time.time()))
+    parts = bytearray()
+    while len(parts) < MAX_ERROR_BODY and time.monotonic() < end and not cancel.is_set():
+        read = getattr(response, "read1", None)
+        if read is None:
+            return b""
+        chunk = read(min(8192, MAX_ERROR_BODY-len(parts)))
+        if not chunk:
+            return bytes(parts)
+        parts.extend(chunk)
+    return b""  # incomplete or oversized; keep only the actual HTTP status
+
+
 def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
                  free_ready, data_allowed, credential, cancel, before_send=None, ledger=None):
     """Factory called from trusted runtime; no request parameters grant authority.
@@ -153,7 +169,8 @@ def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
             with exc:
                 diagnostic = _http_diagnostic(exc.code)
                 try:
-                    raw_error = exc.read(MAX_ERROR_BODY)
+                    raw_error = (exc.read(MAX_ERROR_BODY) if exc.code == 429
+                                 else _optional_error_body(exc, deadline, cancel))
                 except (OSError, ValueError, http.client.HTTPException):
                     # No body-derived quota decision on an unreadable 429.
                     if exc.code == 429:

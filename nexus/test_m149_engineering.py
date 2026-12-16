@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,7 @@ from unittest.mock import patch, Mock
 from nexus_opencode_attempt import Attempt
 from nexus_opencode_local_publish import local_publisher
 from nexus_opencode_project import Authority, Request, Result, execute
-from nexus_opencode_workspace import prepare_clone
+from nexus_opencode_workspace import _remove_owned_clone, prepare_clone
 
 
 class EngineeringTests(unittest.TestCase):
@@ -84,6 +85,26 @@ class EngineeringTests(unittest.TestCase):
                           deadline=time.time()+20, cancel=self.cancel,
                           source_branch="main", data_clearance=lambda *_: True)
 
+    @unittest.skipUnless(os.name == "nt", "Windows read-only file cleanup")
+    def test_clone_cleanup_refuses_readonly_hardlink(self):
+        owned = self.root/"owned"
+        owned.mkdir()
+        shared = self.root/"shared.idx"
+        shared.write_bytes(b"fixture")
+        try:
+            os.link(shared, owned/"shared.idx")
+        except OSError as error:
+            self.skipTest(f"hardlinks unavailable: {error}")
+        os.chmod(shared, stat.S_IREAD)
+        readonly = getattr(stat, "FILE_ATTRIBUTE_READONLY", 0x1)
+        self.assertEqual((owned/"shared.idx").stat().st_nlink, 2)
+        self.assertTrue((owned/"shared.idx").stat().st_file_attributes & readonly)
+        with self.assertRaises(PermissionError):
+            _remove_owned_clone(owned)
+        self.assertTrue((owned/"shared.idx").exists())
+        self.assertTrue(shared.stat().st_file_attributes & readonly)
+        os.chmod(shared, stat.S_IWRITE)
+
     def test_durable_duplicate_and_redacted_evidence(self):
         second = Attempt(self.root, "M-149", "a1")
         self.assertFalse(second.claim({"fixture": True}))
@@ -102,14 +123,23 @@ class EngineeringTests(unittest.TestCase):
         self.git(work, "commit", "-am", "candidate")
         bundle = self.root/"candidate.bundle"
         self.git(work, "bundle", "create", str(bundle), self.branch)
+        def remote_ref(ref):
+            return self.git(self.src, "--git-dir", self.remote, "rev-parse", "--verify", ref)
+
+        main_before = remote_ref("refs/heads/main")
+        self.assertEqual(main_before, self.main)
         broker = local_publisher(self.remote, self.branch, allow_create=True)
         with self.assertRaises(ValueError):
             broker(bundle, "main", self.base, time.time()+10, self.cancel)
+        self.assertEqual(remote_ref("refs/heads/main"), main_before)
         published = broker(bundle, self.branch, self.base, time.time()+10, self.cancel)
         self.assertEqual(published.commit, self.git(work, "rev-parse", "HEAD"))
-        self.assertEqual(self.git(self.remote, "rev-parse", "main"), self.main)
+        self.assertEqual(remote_ref("refs/heads/"+self.branch), published.commit)
+        self.assertEqual(remote_ref("refs/heads/main"), main_before)
         with self.assertRaises(ValueError):
             broker(bundle, self.branch, self.base, time.time()+10, self.cancel)
+        self.assertEqual(remote_ref("refs/heads/"+self.branch), published.commit)
+        self.assertEqual(remote_ref("refs/heads/main"), main_before)
 
     @unittest.skipUnless(os.name == "posix", "POSIX host protocol fixture")
     def test_local_success_failure_and_no_change(self):

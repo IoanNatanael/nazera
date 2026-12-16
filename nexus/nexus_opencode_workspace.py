@@ -107,10 +107,62 @@ def prepare_clone(source: Path, destination: Path, branch: str, base: str,
             receipt.update(source_ref=source_branch, source_commit=base, work_branch=branch,
                            requested_file=requested)
         return destination
-    except BaseException:
+    except BaseException as error:
         if made:
-            shutil.rmtree(destination)
+            try:
+                _remove_owned_clone(destination)
+            except Exception as cleanup_error:
+                raise error from cleanup_error
         raise
+
+
+def _remove_owned_clone(destination):
+    root = Path(destination).absolute()
+    try:
+        root_info = root.lstat()
+    except FileNotFoundError:
+        return
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    if (not stat.S_ISDIR(root_info.st_mode) or stat.S_ISLNK(root_info.st_mode)
+            or getattr(root_info, "st_file_attributes", 0) & reparse):
+        raise OSError("clone cleanup refused")
+    readonly = getattr(stat, "FILE_ATTRIBUTE_READONLY", 0x1)
+
+    def onerror(function, path, exc_info):
+        error = exc_info[1]
+        if os.name != "nt" or not isinstance(error, PermissionError):
+            raise error
+        target = Path(path).absolute()
+        try:
+            relative = target.relative_to(root)
+        except ValueError:
+            raise error
+        if not relative.parts:
+            raise error
+        current = root
+        info = root.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & reparse
+                or info.st_dev != root_info.st_dev):
+            raise error
+        for index, part in enumerate(relative.parts):
+            current = current / part
+            info = current.lstat()
+            last = index == len(relative.parts) - 1
+            if (stat.S_ISLNK(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & reparse
+                    or info.st_dev != root_info.st_dev):
+                raise error
+            if last:
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or not getattr(info, "st_file_attributes", 0) & readonly):
+                    raise error
+            elif not stat.S_ISDIR(info.st_mode):
+                raise error
+        os.chmod(target, stat.S_IWRITE)
+        function(path)
+
+    shutil.rmtree(root, onerror=onerror)
 
 
 def valid_source_branch(value):

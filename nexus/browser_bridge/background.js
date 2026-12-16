@@ -141,12 +141,16 @@ async function rotationMessage(msg, sender) {
       (current.pendingUrl && rotationUrl(current.pendingUrl) !== from)) {
     return {ok:false,error:"Verificarea așteaptă stabilizarea filei."};
   }
-  // Browser restarts clear storage.session. A restored document may rebind
-  // only via its own tab-scoped sessionStorage token, never just a reused ID.
+  // Browser restarts clear storage.session. Restore a unique exact known new
+  // URL (readback only), or a tab-scoped token; never trust a reused numeric ID.
   if (!record && msg.type==="NEXUS_ROTATION_CONTEXT" && typeof msg.resume_token==="string") {
-    const saved=records.find(r=>r.binding===msg.resume_token && r.state!=="finished" && !bound(r));
-    if (saved && (from===saved.project_url && !saved.new_url ||
-        saved.new_url===from || (saved.send_state==="attempted" && PROJECT_CHAT.exec(from)?.[1]+"/project"===saved.project_url && from!==saved.old_url))) {
+    const candidates=records.filter(r=>r.state!=="finished" && !bound(r) &&
+      (r.new_url===from || (r.binding && r.binding===msg.resume_token &&
+       (from===r.project_url && !r.new_url ||
+        r.send_state==="attempted" && !r.new_url && PROJECT_CHAT.exec(from)?.[1]+"/project"===r.project_url && from!==r.old_url))));
+    if(candidates.length>1) return {ok:false,error:"Restaurarea transferului este ambiguă."};
+    const saved=candidates[0];
+    if (saved) {
       const matches=(await chrome.tabs.query({url:["https://chatgpt.com/*"]})).filter(t=>rotationUrl(t.pendingUrl||t.url)===from);
       if(matches.length!==1 || matches[0].id!==tab.id)
         return {ok:false,error:"Restaurarea filei este ambiguă; nu repet transferul."};

@@ -1239,12 +1239,15 @@
         rotationTitleLink(page)!==link || !enabled(button)) return false;
     const menus=()=>[...document.querySelectorAll('[role="menu"]')].filter(visible);
     if(menus().length) return false; // Do not touch the operator's menu.
+    let ownedMenu=null,ownedInput=null,verified=false;
+    try {
     button.click();
     await sleep(250);
     const opened=menus();
     if(!same() || opened.length!==1) return false;
     const menu=opened[0], control=button.getAttribute("aria-controls");
     if(control && menu.id!==control) return false;
+    ownedMenu=menu;
     const options=[...menu.querySelectorAll('[role="menuitem"], button')].filter(x=>enabled(x) &&
       /^(rename|redenumire|redenumește|redenumeste)$/iu.test(String(x.innerText||x.textContent||"").trim()));
     if(options.length!==1 || !same() || !await authorize() || !same() || !enabled(options[0])) {
@@ -1262,7 +1265,9 @@
     const fields=scopes.flatMap(scope=>[...(scope?.querySelectorAll?.(inputSelector)||[])].filter(input=>enabled(input) && input.value===prior).map(input=>({scope,input})));
     if(fields.length!==1 || !same() || !await authorize() || !same()) return false;
     const {scope,input}=fields[0];
-    if(input.isConnected===false || input.value!==prior || !enabled(input)) return false;
+    if(input.isConnected===false || input.value!==prior || !enabled(input) ||
+       ![...scope.querySelectorAll(inputSelector)].includes(input)) return false;
+    ownedInput=input;
     const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,"value")?.set;
     if(!setter) return false;
     input.focus(); setter.call(input,title);
@@ -1275,11 +1280,22 @@
     else if(!saves.length) input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true,cancelable:true}));
     else return false;
     await sleep(500);
-    return rotationURL()===page && rotationTitle(page)===title;
+    verified=rotationURL()===page && rotationTitle(page)===title;
+    return verified;
+    } finally {
+      // Cancel only the ephemeral editor/menu opened by this call, never a
+      // different operator draft or arbitrary dialog.
+      if(!verified && rotationURL()===page) {
+        const cancel=el=>el.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));
+        if(ownedInput?.isConnected!==false && ownedInput && visible(ownedInput) &&
+           (ownedInput.value===prior || ownedInput.value===title)) cancel(ownedInput);
+        if(ownedMenu && ownedMenu.isConnected!==false && menus().includes(ownedMenu)) cancel(ownedMenu);
+      }
+    }
   }
 
   function projectTransfer(status, done) {
-    let sample=null,lastOpened="",retryAt=0,sendRetryAt=0,mapped="";
+    let sample=null,lastOpened="",retryAt=0,sendRetryAt=0,mapped="",unassignedPage="",unassignedUntil=0;
     const tokenKey="nexus_rotation_binding_v2";
     async function open(role, missionId) {
       const old=rotationURL();
@@ -1301,9 +1317,19 @@
       const page=rotationURL();
       let token="";
       try {token=sessionStorage.getItem(tokenKey)||"";} catch (_) {}
-      const tab=await rotationRPC("NEXUS_ROTATION_CONTEXT",{resume_token:token});
+      if(!token && unassignedPage===page && Date.now()<unassignedUntil) return false;
+      let tab;
+      try {tab=await rotationRPC("NEXUS_ROTATION_CONTEXT",{resume_token:token});}
+      catch(e) {
+        // An unavailable rotation lookup cannot globally suppress regular
+        // mapped tabs. Server pending fences and the project landing guard
+        // still prevent work in unconfirmed handovers.
+        if(token) throw e;
+        unassignedPage=page;unassignedUntil=Date.now()+3000;return false;
+      }
       if(page!==rotationURL()) return true;
-      if(!tab.rotation) {sample=null;return false;}
+      if(!tab.rotation) {sample=null;unassignedPage=page;unassignedUntil=Date.now()+15000;return false;}
+      unassignedPage="";
       const r=tab.rotation;
       try {sessionStorage.setItem(tokenKey,r.binding);} catch (_) {
         status("Transfer · stocare filă indisponibilă.");return true;

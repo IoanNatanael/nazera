@@ -8,6 +8,8 @@ from pathlib import Path
 import sqlite3
 import threading
 import time
+import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
@@ -147,6 +149,60 @@ class RelayHttpTests(unittest.TestCase):
     def test_transport_error_has_no_invented_http_status(self):
         self.relay_error(URLError(SECRET),"PROVIDER_TRANSPORT",{})
         self.assertEqual(RelayFailure("OLD_CODE").diagnostic, {})
+
+
+@unittest.skipUnless(os.name=="posix","POSIX journal ownership")
+class TextEvidenceTests(unittest.TestCase):
+    def test_text_consumer_sealed_recovery_and_redacted_report(self):
+        from nexus_opencode_host import _execute_text
+        from nexus_opencode_recovery import recover
+        from nexus_redaction import redact_obj
+        from dataclasses import asdict
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            evidence=root/"evidence"
+            workspaces=root/"workspaces"
+            evidence.mkdir()
+            workspaces.mkdir()
+            cfg=root/"config.json"
+            cfg.write_text(json.dumps(dict(repo="IoanNatanael/nazera",
+                           evidence_root=str(evidence),workspace_root=str(workspaces))))
+            cfg.chmod(0o600)
+            job=dict(mission_id="M-163-TEXT",attempt_id="M-163-TEST",
+                     mode="TEXT",model="default",prompt="Synthetic.",deadline=time.time()+30)
+            state=SimpleNamespace(quota_source="FIXTURE",availability_source="FIXTURE",
+                expires=time.time()+30,free_only=True,authenticated=True,model_verified=True,
+                reachable=True,cooldown_until=0,remaining=10,reserve=0)
+            ledger=Mock()
+            ledger.call.return_value="ATTEMPT_RESERVED"
+            conf=SimpleNamespace(evidence_root=evidence,quota_bridge=ledger,model=MODEL,
+                provider_state=lambda:state,authorized=lambda:True,credential=lambda:SECRET,
+                data_allowed=lambda _:True,expires=time.time()+30,provider_send_ready=None)
+            opener=Mock()
+            opener.open.side_effect=http_error(403,error_body(403,"PERMISSION_DENIED",
+                                              reason="API_KEY_INVALID"))
+            with patch("nexus_opencode_host.readiness",return_value=None), \
+                 patch("nexus_opencode_gemini_relay.urllib.request.build_opener",return_value=opener):
+                result=_execute_text(job,conf,threading.Event(),str(cfg))
+                self.assertEqual((result.status,result.effect,result.reason_code,result.fallback_safe),
+                                 ("UNCERTAIN","UNKNOWN","AUTH_REJECTED",False))
+                diag=expected(403,"PERMISSION_DENIED","API_KEY_INVALID")
+                self.assertEqual(result.evidence["provider_error"],diag)
+                recovered=recover(job,str(cfg))
+                self.assertEqual(recovered.evidence["recovery"],"PARTIAL")
+                self.assertEqual(recovered.evidence["provider_error"],diag)
+                duplicate=_execute_text(job,conf,threading.Event(),str(cfg))
+                self.assertEqual(duplicate.evidence["provider_error"],diag)
+                opener.open.assert_called_once()
+            self.assertEqual([x.args[0] for x in ledger.call.call_args_list],["reserve","observe"])
+            final=Path(result.evidence["evidence_path"],"final.json")
+            for output in (final.read_text(),json.dumps(redact_obj(asdict(result))),
+                           json.dumps(asdict(recovered))):
+                self.assertNotIn(SECRET,output)
+                self.assertNotIn(HEADER,output)
+            # A corrupted final is still rejected, never trusted or replayed.
+            final.write_text(final.read_text()+" ")
+            self.assertEqual(recover(job,str(cfg)).reason_code,"RECOVERY_FINAL_HASH_MISMATCH")
 
 
 @unittest.skipUnless(os.name=="posix","POSIX host fixture")

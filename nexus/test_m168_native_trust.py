@@ -38,8 +38,12 @@ class NativeTrustTests(unittest.TestCase):
             self.env[k]=str(p)
         self.env.setdefault('SYSTEMROOT',str(f.home))
         self.exe=f.home/'agy.exe'; self.exe.write_bytes(b'fake CLI never executed')
-        git=f.git_exe
-        if os.name!='nt':
+        if os.name=='nt':
+            # cmd\git.exe can be hard-linked; use the installed single-link binary.
+            git=f.git_exe.parents[1]/'bin'/'git.exe'
+            if not git.is_file() or git.stat().st_nlink!=1:
+                raise RuntimeError('single-link Windows Git executable required')
+        else:
             git=f.root/'git.exe'
             shutil.copy2(f.git_exe,git)
         self.config=f.home/'native.json'
@@ -180,6 +184,20 @@ class NativeTrustTests(unittest.TestCase):
                 old=self.raw[field]; self.raw[field]=value; self.write()
                 self.assertIsNone(self.binding(job))
                 self.raw[field]=old; self.write()
+        git=Path(self.raw['git_exe'])
+        disposable_git=self.f.root/'git-negative.exe'
+        shutil.copy2(git,disposable_git)
+        hardlink=self.f.root/'git-hardlink.exe'
+        os.link(disposable_git,hardlink)
+        try:
+            self.raw['git_exe']=str(hardlink)
+            self.write()
+            self.assertIsNone(self.binding(job))
+        finally:
+            hardlink.unlink()
+            disposable_git.unlink()
+            self.raw['git_exe']=str(git)
+            self.write()
         self.exe.write_bytes(b'changed')
         self.assertIsNone(self.binding(job))
         self.assertEqual(self.probes,[])

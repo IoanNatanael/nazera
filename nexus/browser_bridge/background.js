@@ -68,8 +68,20 @@ async function rotationMessage(msg, sender) {
     return { ok: false, error: "Fila sursă nu este confirmată." };
   }
   const session = chrome.storage.session;
-  const records = (await session.get(ROTATIONS))[ROTATIONS] || [];
-  const save = () => session.set({ [ROTATIONS]: records });
+  const local = chrome.storage.local;
+  const live = (await session.get(ROTATIONS))[ROTATIONS] || [];
+  const records = (await local.get(ROTATIONS))[ROTATIONS] || live;
+  const bound = r => live.some(x => x.rotation_id === r.rotation_id &&
+    x.tab_id === r.tab_id && x.window_id === r.window_id);
+  const markLive = r => {
+    const i=live.findIndex(x=>x.rotation_id===r.rotation_id);
+    const copy={rotation_id:r.rotation_id,tab_id:r.tab_id,window_id:r.window_id};
+    if(i<0) live.push(copy); else live[i]=copy;
+  };
+  const save = async () => {
+    await local.set({[ROTATIONS]:records});
+    await session.set({[ROTATIONS]:live});
+  };
   const from = rotationUrl(tab.url);
   if (msg.type === "NEXUS_ROTATION_OPEN") {
     const old = rotationUrl(msg.old_url);
@@ -90,12 +102,13 @@ async function rotationMessage(msg, sender) {
     const duplicate = Boolean(record);
     if (record) {
       if (record.rotation_id !== msg.rotation_id || record.old_url !== old || record.role !== msg.role ||
-          !Number.isInteger(record.tab_id)) {
+          !Number.isInteger(record.tab_id) || (!bound(record) && record.state!=="finished")) {
         return { ok: false, error: "Există deja un transfer rezervat. Verifică Echipa AI." };
       }
     } else {
       record = { rotation_id: msg.rotation_id, old_url: old, project_url: project, role: msg.role,
-        window_id: tab.windowId, state: "reserved" };
+        window_id: tab.windowId, state: "reserved", binding:msg.rotation_id,
+        send_state:"prepared", arm_count:0 };
       records.push(record);
       // A failure between reservation and binding must not open another tab.
       await save();
@@ -105,6 +118,7 @@ async function rotationMessage(msg, sender) {
       }
       record.tab_id = child.id;
       record.state = "bound";
+      markLive(record);
       await save();
     }
     if (record.state === "bound") {
@@ -121,43 +135,86 @@ async function rotationMessage(msg, sender) {
     return { ok: true, tab_id: record.tab_id, duplicate };
   }
 
-  const record = records.find(r => r.tab_id === tab.id && r.state !== "finished");
-  if (!record) {
-    return msg.type === "NEXUS_ROTATION_CONTEXT" ? { ok: true, rotation: null }
-      : { ok: false, error: "Niciun transfer activ în această filă." };
-  }
+  let record = records.find(r => r.tab_id === tab.id && bound(r) && r.state !== "finished");
   const current = await chrome.tabs.get(tab.id);
-  if (current.windowId !== record.window_id || rotationUrl(current.url) !== from ||
+  if (current.windowId !== tab.windowId || rotationUrl(current.url) !== from ||
       (current.pendingUrl && rotationUrl(current.pendingUrl) !== from)) {
-    return { ok: false, error: "Verificarea așteaptă stabilizarea filei." };
+    return {ok:false,error:"Verificarea așteaptă stabilizarea filei."};
   }
-  const { rotation_id, old_url, project_url, role } = record;
-  const inProject = PROJECT_CHAT.exec(from);
-  const isNew = inProject && inProject[1] + "/project" === project_url && from !== old_url;
-  if (msg.type === "NEXUS_ROTATION_CONTEXT") {
-    if (from === project_url && !record.new_url) {
-      if (record.state !== "landing") {
-        record.state = "landing";
-        await save();
-      }
-    } else if (isNew && record.state === "landing" && (!record.new_url || record.new_url === from)) {
-      if (!record.new_url) {
-        record.new_url = from;
-        await save();
-      }
-    } else {
-      return { ok: false, error: "Fila nu este în proiectul și conversația așteptate." };
+  // Browser restarts clear storage.session. A restored document may rebind
+  // only via its own tab-scoped sessionStorage token, never just a reused ID.
+  if (!record && msg.type==="NEXUS_ROTATION_CONTEXT" && typeof msg.resume_token==="string") {
+    const saved=records.find(r=>r.binding===msg.resume_token && r.state!=="finished" && !bound(r));
+    if (saved && (from===saved.project_url && !saved.new_url ||
+        saved.new_url===from || (saved.send_state==="attempted" && PROJECT_CHAT.exec(from)?.[1]+"/project"===saved.project_url && from!==saved.old_url))) {
+      saved.tab_id=tab.id; saved.window_id=tab.windowId;
+      markLive(saved); await save(); record=saved;
     }
-    return { ok: true, rotation: { rotation_id, old_url, project_url, role } };
   }
-  if (!isNew || rotation_id !== msg.rotation_id || record.new_url !== from) {
-    return { ok: false, error: "Transferul nu corespunde conversației noi." };
+  if (!record) {
+    return msg.type==="NEXUS_ROTATION_CONTEXT"?{ok:true,rotation:null}:
+      {ok:false,error:"Niciun transfer activ în această filă."};
   }
-  // Keep the reservation only. Replayed OPEN cannot create a second tab.
-  record.state = "finished";
-  delete record.new_url;
+  // Migrate old same-session bindings without asserting that any old intent
+  // was never clicked. The server independently fences legacy intents.
+  if (!record.binding) {
+    record.binding=record.rotation_id;
+    record.send_state="prepared";
+    record.arm_count=0;
+    markLive(record);
+    await save();
+  }
+  const {rotation_id,old_url,project_url,role,binding}=record;
+  const inProject=PROJECT_CHAT.exec(from);
+  const isNew=Boolean(inProject && inProject[1]+"/project"===project_url && from!==old_url);
+  if (msg.type==="NEXUS_ROTATION_CONTEXT") {
+    if (from===project_url && !record.new_url) {
+      if (record.state!=="landing") {record.state="landing";await save();}
+    } else if (isNew && record.state==="landing" && (!record.new_url || record.new_url===from)) {
+      if (!record.new_url) {record.new_url=from;await save();}
+    } else {
+      return {ok:false,error:"Fila nu este în proiectul și conversația așteptate."};
+    }
+    return {ok:true,rotation:{rotation_id,old_url,project_url,role,binding},
+      send_state:record.send_state,arm_count:record.arm_count||0};
+  }
+  if (rotation_id!==msg.rotation_id || binding!==msg.binding)
+    return {ok:false,error:"Transferul nu corespunde filei."};
+  if (["NEXUS_ROTATION_ARM","NEXUS_ROTATION_DISARM"].includes(msg.type)) {
+    if (from!==project_url || record.new_url || typeof msg.nonce!=="string" ||
+        !/^[a-zA-Z0-9_-]{1,100}$/.test(msg.nonce))
+      return {ok:false,error:"Acțiune în altă destinație."};
+    if (msg.type==="NEXUS_ROTATION_ARM") {
+      if (record.send_state!=="prepared" || (record.arm_count||0)>=4)
+        return {ok:true,granted:false};
+      record.send_state="attempted";
+      record.arm_nonce=msg.nonce;
+      record.arm_count=(record.arm_count||0)+1;
+      await save();
+      return {ok:true,granted:true};
+    }
+    // Only the live caller that has not invoked click may release its own
+    // exact nonce. No timeout or restart infers non-submission.
+    if (record.send_state==="attempted" && record.arm_nonce===msg.nonce) {
+      record.send_state="prepared";
+      delete record.arm_nonce;
+      await save();
+    }
+    return {ok:true};
+  }
+  if (msg.type==="NEXUS_ROTATION_ACTIVATE") {
+    if (from!==project_url || record.send_state!=="prepared" || record.focused)
+      return {ok:true,granted:false};
+    record.focused=true;
+    await save();
+    await chrome.tabs.update(tab.id,{active:true});
+    return {ok:true,granted:true};
+  }
+  if (!isNew || record.new_url!==from)
+    return {ok:false,error:"Transferul nu corespunde conversației noi."};
+  record.state="finished";
   await save();
-  return { ok: true };
+  return {ok:true};
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -167,7 +224,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     recoveryOpenQueue.then(sendResponse);
     return true;
   }
-  if (["NEXUS_ROTATION_OPEN", "NEXUS_ROTATION_CONTEXT", "NEXUS_ROTATION_FINISH"].includes(msg.type)) {
+  if (["NEXUS_ROTATION_OPEN", "NEXUS_ROTATION_CONTEXT", "NEXUS_ROTATION_FINISH",
+      "NEXUS_ROTATION_ARM","NEXUS_ROTATION_DISARM","NEXUS_ROTATION_ACTIVATE"].includes(msg.type)) {
     // Serialize the read-reserve-create-bind sequence across concurrent notices.
     rotationQueue = rotationQueue.then(() => rotationMessage(msg, sender)).catch(() => ({
       ok: false, error: "Nu pot verifica fila sau starea transferului. Conversația veche rămâne asociată."

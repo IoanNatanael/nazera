@@ -109,7 +109,7 @@ class Fixture:
         elif self.scenario=='wrong':
             code+="Path('sample.py').write_bytes(b'wrong'); "
         if self.scenario=='gitmeta':
-            code+="Path('.git/HEAD').write_text('ref: refs/heads/main\\n'); "
+            code+="Path('.git/HEAD').write_bytes("+repr(b'ref: refs/heads/main\n')+"); "
         if self.scenario=='stop':
             code+="time.sleep(60); "
         if self.scenario=='malformed':
@@ -209,8 +209,12 @@ class HostTests(unittest.TestCase):
 
     def test_protected_git_metadata_change_not_success(self):
         self.f.scenario='gitmeta'
-        r=agy.run_host(self.f.job(),threading.Event())
+        job=self.f.job()
+        r=agy.run_host(job,threading.Event())
         self.assertEqual((r.status,r.effect,r.fallback_safe),('UNCERTAIN','UNKNOWN',False))
+        self.assertEqual(r.evidence['native_reason'],'AGY_NATIVE_EXIT_OBSERVED')
+        self.assertEqual((self.f.workspace(job)/'.git/HEAD').read_bytes(),b'ref: refs/heads/main\n')
+        self.assertEqual((self.f.workspace(job)/'sample.py').read_bytes(),GOOD)
         self.assertEqual(r.evidence['final'],[])
 
     def test_claimed_incomplete_never_launches(self):

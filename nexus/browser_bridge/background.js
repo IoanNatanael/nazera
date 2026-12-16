@@ -70,7 +70,7 @@ async function rotationMessage(msg, sender) {
   const session = chrome.storage.session;
   const local = chrome.storage.local;
   const live = (await session.get(ROTATIONS))[ROTATIONS] || [];
-  const records = (await local.get(ROTATIONS))[ROTATIONS] || live;
+  const records = (await local.get(ROTATIONS))[ROTATIONS] || live.map(x=>({...x}));
   const bound = r => live.some(x => x.rotation_id === r.rotation_id &&
     x.tab_id === r.tab_id && x.window_id === r.window_id);
   const markLive = r => {

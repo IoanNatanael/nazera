@@ -490,7 +490,7 @@
       actualLength: actual.length, expectedLength: expected.length, sameText: actual === expected};
   }
 
-  async function clickSendButton(expectedText, reportDiagnostic = () => {}, stillCurrent = () => true) {
+  async function clickSendButton(expectedText, reportDiagnostic = () => {}, stillCurrent = () => true, fence = null) {
     for (let i = 0; i < 32; i++) {
       if (!stillCurrent()) return false;
       const diagnostic = sendGuardDiagnostic(expectedText);
@@ -506,6 +506,22 @@
         (button.getAttribute("data-testid") || "").trim().toLowerCase()
       )) || buttons[0];
       if (enabled(btn) && !btn.closest(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`)) {
+        if (fence) {
+          // Rotation only: wait for authorization after a real ready button,
+          // then recheck the same DOM target immediately before invoking click.
+          if (!await fence.beforeClick()) {
+            reportDiagnostic({code:"SEND_NOT_ARMED"});
+            return false;
+          }
+          if (!stillCurrent() || sendGuardDiagnostic(expectedText).code!=="SEND_GUARDS_OK" ||
+              findComposer()!==composer || btn.isConnected===false || !enabled(btn) ||
+              ![...(scope?.querySelectorAll("button")||[])].includes(btn) ||
+              !isComposerSendButton(btn) || btn.closest(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`)) {
+            reportDiagnostic({code:"SEND_GUARD_CHANGED"});
+            return false;
+          }
+          fence.attempted();
+        }
         btn.click();
         return true;
       }
@@ -1153,96 +1169,236 @@
     return !scope?.querySelector?.('[data-testid*="attachment-preview"], [data-testid*="file-preview"], [data-testid*="remove-file"], [data-testid*="remove-attachment"], [data-file-id]');
   }
 
-  function rotationProof(record, state) {
+  function rotationObserved(record, state) {
     const url = rotationURL();
     if (url === record.old_url || !url.startsWith(record.project_url.slice(0, -8) + "/c/")
-        || screenBusy() || isConversationLimitReached()) return null;
+        || isConversationLimitReached()) return null;
     const turns = allMessages().filter(visible);
-    if (turns.length !== 2 || messageRole(turns[0]) !== "user" || messageRole(turns[1]) !== "assistant") return null;
-    const expected = normalizePrompt(state.prompt);
-    if (!expected || (normalizePrompt(extractMessageText(turns[0])) !== expected &&
-                       normalizePrompt(turns[0].innerText) !== expected)) return null;
-    const reply = turns[1];
-    const id = messageId(reply);
-    if (!id || id === messageId(turns[0]) || normalizePrompt(extractMessageText(reply)) !== state.ack) return null;
-    const ev = completionEvidence(reply);
+    if (!turns.length || turns.length>2 || messageRole(turns[0])!=="user") return null;
+    const expected=normalizePrompt(state.prompt), id=messageId(turns[0]);
+    if (!id || !expected || (normalizePrompt(extractMessageText(turns[0]))!==expected &&
+                              normalizePrompt(turns[0].innerText)!==expected)) return null;
+    return {user_msg_id:id,prompt:state.prompt,new_url:url};
+  }
+
+  function rotationProof(record, state) {
+    const observed=rotationObserved(record,state);
+    if (!observed || screenBusy()) return null;
+    const turns=allMessages().filter(visible);
+    if (turns.length!==2 || messageRole(turns[1])!=="assistant") return null;
+    const reply=turns[1], id=messageId(reply);
+    if (!id || id===observed.user_msg_id || normalizePrompt(extractMessageText(reply))!==state.ack) return null;
+    const ev=completionEvidence(reply);
     if (!ev.complete || ev.active) return null;
-    return {msg_id:id, reply:state.ack, prompt:state.prompt, new_url:url, stableMs:ev.stableMs};
+    return {...observed,msg_id:id,reply:state.ack,stableMs:ev.stableMs};
+  }
+
+  // Supported visible UI only; never use private network endpoints. The exact
+  // new conversation link must be unique in the sidebar, not message content.
+  function rotationTitleLink(page) {
+    const links=[...document.querySelectorAll('nav a[href], aside a[href], a[data-testid^="history-item"]')].filter(a=>{
+      if (!visible(a) || a.closest(ANY_MSG_CONTAINER_SELECTOR)) return false;
+      try {
+        const u=new URL(a.getAttribute("href"),location.origin);
+        return u.origin+u.pathname.replace(/\/$/,"")===page;
+      } catch (_) {return false;}
+    });
+    return links.length===1 ? links[0] : null;
+  }
+
+  function rotationTitle(page) {
+    const link=rotationTitleLink(page);
+    if (!link) return "";
+    const label=link.querySelector?.('[data-testid="history-item-title"]') || link;
+    return String(label.innerText||label.textContent||"").trim();
+  }
+
+  async function rotationRename(page,title,authorize) {
+    const same=()=>rotationURL()===page && !isGenerating() && !isReconnectingOrReasoning() &&
+      !composerText();
+    if (rotationTitle(page)===title) return true;
+    if (!same() || hasBlockingDialog()) return false;
+    const link=rotationTitleLink(page);
+    if (!link) return false;
+    const prior=rotationTitle(page);
+    if (!prior) return false;
+    const menuSelector='button[aria-haspopup="menu"], button[data-testid*="history-item-menu"], button[data-testid*="conversation-options"]';
+    let row=link, button=null;
+    for(let i=0; row && i<4; i++,row=row.parentElement) {
+      const links=[...(row.querySelectorAll?.('a[href]')||[])];
+      if (row!==link && (links.length!==1 || links[0]!==link)) break;
+      const buttons=[...(row.querySelectorAll?.(menuSelector)||[])].filter(enabled);
+      if(buttons.length===1){button=buttons[0];break;}
+      if(buttons.length>1) break;
+    }
+    if(!button || !same() || !await authorize() || !same() ||
+        rotationTitleLink(page)!==link || !enabled(button)) return false;
+    const menus=()=>[...document.querySelectorAll('[role="menu"]')].filter(visible);
+    if(menus().length) return false; // Do not touch the operator's menu.
+    button.click();
+    await sleep(250);
+    const opened=menus();
+    if(!same() || opened.length!==1) return false;
+    const menu=opened[0], control=button.getAttribute("aria-controls");
+    if(control && menu.id!==control) return false;
+    const options=[...menu.querySelectorAll('[role="menuitem"], button')].filter(x=>enabled(x) &&
+      /^(rename|redenumire|redenumește|redenumeste)$/iu.test(String(x.innerText||x.textContent||"").trim()));
+    if(options.length!==1 || !same() || !await authorize() || !same() || !enabled(options[0])) {
+      if(menu.isConnected!==false) menu.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+      return false;
+    }
+    const beforeDialogs=[...document.querySelectorAll('[role="dialog"], dialog[open]')].filter(visible);
+    options[0].click();
+    await sleep(250);
+    if(!same()) return false;
+    const dialogs=[...document.querySelectorAll('[role="dialog"], dialog[open]')].filter(x=>visible(x)&&!beforeDialogs.includes(x));
+    const inputSelector='input:not([type]), input[type="text"]';
+    const scopes=[row,...dialogs.filter(x=>/^(rename|redenumire|redenumește|redenumeste)(?: (?:chat|conversation|conversația))?$/iu.test(
+      String(x.querySelector?.('h1,h2,h3,[role="heading"]')?.textContent||x.getAttribute?.("aria-label")||"").trim()))];
+    const fields=scopes.flatMap(scope=>[...(scope?.querySelectorAll?.(inputSelector)||[])].filter(input=>enabled(input) && input.value===prior).map(input=>({scope,input})));
+    if(fields.length!==1 || !same() || !await authorize() || !same()) return false;
+    const {scope,input}=fields[0];
+    if(input.isConnected===false || input.value!==prior || !enabled(input)) return false;
+    const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,"value")?.set;
+    if(!setter) return false;
+    input.focus(); setter.call(input,title);
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+    if(!same() || input.value!==title) return false;
+    const saves=[...scope.querySelectorAll("button")].filter(x=>enabled(x) &&
+      /^(save|rename|salvează|salveaza|redenumește|redenumeste)$/iu.test(String(x.innerText||x.textContent||"").trim()));
+    if(saves.length===1) saves[0].click();
+    else if(!saves.length) input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true,cancelable:true}));
+    else return false;
+    await sleep(500);
+    return rotationURL()===page && rotationTitle(page)===title;
   }
 
   function projectTransfer(status, done) {
-    let checkedPage = "", assigned = null, sample = null, lastOpened = "", retryAt = 0;
+    let sample=null,lastOpened="",retryAt=0,sendRetryAt=0,mapped="";
+    const tokenKey="nexus_rotation_binding_v2";
     async function open(role, missionId) {
-      const old = rotationURL();
-      if (!role || lastOpened === old) return;
-      if (!/^https:\/\/chatgpt\.com\/g\/g-p-[a-f0-9]{32}-nazera\/c\/[A-Za-z0-9_-]+$/.test(old)) {
-        status("Limită · fila nu aparține unui proiect NAZERA verificat.");
-        return;
+      const old=rotationURL();
+      if(!role || lastOpened===old) return;
+      if(!/^https:\/\/chatgpt\.com\/g\/g-p-[a-f0-9]{32}-nazera\/c\/[A-Za-z0-9_-]+$/.test(old)) {
+        status("Limită · fila nu aparține unui proiect NAZERA verificat.");return;
       }
-      if (screenBusy() || !isConversationLimitReached() || Date.now() < retryAt) return;
-      status("Limită confirmată · pregătesc transferul în proiectul NAZERA.");
-      retryAt = Date.now() + 15000;
-      const result = await rotationPost("limit_reached", {role, conversation_url:old, mission_id:missionId || "",
-        bridge_version:BRIDGE_VERSION, limit:"MAX_CONVERSATION_LENGTH"});
-      if (rotationURL() !== old || !isConversationLimitReached()) return;
-      if (!result.sent) await rotationRPC("NEXUS_ROTATION_OPEN",result.rotation);
-      lastOpened = old;
-      status(result.sent ? "Aștept confirmarea rolului în noua filă NAZERA." : "Transfer în curs · am păstrat conversația veche.");
+      if(screenBusy() || !isConversationLimitReached() || Date.now()<retryAt) return;
+      retryAt=Date.now()+15000;
+      const result=await rotationPost("limit_reached",{role,conversation_url:old,mission_id:missionId||"",
+        bridge_version:BRIDGE_VERSION,limit:"MAX_CONVERSATION_LENGTH"});
+      if(rotationURL()!==old || !isConversationLimitReached()) return;
+      await rotationRPC("NEXUS_ROTATION_OPEN",result.rotation); // idempotent wake of exact binding
+      lastOpened=old;
+      status("Transfer în curs · am păstrat conversația veche.");
     }
 
     async function resume() {
-      const page = rotationURL();
-      if (page !== checkedPage) {
-        sample = null;
-        const response = await rotationRPC("NEXUS_ROTATION_CONTEXT");
-        if (page !== rotationURL()) return true;
-        assigned = response.rotation;
-        checkedPage = page;
+      const page=rotationURL();
+      let token="";
+      try {token=sessionStorage.getItem(tokenKey)||"";} catch (_) {}
+      const tab=await rotationRPC("NEXUS_ROTATION_CONTEXT",{resume_token:token});
+      if(page!==rotationURL()) return true;
+      if(!tab.rotation) {sample=null;return false;}
+      const r=tab.rotation;
+      try {sessionStorage.setItem(tokenKey,r.binding);} catch (_) {
+        status("Transfer · stocare filă indisponibilă.");return true;
       }
-      if (!assigned) return false;
-      const r = assigned;
-      const payload = {...r,page_url:page};
-      const state = await rotationPost("rotation_context",payload);
-      if (rotationURL() !== page) return true;
-      if (!state.done && page === r.project_url) {
-        if (state.sent) {
-          status("Identitate inițiată · aștept conversația. Nu repet trimiterea.");
-          return true;
+      const payload={...r,protocol:2,page_url:page};
+      const rpc=(type,extra={})=>rotationRPC(type,{rotation_id:r.rotation_id,binding:r.binding,...extra});
+      const post=(stage,extra={})=>rotationPost("rotation_context",{...payload,stage,...extra});
+      const diagnostic=async code=>{
+        status("Transfer "+r.role+" · "+code);
+        try {await post("diagnostic",{code});} catch (_) {}
+      };
+      let state=await post("context");
+      if(rotationURL()!==page) return true;
+      if(!state.done && page===r.project_url) {
+        if(state.legacy || tab.send_state==="attempted" || state.sent) {
+          await diagnostic(state.legacy?"LEGACY_SEND_UNKNOWN":"SEND_ATTEMPT_UNKNOWN");
+          return true; // no replay on ambiguous click, even with an intact draft
         }
-        if (!rotationBlank(page)) {
-          status("Aștept un editor gol în proiectul NAZERA. Păstrez ciornele.");
-          return true;
+        if(!state.allowed) {status("Transfer suspendat prin control operațional.");return true;}
+        if(Date.now()<sendRetryAt) return true;
+        sendRetryAt=Date.now()+15000;
+        if(tab.arm_count>=4) {await diagnostic("SEND_PRECLICK_LIMIT");return true;}
+        if(!rotationBlank(page) && !rotationBlank(page,state.prompt)) {
+          status("Aștept editorul sau păstrez ciorna operatorului.");return true;
         }
-        // Persist the one-click permit first. A lost response must not trigger a replay.
-        const permit = await rotationPost("rotation_intent",payload);
-        if (!permit.granted || permit.prompt !== state.prompt || !rotationBlank(page)) return true;
-        if (!setComposerText(state.prompt)) throw new Error("Editorul nu a acceptat identitatea.");
-        await sleep(500);
-        const sent = await clickSendButton(state.prompt, () => {}, () => rotationBlank(page,state.prompt));
-        status(sent ? "Aștept confirmarea identității " + r.role : "Trimitere neconfirmată · verifică ciorna nouă.");
+        if(rotationBlank(page)) {
+          // Only the exact bound new tab may be focused, once; this makes
+          // ProseMirror insertion reliable in a newly opened background tab.
+          if(typeof document.hasFocus==="function" && !document.hasFocus()) {
+            await rpc("NEXUS_ROTATION_ACTIVATE");
+            await sleep(350);
+          }
+          if(!rotationBlank(page) || !(await post("context")).allowed) return true;
+          if(!setComposerText(state.prompt)) {await diagnostic("SEND_INSERT_FAILED");return true;}
+          await sleep(500);
+        }
+        if(!rotationBlank(page,state.prompt)) {await diagnostic("SEND_DRAFT_MISMATCH");return true;}
+        await post("prepared");
+        let nonce="",attempted=false,code="SEND_NOT_ARMED";
+        try {
+          const sent=await clickSendButton(state.prompt,d=>{code=d.code;},()=>rotationBlank(page,state.prompt),{
+            beforeClick:async()=>{
+              const permit=await rotationPost("rotation_intent",{...payload,stage:"arm",action_id:r.binding});
+              if(!permit.granted || permit.prompt!==state.prompt || !rotationBlank(page,state.prompt)) return false;
+              nonce=crypto.randomUUID();
+              return (await rpc("NEXUS_ROTATION_ARM",{nonce})).granted===true;
+            },
+            attempted:()=>{attempted=true;}
+          });
+          if(sent) status("Aștept tura și confirmarea identității "+r.role);
+        } finally {
+          if(nonce && !attempted) {
+            // This live call knows click was never invoked; no inference from
+            // an empty/unchanged editor or a timeout after attempted click.
+            try {await rpc("NEXUS_ROTATION_DISARM",{nonce});} catch (_) {}
+          }
+          if(!attempted) await diagnostic(code);
+        }
         return true;
       }
-      if (!state.done) {
-        const proof = rotationProof(r,state);
-        if (!proof) {
-          sample = null;
-          status("Aștept confirmarea exactă a rolului " + r.role + " în NAZERA.");
-          return true;
+      if(!state.done) {
+        const observed=rotationObserved(r,state);
+        if(!observed) {sample=null;status("Aștept tura exactă a rolului "+r.role);return true;}
+        await post("submitted",observed);
+        const proof=rotationProof(r,state);
+        if(!proof) {sample=null;status("Tura confirmată · aștept răspunsul exact "+r.role);return true;}
+        if(!sample || sample.id!==proof.msg_id || sample.user!==proof.user_msg_id || sample.page!==page) {
+          sample={id:proof.msg_id,user:proof.user_msg_id,page,at:performance.now()};return true;
         }
-        if (!sample || sample.id !== proof.msg_id) {
-          sample = {id:proof.msg_id,at:performance.now()};
-          return true;
-        }
-        if (performance.now() - sample.at < proof.stableMs) return true;
-        await rotationPost("rotate_new",{...r,...proof});
+        if(performance.now()-sample.at<proof.stableMs || !state.allowed) return true;
+        await rotationPost("rotate_new",{...payload,...proof});
+        state=await post("context");
+        if(!state.done) return true;
       }
-      if (page !== rotationURL()) return true;
-      await rotationRPC("NEXUS_ROTATION_FINISH",{rotation_id:r.rotation_id});
-      assigned = null;
-      sample = null;
-      done(r.role);
-      status("Identitate confirmată · Echipa AI actualizată · " + r.role);
-      return true;
+      if(page!==rotationURL()) return true;
+      if(mapped!==page) {mapped=page;sample=null;done(r.role);}
+      // Mapping is already committed and must not wait on cosmetic UI.
+      // Subsequent polls continue ordinary eligible work if rename is pending.
+      try {
+        let verified=state.rename_status==="VERIFIED" || rotationTitle(page)===state.title;
+        if(!verified && state.allowed && !screenBusy() && !composerText() &&
+           state.rename_attempts<state.rename_limit) {
+          const permit=await post("rename_attempt");
+          if(permit.granted) {
+            verified=await rotationRename(page,state.title,async()=>Boolean((await post("context")).allowed));
+            if(!verified) await post("rename_pending");
+          }
+        }
+        if(verified && state.rename_status!=="VERIFIED") {
+          state=await post("title_verified",{title:state.title});
+        } else state=await post("context");
+        if(state.rename_status==="VERIFIED" || state.rename_attempts>=state.rename_limit) {
+          await rpc("NEXUS_ROTATION_FINISH");
+          try {sessionStorage.removeItem(tokenKey);} catch (_) {}
+        }
+        status(state.rename_status==="VERIFIED"?"Identitate și titlu confirmate · "+r.role:
+          "Identitate asociată · redenumire neconfirmată · "+r.role);
+      } catch (_) {status("Identitate asociată · redenumire în așteptare · "+r.role);}
+      return false;
     }
     return {open,resume};
   }

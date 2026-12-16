@@ -256,7 +256,7 @@ def context(bridge, body, *, claim=False):
         granted = False
         legacy = bool(r.get('intent') and not r.get('action_id'))
         if claim:
-            if stage != 'arm' or not allowed or registered or r.get('submitted') or legacy:
+            if stage != 'arm' or not r.get('prepared') or not allowed or registered or r.get('submitted') or legacy:
                 raise ValueError('Trimiterea nu este autorizată sau este incertă.')
             action = body.get('action_id')
             if not isinstance(action,str) or not TOKEN.fullmatch(action):
@@ -268,6 +268,10 @@ def context(bridge, body, *, claim=False):
             # Same grant may be read again; the bound extension holds the
             # independent durable one-click fence before invoking the UI.
             granted = True
+        elif stage == 'prepared':
+            if url != r['project_url'] or not allowed or legacy or r.get('submitted'):
+                raise ValueError('Ciorna nu este autorizată.')
+            r['prepared'] = r.get('prepared') or time.time()
         elif stage == 'submitted':
             _observe(r,body,url)
         elif stage == 'diagnostic':

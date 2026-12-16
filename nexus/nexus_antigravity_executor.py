@@ -41,7 +41,8 @@ def _trusted_cli():
 
 def limits_due(ap, now=None):
     now = time.monotonic() if now is None else now
-    return (enabled(ap.store) and now >= getattr(ap, '_next_antigravity_limits', 0))
+    return (enabled(ap.store) and ap.independent_limits
+            and now >= getattr(ap, '_next_antigravity_limits', 0))
 
 
 def refresh_limits(ap):
@@ -208,7 +209,7 @@ def normalize_result(result, job):
     safe = (exact and result.status == 'BLOCKED' and result.effect == 'NONE' and result.fallback_safe is True
             and evidence.get('launch_started') is False
             and set(evidence) == {'mission_id', 'attempt_id', 'launch_started'}
-            and result.reason_code == BLOCKER and result.cli_version == VERSION
+            and result.reason_code in (BLOCKER,'AGY_FREE_ONLY_AND_CONTAINMENT_UNVERIFIED') and result.cli_version == VERSION
             and type(result.calls) is int and result.calls == 0 and not result.commit)
     if safe:
         return result

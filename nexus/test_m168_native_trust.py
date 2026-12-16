@@ -124,7 +124,9 @@ class NativeTrustTests(unittest.TestCase):
         if Path(argv[0])==self.exe:
             self.assertIn('--model',argv)
             self.assertEqual(argv[argv.index('--model')+1],admission.MODEL)
-            self.assertIs(json.loads(argv[argv.index('--settings')+1])['useG1Credits'],False)
+            settings=json.loads(argv[argv.index('--settings')+1])
+            self.assertIs(settings['useG1Credits'],False)
+            self.assertEqual(settings['modelProvider'],'')
             self.assertNotIn('--dangerously-skip-permissions',argv)
             self.assertIn('No elevation',argv[-1])
             argv=self.f.fake_argv()

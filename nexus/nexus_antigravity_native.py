@@ -1,7 +1,7 @@
 """M164 native launch/termination primitive; not an authority or sandbox.
 
 Only trusted host code may call it after independent native admission. The
-controller remains gated until billing and containment are demonstrated.
+controller requires actual native standing authorization and Free-only checks.
 """
 from dataclasses import dataclass
 import json
@@ -32,7 +32,8 @@ def headless_argv(exe, prompt, model, effort, seconds):
             or type(seconds) is not int or not 1 <= seconds <= 3600):
         raise ValueError('AGY_INVALID_NATIVE_ARGS')
     settings = json.dumps({'agentMode': 'accept-edits', 'enableTerminalSandbox': True,
-                           'toolPermission': 'proceed-in-sandbox', 'useG1Credits': False},
+                           'toolPermission': 'proceed-in-sandbox', 'useG1Credits': False,
+                           'modelProvider': ''},
                           separators=(',', ':'))
     args = [str(exe), '--mode=accept-edits', '--sandbox', '--settings', settings,
             '--model', model, '--effort', effort, '--output-format', 'stream-json',
@@ -116,7 +117,8 @@ def run_windows(argv, *, workspace, env, deadline, cancel):
 
     STOP/PAUSE share cancel. Result is an observation, never an authorization
     or a success receipt. Caller must independently authorize env/workspace,
-    effective account/billing and filesystem/network restrictions first.
+    effective account/billing and the selected trusted-user scope first.
+    This is lifecycle control, not an OS filesystem/network sandbox.
     """
     if os.name != 'nt':
         return NativeObservation(reason='AGY_NATIVE_WINDOWS_REQUIRED')

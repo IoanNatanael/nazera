@@ -38,7 +38,7 @@ class ArgsTests(unittest.TestCase):
         self.assertNotIn('--dangerously-skip-permissions',args)
         self.assertNotIn('--continue',args)
         self.assertEqual(json.loads(args[args.index('--settings')+1]),dict(agentMode='accept-edits',
-                         enableTerminalSandbox=True,toolPermission='proceed-in-sandbox',useG1Credits=False))
+                         enableTerminalSandbox=True,toolPermission='proceed-in-sandbox',useG1Credits=False,modelProvider=''))
         self.assertIn('--sandbox',args)
         self.assertEqual(args[args.index('--output-format')+1],'stream-json')
 

@@ -1,7 +1,8 @@
-"""M166 read-only native admission evidence, not a permission grant.
+"""Native standing LOCAL admission and read-only profile facts.
 
-The existing M164 launcher and its test children use the host's token.
-A Windows build, quota, account login or JSON setting cannot change that.
+M168 accepts the existing Windows user's broad access by operator decision.
+M166 inspect_config/inspect_native remain historical diagnostic functions.
+The actual trusted-user binding is load_native_binding; no OS isolation claim.
 """
 import hashlib
 import json
@@ -451,7 +452,6 @@ def load_native_binding(job,spec,cancel):
         stops=tuple(_stop_path(raw[k],roots) for k in ('stop_file','pause_file'))
         stamps={p:_stamp(p) for p in (cfg,exe,git)}
         stamps.update(_settings_stamps(marks))
-        quota=None
         def ready():
             try:
                 return (not cancel.is_set() and time.time()<deadline
@@ -465,7 +465,6 @@ def load_native_binding(job,spec,cancel):
                 return not ready()
         fence=Fence()
         def verify():
-            nonlocal quota
             try:
                 if not ready() or _sha(cfg)!=cfg_hash or _sha(exe)!=PILOT_EXE_SHA256 or _sha(git)!=raw['git_sha256']:
                     return False
@@ -546,8 +545,10 @@ def native_review():
         return dict(hashes,model=MODEL,quota=balances(quota)[FAMILY],
                     account='SIGNED_IN_STATUS_ONLY_OPERATOR_REVIEW_REQUIRED',
                     trust=TRUST,admission='REVIEW_NOT_EXECUTION_AUTHORITY')
-    except (OSError,ValueError,TypeError,RuntimeError):
-        return dict(admission='BLOCKED',reason='AGY_READ_ONLY_REVIEW_FAILED')
+    except (OSError,ValueError,TypeError,RuntimeError) as exc:
+        code=str(exc)
+        return dict(admission='BLOCKED',reason=code if re.fullmatch(r'AGY_[A-Z0-9_]{1,100}',code)
+                    else 'AGY_READ_ONLY_REVIEW_FAILED')
 
 
 if __name__=='__main__':

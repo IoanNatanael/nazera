@@ -1,6 +1,5 @@
 """Native Antigravity routing and typed host result boundary (M165)."""
 from dataclasses import dataclass
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,21 +20,13 @@ def enabled(store):
 
 
 def _trusted_cli():
-    # Native operator environment only; never consume a mandate path or argv.
-    if os.name != 'nt' or os.environ.get('NEXUS_AGY_QUOTA_VERSION') != VERSION:
+    # Use the same exact native executable identity for telemetry and launch.
+    from nexus_antigravity_admission import native_cli, is_windows
+    if not is_windows():
         return None
     try:
-        path = Path(os.environ.get('NEXUS_AGY_QUOTA_EXE', ''))
-        digest = os.environ.get('NEXUS_AGY_QUOTA_SHA256', '')
-        if (not path.is_absolute() or path.name.lower() != 'agy.exe' or path.is_symlink()
-                or not re.fullmatch(r'[0-9a-f]{64}', digest)):
-            return None
-        path = path.resolve(strict=True)
-        with path.open('rb') as f:
-            if hashlib.file_digest(f, 'sha256').hexdigest() != digest:
-                return None
-        return path
-    except (OSError, ValueError, RuntimeError):
+        return native_cli(os.environ)
+    except (OSError,ValueError,TypeError,RuntimeError):
         return None
 
 
@@ -50,17 +41,17 @@ def refresh_limits(ap):
     if not limits_due(ap):
         return
     ap._next_antigravity_limits = time.monotonic() + 300
+    path=_trusted_cli()
     obs = Observation(reason='AGY_NATIVE_IDENTITY_UNVERIFIED')
-    try:
-        from nexus_antigravity_admission import native_cli, native_environment, profile_settings
-        if os.name=='nt':
+    if path is not None:
+        try:
+            from nexus_antigravity_admission import native_environment, profile_settings
             home=Path.home()
-            path=native_cli(os.environ)
             env=native_environment(os.environ,home)
             profile_settings(home)
             obs=read_usage(path,verified_version=VERSION,env=env,cwd=home)
-    except Exception:
-        obs=Observation(reason='AGY_QUOTA_READ_FAILED')
+        except Exception:
+            obs=Observation(reason='AGY_QUOTA_READ_FAILED')
     ap._antigravity_quota = obs
     if obs.reason == 'OBSERVED':
         now = time.time()

@@ -1,5 +1,6 @@
 """Offline parser and existing-quota-owner fixtures; no AGY invocation."""
 import json
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -93,9 +94,13 @@ class ContractTests(unittest.TestCase):
         now = time.time()
         obs = Observation(now, (Window('gemini-weekly', False, 0, now+60), Window('gemini-5h', True, 1, None),
                                 Window('3p-weekly', False, 0, now+120), Window('3p-5h', True, 1, None)), 'OBSERVED')
-        with patch.object(agy, '_trusted_cli', return_value='fixture') as trusted, patch.object(agy, 'read_usage', return_value=obs) as read:
+        env={'PATH':'fixture'}
+        with patch.object(agy, '_trusted_cli', return_value='fixture') as trusted, patch.object(agy, 'read_usage', return_value=obs) as read, patch(
+                'nexus_antigravity_admission.native_environment',return_value=env), patch(
+                'nexus_antigravity_admission.profile_settings'):
             agy.refresh_limits(ap)
-            read.assert_called_once_with('fixture', verified_version='1.5.31')
+            trusted.assert_called_once()
+            read.assert_called_once_with('fixture', verified_version='1.5.31',env=env,cwd=Path.home())
             self.assertIn('Gemini EXHAUSTED', agy.summary(ap, now=now))
             self.assertIn('3p EXHAUSTED', agy.summary(ap, now=now))
             self.assertEqual((ap.quota, ap.codex_blocked_until), ({'codex': 'unchanged'}, 42))

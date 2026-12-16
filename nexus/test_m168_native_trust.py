@@ -230,6 +230,24 @@ class NativeTrustTests(unittest.TestCase):
         self.assertEqual(agy.preflight(ap,m,'ENGINEERING'),agy.BLOCKER)
         self.assertEqual(self.f.launches,0)
 
+    def test_quota_refresh_uses_same_profile_without_forwarding_tokens(self):
+        store=Mock(); store.get_setting.return_value='1'
+        ap=SimpleNamespace(store=store,independent_limits=True,quota={'codex':'unchanged'})
+        with patch.object(agy,'read_usage',return_value=Observation(reason='fixture')) as read:
+            agy.refresh_limits(ap)
+            read.assert_called_once()
+            args,kwargs=read.call_args
+            self.assertEqual(args,(self.exe,))
+            self.assertEqual(kwargs['cwd'],self.f.home)
+            self.assertNotIn('GITHUB_TOKEN',kwargs['env'])
+            self.assertNotIn('GEMINI_API_KEY',kwargs['env'])
+            self.assertEqual(ap.quota,{'codex':'unchanged'})
+        ap._next_antigravity_limits=0
+        with patch.dict(os.environ,{'GEMINI_API_KEY':'fixture-key'}), patch.object(agy,'read_usage') as read:
+            agy.refresh_limits(ap)
+            read.assert_not_called()
+            self.assertEqual(ap._antigravity_quota.reason,'AGY_QUOTA_READ_FAILED')
+
     def test_cancel_before_admission_does_not_probe(self):
         self.cancel.set()
         r=agy.run_host(self.job(),self.cancel)

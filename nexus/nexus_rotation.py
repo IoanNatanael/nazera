@@ -208,6 +208,19 @@ def context(bridge, body, *, claim=False):
     with ap._lock, store._lock:
         r = _load(bridge, body)
         url = body.get('page_url')
+        # Opening is still on the old tab: check the exact pending rotation
+        # without binding a new tab or issuing another send reservation.
+        if body.get('stage') == 'open_authority':
+            if (claim or body.get('protocol') != PROTOCOL or url != r['old_url']
+                    or body.get('project_url') != r['project_url']
+                    or body.get('binding') != r['rotation_id']
+                    or (r.get('binding') and r['binding'] != body['binding'])
+                    or r.get('done') or bridge.desk.mapping().get(r['role']) != url):
+                raise ValueError('Deschiderea nu corespunde transferului activ.')
+            allowed = _mutation_allowed(bridge,r['role'])
+            if allowed:
+                _check(bridge,r['role'],url)
+            return dict(ok=True,allowed=allowed)
         before = json.dumps(r,sort_keys=True)
         _bind(r, body, url)
         current = bridge.desk.mapping().get(r['role'])

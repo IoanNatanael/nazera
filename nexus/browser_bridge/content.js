@@ -1308,6 +1308,8 @@
       const result=await rotationPost("limit_reached",{role,conversation_url:old,mission_id:missionId||"",
         bridge_version:BRIDGE_VERSION,limit:"MAX_CONVERSATION_LENGTH"});
       if(rotationURL()!==old || !isConversationLimitReached()) return;
+      // Background reconfirms the exact pending rotation after its own waits,
+      // immediately before create/navigation; begin is not an action permit.
       await rotationRPC("NEXUS_ROTATION_OPEN",result.rotation); // idempotent wake of exact binding
       lastOpened=old;
       status("Transfer în curs · am păstrat conversația veche.");
@@ -1363,7 +1365,10 @@
             await rpc("NEXUS_ROTATION_ACTIVATE");
             await sleep(350);
           }
-          if(!rotationBlank(page) || !(await post("context")).allowed) return true;
+          if(!rotationBlank(page)) return true;
+          const ready=await post("context");
+          if(ready.allowed!==true || ready.done || ready.sent || ready.legacy ||
+             ready.prompt!==state.prompt || !rotationBlank(page)) return true;
           if(!setComposerText(state.prompt)) {await diagnostic("SEND_INSERT_FAILED");return true;}
           await sleep(500);
         }
@@ -1376,7 +1381,17 @@
               const permit=await rotationPost("rotation_intent",{...payload,stage:"arm",action_id:r.binding});
               if(!permit.granted || permit.prompt!==state.prompt || !rotationBlank(page,state.prompt)) return false;
               nonce=crypto.randomUUID();
-              return (await rpc("NEXUS_ROTATION_ARM",{nonce})).granted===true;
+              if((await rpc("NEXUS_ROTATION_ARM",{nonce})).granted!==true) return false;
+              // ARM persisted the fence, not authority to click after its wait.
+              // Revalidate the bound tab and then current server control.
+              const current=await rotationRPC("NEXUS_ROTATION_CONTEXT",{resume_token:r.binding});
+              if(current.send_state!=="attempted" || !current.rotation ||
+                 ["rotation_id","binding","role","old_url","project_url"].some(k=>current.rotation[k]!==r[k]) ||
+                 !rotationBlank(page,state.prompt)) return false;
+              const final=await post("context");
+              return final.allowed===true && !final.done && !final.sent && !final.legacy &&
+                final.action_id===r.binding && final.prompt===state.prompt &&
+                rotationBlank(page,state.prompt);
             },
             attempted:()=>{attempted=true;}
           });

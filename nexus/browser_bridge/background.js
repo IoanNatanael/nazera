@@ -61,6 +61,30 @@ function rotationUrl(url) {
   return typeof url === "string" ? url.split(/[?#]/, 1)[0].replace(/\/$/, "") : "";
 }
 
+// Rotation-only fresh authority, using the existing local context endpoint.
+async function rotationAuthority(record,page,stage="context") {
+  let timer;
+  const controller=new AbortController();
+  try {
+    const data=await Promise.race([
+      (async()=>{
+        const response=await fetch("http://127.0.0.1:8765/api/chat/rotation_context",{
+          method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({rotation_id:record.rotation_id,role:record.role,
+            old_url:record.old_url,project_url:record.project_url,binding:record.binding,
+            protocol:2,page_url:page,stage}),signal:controller.signal,
+          cache:"no-store",redirect:"error"
+        });
+        return response.ok ? await response.json() : null;
+      })(),
+      new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(null);},5000);})
+    ]);
+    return data?.ok===true && data.allowed===true &&
+      (stage==="open_authority" || (!data.done && !data.sent && !data.legacy));
+  } catch (_) {return false;}
+  finally {clearTimeout(timer);}
+}
+
 async function rotationMessage(msg, sender) {
   const tab = sender?.tab;
   if (!Number.isInteger(tab?.id) || tab.id < 0 || !Number.isInteger(tab.windowId) ||
@@ -93,11 +117,15 @@ async function rotationMessage(msg, sender) {
         /^(?:CODEX|NEMOTRON$|OLLAMA_LOCAL$)/i.test(msg.role)) {
       return { ok: false, error: "Rol, proiect sau conversație NAZERA neconfirmată." };
     }
-    const source = await chrome.tabs.get(tab.id);
-    if (source.windowId !== tab.windowId || rotationUrl(source.url) !== old ||
-        (source.pendingUrl && rotationUrl(source.pendingUrl) !== old)) {
+    const sourceCurrent=async()=>{
+      const source=await chrome.tabs.get(tab.id);
+      return source.windowId===tab.windowId && rotationUrl(source.url)===old &&
+        (!source.pendingUrl || rotationUrl(source.pendingUrl)===old);
+    };
+    if (!await sourceCurrent()) {
       return { ok: false, error: "Fila sursă s-a schimbat." };
     }
+    const denied={ok:false,error:"Transfer suspendat sau autoritate neconfirmată."};
     let record = records.find(r => r.old_url === old || r.rotation_id === msg.rotation_id);
     const duplicate = Boolean(record);
     if (record) {
@@ -109,9 +137,17 @@ async function rotationMessage(msg, sender) {
       record = { rotation_id: msg.rotation_id, old_url: old, project_url: project, role: msg.role,
         window_id: tab.windowId, state: "reserved", binding:msg.rotation_id,
         send_state:"prepared", arm_count:0 };
+      if (!await rotationAuthority(record,old,"open_authority")) return denied;
       records.push(record);
       // A failure between reservation and binding must not open another tab.
       await save();
+      // Storage and tab lookup are asynchronous. Reconfirm after both.
+      // Only this live invocation can prove create was never invoked.
+      if (!await sourceCurrent() || !await rotationAuthority(record,old,"open_authority")) {
+        records.splice(records.indexOf(record),1);
+        await save();
+        return denied;
+      }
       const child = await chrome.tabs.create({ windowId: tab.windowId, url: "about:blank", active: false });
       if (!Number.isInteger(child?.id) || child.id === tab.id || child.windowId !== tab.windowId) {
         return { ok: false, error: "Fila creată nu a putut fi identificată." };
@@ -128,7 +164,11 @@ async function rotationMessage(msg, sender) {
           (destination !== "about:blank" && destination !== project)) {
         return { ok: false, error: "Destinația filei noi s-a schimbat." };
       }
-      if (destination === "about:blank") await chrome.tabs.update(record.tab_id, { url: project });
+      if (destination === "about:blank") {
+        if (!await sourceCurrent() || !await rotationAuthority({...record,binding:record.binding||record.rotation_id},old,"open_authority"))
+          return denied; // keep the exact bound blank tab for later continuation
+        await chrome.tabs.update(record.tab_id, { url: project });
+      }
       record.state = "opened";
       await save();
     }
@@ -212,8 +252,18 @@ async function rotationMessage(msg, sender) {
   if (msg.type==="NEXUS_ROTATION_ACTIVATE") {
     if (from!==project_url || record.send_state!=="prepared" || record.focused)
       return {ok:true,granted:false};
+    if (!await rotationAuthority(record,from)) return {ok:true,granted:false};
     record.focused=true;
     await save();
+    const latest=await chrome.tabs.get(tab.id);
+    if (latest.windowId!==record.window_id || rotationUrl(latest.url)!==from ||
+        (latest.pendingUrl && rotationUrl(latest.pendingUrl)!==from) ||
+        !await rotationAuthority(record,from)) {
+      // No focus call made; preserve eligibility on resumption.
+      delete record.focused;
+      await save();
+      return {ok:true,granted:false};
+    }
     await chrome.tabs.update(tab.id,{active:true});
     return {ok:true,granted:true};
   }

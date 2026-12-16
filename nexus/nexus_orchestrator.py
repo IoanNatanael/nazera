@@ -2303,7 +2303,7 @@ class AutopilotController:
         if (
             not mission
             or mission.get("state") not in ("DISPATCHED", "RUNNING")
-            or (mission.get("actual_executor") or mission.get("agent")) not in ("OLLAMA_LOCAL", "NEMOTRON", "OPENCODE")
+            or (mission.get("actual_executor") or mission.get("agent")) not in ("OLLAMA_LOCAL", "NEMOTRON", "OPENCODE", "ANTIGRAVITY")
             or (attempt_id and mission.get("attempt_id") != attempt_id)
         ):
             return None
@@ -2343,7 +2343,7 @@ class AutopilotController:
                 control["cancel_event"].set()
         self.store.log(mission_id, "LOCAL_MISSION_PAUSE_REQUESTED", attempt_id)
         if control.get("terminal_pause"):
-            return {"ok": True, "status": "PAUSE_REQUESTED", "message": "OpenCode: oprire sigură solicitată; dovezile se păstrează. Reluarea necesită reconciliere."}
+            return {"ok": True, "status": "PAUSE_REQUESTED", "message": "Oprire solicitată; confirmarea efectelor rămâne în așteptare. Reluarea necesită reconciliere."}
         return {"ok": True, "status": "PAUSE_REQUESTED", "message": "Pauza va fi aplicată la următorul punct sigur."}
 
     def continue_local_mission(self, mission_id: str, attempt_id: str) -> dict[str, Any]:
@@ -2351,7 +2351,7 @@ class AutopilotController:
         if control is None:
             return {"ok": False, "status": "STALE", "message": "Execuția locală nu mai este activă; nicio modificare."}
         if control.get("terminal_pause"):
-            return {"ok": False, "status": "UNSUPPORTED", "message": "OpenCode nu reia automat o încercare oprită; Coordonatorul reconciliază efectele."}
+            return {"ok": False, "status": "UNSUPPORTED", "message": "Executantul nu reia automat o încercare oprită; Coordonatorul reconciliază efectele."}
         if not control.get("supports_pause", True):
             return {"ok": False, "status": "UNSUPPORTED", "message": "CLI-ul Nemotron nu expune pauză sigură la punct intermediar."}
         with self._lock:
@@ -2434,8 +2434,9 @@ class AutopilotController:
         if not self._limits_guard.acquire(False):
             return
         try:
-            self._refresh_limits()
-            from nexus_antigravity_executor import refresh_limits as refresh_agy_limits
+            from nexus_antigravity_executor import enabled as agy_enabled, refresh_limits as refresh_agy_limits
+            if not agy_enabled(self.store) or time.monotonic() >= self._next_limits:
+                self._refresh_limits()
             refresh_agy_limits(self)
         finally:
             self._limits_guard.release()

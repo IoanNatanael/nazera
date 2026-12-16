@@ -65,6 +65,27 @@ class ContractTests(unittest.TestCase):
             self.assertFalse(agy.limits_due(ap))
             self.assertIn('UNKNOWN', agy.summary(ap))
 
+    def test_positive_quota_never_grants_authority_even_with_claimed_settings(self):
+        # Host mandate is deliberately a synthetic typed boundary in this unit
+        # fixture. Full actual-store/host parsing is covered separately.
+        class HostBlocked(Exception):
+            pass
+        host = SimpleNamespace(HostBlocked=HostBlocked, mandate=Mock(return_value={'delivery': 'LOCAL'}))
+        now = time.time()
+        store = Mock()
+        store.get_setting.return_value = '1'
+        obs = Observation(now, (Window('gemini-weekly', False, 0.5, now+600), Window('gemini-5h', True, 1, None),
+                                Window('3p-weekly', False, 0, now+600), Window('3p-5h', True, 1, None)), 'OBSERVED')
+        ap = SimpleNamespace(store=store, _antigravity_quota=obs)
+        mission = {'prompt': 'Fixture engineering task'}
+        with patch.dict(sys.modules, {'nexus_opencode_host': host}), patch.object(agy, 'read_usage') as read:
+            self.assertEqual(agy.preflight(ap, mission, 'ENGINEERING'), agy.BLOCKER)
+            ap._antigravity_quota = Observation(now-700, obs.windows, obs.reason)
+            self.assertEqual(agy.preflight(ap, mission, 'ENGINEERING'), 'AGY_QUOTA_UNKNOWN')
+            host.mandate.return_value = {'delivery': 'GIT'}
+            self.assertEqual(agy.preflight(ap, mission, 'ENGINEERING'), 'AGY_GIT_PUBLICATION_UNQUALIFIED')
+            read.assert_not_called()
+
     def test_read_only_refresh_never_changes_codex_state(self):
         store = Mock()
         store.get_setting.return_value = '1'

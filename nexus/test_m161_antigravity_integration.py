@@ -142,7 +142,10 @@ class AntigravityIntegrationTests(unittest.TestCase):
         self.enable(0.5)
         self.add(LOCAL)
         def interrupted(job,cancel):
-            self.ap._local_mission_controls[job['mission_id']]['pause_event'].set()
+            pause=self.ap.pause_local_mission(job['mission_id'],job['attempt_id'])
+            self.assertTrue(pause['ok'])
+            self.assertFalse(self.ap.continue_local_mission(job['mission_id'],job['attempt_id'])['ok'])
+            self.assertTrue(cancel.is_set())
             return Result('BLOCKED','NONE',True,agy.BLOCKER,cli_version='1.5.31',provider='antigravity',
                           evidence=self.evidence(job,launch_started=False,session_id='fixture-session',text='partial'))
         with patch.object(agy,'preflight',return_value=None), patch.object(agy,'run_host',side_effect=interrupted), patch(

@@ -182,13 +182,14 @@ def normalize_result(result, job):
     sid = evidence.get('session_id')
     partial = evidence.get('text')
     if exact:
-        if isinstance(sid, str) and SESSION.fullmatch(sid):
+        if isinstance(sid, str) and SESSION.fullmatch(sid) and redact_secrets(sid) == sid:
             identity['session_id'] = sid
         if isinstance(partial, str):
             identity['text'] = redact_secrets(partial[-MAX_TEXT:])
     reason = 'AGY_EFFECT_VALIDATION_REQUIRED' if exact else 'AGY_RESULT_IDENTITY_UNKNOWN'
     if exact and result.reason_code in ('AGY_TIMEOUT', 'AGY_STREAM_MALFORMED', 'AGY_STREAM_ERROR',
-                                        'AGY_STREAM_INCOMPLETE', 'AGY_NONZERO_OR_UNKNOWN_EXIT', 'AGY_STREAM_LIMIT'):
+                                        'AGY_STREAM_INCOMPLETE', 'AGY_NONZERO_OR_UNKNOWN_EXIT', 'AGY_STREAM_LIMIT',
+                                        'STOP_OR_PAUSE', 'AGY_RESULT_PERSISTENCE_UNKNOWN'):
         reason = result.reason_code
     return Result('UNCERTAIN', 'UNKNOWN', False, reason,
                   provider='antigravity', cli_version=VERSION, evidence=identity)

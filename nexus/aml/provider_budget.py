@@ -130,6 +130,26 @@ def gemini_quota_snapshot(path, now):
                 provider_quota_verified=False)
 
 
+def cooldown_until(path, model):
+    """Use existing budget DB; no new authority or provider ledger."""
+    from nexus_ledger_bridge import require_native_ledger
+    require_native_ledger(path)
+    if not Path(path).exists():
+        return 0
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True,timeout=.2)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='opencode_cooldown'").fetchone():
+            return 0
+        row=db.execute('SELECT until FROM opencode_cooldown WHERE model=?',(model,)).fetchone()
+        return float(row[0]) if row else 0
+
+
+def observe_cooldown(budget, model, seconds):
+    with closing(budget._connect(create=True)) as db, db:
+        db.execute('CREATE TABLE IF NOT EXISTS opencode_cooldown(model TEXT PRIMARY KEY, until REAL NOT NULL)')
+        db.execute('INSERT INTO opencode_cooldown VALUES(?,?) ON CONFLICT(model) DO UPDATE SET until=max(until,excluded.until)',
+                   (model,budget.clock()+seconds))
+
+
 def mark_daily_limit(budget, model):
     with closing(budget._connect()) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS gemini_exhausted(model TEXT PRIMARY KEY, ts REAL)')

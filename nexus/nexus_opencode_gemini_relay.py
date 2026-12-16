@@ -3,8 +3,6 @@
 No provider availability, billing state or quota is inferred from model names.
 Never load this module into the untrusted project process.
 """
-from contextlib import closing
-from pathlib import Path
 import base64
 import json
 import sqlite3
@@ -12,7 +10,7 @@ import time
 import urllib.error
 import urllib.request
 
-from aml.provider_budget import PROBE_NAMES, mark_daily_limit, agent_call
+from aml.provider_budget import PROBE_NAMES, mark_daily_limit, agent_call, cooldown_until, observe_cooldown
 from nexus_provider_transport import Direct
 from nexus_opencode_project import RelayFailure
 from nexus_redaction import redact_secrets
@@ -21,26 +19,6 @@ ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/complet
 MAX_REQUEST = 900_000
 MAX_RESPONSE = 2_500_000
 LIMIT_CODES = {"AGENT_LIMIT", "DAILY_LIMIT", "RPM_LIMIT", "TPM_LIMIT", "TOKEN_ESTIMATE_REQUIRED"}
-
-
-def cooldown_until(path, model):
-    """Use existing budget DB; no new authority or provider ledger."""
-    from nexus_ledger_bridge import require_native_ledger
-    require_native_ledger(path)
-    if not Path(path).exists():
-        return 0
-    with closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True,timeout=.2)) as db:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='opencode_cooldown'").fetchone():
-            return 0
-        row=db.execute('SELECT until FROM opencode_cooldown WHERE model=?',(model,)).fetchone()
-        return float(row[0]) if row else 0
-
-
-def observe_cooldown(budget, model, seconds):
-    with closing(budget._connect(create=True)) as db, db:
-        db.execute('CREATE TABLE IF NOT EXISTS opencode_cooldown(model TEXT PRIMARY KEY, until REAL NOT NULL)')
-        db.execute('INSERT INTO opencode_cooldown VALUES(?,?) ON CONFLICT(model) DO UPDATE SET until=max(until,excluded.until)',
-                   (model,budget.clock()+seconds))
 
 
 def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,

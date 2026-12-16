@@ -87,7 +87,7 @@ class WindowsLedger:
                 or self.db.parent.name != "aml-data"
                 or self.helper.name != Path(__file__).name
                 or not self.budget.is_file()
-                or any(p.is_relative_to(root) for p in (self.python, self.helper, self.budget)
+                or any(p.is_relative_to(root) for p in (self.python, self.helper, self.budget, Path(__file__).resolve(), self.helper.parent/"aml"/"provider_budget.py")
                        for root in protected)):
             raise ValueError("ledger identity/scope")
         self._verify()
@@ -107,13 +107,17 @@ class WindowsLedger:
         if self._stopped():
             raise OSError("ledger cancelled")
         self._verify()
+        if self._stopped():
+            raise OSError("ledger cancelled")
         # Fixed native interpreter + fixed trusted helper + fixed ledger path.
         # No shell, mission-derived path, SQL or provider credentials.
+        payload = json.dumps(request, allow_nan=False).encode()
+        if len(payload)>8192:
+            raise ValueError("ledger request too large")
         with tempfile.TemporaryFile() as output:
             proc = subprocess.Popen([str(self.python), "-I", "-B", str(_win_path(self.binding["helper"])),
                                      "--native", str(self.db)], stdin=subprocess.PIPE,
                                     stdout=output, stderr=subprocess.DEVNULL)
-            payload = json.dumps(request, allow_nan=False).encode()
             end = time.monotonic()+8
             try:
                 first = True
@@ -134,22 +138,22 @@ class WindowsLedger:
                 return json.loads(data)
             finally:
                 if proc.poll() is None:
-                    proc.kill()
                     try:
+                        proc.kill()
                         proc.wait(timeout=2)
-                    except subprocess.TimeoutExpired:
+                    except (OSError, subprocess.TimeoutExpired):
                         pass  # No response is ever accepted; reservation may remain.
 
     def call(self, op, **args):
-        if self._stopped():
-            raise OSError("ledger cancelled")
+        if self._stopped() or op not in OPS:
+            raise OSError("ledger cancelled or invalid operation")
         nonce = os.urandom(16).hex()
         request = dict(version=1, nonce=nonce, op=op, args=args)
         try:
             response = self._exchange(request)
             if (self._stopped() or not isinstance(response,dict)
                     or set(response)!={"version","nonce","op","value"}
-                    or response["version"]!=1 or response["nonce"]!=nonce or response["op"]!=op):
+                    or type(response["version"]) is not int or response["version"]!=1 or response["nonce"]!=nonce or response["op"]!=op):
                 raise ValueError("ledger reply identity")
             value=response["value"]
             if op=="reserve" and value not in STATES:
@@ -175,10 +179,10 @@ class WindowsLedger:
 
 def native_operation(db, request):
     """Reuse the existing native transaction implementation; no second DB."""
-    from aml.provider_budget import ProbeBudget, PROBE_NAMES, agent_call, gemini_quota_snapshot, mark_daily_limit
-    from nexus_opencode_gemini_relay import cooldown_until, observe_cooldown
+    from aml.provider_budget import (ProbeBudget, PROBE_NAMES, agent_call, gemini_quota_snapshot,
+                                     mark_daily_limit, cooldown_until, observe_cooldown)
     if (not isinstance(request,dict) or set(request)!={"version","nonce","op","args"}
-            or request["version"]!=1 or not re.fullmatch(r"[0-9a-f]{32}",request["nonce"])):
+            or type(request["version"]) is not int or request["version"]!=1 or not re.fullmatch(r"[0-9a-f]{32}",request["nonce"])):
         raise ValueError("request")
     op,args=request["op"],request["args"]
     if op not in OPS or not isinstance(args,dict) or not Path(db).is_file():
@@ -187,7 +191,12 @@ def native_operation(db, request):
             "daily":{"model"},"observe":{"model","seconds"}}
     if set(args)!=fields[op] or (op!="snapshot" and args["model"] not in PROBE_NAMES):
         raise ValueError("arguments")
-    budget=ProbeBudget(db)
+    class ExistingBudget(ProbeBudget):
+        # The owner never recreates a missing database, including if deleted
+        # between validation and opening the transaction.
+        def _connect(self, *, create=False):
+            return super()._connect(create=False)
+    budget=ExistingBudget(db)
     if op=="snapshot":
         value=gemini_quota_snapshot(db,time.time())
     elif op=="cooldown":

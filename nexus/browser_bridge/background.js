@@ -107,6 +107,14 @@ async function rotationMessage(msg, sender) {
     await session.set({[ROTATIONS]:live});
   };
   const from = rotationUrl(tab.url);
+  const tabCurrent=async(id,windowId,page)=>{
+    try {
+      const current=await chrome.tabs.get(id);
+      return current.id===id && current.windowId===windowId &&
+        rotationUrl(current.url)===page &&
+        (!current.pendingUrl || rotationUrl(current.pendingUrl)===page);
+    } catch (_) {return false;}
+  };
   if (msg.type === "NEXUS_ROTATION_OPEN") {
     const old = rotationUrl(msg.old_url);
     const match = PROJECT_CHAT.exec(old);
@@ -117,13 +125,7 @@ async function rotationMessage(msg, sender) {
         /^(?:CODEX|NEMOTRON$|OLLAMA_LOCAL$)/i.test(msg.role)) {
       return { ok: false, error: "Rol, proiect sau conversație NAZERA neconfirmată." };
     }
-    const sourceCurrent=async()=>{
-      try {
-        const source=await chrome.tabs.get(tab.id);
-        return source.windowId===tab.windowId && rotationUrl(source.url)===old &&
-          (!source.pendingUrl || rotationUrl(source.pendingUrl)===old);
-      } catch (_) {return false;}
-    };
+    const sourceCurrent=()=>tabCurrent(tab.id,tab.windowId,old);
     if (!await sourceCurrent()) {
       return { ok: false, error: "Fila sursă s-a schimbat." };
     }
@@ -145,7 +147,8 @@ async function rotationMessage(msg, sender) {
       await save();
       // Storage and tab lookup are asynchronous. Reconfirm after both.
       // Only this live invocation can prove create was never invoked.
-      if (!await sourceCurrent() || !await rotationAuthority(record,old,"open_authority")) {
+      if (!await sourceCurrent() || !await rotationAuthority(record,old,"open_authority") ||
+          !await sourceCurrent()) {
         records.splice(records.indexOf(record),1);
         await save();
         return denied;
@@ -170,6 +173,11 @@ async function rotationMessage(msg, sender) {
       if (destination === "about:blank") {
         if (!await rotationAuthority({...record,binding:record.binding||record.rotation_id},old,"open_authority"))
           return denied; // keep the exact bound blank tab for later continuation
+        // Authority covers the ledger, not the live Chrome destination.
+        // Re-read both tabs after the wait; the bound target must still be blank.
+        if (!await sourceCurrent() || !bound(record) || record.tab_id===tab.id ||
+            !await tabCurrent(record.tab_id,record.window_id,"about:blank"))
+          return {ok:false,error:"Fila sursă sau destinația filei noi s-a schimbat."};
         await chrome.tabs.update(record.tab_id, { url: project });
       }
       record.state = "opened";
@@ -258,10 +266,10 @@ async function rotationMessage(msg, sender) {
     if (!await rotationAuthority(record,from)) return {ok:true,granted:false};
     record.focused=true;
     await save();
-    const latest=await chrome.tabs.get(tab.id).catch(()=>null);
-    if (!latest || latest.windowId!==record.window_id || rotationUrl(latest.url)!==from ||
-        (latest.pendingUrl && rotationUrl(latest.pendingUrl)!==from) ||
-        !await rotationAuthority(record,from)) {
+    if (!await tabCurrent(tab.id,record.window_id,from) ||
+        !await rotationAuthority(record,from) ||
+        !bound(record) || record.tab_id!==tab.id ||
+        !await tabCurrent(tab.id,record.window_id,from)) {
       // No focus call made; preserve eligibility on resumption.
       delete record.focused;
       await save();

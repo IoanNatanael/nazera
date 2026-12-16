@@ -221,3 +221,74 @@ test("F02: unavailable authority creates no new tab",async()=>{
   assert.equal((await b.send(open)).ok,false);
   assert.equal(b.actions.filter(x=>x==="create").length,0);
 });
+
+
+// F03: the server's allowed reply says nothing about a tab changed during
+// that RPC. Exercise the exact final wait with authority still granted.
+const changedTab=[
+  (b,id)=>{b.tabs[id].url=root+"/c/operator";},
+  (b,id)=>{b.tabs[id].pendingUrl=root+"/c/operator";},
+  (b,id)=>{b.tabs[id].windowId=9;},
+  (b,id)=>{delete b.tabs[id];}
+];
+
+test("F03: source identity after authority gates create and releases only unused reservation",async()=>{
+  for(const change of changedTab){
+    const b=browser();b.authority.holdAt=2;
+    const run=b.send(open);await waitAuthority(b.authority);
+    const original={...b.tabs[1]};
+    change(b,1);b.authority.release();
+    const result=await run;
+    assert.equal(b.actions.filter(x=>x==="create").length,0);
+    assert.equal(result.ok,false);
+    // Restore exact source solely in fixture. Proven no-create can retry.
+    b.tabs[1]=original;b.restart();
+    assert.equal((await b.send(open)).ok,true);
+    assert.equal(b.actions.filter(x=>x==="create").length,1);
+    assert.equal(b.tabs[3].url,project);
+  }
+});
+
+test("F03: bound target identity after authority gates navigation without overwriting or duplicate create",async()=>{
+  for(const change of changedTab){
+    const b=browser();b.authority.holdAt=3;
+    const run=b.send(open);await waitAuthority(b.authority);
+    const original={...b.tabs[3]};
+    change(b,3);
+    const changed=b.tabs[3]&&{...b.tabs[3]};
+    b.authority.release();const result=await run;
+    assert.equal(b.actions.filter(x=>x==="navigate").length,0);
+    assert.equal(result.ok,false);
+    assert.deepEqual(b.tabs[3],changed);
+    assert.equal(b.actions.filter(x=>x==="create").length,1);
+    // No overwrite, even on retry with same changed destination.
+    b.restart();assert.equal((await b.send(open)).ok,false);
+    assert.equal(b.actions.filter(x=>x==="create").length,1);
+    assert.equal(b.actions.filter(x=>x==="navigate").length,0);
+    if(b.tabs[3]){
+      b.tabs[3]=original;
+      assert.equal((await b.send(open)).ok,true);
+      assert.equal(b.actions.filter(x=>x==="create").length,1);
+      assert.equal(b.tabs[3].url,project);
+    }
+  }
+});
+
+test("F03: target identity after authority gates focus and clears only unused focus flag",async()=>{
+  for(const change of changedTab){
+    const b=browser();await b.send(open);await b.send(context,3);
+    const focus={type:"NEXUS_ROTATION_ACTIVATE",rotation_id:open.rotation_id,binding:open.rotation_id};
+    b.authority.holdAt=b.authority.calls.length+2;
+    const run=b.send(focus,3);await waitAuthority(b.authority);
+    const original={...b.tabs[3]};
+    change(b,3);b.authority.release();const result=await run;
+    assert.equal(b.actions.filter(x=>x==="focus").length,0);
+    assert.equal(result.granted,false);
+    if(b.tabs[3]){
+      b.tabs[3]=original;b.restart();
+      assert.equal((await b.send(focus,3)).granted,true);
+      assert.equal((await b.send(focus,3)).granted,false);
+      assert.equal(b.actions.filter(x=>x==="focus").length,1);
+    }
+  }
+});

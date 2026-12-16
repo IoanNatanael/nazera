@@ -12,7 +12,8 @@ from nexus_opencode_project import HEX, _valid_branch
 
 def prepare_clone(source: Path, destination: Path, branch: str, base: str,
                   *, deadline: float, cancel, data_clearance,
-                  source_branch=None, requested_path=None, expected_blob=None, receipt=None):
+                  source_branch=None, requested_path=None, expected_blob=None, receipt=None,
+                  git_exe=None, git_env=None):
     """Clone a trusted local NAZERA mirror; caller owns source authorization.
 
     data_clearance(clone, base) is a standing policy check of the committed
@@ -41,12 +42,15 @@ def prepare_clone(source: Path, destination: Path, branch: str, base: str,
     env = {"PATH": os.defpath, "HOME": str(parent),
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
            "GIT_TERMINAL_PROMPT": "0"}
+    if git_env is not None:
+        env.update(git_env)
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
     def git(*args, cwd):
         if cancel.is_set() or time.time() >= deadline:
             raise RuntimeError("cancelled")
         return subprocess.check_output(
-            ["git", "-c", "core.hooksPath=" + os.devnull, "-c",
-             "protocol.ext.allow=never", *map(str, args)], cwd=cwd,
+            [str(git_exe or "git"), "-c", "core.hooksPath=" + os.devnull, "-c",
+             "protocol.ext.allow=never", *(["-c", "core.autocrlf=false"] if git_exe else []), *map(str, args)], cwd=cwd,
             env=env, stderr=subprocess.DEVNULL,
             timeout=max(.1, min(30, deadline-time.time()))).decode().strip()
 

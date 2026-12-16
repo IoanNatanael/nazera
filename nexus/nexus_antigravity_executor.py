@@ -1,4 +1,4 @@
-"""M161 dormant Antigravity boundary. No agent process launcher is authorized."""
+"""Native Antigravity routing and typed host result boundary (M165)."""
 from dataclasses import dataclass
 import hashlib
 import json
@@ -97,8 +97,11 @@ def preflight(ap, mission, mode, required=False):
 
 
 def run_host(job, cancel):
-    """Dormant typed endpoint; intentionally contains no command launch."""
+    """Invoke native LOCAL host composition, with fail-closed admission."""
     from nexus_opencode_project import Result
+    if job.get('executor') == EXECUTOR:
+        from nexus_antigravity_host import execute
+        return execute(job, cancel)
     stopped = cancel.is_set()
     return Result('CANCELLED' if stopped else 'BLOCKED', 'NONE',
                   not stopped, 'STOP_OR_PAUSE' if stopped else BLOCKER,
@@ -160,11 +163,16 @@ def parse_events(raw, *, exit_code=None, timed_out=False):
         return StreamEvidence(session, text, 'AGY_STREAM_MALFORMED')
 
 
+def recover_host(job, cancel):
+    from nexus_antigravity_host import recover
+    return recover(job, cancel)
+
+
 def normalize_result(result, job):
     """Only a typed, exact, positively unlaunched block can authorize fallback.
 
-    This candidate has no independently qualified workspace/termination verifier.
-    Even a successful terminal stream or purported CONFIRMED result cannot complete it.
+    Verified native journal results can complete LOCAL observation. Terminal
+    stream or purported CONFIRMED effects without a sealed receipt cannot.
     """
     from nexus_opencode_project import Result
     from nexus_redaction import redact_secrets
@@ -179,6 +187,17 @@ def normalize_result(result, job):
             and type(result.calls) is int and result.calls == 0 and not result.commit)
     if safe:
         return result
+    if exact and job.get('executor') == EXECUTOR and result.reason_code != 'STOP_OR_PAUSE':
+        from threading import Event
+        try:
+            verified = recover_host(job, Event())
+            if (verified.evidence.get('recovery') in ('VERIFIED', 'PARTIAL')
+                    and verified.status == result.status
+                    and verified.effect == result.effect
+                    and verified.reason_code == result.reason_code):
+                return verified
+        except Exception:
+            pass
     sid = evidence.get('session_id')
     partial = evidence.get('text')
     if exact:

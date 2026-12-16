@@ -244,7 +244,8 @@ def record_dispatch_result(ap,mid,attempt,result,*,recovery=False,executor='OPEN
             if (result.provider!='antigravity' or result.evidence.get('mission_id')!=mid
                     or result.evidence.get('attempt_id')!=attempt):
                 return False
-            if state=='RESULT_READY':
+            if state=='RESULT_READY' and (result.evidence.get('recovery')!='VERIFIED'
+                    or result.evidence.get('validation')!='HOST_FILE_HASHES_AND_TESTS'):
                 state='UNCERTAIN'
         retired=mission_retired(store,mid) or stop_fenced(store,row)
         if recovery:
@@ -315,14 +316,21 @@ def reconcile_saved_attempt(ap,mission,cancel):
     except (ValueError,TypeError,KeyError):
         return None
     if executor=='ANTIGRAVITY':
-        # No AGY host journal/continuation mechanism has been qualified.
-        # Recover exact already-conserved evidence only; never invoke OpenCode.
-        if (job.get('executor')!=executor or bound!=digest or result_bound!=digest
-                or not saved or saved.provider!='antigravity' or saved.evidence.get('attempt_id')!=attempt
-                or saved.evidence.get('mission_id')!=mission['id']):
+        # Exact journal lookup is read-only, including the crash window before
+        # controller result persistence. Never reallocate or replay.
+        if job.get('executor')!=executor or bound!=digest or result_bound not in (None,'',digest):
             return None
-        from nexus_antigravity_executor import normalize_result
-        return normalize_result(saved,job)
+        from nexus_antigravity_executor import normalize_result, recover_host
+        if saved and (saved.provider!='antigravity' or saved.evidence.get('attempt_id')!=attempt
+                or saved.evidence.get('mission_id')!=mission['id'] or result_bound!=digest):
+            return None
+        if saved and saved.reason_code=='STOP_OR_PAUSE':
+            return normalize_result(saved,job)
+        if not cancel.is_set():
+            observed=recover_host(job,cancel)
+            if observed.evidence.get('recovery') in ('VERIFIED','PARTIAL'):
+                return observed
+        return normalize_result(saved,job) if saved else None
     if job.get('executor') not in (None,'OPENCODE'):
         return None
     if saved and saved.status!='UNCERTAIN' and saved.effect!='UNKNOWN':

@@ -61,6 +61,30 @@ function rotationUrl(url) {
   return typeof url === "string" ? url.split(/[?#]/, 1)[0].replace(/\/$/, "") : "";
 }
 
+// Rotation-only fresh authority, using the existing local context endpoint.
+async function rotationAuthority(record,page,stage="context") {
+  let timer;
+  const controller=new AbortController();
+  try {
+    const data=await Promise.race([
+      (async()=>{
+        const response=await fetch("http://127.0.0.1:8765/api/chat/rotation_context",{
+          method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({rotation_id:record.rotation_id,role:record.role,
+            old_url:record.old_url,project_url:record.project_url,binding:record.binding,
+            protocol:2,page_url:page,stage}),signal:controller.signal,
+          cache:"no-store",redirect:"error"
+        });
+        return response.ok ? await response.json() : null;
+      })(),
+      new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(null);},5000);})
+    ]);
+    return data?.ok===true && data.allowed===true &&
+      (stage==="open_authority" || (!data.done && !data.sent && !data.legacy));
+  } catch (_) {return false;}
+  finally {clearTimeout(timer);}
+}
+
 async function rotationMessage(msg, sender) {
   const tab = sender?.tab;
   if (!Number.isInteger(tab?.id) || tab.id < 0 || !Number.isInteger(tab.windowId) ||
@@ -68,9 +92,29 @@ async function rotationMessage(msg, sender) {
     return { ok: false, error: "Fila sursă nu este confirmată." };
   }
   const session = chrome.storage.session;
-  const records = (await session.get(ROTATIONS))[ROTATIONS] || [];
-  const save = () => session.set({ [ROTATIONS]: records });
+  const local = chrome.storage.local;
+  const live = (await session.get(ROTATIONS))[ROTATIONS] || [];
+  const records = (await local.get(ROTATIONS))[ROTATIONS] || live.map(x=>({...x}));
+  const bound = r => live.some(x => x.rotation_id === r.rotation_id &&
+    x.tab_id === r.tab_id && x.window_id === r.window_id);
+  const markLive = r => {
+    const i=live.findIndex(x=>x.rotation_id===r.rotation_id);
+    const copy={rotation_id:r.rotation_id,tab_id:r.tab_id,window_id:r.window_id};
+    if(i<0) live.push(copy); else live[i]=copy;
+  };
+  const save = async () => {
+    await local.set({[ROTATIONS]:records});
+    await session.set({[ROTATIONS]:live});
+  };
   const from = rotationUrl(tab.url);
+  const tabCurrent=async(id,windowId,page)=>{
+    try {
+      const current=await chrome.tabs.get(id);
+      return current.id===id && current.windowId===windowId &&
+        rotationUrl(current.url)===page &&
+        (!current.pendingUrl || rotationUrl(current.pendingUrl)===page);
+    } catch (_) {return false;}
+  };
   if (msg.type === "NEXUS_ROTATION_OPEN") {
     const old = rotationUrl(msg.old_url);
     const match = PROJECT_CHAT.exec(old);
@@ -81,83 +125,164 @@ async function rotationMessage(msg, sender) {
         /^(?:CODEX|NEMOTRON$|OLLAMA_LOCAL$)/i.test(msg.role)) {
       return { ok: false, error: "Rol, proiect sau conversație NAZERA neconfirmată." };
     }
-    const source = await chrome.tabs.get(tab.id);
-    if (source.windowId !== tab.windowId || rotationUrl(source.url) !== old ||
-        (source.pendingUrl && rotationUrl(source.pendingUrl) !== old)) {
+    const sourceCurrent=()=>tabCurrent(tab.id,tab.windowId,old);
+    if (!await sourceCurrent()) {
       return { ok: false, error: "Fila sursă s-a schimbat." };
     }
+    const denied={ok:false,error:"Transfer suspendat sau autoritate neconfirmată."};
     let record = records.find(r => r.old_url === old || r.rotation_id === msg.rotation_id);
     const duplicate = Boolean(record);
     if (record) {
       if (record.rotation_id !== msg.rotation_id || record.old_url !== old || record.role !== msg.role ||
-          !Number.isInteger(record.tab_id)) {
+          !Number.isInteger(record.tab_id) || (!bound(record) && record.state!=="finished")) {
         return { ok: false, error: "Există deja un transfer rezervat. Verifică Echipa AI." };
       }
     } else {
       record = { rotation_id: msg.rotation_id, old_url: old, project_url: project, role: msg.role,
-        window_id: tab.windowId, state: "reserved" };
+        window_id: tab.windowId, state: "reserved", binding:msg.rotation_id,
+        send_state:"prepared", arm_count:0 };
+      if (!await rotationAuthority(record,old,"open_authority")) return denied;
       records.push(record);
       // A failure between reservation and binding must not open another tab.
       await save();
+      // Storage and tab lookup are asynchronous. Reconfirm after both.
+      // Only this live invocation can prove create was never invoked.
+      if (!await sourceCurrent() || !await rotationAuthority(record,old,"open_authority") ||
+          !await sourceCurrent()) {
+        records.splice(records.indexOf(record),1);
+        await save();
+        return denied;
+      }
       const child = await chrome.tabs.create({ windowId: tab.windowId, url: "about:blank", active: false });
       if (!Number.isInteger(child?.id) || child.id === tab.id || child.windowId !== tab.windowId) {
         return { ok: false, error: "Fila creată nu a putut fi identificată." };
       }
       record.tab_id = child.id;
       record.state = "bound";
+      markLive(record);
       await save();
     }
     if (record.state === "bound") {
+      if (!await sourceCurrent()) return denied;
       const current = await chrome.tabs.get(record.tab_id);
       const destination = rotationUrl(current.pendingUrl || current.url);
       if (current.windowId !== record.window_id ||
           (destination !== "about:blank" && destination !== project)) {
         return { ok: false, error: "Destinația filei noi s-a schimbat." };
       }
-      if (destination === "about:blank") await chrome.tabs.update(record.tab_id, { url: project });
+      if (destination === "about:blank") {
+        if (!await rotationAuthority({...record,binding:record.binding||record.rotation_id},old,"open_authority"))
+          return denied; // keep the exact bound blank tab for later continuation
+        // Authority covers the ledger, not the live Chrome destination.
+        // Re-read both tabs after the wait; the bound target must still be blank.
+        if (!await sourceCurrent() || !bound(record) || record.tab_id===tab.id ||
+            !await tabCurrent(record.tab_id,record.window_id,"about:blank"))
+          return {ok:false,error:"Fila sursă sau destinația filei noi s-a schimbat."};
+        await chrome.tabs.update(record.tab_id, { url: project });
+      }
       record.state = "opened";
       await save();
     }
     return { ok: true, tab_id: record.tab_id, duplicate };
   }
 
-  const record = records.find(r => r.tab_id === tab.id && r.state !== "finished");
-  if (!record) {
-    return msg.type === "NEXUS_ROTATION_CONTEXT" ? { ok: true, rotation: null }
-      : { ok: false, error: "Niciun transfer activ în această filă." };
-  }
+  let record = records.find(r => r.tab_id === tab.id && bound(r) && r.state !== "finished");
   const current = await chrome.tabs.get(tab.id);
-  if (current.windowId !== record.window_id || rotationUrl(current.url) !== from ||
+  if (current.windowId !== tab.windowId || rotationUrl(current.url) !== from ||
       (current.pendingUrl && rotationUrl(current.pendingUrl) !== from)) {
-    return { ok: false, error: "Verificarea așteaptă stabilizarea filei." };
+    return {ok:false,error:"Verificarea așteaptă stabilizarea filei."};
   }
-  const { rotation_id, old_url, project_url, role } = record;
-  const inProject = PROJECT_CHAT.exec(from);
-  const isNew = inProject && inProject[1] + "/project" === project_url && from !== old_url;
-  if (msg.type === "NEXUS_ROTATION_CONTEXT") {
-    if (from === project_url && !record.new_url) {
-      if (record.state !== "landing") {
-        record.state = "landing";
-        await save();
-      }
-    } else if (isNew && record.state === "landing" && (!record.new_url || record.new_url === from)) {
-      if (!record.new_url) {
-        record.new_url = from;
-        await save();
-      }
-    } else {
-      return { ok: false, error: "Fila nu este în proiectul și conversația așteptate." };
+  // Browser restarts clear storage.session. Restore a unique exact known new
+  // URL (readback only), or a tab-scoped token; never trust a reused numeric ID.
+  if (!record && msg.type==="NEXUS_ROTATION_CONTEXT" && typeof msg.resume_token==="string") {
+    const candidates=records.filter(r=>r.state!=="finished" && !bound(r) &&
+      (r.new_url===from || (r.binding && r.binding===msg.resume_token &&
+       (from===r.project_url && !r.new_url ||
+        r.send_state==="attempted" && !r.new_url && PROJECT_CHAT.exec(from)?.[1]+"/project"===r.project_url && from!==r.old_url))));
+    if(candidates.length>1) return {ok:false,error:"Restaurarea transferului este ambiguă."};
+    const saved=candidates[0];
+    if (saved) {
+      const matches=(await chrome.tabs.query({url:["https://chatgpt.com/*"]})).filter(t=>rotationUrl(t.pendingUrl||t.url)===from);
+      if(matches.length!==1 || matches[0].id!==tab.id)
+        return {ok:false,error:"Restaurarea filei este ambiguă; nu repet transferul."};
+      saved.tab_id=tab.id; saved.window_id=tab.windowId;
+      markLive(saved); await save(); record=saved;
     }
-    return { ok: true, rotation: { rotation_id, old_url, project_url, role } };
   }
-  if (!isNew || rotation_id !== msg.rotation_id || record.new_url !== from) {
-    return { ok: false, error: "Transferul nu corespunde conversației noi." };
+  if (!record) {
+    return msg.type==="NEXUS_ROTATION_CONTEXT"?{ok:true,rotation:null}:
+      {ok:false,error:"Niciun transfer activ în această filă."};
   }
-  // Keep the reservation only. Replayed OPEN cannot create a second tab.
-  record.state = "finished";
-  delete record.new_url;
+  // Migrate old same-session bindings without asserting that any old intent
+  // was never clicked. The server independently fences legacy intents.
+  if (!record.binding) {
+    record.binding=record.rotation_id;
+    record.send_state="prepared";
+    record.arm_count=0;
+    markLive(record);
+    await save();
+  }
+  const {rotation_id,old_url,project_url,role,binding}=record;
+  const inProject=PROJECT_CHAT.exec(from);
+  const isNew=Boolean(inProject && inProject[1]+"/project"===project_url && from!==old_url);
+  if (msg.type==="NEXUS_ROTATION_CONTEXT") {
+    if (from===project_url && !record.new_url) {
+      if (record.state!=="landing") {record.state="landing";await save();}
+    } else if (isNew && record.state==="landing" && (!record.new_url || record.new_url===from)) {
+      if (!record.new_url) {record.new_url=from;await save();}
+    } else {
+      return {ok:false,error:"Fila nu este în proiectul și conversația așteptate."};
+    }
+    return {ok:true,rotation:{rotation_id,old_url,project_url,role,binding},
+      send_state:record.send_state,arm_count:record.arm_count||0};
+  }
+  if (rotation_id!==msg.rotation_id || binding!==msg.binding)
+    return {ok:false,error:"Transferul nu corespunde filei."};
+  if (["NEXUS_ROTATION_ARM","NEXUS_ROTATION_DISARM"].includes(msg.type)) {
+    if (from!==project_url || record.new_url || typeof msg.nonce!=="string" ||
+        !/^[a-zA-Z0-9_-]{1,100}$/.test(msg.nonce))
+      return {ok:false,error:"Acțiune în altă destinație."};
+    if (msg.type==="NEXUS_ROTATION_ARM") {
+      if (record.send_state!=="prepared" || (record.arm_count||0)>=4)
+        return {ok:true,granted:false};
+      record.send_state="attempted";
+      record.arm_nonce=msg.nonce;
+      record.arm_count=(record.arm_count||0)+1;
+      await save();
+      return {ok:true,granted:true};
+    }
+    // Only the live caller that has not invoked click may release its own
+    // exact nonce. No timeout or restart infers non-submission.
+    if (record.send_state==="attempted" && record.arm_nonce===msg.nonce) {
+      record.send_state="prepared";
+      delete record.arm_nonce;
+      await save();
+    }
+    return {ok:true};
+  }
+  if (msg.type==="NEXUS_ROTATION_ACTIVATE") {
+    if (from!==project_url || record.send_state!=="prepared" || record.focused)
+      return {ok:true,granted:false};
+    if (!await rotationAuthority(record,from)) return {ok:true,granted:false};
+    record.focused=true;
+    await save();
+    if (!await tabCurrent(tab.id,record.window_id,from) ||
+        !await rotationAuthority(record,from) ||
+        !bound(record) || record.tab_id!==tab.id ||
+        !await tabCurrent(tab.id,record.window_id,from)) {
+      // No focus call made; preserve eligibility on resumption.
+      delete record.focused;
+      await save();
+      return {ok:true,granted:false};
+    }
+    await chrome.tabs.update(tab.id,{active:true});
+    return {ok:true,granted:true};
+  }
+  if (!isNew || record.new_url!==from)
+    return {ok:false,error:"Transferul nu corespunde conversației noi."};
+  record.state="finished";
   await save();
-  return { ok: true };
+  return {ok:true};
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -167,7 +292,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     recoveryOpenQueue.then(sendResponse);
     return true;
   }
-  if (["NEXUS_ROTATION_OPEN", "NEXUS_ROTATION_CONTEXT", "NEXUS_ROTATION_FINISH"].includes(msg.type)) {
+  if (["NEXUS_ROTATION_OPEN", "NEXUS_ROTATION_CONTEXT", "NEXUS_ROTATION_FINISH",
+      "NEXUS_ROTATION_ARM","NEXUS_ROTATION_DISARM","NEXUS_ROTATION_ACTIVATE"].includes(msg.type)) {
     // Serialize the read-reserve-create-bind sequence across concurrent notices.
     rotationQueue = rotationQueue.then(() => rotationMessage(msg, sender)).catch(() => ({
       ok: false, error: "Nu pot verifica fila sau starea transferului. Conversația veche rămâne asociată."

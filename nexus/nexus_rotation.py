@@ -12,6 +12,10 @@ PROJECT = re.compile(r'(https://chatgpt\.com/g/g-p-[0-9a-f]{32}-nazera)/c/[A-Za-
 ROLE = re.compile(r'[A-Z][A-Z0-9_]{0,62}')
 PREFIX = 'chat_handover:'
 VERSION = '0.9.22.4'
+PROTOCOL = 2
+TOKEN = re.compile(r'[A-Za-z0-9_-]{1,100}')
+MESSAGE = re.compile(r'[A-Za-z0-9_.:-]{1,180}')
+RENAME_LIMIT = 3
 
 
 def project(url):
@@ -62,7 +66,7 @@ def pending(store, role, url):
     if not raw:
         return False
     record = json.loads(raw)
-    return record['old_url'] == url and not record.get('done')
+    return url in (record.get('old_url'),record.get('new_url')) and not record.get('done')
 
 
 def _check(bridge, role, old):
@@ -74,6 +78,14 @@ def _check(bridge, role, old):
         raise ValueError('Rolul nu este un agent ChatGPT activ.')
     if bridge.desk.mapping().get(role) != old:
         raise ValueError('Conversația veche nu mai este asociată acestui rol.')
+
+
+def _mutation_allowed(bridge, role):
+    from aml.operation_actions import coordinator_execution_paused
+    from nexus_operational_directives import outbound_allowed
+    return bool(bridge.autopilot and bridge.autopilot.enabled
+                and not coordinator_execution_paused(bridge.store)
+                and (role != 'COORDONATOR' or outbound_allowed(bridge.store)))
 
 
 def _prepare_work(store, role, old):
@@ -105,9 +117,8 @@ def begin(bridge, body, briefs, snapshot):
         raise ValueError('Autopilot indisponibil.')
     with ap._lock, store._lock:
         _check(bridge, role, old)
-        from nexus_operational_directives import outbound_allowed
-        if role=='COORDONATOR' and not outbound_allowed(store):
-            raise ValueError('Rotire Coordonator suspendată prin directivă.')
+        if not _mutation_allowed(bridge, role):
+            raise ValueError('Rotire suspendată prin control operațional.')
         mid = body.get('mission_id')
         if mid and role != 'COORDONATOR':
             mission = store.get(mid)
@@ -122,7 +133,8 @@ def begin(bridge, body, briefs, snapshot):
                 held, movable = _prepare_work(store, role, old)
                 prompt, ack = identity(store, role, rid, briefs.get(role, 'Agent specializat din echipa NAZERA.'))
                 record = dict(role=role, rotation_id=rid, old_url=old, project_url=base+'/project',
-                              prompt=prompt, ack=ack, created=time.time(), held=held, movable=movable)
+                              prompt=prompt, ack=ack, created=time.time(), held=held, movable=movable,
+                              protocol=PROTOCOL, title=role)
                 store.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
                                  (key,json.dumps(record,ensure_ascii=False)))
                 store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
@@ -144,7 +156,7 @@ def begin(bridge, body, briefs, snapshot):
     if bridge.on_change:
         bridge.on_change()
     return dict(ok=True, rotation={k:record[k] for k in ('rotation_id','old_url','role','project_url')},
-                sent=bool(record.get('intent')), snapshot_path=str(snap_path), uncertain=record['held'])
+                sent=bool(record.get('submitted')), snapshot_path=str(snap_path), uncertain=record['held'])
 
 
 def _load(bridge, body):
@@ -158,35 +170,150 @@ def _load(bridge, body):
     return record
 
 
+def _save(store, r):
+    store.set_setting(PREFIX+r['role'], json.dumps(r, ensure_ascii=False))
+
+
+def _bind(r, body, url):
+    token = body.get('binding')
+    if body.get('protocol') != PROTOCOL or not isinstance(token,str) or not TOKEN.fullmatch(token):
+        raise ValueError('Protocolul transferului necesită extensia actualizată.')
+    if r.get('binding') and r['binding'] != token:
+        raise ValueError('Transferul aparține altei file.')
+    if not r.get('binding'):
+        if url != r['project_url'] and not r.get('intent'):
+            raise ValueError('Fila nouă nu a fost inițializată.')
+        r['binding'] = token
+    return token
+
+
+def _destination(r, url):
+    return project(url) == project(r['old_url']) and cid(url) != cid(r['old_url'])
+
+
+def _observe(r, body, url):
+    if (not r.get('intent') or not _destination(r,url) or body.get('prompt') != r['prompt']
+            or not isinstance(body.get('user_msg_id'),str) or not MESSAGE.fullmatch(body['user_msg_id'])):
+        raise ValueError('Tura inițială nu este confirmată.')
+    observed = dict(url=url,user_msg_id=body['user_msg_id'])
+    if r.get('submitted') and r['submitted'] != observed:
+        raise ValueError('Există deja o altă tură inițială.')
+    r['submitted'] = observed
+
+
 def context(bridge, body, *, claim=False):
     ap, store = bridge.autopilot, bridge.store
-    if not ap:
+    if not ap or not bridge.desk:
         raise ValueError('Autopilot indisponibil.')
     with ap._lock, store._lock:
         r = _load(bridge, body)
         url = body.get('page_url')
+        # Opening is still on the old tab: check the exact pending rotation
+        # without binding a new tab or issuing another send reservation.
+        if body.get('stage') == 'open_authority':
+            if (claim or body.get('protocol') != PROTOCOL or url != r['old_url']
+                    or body.get('project_url') != r['project_url']
+                    or body.get('binding') != r['rotation_id']
+                    or (r.get('binding') and r['binding'] != body['binding'])
+                    or r.get('done') or bridge.desk.mapping().get(r['role']) != url):
+                raise ValueError('Deschiderea nu corespunde transferului activ.')
+            allowed = _mutation_allowed(bridge,r['role'])
+            if allowed:
+                _check(bridge,r['role'],url)
+            return dict(ok=True,allowed=allowed)
+        before = json.dumps(r,sort_keys=True)
+        _bind(r, body, url)
+        current = bridge.desk.mapping().get(r['role'])
+        stage = body.get('stage','context')
+        allowed = _mutation_allowed(bridge,r['role'])
         if r.get('done'):
-            if not claim and url == r['new_url'] == bridge.desk.mapping().get(r['role']):
-                return dict(ok=True,done=True)
-            raise ValueError('Transfer deja finalizat.')
-        # A restart after the Desk commit can resume bookkeeping only for the
-        # exact conversation whose proof was persisted before the switch.
-        registered = (not claim and r.get('new_url') and url == r['new_url']
-                      and bridge.desk.mapping().get(r['role']) == url)
+            if claim or url != r['new_url'] or current != url:
+                raise ValueError('Transfer deja finalizat sau asociere schimbată.')
+            granted = False
+            if stage == 'title_verified':
+                if body.get('title') != r['role']:
+                    raise ValueError('Titlu neconfirmat.')
+                if r.get('rename_status') != 'VERIFIED':
+                    r['rename_status'] = 'VERIFIED'
+                    _save(store,r)
+                    store.log(None,'CHAT_TITLE_VERIFIED',r['role'])
+            elif stage == 'rename_attempt':
+                if (allowed and r.get('rename_status') != 'VERIFIED'
+                        and r.get('rename_attempts',0)<RENAME_LIMIT
+                        and time.time()>=r.get('rename_retry_at',0)):
+                    r['rename_attempts']=r.get('rename_attempts',0)+1
+                    r['rename_retry_at']=time.time()+15
+                    r['rename_status']='PENDING'
+                    _save(store,r)
+                    granted=True
+            elif stage == 'rename_pending':
+                if r.get('rename_status') != 'VERIFIED':
+                    r['rename_status']='PENDING'
+                    _save(store,r)
+                    store.log(None,'CHAT_TITLE_PENDING',r['role']+' · asociere confirmată, titlu neconfirmat')
+            elif stage != 'context':
+                raise ValueError('Etapă invalidă.')
+            if before != json.dumps(r,sort_keys=True):
+                _save(store,r)
+            return dict(ok=True,done=True,allowed=allowed,title=r['role'],granted=granted,
+                        rename_status=r.get('rename_status','PENDING'),
+                        rename_attempts=r.get('rename_attempts',0),rename_limit=RENAME_LIMIT)
+        registered = bool(r.get('new_url') and url == r['new_url'] == current)
         if not registered:
-            _check(bridge, r['role'], r['old_url'])
+            # Read-only observation/reconciliation remains possible while paused;
+            # only mutations require current authority.
+            if current != r['old_url']:
+                raise ValueError('Conversația veche nu mai este asociată acestui rol.')
         if url != r['project_url']:
-            if claim or not r.get('intent') or project(url) != project(r['old_url']) or cid(url) == cid(r['old_url']):
+            if claim or not r.get('intent') or not _destination(r,url):
                 raise ValueError('Pagina nu corespunde transferului NAZERA.')
+            if r.get('submitted') and r['submitted']['url'] != url:
+                raise ValueError('Destinația transferului s-a schimbat.')
         granted = False
-        if claim and not r.get('intent'):
-            from nexus_operational_directives import outbound_allowed
-            if r['role']=='COORDONATOR' and not outbound_allowed(store):
-                raise ValueError('Comunicare Coordonator suspendată.')
-            r['intent'] = time.time()
-            store.set_setting(PREFIX+r['role'],json.dumps(r,ensure_ascii=False))
+        legacy = bool(r.get('intent') and not r.get('action_id'))
+        if claim:
+            _check(bridge,r['role'],r['old_url'])
+            if stage != 'arm' or not r.get('prepared') or not allowed or registered or r.get('submitted') or legacy:
+                raise ValueError('Trimiterea nu este autorizată sau este incertă.')
+            action = body.get('action_id')
+            if not isinstance(action,str) or not TOKEN.fullmatch(action):
+                raise ValueError('Identificator de acțiune invalid.')
+            if r.get('action_id') and r['action_id'] != action:
+                raise ValueError('Altă acțiune de inițializare este deja rezervată.')
+            if not r.get('intent'):
+                r.update(intent=time.time(),action_id=action)
+            # Same grant may be read again; the bound extension holds the
+            # independent durable one-click fence before invoking the UI.
             granted = True
-        return dict(ok=True, granted=granted, sent=bool(r.get('intent')), prompt=r['prompt'], ack=r['ack'])
+        elif stage == 'prepared':
+            if url != r['project_url'] or not allowed or legacy or r.get('submitted'):
+                raise ValueError('Ciorna nu este autorizată.')
+            r['prepared'] = r.get('prepared') or time.time()
+        elif stage == 'action_fenced':
+            if not r.get('intent') or url != r['project_url']:
+                raise ValueError('Acțiune neconfirmată.')
+            r['action_fenced'] = r.get('action_fenced') or time.time()
+        elif stage == 'submitted':
+            _observe(r,body,url)
+        elif stage == 'diagnostic':
+            code=body.get('code')
+            if code not in ('SEND_DRAFT_MISMATCH','SEND_COMPOSER_MISSING','SEND_UI_BUSY',
+                            'SEND_BUTTON_NOT_CONFIRMED','SEND_GUARD_CHANGED','SEND_NOT_ARMED',
+                            'SEND_INSERT_FAILED','SEND_ATTEMPT_UNKNOWN','LEGACY_SEND_UNKNOWN',
+                            'SEND_PRECLICK_LIMIT'):
+                raise ValueError('Diagnostic invalid.')
+            if r.get('diagnostic') != code:
+                r['diagnostic']=code
+                _save(store,r)
+                store.log(None,'CHAT_ROTATION_DIAGNOSTIC',r['role']+' · '+code)
+        elif stage != 'context':
+            raise ValueError('Etapă invalidă.')
+        if before != json.dumps(r,sort_keys=True):
+            _save(store,r)
+        return dict(ok=True,granted=granted,allowed=allowed,sent=bool(r.get('submitted')),
+                    intent=bool(r.get('intent')),legacy=legacy,action_id=r.get('action_id'),
+                    mapping_committed=registered,
+                    prompt=r['prompt'],ack=r['ack'],title=r['role'])
 
 
 def finish(bridge, body):
@@ -196,19 +323,25 @@ def finish(bridge, body):
     with ap._lock, store._lock:
         r = _load(bridge, body)
         old, role, new = r['old_url'], r['role'], valid_url(body.get('new_url'))
-        if (not r.get('intent') or project(new) != project(old) or cid(new) == cid(old)
+        _bind(r,body,new)
+        if (not r.get('intent') or not _destination(r,new)
                 or body.get('reply') != r['ack'] or body.get('prompt') != r['prompt']
-                or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,180}', str(body.get('msg_id') or ''))):
+                or r.get('submitted') != dict(url=new,user_msg_id=body.get('user_msg_id'))
+                or body.get('msg_id') == body.get('user_msg_id')
+                or not isinstance(body.get('msg_id'),str) or not MESSAGE.fullmatch(body['msg_id'])
+                or (r.get('msg_id') and r['msg_id'] != body['msg_id'])):
             raise ValueError('Nu există o confirmare completă a identității în noul chat NAZERA.')
         current = bridge.desk.mapping().get(role)
         if r.get('done'):
             if r['new_url'] != new or current != new:
                 raise ValueError('Identitate deja asociată altei conversații.')
-            return dict(ok=True,role=role,new_url=new,deduplicated=True)
+            return dict(ok=True,role=role,new_url=new,deduplicated=True,rename_status=r.get('rename_status','PENDING'))
         if r.get('new_url') and r['new_url'] != new:
             raise ValueError('Există deja o altă confirmare pentru transfer.')
         if current == old:
             _check(bridge, role, old)
+            if not _mutation_allowed(bridge,role):
+                raise ValueError('Asociere suspendată prin control operațional.')
             if any(cid(url) == cid(new) for url in bridge.desk.mapping().values()):
                 raise ValueError('Conversația nouă este deja folosită.')
             # Store the verified destination before the compare-and-swap. A lost
@@ -234,7 +367,7 @@ def finish(bridge, body):
                 registry[role]['url'] = new
                 store.db.execute('UPDATE settings SET value=? WHERE key=?',
                                  (json.dumps(registry,ensure_ascii=False),'dynamic_agent_registry'))
-            r.update(done=time.time(),prompt_digest=hashlib.sha256(r['prompt'].encode()).hexdigest())
+            r.update(done=time.time(),rename_status='PENDING',title=role,prompt_digest=hashlib.sha256(r['prompt'].encode()).hexdigest())
             store.db.execute('UPDATE settings SET value=? WHERE key=?',(json.dumps(r,ensure_ascii=False),PREFIX+role))
             store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
                              (time.time(),None,'CHAT_ROTATED',f'{role} · identitate confirmată · {old} → {new}'))
@@ -244,4 +377,4 @@ def finish(bridge, body):
                 bridge.delivery_seen[aid] = 0
     if bridge.on_change:
         bridge.on_change()
-    return dict(ok=True,role=role,new_url=new)
+    return dict(ok=True,role=role,new_url=new,rename_status='PENDING')

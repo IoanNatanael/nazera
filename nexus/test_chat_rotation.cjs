@@ -1,62 +1,304 @@
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const vm = require('node:vm');
-const fs = require('node:fs');
-const source = fs.readFileSync(require('node:path').join(__dirname,'browser_bridge','content.js'),'utf8');
-const lib = source.slice(source.indexOf('  function rotationURL()'),source.indexOf('  function createBar()'));
-const base='/g/g-p-'+'a'.repeat(32)+'-nazera', origin='https://chatgpt.com';
-const record={role:'WORKER_GPT_I',rotation_id:'ROT-'+'1'.repeat(32),old_url:origin+base+'/c/old',project_url:origin+base+'/project'};
-const prompt='WORKER_GPT_I\nNAZERA', ack='NEXUS READY WORKER_GPT_I '+record.rotation_id;
+// Real shared content.js composer/send/rotation functions; synthetic DOM and RPC only.
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const vm=require("node:vm");
+const fs=require("node:fs");
+const path=require("node:path");
+const source=fs.readFileSync(path.join(__dirname,"browser_bridge","content.js"),"utf8");
+const hooks=source.replace("  setTimeout(createBar, 1500);",
+  "  globalThis.testHooks={projectTransfer,clickSendButton,rotationRename};");
+assert.notEqual(hooks,source);
+const origin="https://chatgpt.com",base="/g/g-p-"+"a".repeat(32)+"-nazera";
+const record={role:"WORKER_GPT_I",rotation_id:"ROT-"+"1".repeat(32),
+  binding:"ROT-"+"1".repeat(32),old_url:origin+base+"/c/old",project_url:origin+base+"/project"};
+const prompt="WORKER_GPT_I\nNAZERA\n"+record.rotation_id;
+const ack="NEXUS READY WORKER_GPT_I "+record.rotation_id;
+const target=origin+base+"/c/new";
+
 function fixture(){
-  const s={path:base+'/c/old',attached:false,limited:true,turns:[],busy:false,now:0,draft:'',calls:[],messages:[],clicked:0,done:[],issued:false};
-  const ctx={location:{origin,get pathname(){return s.path}},BRIDGE_VERSION:'0.9.22.4',
-    isConversationLimitReached:()=>s.limited,screenBusy:()=>s.busy,findComposer:()=>({closest:()=>null}),
-    performance:{now:()=>s.now},enabled:()=>true,visible:()=>true,composerText:()=>s.draft,
-    normalizePrompt:x=>String(x||'').trim().replace(/\s+/g,' '),allMessages:()=>s.turns,messageRole:n=>n.role,
-    messageId:n=>n.id,extractMessageText:n=>n.text,completionEvidence:()=>({active:false,complete:true,stableMs:3000}),
-    sleep:async()=>{},setComposerText:text=>{s.draft=text;return true},
-    clickSendButton:async(text,cb,guard)=>{if(!guard())return false;s.clicked++;return true;},
-    chrome:{runtime:{sendMessage:async msg=>{
-      s.messages.push(msg.type); return {ok:true,rotation:s.attached?record:null};
-    }}},
-    apiJson:async(url,opts)=>{
-      const data=JSON.parse(opts.body); s.calls.push([url,data]);
-      let granted=false;if(url.endsWith('rotation_intent')){granted=!s.issued;s.issued=true;}
-      return {ok:true,rotation:record,prompt,ack,sent:s.issued,granted};
-    }};
-  vm.runInNewContext(lib,ctx);
-  s.make=()=>ctx.projectTransfer(()=>{},r=>s.done.push(r));
-  s.land=()=>{s.path=base+'/project';s.limited=false;};
-  s.answer=()=>{s.path=base+'/c/new';s.draft='';s.turns=[{role:'user',text:prompt,id:'u1'},{role:'assistant',text:ack,id:'a1'}]};
+  const s={now:100000,path:base+"/c/old",attached:false,limited:true,busy:false,
+    allowed:true,turns:[],clicked:0,inputEvents:0,readyAt:0,phase:"prepared",
+    armCount:0,intent:false,prepared:false,submitted:null,done:false,finished:false,
+    renameCount:0,renameStatus:"PENDING",renameSuccess:true,title:"Generated title",
+    menu:false,editor:false,messages:[],calls:[],mapped:[],storage:{},nonce:0,contextCount:0};
+  const node=(text="",attrs={},extra={})=>({innerText:text,textContent:text,hidden:false,
+    getAttribute:k=>attrs[k]??null,getClientRects:()=>[{}],closest:()=>null,
+    querySelector:()=>null,querySelectorAll:()=>[],...extra});
+  class Input {
+    constructor(){this._value="";this.tagName="TEXTAREA";this.isConnected=true;}
+    get value(){return this._value;}
+    set value(x){this._value=x;}
+    getAttribute(){return null;}
+    getClientRects(){return [{}];}
+    closest(sel){return sel==="form"?form:null;}
+    focus(){}
+    dispatchEvent(ev){if(ev.type==="input")s.inputEvents++;}
+  }
+  const composer=new Input();
+  const send=node("",{"data-testid":"send-button"},{isConnected:true,click(){
+    s.clicked++;
+    if(s.clickThrows)throw Error("fixture click acknowledgement lost");
+  }});
+  Object.defineProperty(send,"disabled",{get:()=>s.now<s.readyAt});
+  const form=node("",{},{querySelectorAll:sel=>sel==="button"?[send]:[],
+    querySelector:sel=>sel==='input[type="file"]'&&s.attachment?{files:[{}]}:null});
+  const stop=node(),copy=node(),banner=node("Ai atins lungimea maximă permisă pentru această conversație");
+  const titleInput=new Input();
+  titleInput.tagName="INPUT";
+  const menuButton=node("",{"aria-haspopup":"menu","aria-controls":"rename-menu"},{click(){s.menu=true;}});
+  const option=node("Rename",{},{click(){s.menu=false;s.editor=true;titleInput.value=s.title;}});
+  const menu=node("",{},{id:"rename-menu",querySelectorAll:()=>[option],
+    dispatchEvent(){s.menu=false;}});
+  const save=node("Save",{},{click(){if(s.renameSuccess)s.title=titleInput.value;s.editor=false;}});
+  const link=node("",{href:target});
+  Object.defineProperty(link,"innerText",{get:()=>s.title});
+  Object.defineProperty(link,"textContent",{get:()=>s.title});
+  const row=node("",{},{querySelectorAll(sel){
+    if(sel==="a[href]")return [link];
+    if(sel.includes("history-item-menu"))return [menuButton];
+    if(sel.startsWith("input"))return s.editor?[titleInput]:[];
+    if(sel==="button")return [menuButton,save];
+    return [];
+  }});
+  link.parentElement=row;
+  const document={
+    hasFocus:()=>true,
+    querySelector:sel=>sel==="#prompt-textarea"&&!s.noComposer?composer:null,
+    querySelectorAll(sel){
+      if(sel.includes("data-message-author-role=\"user\"")&&sel.includes("data-message-author-role=\"assistant\""))return s.turns;
+      if(sel.includes("stop-button"))return s.busy?[stop]:[];
+      if(sel.startsWith('[role="alert"]'))return s.limited?[banner]:[];
+      if(sel.startsWith("nav a[href]"))return s.path===base+"/c/new"&&!s.noTitleLink?[link]:[];
+      if(sel==='[role="menu"]')return s.menu?[menu]:[];
+      return [];
+    }
+  };
+  const msgNode=(role,id,body)=>node(body,{"data-message-author-role":role,"data-message-id":id},
+    {querySelectorAll:sel=>role==="assistant"&&sel.includes("copy-turn-action")?[copy]:[]});
+  function state(extra={}){
+    return {ok:true,allowed:s.allowed,prompt,ack,sent:!!s.submitted,intent:s.intent,
+      legacy:!!s.legacy,action_id:s.intent?record.binding:null,done:s.done,
+      mapping_committed:false,title:record.role,rename_status:s.renameStatus,
+      rename_attempts:s.renameCount,rename_limit:3,...extra};
+  }
+  function api(msg,cb){
+    const endpoint=msg.url.split("/api/chat/")[1],p=JSON.parse(msg.options.body);
+    s.calls.push([endpoint,p]);
+    let response;
+    const respond=val=>{
+      // Suspend a specific context RPC after computing its response, allowing
+      // operator input/navigation while the authorization is in flight.
+      if(endpoint==="rotation_context" && p.stage==="context" &&
+         ++s.contextCount===s.suspendContext) {
+        s.contextWaiting=true;
+        s.releaseContext=()=>cb({ok:true,text:JSON.stringify(val)});
+        return;
+      }
+      cb({ok:true,text:JSON.stringify(val)});
+    };
+    const lost=()=>cb({ok:false,error:"fixture response lost"});
+    if(endpoint==="limit_reached")return respond({ok:true,rotation:record,sent:!!s.submitted});
+    if(p.role!==record.role||p.binding!==record.binding||p.protocol!==2)return respond({ok:false});
+    if(endpoint==="rotation_intent"){
+      if(!s.allowed||!s.prepared||p.action_id!==record.binding)return respond({ok:false});
+      s.intent=true;
+      if(s.losePermit){s.losePermit=false;return lost();}
+      return respond(state({granted:true}));
+    }
+    if(endpoint==="rotate_new"){
+      if(!s.allowed||!s.submitted||p.new_url!==target||p.user_msg_id!=="u1"||p.msg_id!=="a1"||p.reply!==ack||p.prompt!==prompt)
+        return respond({ok:false});
+      s.done=true;
+      if(s.loseMapping){s.loseMapping=false;return lost();}
+      return respond(state());
+    }
+    if(p.stage==="context" && s.phase==="attempted" && s.loseFinalContext){
+      s.loseFinalContext=false;return lost();
+    }
+    if(p.stage==="prepared"){if(!s.allowed)return respond({ok:false});s.prepared=true;}
+    if(p.stage==="submitted"){if(p.new_url!==target||p.user_msg_id!=="u1"||p.prompt!==prompt)return respond({ok:false});s.submitted=p;}
+    if(p.stage==="rename_attempt"){
+      const grant=s.allowed&&s.renameCount<3;
+      if(grant)s.renameCount++;
+      return respond(state({granted:grant}));
+    }
+    if(p.stage==="title_verified"){if(p.title!==record.role)return respond({ok:false});s.renameStatus="VERIFIED";}
+    response=state();
+    return respond(response);
+  }
+  const chrome={runtime:{sendMessage(msg,cb){
+    if(msg.type==="NEXUS_FETCH")return api(msg,cb);
+    s.messages.push(msg.type);
+    if(msg.type==="NEXUS_ROTATION_OPEN")return Promise.resolve({ok:true});
+    if(msg.type==="NEXUS_ROTATION_CONTEXT")return Promise.resolve({ok:true,
+      rotation:s.attached&&!s.finished?record:null,send_state:s.phase,arm_count:s.armCount});
+    if(msg.binding!==record.binding)return Promise.resolve({ok:false});
+    if(msg.type==="NEXUS_ROTATION_ARM"){
+      if(s.phase!=="prepared")return Promise.resolve({ok:true,granted:false});
+      s.phase="attempted";s.armNonce=msg.nonce;s.armCount++;
+      if(s.changeGuard){s.changeGuard=false;composer.value="operator changed draft";}
+      if(s.loseArm){s.loseArm=false;return Promise.reject(Error("fixture arm response lost"));}
+      if(s.suspendArm) {
+        s.suspendArm=false;s.armWaiting=true;
+        return new Promise(resolve=>{s.releaseArm=()=>resolve({ok:true,granted:true});});
+      }
+      return Promise.resolve({ok:true,granted:true});
+    }
+    if(msg.type==="NEXUS_ROTATION_DISARM"){
+      if(s.armNonce===msg.nonce)s.phase="prepared";
+      return Promise.resolve({ok:true});
+    }
+    if(msg.type==="NEXUS_ROTATION_FINISH")s.finished=true;
+    return Promise.resolve({ok:true});
+  }}};
+  const context={document,chrome,URL,location:{origin,get pathname(){return s.path;}},
+    window:{HTMLTextAreaElement:Input,HTMLInputElement:Input},
+    Event:class{constructor(type,opts){this.type=type;Object.assign(this,opts);}},
+    KeyboardEvent:class{constructor(type,opts){this.type=type;Object.assign(this,opts);}},
+    getComputedStyle:()=>({display:"block",visibility:"visible"}),
+    Date:{now:()=>s.now},performance:{now:()=>s.now},crypto:{randomUUID:()=>"nonce-"+(++s.nonce)},
+    sessionStorage:{getItem:k=>s.storage[k]??null,setItem:(k,v)=>{s.storage[k]=v;},removeItem:k=>delete s.storage[k]},
+    setTimeout(fn,ms){if(ms<=1000){s.now+=ms;Promise.resolve().then(fn);}return 1;},clearTimeout(){}};
+  vm.runInNewContext(hooks,context);
+  s.make=()=>context.testHooks.projectTransfer(x=>{s.status=x;},role=>s.mapped.push(role));
+  s.land=()=>{s.path=base+"/project";s.limited=false;s.attached=true;};
+  s.answer=(reply=ack)=>{s.path=base+"/c/new";composer.value="";
+    s.turns=[msgNode("user","u1",prompt),msgNode("assistant","a1",reply)];};
+  s.user=()=>{s.path=base+"/c/new";composer.value="";s.turns=[msgNode("user","u1",prompt)];};
+  s.advance=()=>{s.now+=16000;};
+  s.composer=composer;
   return s;
 }
-test('automatic NAZERA handover sends once, observes the exact stable reply and registers only its URL',async()=>{
+
+test("actual shared composer waits for real enabled button, then resumes same draft and maps/title",async()=>{
   const s=fixture(),t=s.make();
   await t.open(record.role);await t.open(record.role);
-  assert.deepEqual(s.messages,['NEXUS_ROTATION_OPEN']);
-  s.land();s.attached=true;await t.resume();await t.resume();
-  assert.equal(s.clicked,1);
-  s.answer();await t.resume();s.now+=2900;await t.resume();
-  assert.equal(s.done.length,0);s.now+=110;await t.resume();
-  assert.deepEqual(s.done,[record.role]);
-  const finish=s.calls.filter(([url])=>url.endsWith('rotate_new'));
-  assert.equal(finish.length,1);assert.equal(finish[0][1].new_url,origin+base+'/c/new');
-  assert.equal(finish[0][1].msg_id,'a1');
-  assert.equal(s.messages.at(-1),'NEXUS_ROTATION_FINISH');
-});
-test('unassigned project, drafts, busy state, old conversation and ambiguous acknowledgements are inert',async()=>{
-  const s=fixture();s.land();assert.equal(await s.make().resume(),false);
-  s.attached=true;const t=s.make();
-  s.draft='operator';await t.resume();assert.equal(s.draft,'operator');
-  s.draft='';s.busy=true;await t.resume();s.busy=false;
-  s.turns=[{}];await t.resume();assert.equal(s.clicked,0);
-  s.answer();s.path=base+'/c/old';await t.resume();s.now+=5000;await t.resume();
-  s.answer();s.turns[1].text='NEXUS READY someone else';await t.resume();s.now+=5000;await t.resume();
-  s.answer();s.turns.push(s.turns[1]);await t.resume();s.now+=5000;await t.resume();
-  assert.equal(s.done.length,0);assert.equal(s.clicked,0);
-});
-test('reloading after a saved intent cannot send a second initialization',async()=>{
-  const s=fixture();s.attached=true;s.land();s.issued=true;
-  await s.make().resume();await s.make().resume();
+  assert.equal(s.messages.filter(x=>x==="NEXUS_ROTATION_OPEN").length,1);
+  s.land();s.readyAt=s.now+100000;
+  await t.resume();
+  assert.equal(s.composer.value,prompt);
+  assert.equal(s.inputEvents,1);
   assert.equal(s.clicked,0);
+  assert.equal(s.intent,false);
+  assert.equal(s.calls.some(([name])=>name==="rotation_intent"),false);
+  assert.equal(s.status.includes("SEND_BUTTON_NOT_CONFIRMED"),true);
+  s.advance();s.readyAt=0;
+  const restarted=s.make();await restarted.resume();
+  assert.equal(s.clicked,1);assert.equal(s.inputEvents,1);
+  await restarted.resume();assert.equal(s.clicked,1);
+  s.user();await restarted.resume();assert.ok(s.submitted);assert.equal(s.done,false);
+  s.answer();await restarted.resume();s.advance();
+  assert.equal(await restarted.resume(),false);
+  assert.equal(s.done,true);assert.equal(s.title,record.role);assert.equal(s.renameStatus,"VERIFIED");
+  assert.deepEqual(s.mapped,[record.role]);assert.equal(s.finished,true);
+});
+
+test("lost server permit and lost arm receipt before click can safely resume",async()=>{
+  for(const field of ["losePermit","loseArm"]){
+    const s=fixture();s.land();s[field]=true;
+    await assert.rejects(s.make().resume());
+    assert.equal(s.clicked,0);assert.equal(s.phase,"prepared");
+    s.advance();await s.make().resume();
+    assert.equal(s.clicked,1);assert.equal(s.inputEvents,1);
+    await s.make().resume();assert.equal(s.clicked,1);
+  }
+});
+
+test("guard changed after persisted arm releases only proven no-click; preserves operator draft",async()=>{
+  const s=fixture();s.land();s.changeGuard=true;
+  await s.make().resume();
+  assert.equal(s.clicked,0);assert.equal(s.phase,"prepared");
+  assert.equal(s.composer.value,"operator changed draft");
+  s.advance();await s.make().resume();
+  assert.equal(s.composer.value,"operator changed draft");assert.equal(s.clicked,0);
+});
+
+test("click invocation with lost acknowledgement is never replayed, mapping response loss reconciles",async()=>{
+  const s=fixture();s.land();s.clickThrows=true;
+  await assert.rejects(s.make().resume());
+  assert.equal(s.phase,"attempted");assert.equal(s.clicked,1);
+  s.advance();await s.make().resume();assert.equal(s.clicked,1);
+  s.answer();s.loseMapping=true;
+  const t=s.make();await t.resume();s.advance();await assert.rejects(t.resume());
+  assert.equal(s.done,true);assert.equal(s.clicked,1);
+  assert.equal(await s.make().resume(),false);
+  assert.equal(s.title,record.role);assert.equal(s.finished,true);
+});
+
+test("unassigned tab, unrelated draft, busy UI, wrong ACK, pause and legacy uncertainty are inert",async()=>{
+  const s=fixture();s.land();s.attached=false;
+  assert.equal(await s.make().resume(),false);s.attached=true;
+  s.composer.value="operator";await s.make().resume();assert.equal(s.composer.value,"operator");
+  s.composer.value="";s.busy=true;await s.make().resume();s.busy=false;
+  s.allowed=false;await s.make().resume();assert.equal(s.composer.value,"");
+  s.allowed=true;s.legacy=true;await s.make().resume();assert.equal(s.clicked,0);
+  s.legacy=false;s.intent=true;s.phase="attempted";s.answer("NEXUS READY WRONG");
+  const t=s.make();await t.resume();s.advance();await t.resume();
+  assert.equal(s.done,false);assert.equal(s.clicked,0);
+});
+
+test("rename failure leaves verified mapping usable and bounded cosmetic retries",async()=>{
+  const s=fixture();s.land();await s.make().resume();s.answer();
+  s.renameSuccess=false;
+  const t=s.make();await t.resume();s.advance();assert.equal(await t.resume(),false);
+  assert.equal(s.done,true);assert.equal(s.renameStatus,"PENDING");assert.equal(s.title,"Generated title");
+  assert.equal(s.finished,false);
+  s.advance();assert.equal(await t.resume(),false);
+  s.advance();assert.equal(await t.resume(),false);
+  assert.equal(s.renameCount,3);assert.equal(s.finished,true);assert.equal(s.clicked,1);
+});
+
+async function waitFixture(predicate){
+  for(let i=0;i<1000;i++){if(predicate())return;await Promise.resolve();}
+  throw Error("fixture did not reach suspended RPC");
+}
+
+test("F01: delayed positive context cannot overwrite operator draft, changed page, attachments or busy state",async()=>{
+  for(const change of [
+    s=>{s.composer.value="operator's draft";},
+    s=>{s.path=base+"/c/unrelated";},
+    s=>{s.attachment=true;},
+    s=>{s.busy=true;},
+    s=>{s.turns=[{hidden:false}];},
+    s=>{s.noComposer=true;}
+  ]){
+    const s=fixture();s.land();s.suspendContext=2;
+    const run=s.make().resume();
+    await waitFixture(()=>s.contextWaiting);
+    change(s);
+    const draft=s.composer.value;
+    s.releaseContext();await run;
+    assert.equal(s.composer.value,draft);
+    assert.equal(s.inputEvents,0);assert.equal(s.clicked,0);
+    assert.equal(s.intent,false);
+  }
+  const s=fixture();s.land();s.suspendContext=2;
+  const run=s.make().resume();await waitFixture(()=>s.contextWaiting);
+  s.releaseContext();await run;
+  assert.equal(s.inputEvents,1);assert.equal(s.clicked,1);
+});
+
+test("F02: STOP/PAUSE or coordinator directive during ARM suppresses click; own no-click may resume",async()=>{
+  for(const reason of ["STOP","PAUSE","COORDINATOR_DIRECTIVE"]){
+    const s=fixture();s.land();s.suspendArm=true;
+    const run=s.make().resume();await waitFixture(()=>s.armWaiting);
+    s.allowed=false;s.revocation=reason;s.releaseArm();await run;
+    assert.equal(s.clicked,0,reason);
+    assert.equal(s.phase,"prepared");assert.equal(s.composer.value,prompt);
+    assert.equal(s.messages.filter(x=>x==="NEXUS_ROTATION_DISARM").length,1);
+    // Fresh authority + same draft, no extra insertion or duplicate send.
+    s.allowed=true;s.advance();await s.make().resume();
+    assert.equal(s.clicked,1);assert.equal(s.inputEvents,1);
+    await s.make().resume();assert.equal(s.clicked,1);
+  }
+});
+
+test("F02: final context unavailable after ARM does not click or replay uncertain effects",async()=>{
+  const s=fixture();s.land();s.suspendArm=true;
+  const run=s.make().resume();await waitFixture(()=>s.armWaiting);
+  s.loseFinalContext=true;s.releaseArm();
+  await assert.rejects(run);
+  assert.equal(s.clicked,0);assert.equal(s.phase,"prepared");
+  s.allowed=false;s.advance();await s.make().resume();assert.equal(s.clicked,0);
+  s.allowed=true;s.advance();await s.make().resume();assert.equal(s.clicked,1);
 });

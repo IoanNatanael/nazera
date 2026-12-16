@@ -246,6 +246,8 @@ def execute(job, cancel):
         if not journal.claim(dict(identity(job), executor='ANTIGRAVITY', job_sha256=job_hash(job))):
             return recover(job, cancel)
         claimed = True
+        if auth.trust_mode=='NATIVE_TRUSTED_USER_V1':
+            ev.update(trust_mode=auth.trust_mode,integrity_scope='HOST_OBSERVED_SAME_USER')
         def record(event):
             if not journal.record(event, auth.evidence_allowed):
                 raise ValueError('evidence policy')
@@ -285,7 +287,6 @@ def execute(job, cancel):
                        'No elevation, external/private data access or export, credentials, paid APIs, '
                        'remote publication, protected refs, or changes to NEXUS controls/evidence. '
                        'Report a denied tool or missing permission as a blocker; do not bypass it.')
-            ev['trust_mode']=auth.trust_mode
         argv = headless_argv(auth.exe, prompt, auth.model, auth.effort,
                             min(3600, int(deadline-time.time())))
         record(dict(kind='launch_intent'))

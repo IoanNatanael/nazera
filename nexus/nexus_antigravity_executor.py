@@ -41,8 +41,7 @@ def _trusted_cli():
 
 def limits_due(ap, now=None):
     now = time.monotonic() if now is None else now
-    return (enabled(ap.store) and ap.independent_limits
-            and now >= getattr(ap, '_next_antigravity_limits', 0))
+    return (enabled(ap.store) and now >= getattr(ap, '_next_antigravity_limits', 0))
 
 
 def refresh_limits(ap):
@@ -50,13 +49,17 @@ def refresh_limits(ap):
     if not limits_due(ap):
         return
     ap._next_antigravity_limits = time.monotonic() + 300
-    path = _trusted_cli()
     obs = Observation(reason='AGY_NATIVE_IDENTITY_UNVERIFIED')
-    if path is not None:
-        try:
-            obs = read_usage(path, verified_version=VERSION)
-        except Exception:
-            obs = Observation(reason='AGY_QUOTA_READ_FAILED')
+    try:
+        from nexus_antigravity_admission import native_cli, native_environment, profile_settings
+        if os.name=='nt':
+            home=Path.home()
+            path=native_cli(os.environ)
+            env=native_environment(os.environ,home)
+            profile_settings(home)
+            obs=read_usage(path,verified_version=VERSION,env=env,cwd=home)
+    except Exception:
+        obs=Observation(reason='AGY_QUOTA_READ_FAILED')
     ap._antigravity_quota = obs
     if obs.reason == 'OBSERVED':
         now = time.time()
@@ -102,7 +105,10 @@ def preflight(ap, mission, mode, required=False):
                    prompt=mission['prompt'], model='default', mode=mode,
                    executor=EXECUTOR, deadline=time.time()+3600)
         auth = resolve_authority(job, spec, Event())
-        if not isinstance(auth, NativeAuthority) or evidence_root() is None or auth.ready() is not True:
+        root=evidence_root()
+        if not isinstance(auth, NativeAuthority) or root is None or auth.ready() is not True:
+            return BLOCKER
+        if auth.trust_mode=='NATIVE_TRUSTED_USER_V1' and root.parent!=Path(ap.store.root).resolve(strict=True):
             return BLOCKER
         if auth.expires <= time.time():
             return BLOCKER

@@ -220,7 +220,7 @@ def inspect_native(*, spec=None, deadline=None, quota=None, read_only_quota=Fals
 TRUST = 'NATIVE_TRUSTED_USER_V1'
 ACCOUNT = 'PERSONAL_GOOGLE_OAUTH_INCLUDED'
 CONFIG_ENV = 'NEXUS_AGY_NATIVE_CONFIG'
-FINGERPRINTS = ('login_sha256','models_sha256','plugins_sha256','mcp_sha256')
+FINGERPRINTS = ('login_sha256','plugins_sha256','mcp_sha256')
 ENV_KEYS = frozenset(('SYSTEMROOT','WINDIR','PATH','PATHEXT','COMSPEC',
     'TEMP','TMP','USERPROFILE','HOME','HOMEDRIVE','HOMEPATH','LOCALAPPDATA',
     'APPDATA','PROGRAMDATA','USERNAME','USERDOMAIN','OS','NUMBER_OF_PROCESSORS',
@@ -387,7 +387,6 @@ def load_native_binding(job,spec,cancel):
     from nexus_antigravity_host import NativeAuthority
     from nexus_opencode_project import HEX, _valid_branch
     from nexus_opencode_workspace import valid_source_branch
-    import shutil
     import subprocess
     if not is_windows() or cancel.is_set():
         return None
@@ -473,7 +472,7 @@ def load_native_binding(job,spec,cancel):
                 if profile_settings(home)!=marks:
                     return False
                 observed,quota=review_metadata(exe,home,env,deadline,fence)
-                return (ready() and observed=={k:raw[k] for k in FINGERPRINTS}
+                return (ready() and all(observed.get(k)==raw[k] for k in FINGERPRINTS)
                         and balances(quota)[FAMILY]=='POSITIVE_BALANCE')
             except (OSError,ValueError,TypeError,KeyError,RuntimeError):
                 return False
@@ -553,7 +552,7 @@ def native_review():
 
 if __name__=='__main__':
     import argparse
-    parser=argparse.ArgumentParser(description='Read-only AGY admission facts; never authorizes inference')
+    parser=argparse.ArgumentParser(description='Read-only AGY facts; use --review-native for M168')
     parser.add_argument('--read-only-quota',action='store_true')
     parser.add_argument('--review-native',action='store_true')
     args=parser.parse_args()

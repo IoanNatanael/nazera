@@ -134,7 +134,7 @@ def balances(observation, *, now=None):
     return unknown
 
 
-def read_usage(exe, *, verified_version, timeout=15):
+def read_usage(exe, *, verified_version, timeout=15, env=None, cwd=None):
     """One explicit read, never scheduled here. Caller verifies trusted native CLI/version.
 
     No shell, prompt, model selection, credentials logging, retry or persistence.
@@ -157,7 +157,7 @@ def read_usage(exe, *, verified_version, timeout=15):
     try:
         proc = subprocess.Popen([str(path), 'usage', '--json'], stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
-                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), env=env, cwd=cwd)
     except OSError:
         return Observation(reason='LAUNCH_FAILED')
     output = queue.Queue(maxsize=1)

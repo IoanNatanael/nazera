@@ -144,8 +144,17 @@ class ReceiptTests(unittest.TestCase):
 
     def test_stale_origin_prompt_turn_and_changed_group_stop_recovery(self):
         r = self.group('DEMO-1','DEMO-2')
-        for change in (dict(conversation_url=self.worker),dict(prompt='wrong'),dict(msg_id='prior')):
-            self.assertFalse(self.response(r,'{"missions":[]}',**change)['ok'])
+        # response() now uses report-scoped IDs; a stale turn must match its
+        # actual prev_msg_id, not the old global fixture literal "prior".
+        for label, change in (
+                ('wrong_origin', dict(conversation_url=self.worker)),
+                ('wrong_prompt', dict(prompt='wrong')),
+                ('previous_turn', dict(msg_id='prior-'+r['id']))):
+            with self.subTest(case=label):
+                self.assertFalse(self.response(r,'{"missions":[]}',**change)['ok'])
+                self.assertFalse(self.store.get_setting('report_reply:'+r['id']))
+                self.assertTrue(self.store.held_report_current(r))
+                self.assertEqual(len(self.store.list_missions('RESULT_READY')),2)
         self.store.record_result('DEMO-2','changed')
         self.assertFalse(self.response(r,'{"missions":[]}')['ok'])
         self.assertFalse(self.store.get_setting('report_reply:'+r['id']))

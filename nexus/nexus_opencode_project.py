@@ -26,9 +26,10 @@ MAX_LINE = 2_000_000
 
 class RelayFailure(RuntimeError):
     """Host-owned bounded diagnostic, never raw provider text."""
-    def __init__(self, code):
+    def __init__(self, code, *, diagnostic=None):
         super().__init__(code)
         self.code = code
+        self.diagnostic = dict(diagnostic or {})
 
 
 @dataclass(frozen=True)
@@ -180,9 +181,12 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
     proc = None
     done = threading.Event()
     cleanup_failed = False
+    provider_error = {}
     def stopped():
         return cancel.is_set() or time.time() >= min(req.deadline, auth.expires)
     def result(status, effect, reason, fallback=False, commit="", **evidence):
+        if provider_error:
+            evidence["provider_error"] = provider_error
         if started:
             evidence["workspace_retained"] = True
             evidence["attempt_id"] = req.attempt_id
@@ -309,7 +313,11 @@ def execute(req: Request, auth: Authority, cancel) -> Result:
                         calls += 1
                         # Relay must independently enforce credential exclusion,
                         # billing proof, exact endpoint/model and transactional quota.
-                        reply = auth.relay(body, min(req.deadline, auth.expires))
+                        try:
+                            reply = auth.relay(body, min(req.deadline, auth.expires))
+                        except RelayFailure as exc:
+                            provider_error = exc.diagnostic
+                            raise
                         if stopped() or auth.ready() is not True:
                             break
                         send(reply)

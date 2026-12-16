@@ -41,6 +41,7 @@ PYTHON_SUITES = (
     'test_m155_host',
     'test_m159_ledger',
     'test_m162_bootstrap',
+    'test_m163_provider_http',
     'test_recovery_0911',
     'test_artifact_transfer_reliability',
     'test_report_reconciliation',

@@ -5,6 +5,7 @@ Never load this module into the untrusted project process.
 """
 import base64
 import json
+import http.client
 import sqlite3
 import time
 import urllib.error
@@ -19,6 +20,57 @@ ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/complet
 MAX_REQUEST = 900_000
 MAX_RESPONSE = 2_500_000
 LIMIT_CODES = {"AGENT_LIMIT", "DAILY_LIMIT", "RPM_LIMIT", "TPM_LIMIT", "TOKEN_ESTIMATE_REQUIRED"}
+
+
+MAX_ERROR_BODY = 65536
+# Fixed vocabulary only; never export provider-controlled arbitrary strings.
+GOOGLE_STATUS = frozenset({
+    "INVALID_ARGUMENT", "FAILED_PRECONDITION", "OUT_OF_RANGE", "UNAUTHENTICATED",
+    "PERMISSION_DENIED", "NOT_FOUND", "ALREADY_EXISTS", "RESOURCE_EXHAUSTED",
+    "ABORTED", "CANCELLED", "DEADLINE_EXCEEDED", "UNIMPLEMENTED", "INTERNAL",
+    "UNAVAILABLE", "DATA_LOSS", "UNKNOWN"
+})
+GOOGLE_REASON = frozenset({
+    "API_KEY_INVALID", "API_KEY_EXPIRED", "API_KEY_SERVICE_BLOCKED",
+    "API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_IP_ADDRESS_BLOCKED",
+    "CREDENTIALS_MISSING", "ACCESS_TOKEN_EXPIRED", "ACCESS_TOKEN_SCOPE_INSUFFICIENT",
+    "ACCESS_TOKEN_TYPE_UNSUPPORTED", "SERVICE_DISABLED", "BILLING_DISABLED",
+    "RATE_LIMIT_EXCEEDED", "QUOTA_EXCEEDED", "CONSUMER_INVALID"
+})
+
+
+def _http_diagnostic(status, body=b""):
+    """Host response metadata only. Unrecognized or incomplete body is ignored."""
+    if type(status) is not int or not 100 <= status <= 599:
+        return {}
+    diagnostic = {"phase": "GEMINI_HTTP_RESPONSE", "http_status": status}
+    if not body or len(body) >= MAX_ERROR_BODY:
+        return diagnostic
+    try:
+        # Google may use an object or a single-element error array.
+        obj = json.loads(body)
+        if isinstance(obj, list) and len(obj) == 1:
+            obj = obj[0]
+        if not isinstance(obj, dict) or not isinstance(obj.get("error"), dict):
+            return diagnostic
+        error = obj["error"]
+        if type(error.get("code")) is int and error["code"] != status:
+            return diagnostic
+        value = error.get("status")
+        if isinstance(value, str) and value in GOOGLE_STATUS:
+            diagnostic["google_status"] = value
+        details = error.get("details")
+        if isinstance(details, list):
+            reasons = {entry["reason"] for entry in details
+                       if isinstance(entry, dict)
+                       and entry.get("@type") == "type.googleapis.com/google.rpc.ErrorInfo"
+                       and isinstance(entry.get("reason"), str)
+                       and entry["reason"] in GOOGLE_REASON}
+            if len(reasons) == 1:
+                diagnostic["google_reason"] = reasons.pop()
+    except (ValueError, UnicodeError, RecursionError):
+        pass
+    return diagnostic
 
 
 def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
@@ -81,7 +133,7 @@ def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
             with urllib.request.build_opener(urllib.request.ProxyHandler({}), Direct()).open(
                     req, timeout=max(.1, min(5, deadline-time.time()))) as response:
                 if response.status != 200:
-                    raise RelayFailure("PROVIDER_HTTP")
+                    raise RelayFailure("PROVIDER_HTTP", diagnostic=_http_diagnostic(response.status))
                 parts = []
                 size = 0
                 while ready():
@@ -99,8 +151,17 @@ def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
                     raise RelayFailure("PROVIDER_RESPONSE_REJECTED")
         except urllib.error.HTTPError as exc:
             with exc:
+                diagnostic = _http_diagnostic(exc.code)
+                try:
+                    raw_error = exc.read(MAX_ERROR_BODY)
+                except (OSError, ValueError, http.client.HTTPException):
+                    # No body-derived quota decision on an unreadable 429.
+                    if exc.code == 429:
+                        raise RelayFailure("PROVIDER_HTTP", diagnostic=diagnostic) from None
+                    raw_error = b""
+                diagnostic = _http_diagnostic(exc.code, raw_error)
                 if exc.code == 429:
-                    error = exc.read(65536).lower()
+                    error = raw_error.lower()
                     if any(s in error for s in (b"perday", b"per_day", b"per day", b"requests/day")):
                         try:
                             if ledger is None:
@@ -108,8 +169,8 @@ def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
                             else:
                                 ledger.call('daily', model=model)
                         except (sqlite3.Error, OSError):
-                            raise RelayFailure("QUOTA_UNAVAILABLE") from None
-                        raise RelayFailure("DAILY_LIMIT") from None
+                            raise RelayFailure("QUOTA_UNAVAILABLE", diagnostic=diagnostic) from None
+                        raise RelayFailure("DAILY_LIMIT", diagnostic=diagnostic) from None
                     try:
                         retry=exc.headers.get('Retry-After','') if exc.headers else ''
                         seconds=max(60,min(86400,int(retry))) if retry.isdecimal() else 60
@@ -118,8 +179,8 @@ def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
                         else:
                             ledger.call('observe',model=model,seconds=seconds)
                     except (sqlite3.Error,OSError,ValueError):
-                        raise RelayFailure("QUOTA_UNAVAILABLE") from None
-                    raise RelayFailure("PROVIDER_RATE_LIMIT") from None
+                        raise RelayFailure("QUOTA_UNAVAILABLE", diagnostic=diagnostic) from None
+                    raise RelayFailure("PROVIDER_RATE_LIMIT", diagnostic=diagnostic) from None
                 if exc.code in (401, 402, 403):
                     try:
                         if ledger is None:
@@ -127,9 +188,9 @@ def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
                         else:
                             ledger.call('observe',model=model,seconds=300)
                     except (sqlite3.Error,OSError,ValueError):
-                        raise RelayFailure("QUOTA_UNAVAILABLE") from None
-                    raise RelayFailure("AUTH_REJECTED") from None
-                raise RelayFailure("PROVIDER_HTTP") from None
+                        raise RelayFailure("QUOTA_UNAVAILABLE", diagnostic=diagnostic) from None
+                    raise RelayFailure("AUTH_REJECTED", diagnostic=diagnostic) from None
+                raise RelayFailure("PROVIDER_HTTP", diagnostic=diagnostic) from None
         except (urllib.error.URLError, TimeoutError, OSError):
             raise RelayFailure("PROVIDER_TRANSPORT") from None
         return {"status": 200, "body": base64.b64encode(content).decode("ascii")}

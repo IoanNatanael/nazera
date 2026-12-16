@@ -514,6 +514,8 @@ def _execute_text(job,conf,combined,config_path):
                               conf.model,calls=1,evidence=dict(evidence,text=answer[:MAX_REPORT],
                               text_truncated=len(answer)>MAX_REPORT),version="2.0")
         except RelayFailure as exc:
+            if exc.diagnostic:
+                evidence["provider_error"] = exc.diagnostic
             # Relay may already have reserved/sent; never retry based on a
             # provider error without independent no-effect evidence.
             result=Result("CANCELLED" if combined.is_set() else "UNCERTAIN","UNKNOWN",False,

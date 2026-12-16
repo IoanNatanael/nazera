@@ -34,18 +34,25 @@ class NativeAuthority:
     evidence_allowed: object
 
 
+def admission_diagnostics(job=None, spec=None, quota=None):
+    from nexus_antigravity_admission import inspect_native
+    return inspect_native(spec=spec, deadline=job.get('deadline') if job else None, quota=quota)
+
+
 def resolve_authority(job, spec, cancel):
-    # Existing OpenCode authority is WSL/provider-specific. No verified native
-    # scope/account resolver yet. Quota/settings alone never confer authority.
+    # Real standing config, native paths, executable and profile are inspected
+    # without creating or changing any authority. Current M164 uses the host
+    # token for both AGY and tests; no validated native boundary can grant it.
+    if not cancel.is_set():
+        admission_diagnostics(job,spec)
     return None
 
 
 def evidence_root():
-    # Existing native user-data area, not another registry. Trusted host must
-    # provision ACL protection from the agent before real admission.
-    # The intended location is the existing user-data/orchestrator-data
-    # engineering-evidence directory. Until its native ACL/identity is
-    # independently qualified, do not trust even a self-consistent seal.
+    # Recovery never renews authority or contacts a provider. Check native
+    # root binding even after expiry; an agent with the same host token can
+    # rewrite the journal and seal, so no root can yet be trusted for recovery.
+    admission_diagnostics()
     return None
 
 

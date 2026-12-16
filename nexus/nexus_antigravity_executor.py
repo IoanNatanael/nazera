@@ -69,7 +69,8 @@ def summary(ap, now=None):
     obs = getattr(ap, '_antigravity_quota', Observation())
     states = balances(obs, now=now)
     return ('Antigravity: Gemini ' + states['gemini'] + ' | 3p ' + states['3p']
-            + '; FREE-only/izolare neconfirmate; execuție dezactivată.')
+            + '; FREE-only/izolare neconfirmate; execuție dezactivată. '
+              'Diagnostic nativ: python -B -m nexus_antigravity_admission')
 
 
 def preflight(ap, mission, mode, required=False):

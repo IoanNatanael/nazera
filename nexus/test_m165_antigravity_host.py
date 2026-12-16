@@ -16,11 +16,13 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import nexus_antigravity_executor as agy
 import nexus_antigravity_host as host
 from nexus_antigravity_native import NativeObservation, run_windows
+from nexus_antigravity_quota import Observation, Window
 from nexus_opencode_attempt import Attempt
 
 BAD = b'def add(a,b): return a+b+1\n'
@@ -102,10 +104,12 @@ class Fixture:
     def fake_argv(self,*args):
         self.launches+=1
         code="import time; from pathlib import Path; print("+repr(json.dumps(INIT))+",flush=True); print("+repr(json.dumps(STEP))+",flush=True); "
-        if self.scenario in ('edit','stop'):
+        if self.scenario in ('edit','stop','gitmeta'):
             code+="Path('sample.py').write_bytes("+repr(GOOD)+"); "
         elif self.scenario=='wrong':
             code+="Path('sample.py').write_bytes(b'wrong'); "
+        if self.scenario=='gitmeta':
+            code+="Path('.git/HEAD').write_text('ref: refs/heads/main\\n'); "
         if self.scenario=='stop':
             code+="time.sleep(60); "
         if self.scenario=='malformed':
@@ -179,6 +183,35 @@ class HostTests(unittest.TestCase):
         self.assertEqual((r.status,r.effect,r.fallback_safe),('CANCELLED','NONE',False))
         self.assertEqual(self.f.launches,0)
         self.assertFalse(self.f.journal(job).path.exists())
+
+    def test_preflight_selected_family_and_missing_trust(self):
+        store=Mock(); store.get_setting.return_value='0'
+        now=time.time()
+        def obs(gemini, third, at=now):
+            return Observation(at,(
+                Window('gemini-weekly',False,gemini,now+600),
+                Window('gemini-5h',True,1,None),
+                Window('3p-weekly',False,third,now+600),
+                Window('3p-5h',True,1,None)), 'OBSERVED')
+        ap=SimpleNamespace(store=store,_antigravity_quota=obs(.5,0))
+        mission=dict(id='M-165',scope='LOCAL_AND_GIT',prompt=self.f.prompt)
+        self.assertEqual(agy.preflight(ap,mission,'ENGINEERING'),'AGY_DISABLED')
+        store.get_setting.return_value='1'
+        self.assertIsNone(agy.preflight(ap,mission,'ENGINEERING'))
+        ap._antigravity_quota=obs(0,.5)
+        self.assertEqual(agy.preflight(ap,mission,'ENGINEERING'),'AGY_QUOTA_EXHAUSTED')
+        ap._antigravity_quota=obs(.5,0,now-700)
+        self.assertEqual(agy.preflight(ap,mission,'ENGINEERING'),'AGY_QUOTA_UNKNOWN')
+        ap._antigravity_quota=obs(.5,0)
+        self.f.resolver.return_value=None
+        self.assertEqual(agy.preflight(ap,mission,'ENGINEERING'),agy.BLOCKER)
+        self.assertEqual(self.f.launches,0)
+
+    def test_protected_git_metadata_change_not_success(self):
+        self.f.scenario='gitmeta'
+        r=agy.run_host(self.f.job(),threading.Event())
+        self.assertEqual((r.status,r.effect,r.fallback_safe),('UNCERTAIN','UNKNOWN',False))
+        self.assertEqual(r.evidence['final'],[])
 
     def test_claimed_incomplete_never_launches(self):
         job=self.f.job()

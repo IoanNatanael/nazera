@@ -211,6 +211,7 @@ def execute(job, cancel):
     if auth is None or root is None:
         return result(job,'BLOCKED','NONE',BLOCKER,fallback=True,launch_started=False)
     claimed = started = False
+    deadline = None
     ev = {}
     model = ''
     try:
@@ -306,7 +307,9 @@ def execute(job, cancel):
         status,effect,reason = 'SUCCESS','CONFIRMED','AGY_LOCAL_EXECUTION_OBSERVED'
     except Exception:
         status,effect = 'UNCERTAIN','UNKNOWN'
-        reason = 'STOP_OR_PAUSE' if cancel.is_set() else ev.get('native_reason', 'AGY_EFFECT_VALIDATION_REQUIRED')
+        reason = ('STOP_OR_PAUSE' if cancel.is_set() else
+                  'AGY_TIMEOUT' if deadline is not None and time.time() >= deadline else
+                  ev.get('native_reason', 'AGY_EFFECT_VALIDATION_REQUIRED'))
         if reason == 'AGY_NATIVE_EXIT_OBSERVED':
             reason = ev.get('stream_reason', 'AGY_EFFECT_VALIDATION_REQUIRED')
         ev['launch_started'] = started

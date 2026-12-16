@@ -5,7 +5,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from test_f12_rc3_fallback_order import FallbackOrderTests
+import test_f12_rc3_fallback_order as baseline
 from test_m165_antigravity_host import Fixture
 from nexus_antigravity_quota import Observation, Window
 from nexus_engineering import dispatch, reconcile_saved_attempt
@@ -14,8 +14,8 @@ import nexus_antigravity_executor as agy
 
 
 class ControllerTests(unittest.TestCase):
-    setUp=FallbackOrderTests.setUp
-    add=FallbackOrderTests.add
+    setUp=baseline.FallbackOrderTests.setUp
+    add=baseline.FallbackOrderTests.add
 
     def prepare(self):
         f=Fixture(self)

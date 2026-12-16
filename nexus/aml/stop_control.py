@@ -17,6 +17,21 @@ def stop_fenced(store, row):
     return isinstance(entry, dict) and entry.get('created') == row['created'] and entry.get('mid') == row['id']
 
 
+def local_antigravity_stop_fenced(store, row):
+    """Reuse the durable, attempt-scoped local STOP/PAUSE event log.
+
+    An accepted terminal pause is not resumable. Query exact identity, not a
+    bounded UI event list; earlier mission incarnations cannot fence this one.
+    """
+    if not row or row.get('actual_executor') != 'ANTIGRAVITY' or not row.get('attempt_id'):
+        return False
+    with store._lock:
+        return store.db.execute(
+            "SELECT 1 FROM events WHERE mission=? AND detail=? AND at>=? "
+            "AND event IN ('LOCAL_MISSION_STOP_REQUESTED','LOCAL_MISSION_PAUSE_REQUESTED') LIMIT 1",
+            (row['id'], row['attempt_id'], row['created'])).fetchone() is not None
+
+
 class OperatorStop:
     def __init__(self, store, mapping):
         self.store = store

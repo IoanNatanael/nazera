@@ -213,12 +213,24 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
     return attempt,result
 
 
+
+def _agy_stopped_result(result):
+    """Retain the sealed observation, not an accepted stopped execution."""
+    from dataclasses import replace
+    if result.reason_code == 'STOP_OR_PAUSE' and result.status == 'UNCERTAIN':
+        return result
+    return replace(result, status='UNCERTAIN', fallback_safe=False,
+                   reason_code='STOP_OR_PAUSE', evidence=dict(result.evidence,
+                   original_status=result.status, original_reason=result.reason_code,
+                   local_stop_fenced=True))
+
+
 def record_dispatch_result(ap,mid,attempt,result,*,recovery=False,executor='OPENCODE'):
     """Normal mission result/report pipeline; fence stale attempt writes."""
     from dataclasses import asdict
     from nexus_redaction import redact_obj
     from aml.operation_actions import mission_retired
-    from aml.stop_control import stop_fenced
+    from aml.stop_control import stop_fenced, local_antigravity_stop_fenced
     if executor=='ANTIGRAVITY' and result.status=='SUCCESS':
         # Re-read the exact receipt before promotion, including recovery
         # callers; a typed result/marker alone is not authoritative.
@@ -259,6 +271,13 @@ def record_dispatch_result(ap,mid,attempt,result,*,recovery=False,executor='OPEN
             if state=='RESULT_READY' and (result.evidence.get('recovery')!='VERIFIED'
                     or result.evidence.get('validation')!='HOST_FILE_HASHES_AND_TESTS'):
                 state='UNCERTAIN'
+        # Last promotion fence under the same store lock as the durable
+        # individual STOP/PAUSE event. Do not lose the original seal.
+        if executor=='ANTIGRAVITY' and local_antigravity_stop_fenced(store,row):
+            result=_agy_stopped_result(result)
+            state='UNCERTAIN'
+            data=redact_obj(asdict(result))
+            detail=label+' (not Coordinator acceptance)\n'+json.dumps(data,ensure_ascii=False,indent=2)
         retired=mission_retired(store,mid) or stop_fenced(store,row)
         if recovery:
             if row['state']!='UNCERTAIN':
@@ -336,13 +355,28 @@ def reconcile_saved_attempt(ap,mission,cancel):
         if saved and (saved.provider!='antigravity' or saved.evidence.get('attempt_id')!=attempt
                 or saved.evidence.get('mission_id')!=mission['id'] or result_bound!=digest):
             return None
+        from aml.stop_control import local_antigravity_stop_fenced
         if saved and saved.reason_code=='STOP_OR_PAUSE':
-            return normalize_result(saved,job)
+            # Saved controller evidence may already be fenced; still prefer
+            # the original exact sealed observation when available.
+            fallback=saved
+        else:
+            fallback=normalize_result(saved,job) if saved else None
+        observed=None
         if not cancel.is_set():
-            observed=recover_host(job,cancel)
-            if observed.evidence.get('recovery') in ('VERIFIED','PARTIAL'):
-                return observed
-        return normalize_result(saved,job) if saved else None
+            candidate=recover_host(job,cancel)
+            if candidate.evidence.get('recovery') in ('VERIFIED','PARTIAL'):
+                observed=candidate
+        with store._lock:
+            current=store.get(mission['id'])
+            if (not current or current['attempt_id']!=attempt
+                    or current['actual_executor']!='ANTIGRAVITY'):
+                return None
+            if (local_antigravity_stop_fenced(store,current)
+                    or (saved and saved.reason_code=='STOP_OR_PAUSE')):
+                retained=observed or fallback
+                return _agy_stopped_result(retained) if retained else None
+            return observed or fallback
     if job.get('executor') not in (None,'OPENCODE'):
         return None
     if saved and saved.status!='UNCERTAIN' and saved.effect!='UNKNOWN':

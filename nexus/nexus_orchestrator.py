@@ -2338,10 +2338,23 @@ class AutopilotController:
         with self._lock:
             if self._local_mission_controls.get(mission_id) is not control:
                 return {"ok": False, "status": "STALE", "message": "Execuția locală s-a încheiat; nicio modificare."}
-            control["pause_event"].set()
-            if control.get("terminal_pause"):
-                control["cancel_event"].set()
-        self.store.log(mission_id, "LOCAL_MISSION_PAUSE_REQUESTED", attempt_id)
+            # AGY terminal pause must be durable before its volatile signal.
+            # The same store lock serializes the final result promotion.
+            if control.get("executor") == "ANTIGRAVITY":
+                with self.store._lock:
+                    row = self.store.get(mission_id)
+                    if (not row or row['attempt_id'] != control['attempt_id']
+                            or row['state'] not in ('DISPATCHED','RUNNING')):
+                        return {"ok": False, "status": "STALE", "message": "Execuția locală s-a încheiat."}
+                    self.store.log(mission_id, "LOCAL_MISSION_PAUSE_REQUESTED", control['attempt_id'])
+                    control["pause_event"].set()
+                    control["cancel_event"].set()
+            else:
+                control["pause_event"].set()
+                if control.get("terminal_pause"):
+                    control["cancel_event"].set()
+        if control.get("executor") != "ANTIGRAVITY":
+            self.store.log(mission_id, "LOCAL_MISSION_PAUSE_REQUESTED", attempt_id)
         if control.get("terminal_pause"):
             if control.get("executor") == "ANTIGRAVITY":
                 return {"ok": True, "status": "PAUSE_REQUESTED", "message": "Antigravity: oprire solicitată; efectele necesită reconciliere."}
@@ -2374,8 +2387,18 @@ class AutopilotController:
         with self._lock:
             if self._local_mission_controls.get(mission_id) is not control:
                 return {"ok": False, "status": "STALE", "message": "Execuția locală s-a încheiat; nicio modificare."}
-            control["cancel_event"].set()
-        self.store.log(mission_id, "LOCAL_MISSION_STOP_REQUESTED", attempt_id)
+            if control.get("executor") == "ANTIGRAVITY":
+                with self.store._lock:
+                    row = self.store.get(mission_id)
+                    if (not row or row['attempt_id'] != control['attempt_id']
+                            or row['state'] not in ('DISPATCHED','RUNNING')):
+                        return {"ok": False, "status": "STALE", "message": "Execuția locală s-a încheiat."}
+                    self.store.log(mission_id, "LOCAL_MISSION_STOP_REQUESTED", control['attempt_id'])
+                    control["cancel_event"].set()
+            else:
+                control["cancel_event"].set()
+        if control.get("executor") != "ANTIGRAVITY":
+            self.store.log(mission_id, "LOCAL_MISSION_STOP_REQUESTED", attempt_id)
         return {"ok": True, "status": "STOP_REQUESTED", "message": "Oprire solicitată la următorul punct sigur; confirmarea efectelor rămâne în așteptare."}
 
     def queue_local_intervention(self, mission_id: str, attempt_id: str, text: str) -> dict[str, Any]:

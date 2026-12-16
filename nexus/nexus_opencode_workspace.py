@@ -43,8 +43,10 @@ def prepare_clone(source: Path, destination: Path, branch: str, base: str,
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
            "GIT_TERMINAL_PROMPT": "0"}
     if git_env is not None:
-        env.update(git_env)
-        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+        # Explicit trusted native Git environment; do not inherit credentials,
+        # Git configuration injections, or another checkout's index.
+        env.update({k:v for k,v in git_env.items() if k.upper() in
+                    ("PATH","SYSTEMROOT","WINDIR","TEMP","TMP","PATHEXT","COMSPEC")})
     def git(*args, cwd):
         if cancel.is_set() or time.time() >= deadline:
             raise RuntimeError("cancelled")

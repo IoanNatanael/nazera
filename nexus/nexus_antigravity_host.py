@@ -25,6 +25,7 @@ class NativeAuthority:
     git_exe: Path
     model: str
     effort: str
+    quota_family: str
     env: dict
     git_env: dict
     expires: float
@@ -42,9 +43,10 @@ def resolve_authority(job, spec, cancel):
 def evidence_root():
     # Existing native user-data area, not another registry. Trusted host must
     # provision ACL protection from the agent before real admission.
-    root = Path(os.environ.get('NEXUS_USER_DATA_DIR') or
-                (Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'NEXUS'))
-    return root / 'orchestrator-data' / 'engineering-evidence'
+    # The intended location is the existing user-data/orchestrator-data
+    # engineering-evidence directory. Until its native ACL/identity is
+    # independently qualified, do not trust even a self-consistent seal.
+    return None
 
 
 def digest(data):
@@ -196,7 +198,7 @@ def execute(job, cancel):
     # An existing attempt is historical evidence, even if authority is gone.
     try:
         root = evidence_root()
-        if root.exists() or root.is_symlink():
+        if root is not None and (root.exists() or root.is_symlink()):
             journal = Attempt(_directory(root), job['mission_id'], job['attempt_id'])
             if journal.path.exists() or journal.path.is_symlink():
                 return recover(job, cancel)
@@ -206,13 +208,14 @@ def execute(job, cancel):
     if cancel.is_set():
         return result(job,'CANCELLED','NONE','STOP_OR_PAUSE',launch_started=False)
     auth = resolve_authority(job, spec, cancel)
-    if auth is None:
+    if auth is None or root is None:
         return result(job,'BLOCKED','NONE',BLOCKER,fallback=True,launch_started=False)
     claimed = started = False
     ev = {}
     model = ''
     try:
         if (not isinstance(auth, NativeAuthority) or spec['delivery'] != 'LOCAL'
+                or auth.quota_family not in ('gemini','3p')
                 or spec['refresh_source'] or not HEX.fullmatch(spec['source_commit'])
                 or not spec['tests']):
             raise ValueError('native authority/source contract')
@@ -273,7 +276,8 @@ def execute(job, cancel):
         obs = run_windows(argv, workspace=work, env=auth.env, deadline=deadline, cancel=fence)
         started = obs.started
         stream = parse_events(obs.stdout, exit_code=obs.exit_code, timed_out=obs.reason=='AGY_TIMEOUT')
-        ev.update(launch_started=started, native_reason=obs.reason, tree_stopped=obs.tree_stopped)
+        ev.update(launch_started=started, native_reason=obs.reason, stream_reason=stream.reason,
+                  tree_stopped=obs.tree_stopped)
         if stream.session_id and redact_secrets(stream.session_id) == stream.session_id:
             ev['session_id'] = stream.session_id
         text = redact_secrets(stream.text)
@@ -304,7 +308,7 @@ def execute(job, cancel):
         status,effect = 'UNCERTAIN','UNKNOWN'
         reason = 'STOP_OR_PAUSE' if cancel.is_set() else ev.get('native_reason', 'AGY_EFFECT_VALIDATION_REQUIRED')
         if reason == 'AGY_NATIVE_EXIT_OBSERVED':
-            reason = 'AGY_EFFECT_VALIDATION_REQUIRED'
+            reason = ev.get('stream_reason', 'AGY_EFFECT_VALIDATION_REQUIRED')
         ev['launch_started'] = started
     if not claimed:
         return result(job,'UNCERTAIN','UNKNOWN','AGY_HOST_IDENTITY_UNKNOWN',launch_started=started)

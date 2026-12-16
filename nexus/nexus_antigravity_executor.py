@@ -92,8 +92,27 @@ def preflight(ap, mission, mode, required=False):
         return 'AGY_QUOTA_EXHAUSTED'
     if 'POSITIVE_BALANCE' not in states.values():
         return 'AGY_QUOTA_UNKNOWN'
-    # No configurable boolean, CLI output or quota can cross this gate.
-    return BLOCKER
+    # Only the trusted native scope/account resolver may admit. In this
+    # candidate it has no qualified production implementation. Test fixtures
+    # exercise the actual route with a host-side synthetic capability.
+    from nexus_antigravity_host import NativeAuthority, resolve_authority, evidence_root
+    from threading import Event
+    try:
+        job = dict(mission_id=mission.get('id',''), scope=mission.get('scope'),
+                   prompt=mission['prompt'], model='default', mode=mode,
+                   executor=EXECUTOR, deadline=time.time()+3600)
+        auth = resolve_authority(job, spec, Event())
+        if not isinstance(auth, NativeAuthority) or evidence_root() is None or auth.ready() is not True:
+            return BLOCKER
+        if auth.expires <= time.time():
+            return BLOCKER
+        if states.get(auth.quota_family) != 'POSITIVE_BALANCE':
+            return 'AGY_QUOTA_EXHAUSTED' if states.get(auth.quota_family) == 'EXHAUSTED' else 'AGY_QUOTA_UNKNOWN'
+        if not spec['source_commit'] or not spec['tests'] or spec['refresh_source']:
+            return 'AGY_SOURCE_CONTRACT_UNAVAILABLE'
+        return None
+    except Exception:
+        return BLOCKER
 
 
 def run_host(job, cancel):
@@ -187,7 +206,13 @@ def normalize_result(result, job):
             and type(result.calls) is int and result.calls == 0 and not result.commit)
     if safe:
         return result
-    if exact and job.get('executor') == EXECUTOR and result.reason_code != 'STOP_OR_PAUSE':
+    if (exact and result.status == 'CANCELLED' and result.effect == 'NONE'
+            and result.fallback_safe is False and result.reason_code == 'STOP_OR_PAUSE'
+            and result.cli_version == VERSION and result.calls == 0 and not result.commit
+            and set(evidence) == {'mission_id','attempt_id','launch_started'}
+            and evidence['launch_started'] is False):
+        return result
+    if exact and job.get('executor') == EXECUTOR:
         from threading import Event
         try:
             verified = recover_host(job, Event())

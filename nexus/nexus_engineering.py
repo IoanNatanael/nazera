@@ -219,6 +219,18 @@ def record_dispatch_result(ap,mid,attempt,result,*,recovery=False,executor='OPEN
     from nexus_redaction import redact_obj
     from aml.operation_actions import mission_retired
     from aml.stop_control import stop_fenced
+    if executor=='ANTIGRAVITY' and result.status=='SUCCESS':
+        # Re-read the exact receipt before promotion, including recovery
+        # callers; a typed result/marker alone is not authoritative.
+        from nexus_antigravity_executor import normalize_result
+        try:
+            job=json.loads(ap.store.get_setting('engineering_job:'+attempt) or '{}')
+            if (job.get('mission_id')!=mid or job.get('attempt_id')!=attempt
+                    or ap.store.get_setting('engineering_job_digest:'+attempt)!=job_digest(job)):
+                return False
+            result=normalize_result(result,job)
+        except (ValueError,TypeError,KeyError):
+            return False
     state={'SUCCESS':'RESULT_READY','FAILED':'FAILED','BLOCKED':'BLOCKED',
            'UNCERTAIN':'UNCERTAIN','CANCELLED':'CANCELLED'}.get(result.status,'UNCERTAIN')
     if result.effect=='UNKNOWN' and state not in ('CANCELLED','UNCERTAIN'):
@@ -226,7 +238,7 @@ def record_dispatch_result(ap,mid,attempt,result,*,recovery=False,executor='OPEN
     if result.status=='SUCCESS' and result.effect!='CONFIRMED':
         state='UNCERTAIN'
     data=redact_obj(asdict(result))
-    label=('Antigravity — candidate evidence, not independently validated' if executor=='ANTIGRAVITY' else
+    label=('Antigravity — host-observed LOCAL evidence, not independent task acceptance' if executor=='ANTIGRAVITY' else
            'Gemini text-only (no engineering)' if result.evidence.get('delivery')=='TEXT_ONLY' else 'OpenCode/Gemini — engineering evidence')
     detail=label+' (not Coordinator acceptance)\n'+json.dumps(
         data,ensure_ascii=False,indent=2)

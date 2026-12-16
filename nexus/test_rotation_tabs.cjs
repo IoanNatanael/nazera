@@ -15,7 +15,7 @@ const arm = nonce=>({type:"NEXUS_ROTATION_ARM",rotation_id:open.rotation_id,bind
 
 function browser() {
   let handler, state = {}, durable = {};
-  const actions = [];
+  const actions = [], authority={allowed:true,calls:[],holdAt:0};
   const tabs = {1:{id:1,url:old,windowId:5,active:true},2:{id:2,url:project,windowId:5}};
   const chrome = {
     runtime:{onMessage:{addListener:fn=>{handler=fn;}}},
@@ -31,12 +31,29 @@ function browser() {
       },
       update:async(id,options)=>{
         const record = Object.values(durable)[0].find(r=>r.tab_id===id);
-        if (!record || record.state!=="bound" || id<3 || Object.keys(options).join()!=="url") throw Error();
-        actions.push("navigate");Object.assign(tabs[id],options);
+        if(!record || id<3)throw Error();
+        if(Object.keys(options).join()==="active" && options.active===true)actions.push("focus");
+        else if(record.state==="bound" && Object.keys(options).join()==="url")actions.push("navigate");
+        else throw Error();
+        Object.assign(tabs[id],options);
       }
     }
   };
-  function restart(browser=false){if(browser) state={};vm.runInNewContext(source,{chrome,URL});}
+  async function fetch(url,options){
+    assert.equal(url,"http://127.0.0.1:8765/api/chat/rotation_context");
+    const p=JSON.parse(options.body);authority.calls.push(p);
+    assert.equal(p.rotation_id,open.rotation_id);
+    assert.equal(p.binding,open.rotation_id);assert.equal(p.old_url,old);
+    assert.equal(p.project_url,project);assert.equal(p.role,open.role);assert.equal(p.protocol,2);
+    assert.equal(p.page_url,p.stage==="open_authority"?old:project);
+    if(authority.calls.length===authority.holdAt){
+      authority.waiting=true;
+      await new Promise(resolve=>{authority.release=resolve;});
+    }
+    if(authority.error)throw Error("fixture offline");
+    return {ok:true,json:async()=>({ok:true,allowed:authority.allowed,done:false,sent:false,legacy:false})};
+  }
+  function restart(browser=false){if(browser) state={};vm.runInNewContext(source,{chrome,URL,fetch,AbortController,setTimeout,clearTimeout});}
   restart();
   async function send(msg,id=1,overrides={}){
     const value=await new Promise(resolve=>{
@@ -44,7 +61,7 @@ function browser() {
     });
     return structuredClone(value);
   }
-  return {send,actions,tabs,chrome,restart};
+  return {send,actions,tabs,chrome,restart,authority};
 }
 
 test("single new background tab, bound before navigation, survives service worker restarts", async()=>{
@@ -151,4 +168,56 @@ test("browser restart before click restores only unique matching tab token",asyn
   assert.equal((await b.send({...context,resume_token:open.rotation_id},3)).send_state,"prepared");
   assert.equal((await b.send(arm("first"),3)).granted,true);
   assert.equal(b.actions.filter(x=>x==="create").length,1);
+});
+
+async function waitAuthority(a){
+  for(let i=0;i<1000;i++){if(a.waiting)return;await Promise.resolve();}
+  throw Error("fixture did not reach suspended authority RPC");
+}
+
+test("F02: revocation during open and after durable reservation prevents create and allows exact retry",async()=>{
+  for(const holdAt of [1,2]){
+    const b=browser();b.authority.holdAt=holdAt;
+    const run=b.send(open);await waitAuthority(b.authority);
+    b.authority.allowed=false;b.authority.release();
+    assert.equal((await run).ok,false);
+    assert.equal(b.actions.filter(x=>x==="create").length,0);
+    b.restart();b.authority.allowed=true;
+    assert.equal((await b.send(open)).ok,true);
+    assert.equal(b.actions.filter(x=>x==="create").length,1);
+    assert.equal(b.tabs[3].url,project);
+  }
+});
+
+test("F02: STOP after create before navigation retains exact bound blank tab",async()=>{
+  const b=browser();b.authority.holdAt=3;
+  const run=b.send(open);await waitAuthority(b.authority);
+  b.authority.allowed=false;b.authority.release();
+  assert.equal((await run).ok,false);
+  assert.equal(b.tabs[3].url,"about:blank");
+  assert.equal(b.actions.filter(x=>x==="navigate").length,0);
+  b.restart();b.authority.allowed=true;
+  assert.equal((await b.send(open)).ok,true);
+  assert.equal(b.tabs[3].url,project);
+  assert.equal(b.actions.filter(x=>x==="create").length,1);
+});
+
+test("F02: focus rechecks authority after storage and can resume proven no-focus",async()=>{
+  const b=browser();await b.send(open);await b.send(context,3);
+  const focus={type:"NEXUS_ROTATION_ACTIVATE",rotation_id:open.rotation_id,binding:open.rotation_id};
+  b.authority.holdAt=b.authority.calls.length+2;
+  const run=b.send(focus,3);await waitAuthority(b.authority);
+  b.authority.allowed=false;b.authority.release();
+  assert.equal((await run).granted,false);
+  assert.equal(b.actions.filter(x=>x==="focus").length,0);
+  b.restart();b.authority.allowed=true;
+  assert.equal((await b.send(focus,3)).granted,true);
+  assert.equal((await b.send(focus,3)).granted,false);
+  assert.equal(b.actions.filter(x=>x==="focus").length,1);
+});
+
+test("F02: unavailable authority creates no new tab",async()=>{
+  const b=browser();b.authority.error=true;
+  assert.equal((await b.send(open)).ok,false);
+  assert.equal(b.actions.filter(x=>x==="create").length,0);
 });

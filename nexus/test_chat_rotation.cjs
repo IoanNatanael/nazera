@@ -20,7 +20,7 @@ function fixture(){
     allowed:true,turns:[],clicked:0,inputEvents:0,readyAt:0,phase:"prepared",
     armCount:0,intent:false,prepared:false,submitted:null,done:false,finished:false,
     renameCount:0,renameStatus:"PENDING",renameSuccess:true,title:"Generated title",
-    menu:false,editor:false,messages:[],calls:[],mapped:[],storage:{},nonce:0};
+    menu:false,editor:false,messages:[],calls:[],mapped:[],storage:{},nonce:0,contextCount:0};
   const node=(text="",attrs={},extra={})=>({innerText:text,textContent:text,hidden:false,
     getAttribute:k=>attrs[k]??null,getClientRects:()=>[{}],closest:()=>null,
     querySelector:()=>null,querySelectorAll:()=>[],...extra});
@@ -40,7 +40,8 @@ function fixture(){
     if(s.clickThrows)throw Error("fixture click acknowledgement lost");
   }});
   Object.defineProperty(send,"disabled",{get:()=>s.now<s.readyAt});
-  const form=node("",{},{querySelectorAll:sel=>sel==="button"?[send]:[]});
+  const form=node("",{},{querySelectorAll:sel=>sel==="button"?[send]:[],
+    querySelector:sel=>sel==='input[type="file"]'&&s.attachment?{files:[{}]}:null});
   const stop=node(),copy=node(),banner=node("Ai atins lungimea maximă permisă pentru această conversație");
   const titleInput=new Input();
   titleInput.tagName="INPUT";
@@ -84,7 +85,17 @@ function fixture(){
     const endpoint=msg.url.split("/api/chat/")[1],p=JSON.parse(msg.options.body);
     s.calls.push([endpoint,p]);
     let response;
-    const respond=val=>cb({ok:true,text:JSON.stringify(val)});
+    const respond=val=>{
+      // Suspend a specific context RPC after computing its response, allowing
+      // operator input/navigation while the authorization is in flight.
+      if(endpoint==="rotation_context" && p.stage==="context" &&
+         ++s.contextCount===s.suspendContext) {
+        s.contextWaiting=true;
+        s.releaseContext=()=>cb({ok:true,text:JSON.stringify(val)});
+        return;
+      }
+      cb({ok:true,text:JSON.stringify(val)});
+    };
     const lost=()=>cb({ok:false,error:"fixture response lost"});
     if(endpoint==="limit_reached")return respond({ok:true,rotation:record,sent:!!s.submitted});
     if(p.role!==record.role||p.binding!==record.binding||p.protocol!==2)return respond({ok:false});
@@ -124,6 +135,10 @@ function fixture(){
       s.phase="attempted";s.armNonce=msg.nonce;s.armCount++;
       if(s.changeGuard){s.changeGuard=false;composer.value="operator changed draft";}
       if(s.loseArm){s.loseArm=false;return Promise.reject(Error("fixture arm response lost"));}
+      if(s.suspendArm) {
+        s.suspendArm=false;s.armWaiting=true;
+        return new Promise(resolve=>{s.releaseArm=()=>resolve({ok:true,granted:true});});
+      }
       return Promise.resolve({ok:true,granted:true});
     }
     if(msg.type==="NEXUS_ROTATION_DISARM"){
@@ -228,4 +243,59 @@ test("rename failure leaves verified mapping usable and bounded cosmetic retries
   s.advance();assert.equal(await t.resume(),false);
   s.advance();assert.equal(await t.resume(),false);
   assert.equal(s.renameCount,3);assert.equal(s.finished,true);assert.equal(s.clicked,1);
+});
+
+async function waitFixture(predicate){
+  for(let i=0;i<1000;i++){if(predicate())return;await Promise.resolve();}
+  throw Error("fixture did not reach suspended RPC");
+}
+
+test("F01: delayed positive context cannot overwrite operator draft, changed page, attachments or busy state",async()=>{
+  for(const change of [
+    s=>{s.composer.value="operator's draft";},
+    s=>{s.path=base+"/c/unrelated";},
+    s=>{s.attachment=true;},
+    s=>{s.busy=true;},
+    s=>{s.turns=[{hidden:false}];},
+    s=>{s.noComposer=true;}
+  ]){
+    const s=fixture();s.land();s.suspendContext=2;
+    const run=s.make().resume();
+    await waitFixture(()=>s.contextWaiting);
+    change(s);
+    const draft=s.composer.value;
+    s.releaseContext();await run;
+    assert.equal(s.composer.value,draft);
+    assert.equal(s.inputEvents,0);assert.equal(s.clicked,0);
+    assert.equal(s.intent,false);
+  }
+  const s=fixture();s.land();s.suspendContext=2;
+  const run=s.make().resume();await waitFixture(()=>s.contextWaiting);
+  s.releaseContext();await run;
+  assert.equal(s.inputEvents,1);assert.equal(s.clicked,1);
+});
+
+test("F02: STOP/PAUSE or coordinator directive during ARM suppresses click; own no-click may resume",async()=>{
+  for(const reason of ["STOP","PAUSE","COORDINATOR_DIRECTIVE"]){
+    const s=fixture();s.land();s.suspendArm=true;
+    const run=s.make().resume();await waitFixture(()=>s.armWaiting);
+    s.allowed=false;s.revocation=reason;s.releaseArm();await run;
+    assert.equal(s.clicked,0,reason);
+    assert.equal(s.phase,"prepared");assert.equal(s.composer.value,prompt);
+    assert.equal(s.messages.filter(x=>x==="NEXUS_ROTATION_DISARM").length,1);
+    // Fresh authority + same draft, no extra insertion or duplicate send.
+    s.allowed=true;s.advance();await s.make().resume();
+    assert.equal(s.clicked,1);assert.equal(s.inputEvents,1);
+    await s.make().resume();assert.equal(s.clicked,1);
+  }
+});
+
+test("F02: final context unavailable after ARM does not click or replay uncertain effects",async()=>{
+  const s=fixture();s.land();s.suspendArm=true;
+  const run=s.make().resume();await waitFixture(()=>s.armWaiting);
+  // A stale association/role may cause rejection, represented here as no
+  // current authority. Python integration checks real ledger decisions.
+  s.allowed=false;s.releaseArm();await run;
+  assert.equal(s.clicked,0);assert.equal(s.phase,"prepared");
+  s.advance();await s.make().resume();assert.equal(s.clicked,0);
 });

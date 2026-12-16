@@ -42,6 +42,28 @@ class RotationTests(unittest.TestCase):
     def observe(self,r,p):
         return self.context(r,NEW,'submitted',user_msg_id='U1',prompt=p['prompt'])
 
+    def test_f02_open_authority_rechecks_current_control_without_binding_or_mutation(self):
+        r=self.begin()['rotation']
+        def check(**changes):
+            return self.post('/api/chat/rotation_context',{**dict(r,protocol=2,binding=r['rotation_id'],
+                             page_url=OLD,stage='open_authority'),**changes})
+        self.assertTrue(check()['allowed'])
+        saved=self.store.get_setting('chat_handover:'+ROLE)
+        self.ap.enabled=False
+        self.assertFalse(check()['allowed'])
+        self.ap.enabled=True
+        for status in ('STOP','PAUSE'):
+            self.store.set_setting('coordinator_last_receipt',json.dumps({'control_status':status}))
+            self.assertFalse(check()['allowed'])
+        self.store.set_setting('coordinator_last_receipt',json.dumps({'control_status':'CONTINUE'}))
+        self.assertTrue(check()['allowed'])
+        for changes in (dict(binding='wrong'),dict(page_url=NEW),dict(project_url='wrong'),
+                        dict(role='SECURITY'),dict(rotation_id='ROT-x'),dict(protocol=1)):
+            self.assertFalse(check(**changes)['ok'])
+        self.assertEqual(self.store.get_setting('chat_handover:'+ROLE),saved)
+        self.desk.register(ROLE,ROOT+'/c/manual')
+        self.assertFalse(check()['ok'])
+
     def test_idle_identity_role_snapshot_ack_dedup_and_restart(self):
         self.add('M-093')
         self.store.mark_dispatched('M-093')

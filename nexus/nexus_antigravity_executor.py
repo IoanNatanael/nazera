@@ -10,7 +10,7 @@ import time
 from nexus_antigravity_quota import VERSION, Observation, balances, read_usage, unique_object, reject_constant
 
 EXECUTOR = 'ANTIGRAVITY'
-BLOCKER = 'AGY_FREE_ONLY_AND_CONTAINMENT_UNVERIFIED'
+BLOCKER = 'AGY_FREE_ONLY_AND_NATIVE_AUTHORITY_UNVERIFIED'
 MAX_STREAM = 512 * 1024
 MAX_TEXT = 8192
 SESSION = re.compile(r'[A-Za-z0-9_-]{1,128}\Z')
@@ -69,11 +69,12 @@ def summary(ap, now=None):
     obs = getattr(ap, '_antigravity_quota', Observation())
     states = balances(obs, now=now)
     return ('Antigravity: Gemini ' + states['gemini'] + ' | 3p ' + states['3p']
-            + '; FREE-only/izolare neconfirmate; execuție dezactivată.')
+            + ('; native trusted-user, verificare autoritate la execuție.' if enabled(ap.store)
+               else '; execuție dezactivată.'))
 
 
 def preflight(ap, mission, mode, required=False):
-    """A reason means positively no launch. None reserved for a future qualified adapter."""
+    """A reason means positively no launch; None requires standing native admission."""
     if not enabled(ap.store):
         return 'AGY_DISABLED'
     if required or mode != 'ENGINEERING':
@@ -92,9 +93,8 @@ def preflight(ap, mission, mode, required=False):
         return 'AGY_QUOTA_EXHAUSTED'
     if 'POSITIVE_BALANCE' not in states.values():
         return 'AGY_QUOTA_UNKNOWN'
-    # Only the trusted native scope/account resolver may admit. In this
-    # candidate it has no qualified production implementation. Test fixtures
-    # exercise the actual route with a host-side synthetic capability.
+    # The experimental toggle alone cannot admit; resolve standing native
+    # authorization separately from the controller's existing quota owner.
     from nexus_antigravity_host import NativeAuthority, resolve_authority, evidence_root
     from threading import Event
     try:

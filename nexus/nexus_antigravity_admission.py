@@ -213,10 +213,349 @@ def inspect_native(*, spec=None, deadline=None, quota=None, read_only_quota=Fals
         checks,_=inspect_config(os.environ,Path.home(),spec=spec,deadline=deadline,quota=obs)
     return checks
 
+# M168: a one-time native projection of standing LOCAL authority, not a
+# separate quota ledger, a new OS account or a per-mission permission.
+# The same Windows user is trusted by explicit operator decision. No claim
+# of isolation or cryptographic authenticity against that user/process.
+TRUST = 'NATIVE_TRUSTED_USER_V1'
+ACCOUNT = 'PERSONAL_GOOGLE_OAUTH_INCLUDED'
+CONFIG_ENV = 'NEXUS_AGY_NATIVE_CONFIG'
+FINGERPRINTS = ('login_sha256','models_sha256','plugins_sha256','mcp_sha256')
+ENV_KEYS = frozenset(('SYSTEMROOT','WINDIR','PATH','PATHEXT','COMSPEC',
+    'TEMP','TMP','USERPROFILE','HOME','HOMEDRIVE','HOMEPATH','LOCALAPPDATA',
+    'APPDATA','PROGRAMDATA','USERNAME','USERDOMAIN','OS','NUMBER_OF_PROCESSORS',
+    'PROCESSOR_ARCHITECTURE','PROGRAMFILES','PROGRAMFILES(X86)','PROGRAMW6432'))
+
+
+def is_windows():
+    return os.name == 'nt'
+
+
+def native_environment(environ, home):
+    # Explicit allowlist; never forward API keys, Git tokens, injected
+    # interpreter/Git config, proxy credentials, or arbitrary AGY overrides.
+    env = {k.upper():v for k,v in environ.items() if k.upper() in ENV_KEYS}
+    if any(v for k,v in environ.items() if k.upper() in PAID_ENV):
+        raise ValueError('AGY_PAID_ENV_PRESENT')
+    home = _path(home,directory=True)
+    for k in ('HOME','USERPROFILE'):
+        if env.get(k) and _path(env[k],directory=True)!=home:
+            raise ValueError('AGY_PROFILE_MISMATCH')
+        env[k]=str(home)
+    if is_windows() and not all(env.get(k) for k in ('SYSTEMROOT','LOCALAPPDATA','APPDATA','PATH')):
+        raise ValueError('AGY_PROFILE_ENV_INCOMPLETE')
+    # Never resolve an executable via a relative or empty PATH entry.
+    paths=[]
+    for part in env.get('PATH','').split(os.pathsep):
+        p=Path(part)
+        if part and p.is_absolute() and '..' not in p.parts:
+            paths.append(str(p))
+    if not paths:
+        raise ValueError('AGY_PATH_EMPTY')
+    env['PATH']=os.pathsep.join(paths)
+    env.update(PYTHONDONTWRITEBYTECODE='1',GIT_CONFIG_NOSYSTEM='1',
+               GIT_CONFIG_GLOBAL=os.devnull,GIT_TERMINAL_PROMPT='0',
+               GIT_NO_REPLACE_OBJECTS='1')
+    return env
+
+
+def _fingerprint(path):
+    if not path.exists() and not path.is_symlink():
+        return None
+    p=_path(path,directory=False)
+    return _sha(p)
+
+
+def profile_settings(home):
+    # Documented settings locations; sparse settings use defaults. Missing
+    # files are not account proof; login status, reviewed profile and current
+    # provider quota are separately required. No credentials are read/exported.
+    settings=home/'.gemini'/'antigravity-cli'/'settings.json'
+    shared=home/'.gemini'/'config'/'config.json'
+    marks={}
+    for path in (settings,shared):
+        before=_fingerprint(path)
+        raw=_json(path) if before is not None else {}
+        if _fingerprint(path)!=before:
+            raise ValueError('AGY_SETTINGS_CHANGED')
+        marks[path]=before
+        if path==settings:
+            if (raw.get('useG1Credits',False) is not False
+                    or raw.get('modelProvider','') not in ('',None)
+                    or raw.get('gcp') or raw.get('customModelsConfig')):
+                raise ValueError('AGY_PAID_OR_ALTERNATE_ROUTE')
+        else:
+            user=raw.get('userSettings',{})
+            if type(user) is not dict or user.get('enableAdc',False) is not False:
+                raise ValueError('AGY_ADC_ENABLED')
+    return marks
+
+
+def native_cli(environ):
+    if environ.get('NEXUS_AGY_QUOTA_VERSION')!=VERSION:
+        raise ValueError('AGY_VERSION_PIN')
+    exe=_path(environ.get('NEXUS_AGY_QUOTA_EXE',''),directory=False)
+    if (exe.name.lower()!='agy.exe' or environ.get('NEXUS_AGY_QUOTA_SHA256')!=PILOT_EXE_SHA256
+            or _sha(exe)!=PILOT_EXE_SHA256):
+        raise ValueError('AGY_EXECUTABLE_PIN')
+    return exe
+
+
+def canonical_evidence_root(environ,home):
+    # Independent of the launch configuration, account, expiry and quota.
+    # This is the existing user-data/orchestrator-data area, read-only lookup.
+    data=_path(environ.get('NEXUS_USER_DATA_DIR') or
+               Path(environ.get('LOCALAPPDATA') or home)/'NEXUS',directory=True)
+    return _path(data/'orchestrator-data'/'engineering-evidence',directory=True)
+
+
+def recovery_root():
+    if not is_windows():
+        return None
+    try:
+        return canonical_evidence_root(os.environ,Path.home())
+    except (OSError,ValueError,TypeError):
+        return None
+
+
+def _stop_path(value,roots):
+    p=Path(value)
+    if not p.is_absolute() or '..' in p.parts:
+        raise ValueError('AGY_STOP_PATH')
+    _path(p.parent,directory=True)
+    if p.exists() or p.is_symlink():
+        _path(p,directory=False)
+    if any(p.is_relative_to(r) for r in roots):
+        raise ValueError('AGY_STOP_PATH_SCOPE')
+    return p
+
+
+def _probe(exe,args,home,env,deadline,cancel):
+    from nexus_antigravity_native import run_windows
+    r=run_windows([str(exe),*args],workspace=home,env=env,
+                  deadline=min(deadline,time.time()+15),cancel=cancel)
+    if (not r.started or not r.tree_stopped or r.exit_code!=0
+            or r.reason!='AGY_NATIVE_EXIT_OBSERVED' or cancel.is_set()):
+        raise ValueError('AGY_READ_ONLY_PROBE_FAILED')
+    return r.stdout
+
+
+def review_metadata(exe,home,env,deadline,cancel):
+    # Fixed documented CLI commands only. Do not retain or print raw output.
+    # Status exit confirms signed-in, not necessarily a unique account ID.
+    outputs={}
+    for key,args in (
+        ('login_sha256',['login','--status']),
+        ('models_sha256',['models']),
+        ('plugins_sha256',['plugin','list']),
+        ('mcp_sha256',['mcp','list'])):
+        raw=_probe(exe,args,home,env,deadline,cancel)
+        if key=='models_sha256' and not re.search(
+                rb'(?<![A-Za-z0-9_-])'+MODEL.encode()+rb'(?![A-Za-z0-9_-])',raw):
+            raise ValueError('AGY_MODEL_UNAVAILABLE')
+        outputs[key]=hashlib.sha256(raw).hexdigest()
+    from nexus_antigravity_quota import parse_usage
+    quota=parse_usage(_probe(exe,['usage','--json'],home,env,deadline,cancel),
+                      observed_at=time.time())
+    return outputs,quota
+
+
+def _stamp(path):
+    s=path.lstat()
+    return (s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns,s.st_mode,
+            getattr(s,'st_file_attributes',0))
+
+
+def _settings_stamps(marks):
+    return {p:_stamp(p) if mark is not None else None for p,mark in marks.items()}
+
+
+def _unchanged(path,stamp):
+    try:
+        return _stamp(path)==stamp
+    except FileNotFoundError:
+        return stamp is None
+
+
+def load_native_binding(job,spec,cancel):
+    """Actual admission; config belongs to the existing trusted Windows host.
+
+    Preflight (no attempt_id) checks local authority only; controller already
+    owns fresh quota telemetry. The claimed dispatch rechecks account, model,
+    reviewed plugin inventory and actual included balance in the same env.
+    """
+    from nexus_antigravity_host import NativeAuthority
+    from nexus_opencode_project import HEX, _valid_branch
+    from nexus_opencode_workspace import valid_source_branch
+    import shutil
+    import subprocess
+    if not is_windows() or cancel.is_set():
+        return None
+    try:
+        home=_path(Path.home(),directory=True)
+        env=native_environment(os.environ,home)
+        exe=native_cli(os.environ)
+        marks=profile_settings(home)
+        cfg=_path(os.environ.get(CONFIG_ENV,''),directory=False)
+        cfg_hash=_sha(cfg)
+        raw=_json(cfg)
+        if _sha(cfg)!=cfg_hash:
+            raise ValueError('AGY_CONFIG_CHANGED')
+        if (raw.get('repo')!=REPO or raw.get('standing_project_authority') is not True
+                or raw.get('policy_mode')!='STANDING_LOCAL_V1'
+                or raw.get('project_export_authorized') is not True
+                or raw.get('free_only') is not True or raw.get('native_trust')!=TRUST
+                or raw.get('account_mode')!=ACCOUNT or raw.get('useG1Credits') is not False
+                or raw.get('model')!=MODEL or raw.get('effort')!='low'
+                or raw.get('allow_git_delivery',False) is not False
+                or _path(raw['profile'],directory=True)!=home
+                or any(not isinstance(raw.get(k),str) or not re.fullmatch(r'[0-9a-f]{64}',raw[k])
+                       for k in FINGERPRINTS)):
+            raise ValueError('AGY_STANDING_AUTHORITY_DENIED')
+        expiry=raw.get('authority_expires')
+        if (type(expiry) not in (int,float) or not math.isfinite(expiry)
+                or type(job.get('deadline')) not in (int,float) or not math.isfinite(job['deadline'])):
+            raise ValueError('AGY_AUTHORITY_EXPIRY')
+        deadline=min(expiry,job['deadline'])
+        if deadline<=time.time():
+            raise ValueError('AGY_AUTHORITY_EXPIRED')
+        refs=raw.get('source_refs')
+        prefixes=raw.get('work_branch_prefixes')
+        if (job.get('scope')!='LOCAL_AND_GIT' or job.get('executor')!='ANTIGRAVITY'
+                or job.get('mode')!='ENGINEERING' or job.get('model') not in ('default','',None,MODEL)
+                or spec.get('delivery')!='LOCAL' or spec.get('refresh_source')
+                or not HEX.fullmatch(spec.get('source_commit','')) or not spec.get('tests')
+                or not valid_source_branch(spec.get('source_ref')) or not _valid_branch(spec.get('work_branch',''))
+                or not isinstance(refs,list) or ('*' not in refs and spec['source_ref'] not in refs)
+                or not isinstance(prefixes,list) or not any(isinstance(p,str)
+                    and p.startswith('candidate/') and p.endswith('/')
+                    and spec['work_branch'].startswith(p) for p in prefixes)):
+            raise ValueError('AGY_MANDATE_SCOPE')
+        mirror,work,root=(_path(raw[k],directory=True) for k in ('mirror','workspace_root','evidence_root'))
+        if root!=canonical_evidence_root(os.environ,home):
+            raise ValueError('AGY_EVIDENCE_ROOT_MISMATCH')
+        roots=(mirror,work,root)
+        if any(_overlap(a,b) for i,a in enumerate(roots) for b in roots[i+1:]):
+            raise ValueError('AGY_ROOT_OVERLAP')
+        git=_path(raw['git_exe'],directory=False)
+        if (is_windows() and git.name.lower()!='git.exe') or _sha(git)!=raw.get('git_sha256'):
+            raise ValueError('AGY_GIT_IDENTITY')
+        runtime=Path(__file__).resolve().parent
+        for p in (cfg,exe,git,home,runtime):
+            if any(p.is_relative_to(r) for r in roots):
+                raise ValueError('AGY_TRUSTED_PATH_SCOPE')
+        if any(_overlap(runtime,r) for r in roots):
+            raise ValueError('AGY_RUNTIME_OVERLAP')
+        if any(any(Path(p).is_relative_to(r) for r in roots)
+               for p in env['PATH'].split(os.pathsep)):
+            raise ValueError('AGY_WORKSPACE_PATH_INJECTION')
+        stops=tuple(_stop_path(raw[k],roots) for k in ('stop_file','pause_file'))
+        stamps={p:_stamp(p) for p in (cfg,exe,git)}
+        stamps.update(_settings_stamps(marks))
+        quota=None
+        def ready():
+            try:
+                return (not cancel.is_set() and time.time()<deadline
+                        and not any(p.exists() or p.is_symlink() for p in stops)
+                        and all(_unchanged(p,s) for p,s in stamps.items())
+                        and canonical_evidence_root(os.environ,home)==root)
+            except (OSError,ValueError,TypeError):
+                return False
+        class Fence:
+            def is_set(self):
+                return not ready()
+        fence=Fence()
+        def verify():
+            nonlocal quota
+            try:
+                if not ready() or _sha(cfg)!=cfg_hash or _sha(exe)!=PILOT_EXE_SHA256 or _sha(git)!=raw['git_sha256']:
+                    return False
+                if profile_settings(home)!=marks:
+                    return False
+                observed,quota=review_metadata(exe,home,env,deadline,fence)
+                return (ready() and observed=={k:raw[k] for k in FINGERPRINTS}
+                        and balances(quota)[FAMILY]=='POSITIVE_BALANCE')
+            except (OSError,ValueError,TypeError,KeyError,RuntimeError):
+                return False
+        def launch_check():
+            # Recheck the account and selected model/quota after baseline
+            # tests; they may take minutes. No provider inference is performed.
+            return verify()
+        if not ready() or (job.get('attempt_id') and not verify()):
+            return None
+
+        # Preserve the standing project/history clearance. Native OAuth has no
+        # Gemini API key to hand to the WSL policy. Reuse its signature/name
+        # rules and bounds without changing OpenCode or forwarding credentials.
+        from nexus_opencode_policy import SECRET,BAD_NAME,MAX_HISTORY
+        from nexus_redaction import redact_secrets
+        def allowed(data):
+            try:
+                b=data.encode('utf-8') if isinstance(data,str) else data
+                return (isinstance(b,bytes) and len(b)<=2_500_000
+                        and not SECRET.search(b) and redact_secrets(b.decode('utf-8'))==b.decode('utf-8'))
+            except (ValueError,TypeError,UnicodeError):
+                return False
+        def clearance(clone,base):
+            try:
+                if (not ready() or base!=spec['source_commit'] or Path(clone).parent!=work
+                        or not re.fullmatch(r'[0-9a-f]{64}',Path(clone).name)):
+                    return False
+                def run(*args):
+                    if not ready():
+                        raise ValueError('AGY_AUTHORITY_REVOKED')
+                    return subprocess.check_output([str(git),'-c','core.hooksPath='+os.devnull,*args],
+                        cwd=clone,env=env,stderr=subprocess.DEVNULL,
+                        timeout=max(.1,min(25,deadline-time.time())))
+                if (run('rev-parse','HEAD').decode().strip()!=base or
+                        run('branch','--show-current').decode().strip()!=spec['work_branch']):
+                    return False
+                names=run('log','--all','--format=','--name-only','-z')
+                if len(names)>MAX_HISTORY or any(BAD_NAME.search(n.decode('utf-8','replace').strip('\n'))
+                                                  for n in names.split(b'\0')):
+                    return False
+                listing=run('cat-file','--batch-all-objects','--batch-check')
+                total=0
+                for line in listing.splitlines():
+                    oid,kind,size=line.split()
+                    if kind not in (b'blob',b'tree',b'commit',b'tag'):
+                        return False
+                    total+=int(size)+128
+                    if total>MAX_HISTORY:
+                        return False
+                contents=run('cat-file','--batch-all-objects','--batch')
+                return ready() and len(contents)<=MAX_HISTORY and not SECRET.search(contents)
+            except (OSError,ValueError,TypeError,subprocess.SubprocessError):
+                return False
+        return NativeAuthority(mirror,work,exe,git,MODEL,'low',FAMILY,env,env,
+                               deadline,ready,clearance,allowed,launch_check,TRUST)
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError,OverflowError):
+        return None
+
+
+def native_review():
+    """Operator-only, bounded read-only metadata. Hashes, no account text."""
+    import threading
+    try:
+        if not is_windows():
+            raise ValueError('AGY_NATIVE_WINDOWS_REQUIRED')
+        home=_path(Path.home(),directory=True)
+        env=native_environment(os.environ,home)
+        exe=native_cli(os.environ)
+        profile_settings(home)
+        hashes,quota=review_metadata(exe,home,env,time.time()+90,threading.Event())
+        return dict(hashes,model=MODEL,quota=balances(quota)[FAMILY],
+                    account='SIGNED_IN_STATUS_ONLY_OPERATOR_REVIEW_REQUIRED',
+                    trust=TRUST,admission='REVIEW_NOT_EXECUTION_AUTHORITY')
+    except (OSError,ValueError,TypeError,RuntimeError):
+        return dict(admission='BLOCKED',reason='AGY_READ_ONLY_REVIEW_FAILED')
+
 
 if __name__=='__main__':
     import argparse
     parser=argparse.ArgumentParser(description='Read-only AGY admission facts; never authorizes inference')
     parser.add_argument('--read-only-quota',action='store_true')
+    parser.add_argument('--review-native',action='store_true')
     args=parser.parse_args()
-    print(json.dumps(inspect_native(read_only_quota=args.read_only_quota),sort_keys=True,indent=2))
+    facts=native_review() if args.review_native else inspect_native(read_only_quota=args.read_only_quota)
+    print(json.dumps(facts,sort_keys=True,indent=2))

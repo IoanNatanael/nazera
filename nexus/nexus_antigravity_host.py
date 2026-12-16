@@ -32,6 +32,8 @@ class NativeAuthority:
     ready: object
     data_clearance: object
     evidence_allowed: object
+    launch_check: object = None
+    trust_mode: str = 'SYNTHETIC_OR_LEGACY'
 
 
 def admission_diagnostics(job=None, spec=None, quota=None):
@@ -40,20 +42,13 @@ def admission_diagnostics(job=None, spec=None, quota=None):
 
 
 def resolve_authority(job, spec, cancel):
-    # Real standing config, native paths, executable and profile are inspected
-    # without creating or changing any authority. Current M164 uses the host
-    # token for both AGY and tests; no validated native boundary can grant it.
-    if not cancel.is_set():
-        admission_diagnostics(job,spec)
-    return None
+    from nexus_antigravity_admission import load_native_binding
+    return load_native_binding(job,spec,cancel)
 
 
 def evidence_root():
-    # Recovery never renews authority or contacts a provider. Check native
-    # root binding even after expiry; an agent with the same host token can
-    # rewrite the journal and seal, so no root can yet be trusted for recovery.
-    admission_diagnostics()
-    return None
+    from nexus_antigravity_admission import recovery_root
+    return recovery_root()
 
 
 def digest(data):
@@ -215,6 +210,8 @@ def execute(job, cancel):
     if cancel.is_set():
         return result(job,'CANCELLED','NONE','STOP_OR_PAUSE',launch_started=False)
     auth = resolve_authority(job, spec, cancel)
+    if cancel.is_set():
+        return result(job,'CANCELLED','NONE','STOP_OR_PAUSE',launch_started=False)
     if auth is None or root is None:
         return result(job,'BLOCKED','NONE',BLOCKER,fallback=True,launch_started=False)
     claimed = started = False
@@ -277,7 +274,19 @@ def execute(job, cancel):
         tests('baseline')
         if snapshot(work, fence) != (before, metadata) or fence.is_set():
             raise ValueError('baseline modified workspace or stopped')
-        argv = headless_argv(auth.exe, job['prompt'], auth.model, auth.effort,
+        if auth.launch_check is not None and auth.launch_check() is not True:
+            raise ValueError('native admission changed before launch')
+        if fence.is_set():
+            raise ValueError('cancelled')
+        prompt=job['prompt']
+        if auth.trust_mode=='NATIVE_TRUSTED_USER_V1':
+            prompt += ('\n\nNEXUS standing LOCAL authority: work only on the prepared project. '
+                       'Ordinary edits, tests and dependency work are authorized within the project. '
+                       'No elevation, external/private data access or export, credentials, paid APIs, '
+                       'remote publication, protected refs, or changes to NEXUS controls/evidence. '
+                       'Report a denied tool or missing permission as a blocker; do not bypass it.')
+            ev['trust_mode']=auth.trust_mode
+        argv = headless_argv(auth.exe, prompt, auth.model, auth.effort,
                             min(3600, int(deadline-time.time())))
         record(dict(kind='launch_intent'))
         started = True

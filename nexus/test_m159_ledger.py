@@ -71,6 +71,10 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual((row["used"],row["state"]),(1,"DAILY_LIMIT_OBSERVED"))
         self.assertEqual(budget.ProbeBudget(self.db).status()["used"],0)
         self.assertEqual(list(self.root.rglob("*.sqlite3")),[self.db])
+        client=self.client()
+        client._exchange=lambda req: native_operation(self.db,req)
+        self.assertEqual(client.call("snapshot")["models"],op(self.db,"snapshot")["models"])
+        self.assertGreater(client.call("cooldown",model=MODEL),time.time())
 
     def test_invalid_operation_and_missing_db(self):
         for req in (request("sql",sql="SELECT 1"),request("reserve",job="M-159",**dict(ARGS,cap=41)),
@@ -148,10 +152,14 @@ class LedgerTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 client.call("reserve",job="M-159",**ARGS)
             client._exchange.assert_called_once()
-        client._exchange=Mock(side_effect=OSError("lost response after commit"))
+        def lost(req):
+            native_operation(self.db,req)  # actual committed reservation, response lost
+            raise OSError("lost response after commit")
+        client._exchange=Mock(side_effect=lost)
         with self.assertRaises(OSError):
             client.call("reserve",job="M-159",**ARGS)
         client._exchange.assert_called_once()
+        self.assertEqual(op(self.db,"reserve",job="M-159",**ARGS),"AGENT_LIMIT")
         client.cancel.set()
         with self.assertRaises(OSError):
             client.call("reserve",job="M-159",**ARGS)

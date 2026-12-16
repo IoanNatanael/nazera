@@ -16,6 +16,7 @@ from nexus_antigravity_quota import VERSION, Observation, balances, read_usage, 
 
 MODEL = 'gemini-4-hydrogen-low'
 FAMILY = 'gemini'
+PILOT_EXE_SHA256 = '398ebccb80f95b5f181b8217efaa871d32ef98b4675b1d1188327102325e9c8b'
 REPO = 'IoanNatanael/nazera'
 MAX_CONFIG = 262144
 PAID_ENV = ('GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GEMINI_BASE_URL',
@@ -26,7 +27,8 @@ PAID_ENV = ('GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GEMINI_BASE_URL',
 
 def _path(value, *, directory):
     p = Path(value)
-    if not p.is_absolute() or '..' in p.parts:
+    if (not p.is_absolute() or '..' in p.parts
+            or (os.name=='nt' and not re.fullmatch(r'[A-Za-z]:',p.drive))):
         raise ValueError('native absolute path required')
     for part in (p, *p.parents):
         info = part.lstat()
@@ -151,7 +153,7 @@ def inspect_config(env, home, *, spec=None, deadline=None, quota=None, now=None)
             raise ValueError('version pin')
         pin=env.get('NEXUS_AGY_QUOTA_SHA256','')
         exe=_path(env.get('NEXUS_AGY_QUOTA_EXE',''),directory=False)
-        if (exe.name.lower()!='agy.exe' or not re.fullmatch(r'[0-9a-f]{64}',pin)
+        if (exe.name.lower()!='agy.exe' or pin!=PILOT_EXE_SHA256
                 or _sha(exe)!=pin):
             raise ValueError('executable pin')
         note('cli_identity','HASH_MATCH')
@@ -202,7 +204,9 @@ def inspect_native(*, spec=None, deadline=None, quota=None, read_only_quota=Fals
     if os.name!='nt':
         return {'admission':'BLOCKED','process_scope':'AGY_NATIVE_WINDOWS_REQUIRED'}
     checks,exe=inspect_config(os.environ,Path.home(),spec=spec,deadline=deadline,quota=quota)
-    if read_only_quota and exe is not None:
+    if (read_only_quota and exe is not None and checks.get('paid_env')=='NOT_OBSERVED'
+            and checks.get('cli_settings') not in ('PAID_OR_ALTERNATE_ROUTE','UNVERIFIED')
+            and checks.get('shared_adc')!='PRESENT'):
         # Existing quota reader, one read only, no prompt or inference.
         # Recheck executable hash after reading; do not retain raw usage output.
         obs=read_usage(exe,verified_version=VERSION)

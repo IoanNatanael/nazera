@@ -210,6 +210,12 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
             result=blocked('ENGINEERING_RESULT_PERSISTENCE_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
     finally:
         ap._finish_local_mission_control(mid,control)
+    if agy:
+        # A local STOP can arrive after result persistence but before the
+        # active control is removed. No safe-fallback decision may escape it.
+        from aml.stop_control import local_antigravity_stop_fenced
+        if local_antigravity_stop_fenced(store,store.get(mid)):
+            result=_agy_stopped_result(result)
     return attempt,result
 
 
@@ -217,9 +223,10 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
 def _agy_stopped_result(result):
     """Retain the sealed observation, not an accepted stopped execution."""
     from dataclasses import replace
-    if result.reason_code == 'STOP_OR_PAUSE' and result.status == 'UNCERTAIN':
+    state='CANCELLED' if result.effect=='NONE' else 'UNCERTAIN'
+    if result.reason_code == 'STOP_OR_PAUSE' and result.status == state and not result.fallback_safe:
         return result
-    return replace(result, status='UNCERTAIN', fallback_safe=False,
+    return replace(result, status=state, fallback_safe=False,
                    reason_code='STOP_OR_PAUSE', evidence=dict(result.evidence,
                    original_status=result.status, original_reason=result.reason_code,
                    local_stop_fenced=True))
@@ -275,7 +282,7 @@ def record_dispatch_result(ap,mid,attempt,result,*,recovery=False,executor='OPEN
         # individual STOP/PAUSE event. Do not lose the original seal.
         if executor=='ANTIGRAVITY' and local_antigravity_stop_fenced(store,row):
             result=_agy_stopped_result(result)
-            state='UNCERTAIN'
+            state=result.status
             data=redact_obj(asdict(result))
             detail=label+' (not Coordinator acceptance)\n'+json.dumps(data,ensure_ascii=False,indent=2)
         retired=mission_retired(store,mid) or stop_fenced(store,row)
@@ -356,12 +363,9 @@ def reconcile_saved_attempt(ap,mission,cancel):
                 or saved.evidence.get('mission_id')!=mission['id'] or result_bound!=digest):
             return None
         from aml.stop_control import local_antigravity_stop_fenced
-        if saved and saved.reason_code=='STOP_OR_PAUSE':
-            # Saved controller evidence may already be fenced; still prefer
-            # the original exact sealed observation when available.
-            fallback=saved
-        else:
-            fallback=normalize_result(saved,job) if saved else None
+        # Reuse the existing typed normalization for saved controller data.
+        # If available, an exact host seal supplies the original observation.
+        fallback=normalize_result(saved,job) if saved else None
         observed=None
         if not cancel.is_set():
             candidate=recover_host(job,cancel)

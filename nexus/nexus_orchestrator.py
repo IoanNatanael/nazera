@@ -24,7 +24,7 @@ from urllib.request import urlopen
 import nexus_rotation
 from aml.operational import normalize_screen_signals
 from aml.operation_actions import coordinator_execution_paused, mission_retired, is_held, HOLD_PREFIX, REVIEW_PREFIX, review_requested, pending_review_notice, NOTICE_QUEUED_PREFIX, _version
-from aml.stop_control import OperatorStop, stop_fenced
+from aml.stop_control import OperatorStop, stop_fenced, local_antigravity_stop_fenced
 
 from nexus_governance import (
     ACTIVE_STATES,
@@ -274,6 +274,7 @@ class OrchestratorStore:
                     if (
                         resp_txt and r['attempt_id'] and r['attempt_id'] == r['result_attempt_id']
                         and sha256_text(str(r['response'])) == r['result_hash']
+                        and not local_antigravity_stop_fenced(self,dict(r))
                     ):
                         msg = f'Rezultat existent reconciliat ({exec_agent}) după repornire.'
                         self.db.execute(
@@ -2791,7 +2792,8 @@ class AutopilotController:
                     row['state'] not in ('DISPATCHED', 'RUNNING', 'VALIDATING')):
                 return
             verified = (str(row['response'] or '').strip() and row['result_attempt_id'] == attempt
-                        and row['result_hash'] == sha256_text(row['response']))
+                        and row['result_hash'] == sha256_text(row['response'])
+                        and not local_antigravity_stop_fenced(self.store,row))
             state = 'RESULT_READY' if verified else 'UNCERTAIN'
             detail = (f'{reason} în pasul local {attempt}. ' +
                       ('Rezultat existent verificat.' if verified else 'Verificare necesară înainte de orice reluare.'))

@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 from nexus_antigravity_admission import inspect_config, inspect_native, MODEL
 from nexus_antigravity_quota import Observation, Window, VERSION
@@ -37,6 +38,8 @@ class AdmissionFactsTests(unittest.TestCase):
                       NEXUS_USER_DATA_DIR=str(self.data),NEXUS_OPENCODE_PROJECT_CONFIG=str(self.cfg),
                       NEXUS_AGY_QUOTA_EXE=str(self.exe),NEXUS_AGY_QUOTA_VERSION=VERSION,
                       NEXUS_AGY_QUOTA_SHA256=hashlib.sha256(self.exe.read_bytes()).hexdigest())
+        pin=patch('nexus_antigravity_admission.PILOT_EXE_SHA256',self.env['NEXUS_AGY_QUOTA_SHA256'])
+        pin.start(); self.addCleanup(pin.stop)
         self.spec=dict(delivery='LOCAL',source_ref='main',source_commit='a'*40,
                        work_branch='candidate/fixture',tests=[['python','-V']],refresh_source=False)
         self.settings=self.home/'.gemini'/'antigravity-cli'/'settings.json'
@@ -65,6 +68,9 @@ class AdmissionFactsTests(unittest.TestCase):
         self.assertEqual(checks['recovery_root'],'UNTRUSTED_WITH_SHARED_HOST_TOKEN')
 
     def test_identity_change_and_profile_mismatch(self):
+        self.env['NEXUS_AGY_QUOTA_SHA256']='a'*64
+        self.assertEqual(self.check()['cli_identity'],'UNVERIFIED')
+        self.env['NEXUS_AGY_QUOTA_SHA256']=hashlib.sha256(self.exe.read_bytes()).hexdigest()
         self.exe.write_bytes(b'changed')
         self.assertEqual(self.check()['cli_identity'],'UNVERIFIED')
         self.env['HOME']=str(self.root)

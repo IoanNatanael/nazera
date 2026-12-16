@@ -64,6 +64,24 @@ class RotationTests(unittest.TestCase):
         self.desk.register(ROLE,ROOT+'/c/manual')
         self.assertFalse(check()['ok'])
 
+    def test_f02_coordinator_directive_rechecks_open_and_send_context(self):
+        old=ROOT+'/c/coord'
+        self.desk.register('COORDONATOR',old)
+        r=self.begin(role='COORDONATOR',conversation_url=old)['rotation']
+        self.assertTrue(self.context(r,old,'open_authority')['allowed'])
+        permit=self.claim(r)
+        self.assertTrue(permit['granted'])
+        self.store.set_setting('coordinator_communication_directive',json.dumps({'mode':'WAIT_FOR_REPORT'}))
+        self.assertFalse(self.context(r,old,'open_authority')['allowed'])
+        self.assertFalse(self.context(r)['allowed'])
+        self.assertFalse(self.claim(r)['ok'])
+        self.store.set_setting('coordinator_communication_directive',json.dumps({'mode':'NORMAL'}))
+        fresh=self.context(r)
+        self.assertTrue(fresh['allowed'])
+        self.assertEqual(fresh['action_id'],permit['action_id'])
+        self.assertFalse(fresh['sent'])
+        self.assertEqual(self.desk.mapping()['COORDONATOR'],old)
+
     def test_idle_identity_role_snapshot_ack_dedup_and_restart(self):
         self.add('M-093')
         self.store.mark_dispatched('M-093')

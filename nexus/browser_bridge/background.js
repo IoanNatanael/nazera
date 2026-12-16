@@ -118,9 +118,11 @@ async function rotationMessage(msg, sender) {
       return { ok: false, error: "Rol, proiect sau conversație NAZERA neconfirmată." };
     }
     const sourceCurrent=async()=>{
-      const source=await chrome.tabs.get(tab.id);
-      return source.windowId===tab.windowId && rotationUrl(source.url)===old &&
-        (!source.pendingUrl || rotationUrl(source.pendingUrl)===old);
+      try {
+        const source=await chrome.tabs.get(tab.id);
+        return source.windowId===tab.windowId && rotationUrl(source.url)===old &&
+          (!source.pendingUrl || rotationUrl(source.pendingUrl)===old);
+      } catch (_) {return false;}
     };
     if (!await sourceCurrent()) {
       return { ok: false, error: "Fila sursă s-a schimbat." };
@@ -158,6 +160,7 @@ async function rotationMessage(msg, sender) {
       await save();
     }
     if (record.state === "bound") {
+      if (!await sourceCurrent()) return denied;
       const current = await chrome.tabs.get(record.tab_id);
       const destination = rotationUrl(current.pendingUrl || current.url);
       if (current.windowId !== record.window_id ||
@@ -165,7 +168,7 @@ async function rotationMessage(msg, sender) {
         return { ok: false, error: "Destinația filei noi s-a schimbat." };
       }
       if (destination === "about:blank") {
-        if (!await sourceCurrent() || !await rotationAuthority({...record,binding:record.binding||record.rotation_id},old,"open_authority"))
+        if (!await rotationAuthority({...record,binding:record.binding||record.rotation_id},old,"open_authority"))
           return denied; // keep the exact bound blank tab for later continuation
         await chrome.tabs.update(record.tab_id, { url: project });
       }
@@ -255,8 +258,8 @@ async function rotationMessage(msg, sender) {
     if (!await rotationAuthority(record,from)) return {ok:true,granted:false};
     record.focused=true;
     await save();
-    const latest=await chrome.tabs.get(tab.id);
-    if (latest.windowId!==record.window_id || rotationUrl(latest.url)!==from ||
+    const latest=await chrome.tabs.get(tab.id).catch(()=>null);
+    if (!latest || latest.windowId!==record.window_id || rotationUrl(latest.url)!==from ||
         (latest.pendingUrl && rotationUrl(latest.pendingUrl)!==from) ||
         !await rotationAuthority(record,from)) {
       // No focus call made; preserve eligibility on resumption.

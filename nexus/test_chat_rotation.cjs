@@ -112,6 +112,9 @@ function fixture(){
       if(s.loseMapping){s.loseMapping=false;return lost();}
       return respond(state());
     }
+    if(p.stage==="context" && s.phase==="attempted" && s.loseFinalContext){
+      s.loseFinalContext=false;return lost();
+    }
     if(p.stage==="prepared"){if(!s.allowed)return respond({ok:false});s.prepared=true;}
     if(p.stage==="submitted"){if(p.new_url!==target||p.user_msg_id!=="u1"||p.prompt!==prompt)return respond({ok:false});s.submitted=p;}
     if(p.stage==="rename_attempt"){
@@ -293,9 +296,9 @@ test("F02: STOP/PAUSE or coordinator directive during ARM suppresses click; own 
 test("F02: final context unavailable after ARM does not click or replay uncertain effects",async()=>{
   const s=fixture();s.land();s.suspendArm=true;
   const run=s.make().resume();await waitFixture(()=>s.armWaiting);
-  // A stale association/role may cause rejection, represented here as no
-  // current authority. Python integration checks real ledger decisions.
-  s.allowed=false;s.releaseArm();await run;
+  s.loseFinalContext=true;s.releaseArm();
+  await assert.rejects(run);
   assert.equal(s.clicked,0);assert.equal(s.phase,"prepared");
-  s.advance();await s.make().resume();assert.equal(s.clicked,0);
+  s.allowed=false;s.advance();await s.make().resume();assert.equal(s.clicked,0);
+  s.allowed=true;s.advance();await s.make().resume();assert.equal(s.clicked,1);
 });

@@ -2303,7 +2303,7 @@ class AutopilotController:
         if (
             not mission
             or mission.get("state") not in ("DISPATCHED", "RUNNING")
-            or (mission.get("actual_executor") or mission.get("agent")) not in ("OLLAMA_LOCAL", "NEMOTRON", "OPENCODE")
+            or (mission.get("actual_executor") or mission.get("agent")) not in ("OLLAMA_LOCAL", "NEMOTRON", "OPENCODE", "ANTIGRAVITY")
             or (attempt_id and mission.get("attempt_id") != attempt_id)
         ):
             return None
@@ -2343,6 +2343,8 @@ class AutopilotController:
                 control["cancel_event"].set()
         self.store.log(mission_id, "LOCAL_MISSION_PAUSE_REQUESTED", attempt_id)
         if control.get("terminal_pause"):
+            if control.get("executor") == "ANTIGRAVITY":
+                return {"ok": True, "status": "PAUSE_REQUESTED", "message": "Antigravity: oprire solicitată; efectele necesită reconciliere."}
             return {"ok": True, "status": "PAUSE_REQUESTED", "message": "OpenCode: oprire sigură solicitată; dovezile se păstrează. Reluarea necesită reconciliere."}
         return {"ok": True, "status": "PAUSE_REQUESTED", "message": "Pauza va fi aplicată la următorul punct sigur."}
 
@@ -2351,6 +2353,8 @@ class AutopilotController:
         if control is None:
             return {"ok": False, "status": "STALE", "message": "Execuția locală nu mai este activă; nicio modificare."}
         if control.get("terminal_pause"):
+            if control.get("executor") == "ANTIGRAVITY":
+                return {"ok": False, "status": "UNSUPPORTED", "message": "Antigravity nu reia automat o încercare oprită; Coordonatorul reconciliază efectele."}
             return {"ok": False, "status": "UNSUPPORTED", "message": "OpenCode nu reia automat o încercare oprită; Coordonatorul reconciliază efectele."}
         if not control.get("supports_pause", True):
             return {"ok": False, "status": "UNSUPPORTED", "message": "CLI-ul Nemotron nu expune pauză sigură la punct intermediar."}
@@ -2427,13 +2431,17 @@ class AutopilotController:
             self.quota = state
 
     def limits_due(self):
-        return not self._limits_guard.locked() and time.monotonic() >= self._next_limits
+        from nexus_antigravity_executor import limits_due as agy_limits_due
+        return not self._limits_guard.locked() and (time.monotonic() >= self._next_limits or agy_limits_due(self))
 
     def _check_limits(self):
         if not self._limits_guard.acquire(False):
             return
         try:
-            self._refresh_limits()
+            from nexus_antigravity_executor import enabled as agy_enabled, refresh_limits as refresh_agy_limits
+            if not agy_enabled(self.store) or time.monotonic() >= self._next_limits:
+                self._refresh_limits()
+            refresh_agy_limits(self)
         finally:
             self._limits_guard.release()
 
@@ -2548,6 +2556,9 @@ class AutopilotController:
                 from nexus_operational_requests import compact_quota_summary
                 text += '\n\n' + compact_quota_summary(
                     self.store, dict(self.quota), self.codex_blocked_until, stamp)
+                from nexus_antigravity_executor import enabled as agy_enabled, summary as agy_summary
+                if agy_enabled(self.store):
+                    text += '\n- ' + agy_summary(self, stamp)
             except Exception:
                 text += '\n\nCote executori: UNKNOWN (telemetrie indisponibilă).'
         report = {'id':report_id,'text':text,'mission_ids':mission_ids,'ts':stamp,
@@ -2805,7 +2816,7 @@ class AutopilotController:
                 return 0
             self._engineering_recovery_next=now+60
         rows=[m for m in self.store.list_missions('UNCERTAIN',include_local_chat=False)
-              if m.get('actual_executor')=='OPENCODE' and m.get('attempt_id')]
+              if m.get('actual_executor') in ('OPENCODE','ANTIGRAVITY') and m.get('attempt_id')]
         if not rows:
             return 0
         # Rotate a bounded batch so absent journal evidence does not starve
@@ -2823,14 +2834,18 @@ class AutopilotController:
                 break
             result=reconcile_saved_attempt(self,row,ReadCancel())
             if result is not None:
-                changed+=bool(record_dispatch_result(self,row['id'],row['attempt_id'],result,recovery=True))
+                if row['actual_executor']=='ANTIGRAVITY':
+                    changed+=bool(record_dispatch_result(self,row['id'],row['attempt_id'],result,recovery=True,executor='ANTIGRAVITY'))
+                else:
+                    changed+=bool(record_dispatch_result(self,row['id'],row['attempt_id'],result,recovery=True))
                 continue
             with self.store._lock:
                 current=self.store.get(row['id'])
                 if (not current or current['attempt_id']!=row['attempt_id'] or current['state']!='UNCERTAIN'
                         or current.get('response') or mission_retired(self.store,row['id'])):
                     continue
-                note='Dovada finală a încercării OpenCode lipsește sau nu este verificabilă; păstrez UNCERTAIN, fără reexecuție.'
+                name='Antigravity' if row['actual_executor']=='ANTIGRAVITY' else 'OpenCode'
+                note=f'Dovada finală a încercării {name} lipsește sau nu este verificabilă; păstrez UNCERTAIN, fără reexecuție.'
                 if note not in (current.get('error') or ''):
                     self.store.record_result(row['id'],'',state='UNCERTAIN',
                         error=((current.get('error') or '')+' '+note).strip())
@@ -2879,7 +2894,7 @@ class AutopilotController:
                     if attempt:
                         record_dispatch_result(self,mid,attempt,outcome)
                 return
-            if re.search(r'(?i)\b(?:only\s+(?:opencode|gemini|ornith)|exclusiv\s+(?:opencode|gemini|ornith)|doar\s+(?:opencode|gemini|ornith))\b', m['prompt']):
+            if re.search(r'(?i)\b(?:only|exclusiv|doar)\s+(?:opencode|gemini|ornith|antigravity|agy)\b', m['prompt']):
                 self.store.record_result(mid, '', state='BLOCKED', error='COORDINATOR_EXECUTOR_CONFLICT')
                 self.on_change()
                 return
@@ -3042,6 +3057,30 @@ class AutopilotController:
                 self.store.log(mid, 'CODEX_UNAVAILABLE', reason_msg)
                 self.store.add_chat_msg(mid, 'err', 'Codex indisponibil: ' + reason_msg)
                 local_task = execution_mode(m, required=bool(required))=='ENGINEERING'
+                # Experimental slot, within the existing route and attempt owner.
+                # Production M161 preflight always blocks an agent launch.
+                agy_reason=''
+                from nexus_antigravity_executor import enabled as agy_enabled, preflight as agy_preflight
+                if agy_enabled(self.store):
+                    agy_reason=agy_preflight(self,m,'ENGINEERING' if local_task else 'TEXT',required=bool(required))
+                    if agy_reason is None:
+                        replacement,outcome=dispatch_engineering(
+                            self,m,cancel_event,replaces_attempt=attempt_id,executor='ANTIGRAVITY',
+                            reallocation_reason='Codex indisponibil: '+reason_msg,mode='ENGINEERING')
+                        if replacement:
+                            attempt_id=replacement
+                        if not (outcome.status=='BLOCKED' and outcome.effect=='NONE' and outcome.fallback_safe):
+                            if replacement:
+                                record_dispatch_result(self,mid,attempt_id,outcome,executor='ANTIGRAVITY')
+                            return
+                        agy_reason=outcome.reason_code
+                    self.store.log(mid,'AGY_FALLBACK_SKIPPED',agy_reason)
+                    self.store.add_chat_msg(mid,'err','Antigravity indisponibil: '+agy_reason)
+                chain_prefix='Codex: '+reason_msg+(' | Antigravity: '+agy_reason if agy_reason else '')
+                if cancel_event.is_set():
+                    self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
+                    self.on_change()
+                    return
                 if re.search(r'(?i)\b(?:no\s+(?:opencode|gemini)|f[aă]r[aă]\s+(?:opencode|gemini)|nu\s+realoca\s+(?:spre|la)\s+(?:opencode|gemini))\b',m['prompt']):
                     op_reason='OPENCODE_EXCLUDED_BY_MANDATE'
                 elif not local_task and self.store.get_setting('opencode_text_fallback','0')!='1':
@@ -3049,7 +3088,7 @@ class AutopilotController:
                 else:
                     replacement,outcome=dispatch_engineering(
                         self,m,cancel_event,replaces_attempt=attempt_id,
-                        reallocation_reason='Codex indisponibil: '+reason_msg,
+                        reallocation_reason=('Codex indisponibil: '+reason_msg if not agy_reason else chain_prefix),
                         mode='ENGINEERING' if local_task else 'TEXT')
                     if not replacement:
                         return
@@ -3066,7 +3105,7 @@ class AutopilotController:
                         return
                 if local_task:
                     self.store.record_result(mid,'',state='BLOCKED',
-                                             error='Codex: '+reason_msg+' | OpenCode: '+op_reason+
+                                             error=chain_prefix+' | OpenCode: '+op_reason+
                                                    ' | Ornith: pinned engineering scope unsupported.')
                     self.on_change()
                     return
@@ -3080,7 +3119,7 @@ class AutopilotController:
                 self.store.add_chat_msg(mid, 'err', 'OpenCode indisponibil: ' + op_reason)
                 self._set_status(f'OpenCode indisponibil [{mid}]: {op_reason}')
                 self.on_change()
-                chain = 'Codex: ' + reason_msg + ' | OpenCode: ' + op_reason
+                chain = chain_prefix + ' | OpenCode: ' + op_reason
                 if required or not self.store.local_fallback_allowed() or re.search(
                         r'(?i)\b(?:no\s+(?:ollama|ornith)|f[aă]r[aă]\s+(?:ollama|ornith)|nu\s+realoca\s+(?:spre|la)\s+(?:ollama|ornith))\b', m['prompt']):
                     full_error = chain + ' | Ornith: rezervă locală dezactivată sau interzisă prin mandat.'

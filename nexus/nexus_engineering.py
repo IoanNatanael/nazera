@@ -92,7 +92,7 @@ def execution_mode(m, required=False):
     return 'ENGINEERING'
 
 
-def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=None):
+def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=None,executor='OPENCODE'):
     """Claim the existing ledger attempt, run M149, and return a typed outcome.
 
     A fallback caller may continue ONLY on a proven no-effect eligible block.
@@ -107,6 +107,15 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
     from nexus_redaction import redact_obj, redact_secrets
     store,mid=ap.store,m['id']
     mode=mode or execution_mode(m)
+    if executor not in ('OPENCODE','ANTIGRAVITY'):
+        raise ValueError('Unsupported engineering executor')
+    agy = None
+    if executor=='ANTIGRAVITY':
+        import nexus_antigravity_executor as agy
+        reason=agy.preflight(ap,m,mode)
+        if reason:
+            return None,blocked(reason,True)
+        run_host=agy.run_host
     def fenced():
         row=store.get(mid)
         return (not row or coordinator_execution_paused(store)
@@ -116,7 +125,8 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
         return None,blocked('STOP_OR_PAUSE',status='CANCELLED')
     if not is_coordinator_source(m.get('source')):
         return None,blocked('MANDATE_AUTHORITY_MISMATCH')
-    attempt=store.mark_dispatched(mid,'OpenCode · project engineering',actual_executor='OPENCODE',
+    label='Antigravity · project engineering' if agy else 'OpenCode · project engineering'
+    attempt=store.mark_dispatched(mid,label,actual_executor=executor,
                                   replaces_attempt=replaces_attempt,reallocation_reason=reallocation_reason)
     if not attempt:
         return None,blocked('ATTEMPT_NOT_CLAIMED')
@@ -124,15 +134,18 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
     control=dict(attempt_id=attempt,pause_event=threading.Event(),cancel_event=threading.Event(),
                  interventions=[],started_at=time.time(),supports_pause=True,
                  supports_stop=True,supports_intervention=False,terminal_pause=True)
+    if agy:
+        control['executor']=executor
     with ap._lock:
         ap._local_mission_controls[mid]=control
     def attempt_lost():
         row=store.get(mid)
         return (not row or row.get('attempt_id')!=attempt
-                or row.get('actual_executor')!='OPENCODE'
+                or row.get('actual_executor')!=executor
                 or row.get('state') not in ('DISPATCHED','RUNNING'))
     combined=CombinedCancel(cancel.is_set,fenced,attempt_lost,control['cancel_event'].is_set,control['pause_event'].is_set)
     result=blocked('ENGINEERING_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
+    job=dict(mission_id=mid,attempt_id=attempt)
     try:
         # Dependencies that are not in the authorized source tree cannot be
         # silently copied into a Gemini workspace.
@@ -153,24 +166,33 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
                 job=dict(mission_id=mid,attempt_id=attempt,scope=m['scope'],prompt=m['prompt'],
                          model=m.get('model','default') if m['agent']=='OPENCODE' else 'default',
                          deadline=time.time()+3600,mode=mode)
+                if agy:
+                    job['executor']=executor
                 # Record the exact dispatch identity for recovery; this is
                 # metadata in the existing store, not a second authority ledger.
                 with store._lock, store.db:
                     store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
                         [('engineering_job:'+attempt,json.dumps(job,ensure_ascii=False)),
                          ('engineering_job_digest:'+attempt,job_digest(job))])
-                store.log(mid,'OPENCODE_STARTED',attempt+' '+mode)
-                ap._set_status(f'OpenCode · Gemini execută {mid}')
+                store.log(mid,'AGY_ADAPTER_ENTERED' if agy else 'OPENCODE_STARTED',attempt+' '+mode)
+                ap._set_status(f'{label}: {mid}' if agy else f'OpenCode · Gemini execută {mid}')
                 ap.on_change()
                 result=run_host(job,combined)
     except HostBlocked as exc:
         result=blocked(exc.code,exc.fallback)
     except Exception:
         result=blocked('ENGINEERING_EXECUTION_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
+    if agy:
+        try:
+            result=agy.normalize_result(result,job)
+        except Exception:
+            from nexus_opencode_project import Result
+            result=Result('UNCERTAIN','UNKNOWN',False,'AGY_RESULT_IDENTITY_UNKNOWN',
+                          provider='antigravity',evidence=dict(mission_id=mid,attempt_id=attempt))
     if combined.is_set():
         # A confirmed result remains available as evidence, but must not be
         # reported as accepted/completed after withdrawal or STOP.
-        result=replace(result,status='CANCELLED',fallback_safe=False,
+        result=replace(result,status='UNCERTAIN' if agy and result.effect!='NONE' else 'CANCELLED',fallback_safe=False,
                        reason_code='STOP_OR_PAUSE',evidence=dict(result.evidence,original_status=result.status,
                        original_reason=result.reason_code))
     try:
@@ -180,13 +202,18 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
                 [('engineering_result:'+attempt,json.dumps(data,ensure_ascii=False)),
                  ('engineering_result_job_digest:'+attempt,store.get_setting('engineering_job_digest:'+attempt,'') or '')])
     except Exception:
-        result=blocked('ENGINEERING_RESULT_PERSISTENCE_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
+        if agy:
+            from nexus_opencode_project import Result
+            result=Result('UNCERTAIN','UNKNOWN',False,'AGY_RESULT_PERSISTENCE_UNKNOWN',
+                          provider='antigravity',evidence=dict(result.evidence))
+        else:
+            result=blocked('ENGINEERING_RESULT_PERSISTENCE_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
     finally:
         ap._finish_local_mission_control(mid,control)
     return attempt,result
 
 
-def record_dispatch_result(ap,mid,attempt,result,*,recovery=False):
+def record_dispatch_result(ap,mid,attempt,result,*,recovery=False,executor='OPENCODE'):
     """Normal mission result/report pipeline; fence stale attempt writes."""
     from dataclasses import asdict
     from nexus_redaction import redact_obj
@@ -199,7 +226,8 @@ def record_dispatch_result(ap,mid,attempt,result,*,recovery=False):
     if result.status=='SUCCESS' and result.effect!='CONFIRMED':
         state='UNCERTAIN'
     data=redact_obj(asdict(result))
-    label='Gemini text-only (no engineering)' if result.evidence.get('delivery')=='TEXT_ONLY' else 'OpenCode/Gemini — engineering evidence'
+    label=('Antigravity — candidate evidence, not independently validated' if executor=='ANTIGRAVITY' else
+           'Gemini text-only (no engineering)' if result.evidence.get('delivery')=='TEXT_ONLY' else 'OpenCode/Gemini — engineering evidence')
     detail=label+' (not Coordinator acceptance)\n'+json.dumps(
         data,ensure_ascii=False,indent=2)
     if result.reason_code.startswith('COORDINATOR_'):
@@ -207,10 +235,17 @@ def record_dispatch_result(ap,mid,attempt,result,*,recovery=False):
     store=ap.store
     with store._lock:
         row=store.get(mid)
-        if not row or row['attempt_id']!=attempt or row['actual_executor']!='OPENCODE':
+        if not row or row['attempt_id']!=attempt or row['actual_executor']!=executor:
             if not recovery:
-                store.log(mid,'OPENCODE_RESULT_RETAINED',attempt+': '+result.reason_code)
+                store.log(mid,executor+'_RESULT_RETAINED',attempt+': '+result.reason_code)
             return False
+        if executor=='ANTIGRAVITY':
+            # Only the existing dispatch/recovery store can bind this evidence.
+            if (result.provider!='antigravity' or result.evidence.get('mission_id')!=mid
+                    or result.evidence.get('attempt_id')!=attempt):
+                return False
+            if state=='RESULT_READY':
+                state='UNCERTAIN'
         retired=mission_retired(store,mid) or stop_fenced(store,row)
         if recovery:
             if row['state']!='UNCERTAIN':
@@ -219,12 +254,15 @@ def record_dispatch_result(ap,mid,attempt,result,*,recovery=False):
                 state='UNCERTAIN'
                 detail+='\nMandat închis/oprit; dovezi tardive numai pentru informare, fără reactivare.'
         elif retired or row['state'] not in ('DISPATCHED','RUNNING'):
-            store.log(mid,'OPENCODE_RESULT_RETAINED',attempt+': '+result.reason_code)
+            store.log(mid,executor+'_RESULT_RETAINED',attempt+': '+result.reason_code)
             return False
         error=None if state=='RESULT_READY' else result.reason_code
         if row.get('response')==detail and row.get('error')==error and row['state']==state:
             return False
-        store.record_result(mid,detail,state=state,error=error)
+        if executor=='ANTIGRAVITY':
+            store.record_result(mid,detail,state=state,error=error,session_id=data['evidence'].get('session_id',''))
+        else:
+            store.record_result(mid,detail,state=state,error=error)
     ap.on_change()
     return True
 
@@ -241,7 +279,8 @@ def reconcile_saved_attempt(ap,mission,cancel):
     from nexus_governance import is_coordinator_source
     store=ap.store
     attempt=mission.get('attempt_id')
-    if not attempt or mission.get('actual_executor')!='OPENCODE' or not is_coordinator_source(mission.get('source')):
+    executor=mission.get('actual_executor')
+    if not attempt or executor not in ('OPENCODE','ANTIGRAVITY') or not is_coordinator_source(mission.get('source')):
         return None
 
     def valid_result(raw):
@@ -274,6 +313,17 @@ def reconcile_saved_attempt(ap,mission,cancel):
             return None
         saved=valid_result(json.loads(store.get_setting('engineering_result:'+attempt) or '{}'))
     except (ValueError,TypeError,KeyError):
+        return None
+    if executor=='ANTIGRAVITY':
+        # No AGY host journal/continuation mechanism has been qualified.
+        # Recover exact already-conserved evidence only; never invoke OpenCode.
+        if (job.get('executor')!=executor or bound!=digest or result_bound!=digest
+                or not saved or saved.provider!='antigravity' or saved.evidence.get('attempt_id')!=attempt
+                or saved.evidence.get('mission_id')!=mission['id']):
+            return None
+        from nexus_antigravity_executor import normalize_result
+        return normalize_result(saved,job)
+    if job.get('executor') not in (None,'OPENCODE'):
         return None
     if saved and saved.status!='UNCERTAIN' and saved.effect!='UNKNOWN':
         return saved

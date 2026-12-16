@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import select
 import stat
 import subprocess
 import sys
@@ -671,6 +672,47 @@ def recover_host(job,cancel):
     return recover(job,config or default_config())
 
 
+def _read_host_job(fd):
+    """One bounded newline-delimited job; no BufferedReader read-ahead."""
+    raw = bytearray()
+    end = time.monotonic() + 20
+    os.set_blocking(fd, False)
+    while len(raw) < 500001:
+        remaining = end - time.monotonic()
+        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+            raise SystemExit(2)
+        try:
+            chunk = os.read(fd, min(65536, 500001-len(raw)))
+        except BlockingIOError:
+            continue
+        if not chunk:
+            raise SystemExit(2)
+        raw.extend(chunk)
+        newline = raw.find(b"\n")
+        if newline >= 0:
+            if newline + 1 > 500000:
+                raise SystemExit(2)
+            return json.loads(raw[:newline+1]), bool(raw[newline+1:])
+    raise SystemExit(2)
+
+
+def _watch_parent(fd, cancel, finished):
+    # Parent sends exactly one job and keeps the pipe open. EOF or further
+    # bytes revoke the attempt. No buffered I/O or unbounded blocking read.
+    try:
+        while not finished.is_set():
+            if not select.select([fd], [], [], .1)[0]:
+                continue
+            try:
+                os.read(fd, 1)
+            except BlockingIOError:
+                continue
+            cancel.set()
+            return
+    except (OSError, ValueError):
+        cancel.set()
+
+
 def main():
     global _WINDOWS_LEDGER_BINDING
     if len(sys.argv) not in (3,4) or sys.argv[1] not in ("--host","--recover"):
@@ -680,23 +722,29 @@ def main():
         if sys.argv[1]!="--host" or not is_wsl():
             raise SystemExit(2)
         _WINDOWS_LEDGER_BINDING=json.loads(sys.argv[3])
-    raw=sys.stdin.buffer.readline(500001)
-    if not raw or len(raw)>500000:
+    # This entrypoint runs on native POSIX/WSL, not the Windows parent.
+    if os.name!="posix":
         raise SystemExit(2)
-    job=json.loads(raw)
+    fd=sys.stdin.fileno()
+    job,extra=_read_host_job(fd)
     config=sys.argv[2] or default_config()
     if sys.argv[1]=="--recover":
         from nexus_opencode_recovery import recover
         print(json.dumps(asdict(recover(job,config)),ensure_ascii=False),flush=True)
         return
     cancel=threading.Event()
-    def watch():
-        # Windows parent keeps pipe open for lifetime of the attempt.
-        # EOF (including host crash) cancels; no execution is restarted.
-        sys.stdin.buffer.read(1)
+    finished=threading.Event()
+    if extra:
         cancel.set()
-    threading.Thread(target=watch,daemon=True).start()
-    result=execute_host(job,config,cancel)
+    watcher=threading.Thread(target=_watch_parent,args=(fd,cancel,finished),daemon=True)
+    watcher.start()
+    try:
+        result=execute_host(job,config,cancel)
+    finally:
+        finished.set()
+        watcher.join(timeout=1)
+    if watcher.is_alive():
+        raise SystemExit(2)
     print(json.dumps(asdict(result),ensure_ascii=False),flush=True)
 
 

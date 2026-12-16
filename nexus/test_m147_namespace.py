@@ -126,7 +126,7 @@ class NamespaceTests(unittest.TestCase):
         script = (
             "import json,os,sys,socket,subprocess,urllib.request\n"
             "from pathlib import Path\n"
-            "if '--version' in sys.argv:\n Path('/out/stage').write_text('version'); print('fixture'); sys.exit(0)\n"
+            "if '--version' in sys.argv:\n Path('/tmp/.config/opencode').mkdir(parents=True,exist_ok=True); Path('/out/stage').write_text('version'); print('fixture'); sys.exit(0)\n"
             "Path('/out/stage').write_text('cli-started')\n"
             "assert not Path(" + repr(str(outside)) + ").exists()\n"
             "assert 'M147_HOST_SECRET' not in os.environ\n"
@@ -161,7 +161,7 @@ class NamespaceTests(unittest.TestCase):
         script = (
             "import sys,time,subprocess\n"
             "from pathlib import Path\n"
-            "if '--version' in sys.argv:\n Path('/out/stage').write_text('version'); print('fixture'); sys.exit(0)\n"
+            "if '--version' in sys.argv:\n Path('/tmp/.config/opencode').mkdir(parents=True,exist_ok=True); Path('/out/stage').write_text('version'); print('fixture'); sys.exit(0)\n"
             "subprocess.Popen(['/usr/bin/python3','-c',"
             "'import time; from pathlib import Path; time.sleep(5); Path(\"child-survived\").touch()'])\n"
             "Path('child-started').touch()\n"

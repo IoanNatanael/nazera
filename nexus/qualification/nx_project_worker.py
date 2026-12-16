@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -99,6 +100,31 @@ def observe_delta(base):
     return count
 
 
+def write_config(home, cfg):
+    # The trusted CLI's --version may already have created this directory.
+    # Accept real directories only; never follow an unexpected config link.
+    for directory in (home.parent, home):
+        directory.mkdir(exist_ok=True)
+        if directory.is_symlink() or not directory.is_dir():
+            raise RuntimeError("invalid ephemeral config directory")
+    target = home / "opencode.json"
+    if target.exists() or target.is_symlink():
+        if not stat.S_ISREG(target.lstat().st_mode):
+            raise RuntimeError("invalid ephemeral config file")
+    # Replace, rather than truncate, any regular file left by --version.
+    # This also avoids writing through an existing hard link.
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=home,
+                                         delete=False) as stream:
+            temp = Path(stream.name)
+            json.dump(cfg, stream)
+        os.replace(temp, target)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
 def main():
     if socket.if_nameindex() != [(1, "lo")] or any(Path(p).exists() for p in
             ("/mnt/c", "/home", "/root", "/run", "/etc/passwd")):
@@ -126,8 +152,7 @@ def main():
                            {"action": "webfetch", "resource": "*", "effect": "deny"},
                            {"action": "websearch", "resource": "*", "effect": "deny"}]}
     home = Path("/tmp/.config/opencode")
-    home.mkdir(parents=True)
-    (home / "opencode.json").write_text(json.dumps(cfg), encoding="utf-8")
+    write_config(home, cfg)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     # Full project is the actual cwd. No snapshot/write-list/command allowlist.
     prompt = (job["prompt"] + "\nWork on the assigned branch. Run relevant tests, "

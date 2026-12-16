@@ -66,7 +66,7 @@ def pending(store, role, url):
     if not raw:
         return False
     record = json.loads(raw)
-    return record['old_url'] == url and not record.get('done')
+    return url in (record.get('old_url'),record.get('new_url')) and not record.get('done')
 
 
 def _check(bridge, role, old):
@@ -193,7 +193,7 @@ def _destination(r, url):
 
 def _observe(r, body, url):
     if (not r.get('intent') or not _destination(r,url) or body.get('prompt') != r['prompt']
-            or not MESSAGE.fullmatch(str(body.get('user_msg_id') or ''))):
+            or not isinstance(body.get('user_msg_id'),str) or not MESSAGE.fullmatch(body['user_msg_id'])):
         raise ValueError('Tura inițială nu este confirmată.')
     observed = dict(url=url,user_msg_id=body['user_msg_id'])
     if r.get('submitted') and r['submitted'] != observed:
@@ -208,6 +208,7 @@ def context(bridge, body, *, claim=False):
     with ap._lock, store._lock:
         r = _load(bridge, body)
         url = body.get('page_url')
+        before = json.dumps(r,sort_keys=True)
         _bind(r, body, url)
         current = bridge.desk.mapping().get(r['role'])
         stage = body.get('stage','context')
@@ -239,6 +240,8 @@ def context(bridge, body, *, claim=False):
                     store.log(None,'CHAT_TITLE_PENDING',r['role']+' · asociere confirmată, titlu neconfirmat')
             elif stage != 'context':
                 raise ValueError('Etapă invalidă.')
+            if before != json.dumps(r,sort_keys=True):
+                _save(store,r)
             return dict(ok=True,done=True,allowed=allowed,title=r['role'],granted=granted,
                         rename_status=r.get('rename_status','PENDING'),
                         rename_attempts=r.get('rename_attempts',0),rename_limit=RENAME_LIMIT)
@@ -287,7 +290,8 @@ def context(bridge, body, *, claim=False):
                 store.log(None,'CHAT_ROTATION_DIAGNOSTIC',r['role']+' · '+code)
         elif stage != 'context':
             raise ValueError('Etapă invalidă.')
-        _save(store,r)
+        if before != json.dumps(r,sort_keys=True):
+            _save(store,r)
         return dict(ok=True,granted=granted,allowed=allowed,sent=bool(r.get('submitted')),
                     intent=bool(r.get('intent')),legacy=legacy,action_id=r.get('action_id'),
                     prompt=r['prompt'],ack=r['ack'],title=r['role'])
@@ -305,7 +309,8 @@ def finish(bridge, body):
                 or body.get('reply') != r['ack'] or body.get('prompt') != r['prompt']
                 or r.get('submitted') != dict(url=new,user_msg_id=body.get('user_msg_id'))
                 or body.get('msg_id') == body.get('user_msg_id')
-                or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,180}', str(body.get('msg_id') or ''))):
+                or not isinstance(body.get('msg_id'),str) or not MESSAGE.fullmatch(body['msg_id'])
+                or (r.get('msg_id') and r['msg_id'] != body['msg_id'])):
             raise ValueError('Nu există o confirmare completă a identității în noul chat NAZERA.')
         current = bridge.desk.mapping().get(role)
         if r.get('done'):

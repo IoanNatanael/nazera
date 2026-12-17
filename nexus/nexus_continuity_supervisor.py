@@ -168,6 +168,9 @@ def restore_unsent_report(store,report,old,marker_key,marker_value):
             return False
         if report.get('id')!=old.get('id') or report.get('text')!=old.get('text') or report.get('result_versions')!=old.get('result_versions'):
             return False
+        if any(mission_retired(store,mid) or not store.get(mid) or store.get(mid).get('archived')
+               for mid in report.get('mission_ids') or []):
+            return False
         store.db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
                          ('retry_source:'+rid,json.dumps(old,ensure_ascii=False)))
         store.db.execute('DELETE FROM settings WHERE key=?',('deferred_report:'+rid,))
@@ -250,7 +253,7 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
         # Avoid occupying the report slot for an ordinary consultation when
         # a genuine result can be delivered instead.
         ready=[m for m in rows if m['state'] in ('RESULT_READY','FAILED','BLOCKED','CANCELLED','UNCERTAIN')
-               and not store.report_held(m) and not (m['state']=='CANCELLED' and mission_retired(store,m['id']) and not m.get('attempt_id'))]
+               and not store.report_held(m) and not mission_retired(store,m['id'])]
         if ready:
             return False
         from nexus_operational_directives import outbound_allowed

@@ -23,7 +23,7 @@ from urllib.request import urlopen
 
 import nexus_rotation
 from aml.operational import normalize_screen_signals
-from aml.operation_actions import coordinator_execution_paused, mission_retired, is_held, HOLD_PREFIX, REVIEW_PREFIX, review_requested, pending_review_notice, NOTICE_QUEUED_PREFIX, _version
+from aml.operation_actions import coordinator_execution_paused, mission_retired, withdrawn_uncertain_authorized, visible_operational_issue, is_held, HOLD_PREFIX, REVIEW_PREFIX, review_requested, pending_review_notice, NOTICE_QUEUED_PREFIX, _version
 from aml.stop_control import OperatorStop, stop_fenced, local_antigravity_stop_fenced
 
 from nexus_governance import (
@@ -370,16 +370,22 @@ class OrchestratorStore:
             row = self.db.execute('SELECT * FROM missions WHERE id=?', (mission_id,)).fetchone()
             return dict(row) if row else None
 
-    def list_missions(self, state=None, *, include_local_chat=True):
+    def list_missions(self, state=None, *, include_local_chat=True, include_archived=False):
+        """Active/default inventory excludes archives; explicit history includes them."""
         with self._lock:
+            conditions = []
+            args = []
             if state:
-                rows = self.db.execute(
-                    'SELECT * FROM missions WHERE state=? ORDER BY created DESC, id',
-                    (state,),
-                ).fetchall()
-            else:
-                rows = self.db.execute('SELECT * FROM missions ORDER BY created DESC, id').fetchall()
-            return [dict(r) for r in rows if include_local_chat or r['source'] not in ('ui:local_chat', 'chat_ui')]
+                conditions.append('state=?')
+                args.append(state)
+            if not include_archived:
+                conditions.append('COALESCE(archived,0)=0')
+            where = (' WHERE ' + ' AND '.join(conditions)) if conditions else ''
+            rows = self.db.execute(
+                'SELECT * FROM missions' + where + ' ORDER BY created DESC, id', args
+            ).fetchall()
+            return [dict(r) for r in rows
+                    if include_local_chat or r['source'] not in ('ui:local_chat', 'chat_ui')]
 
     def list_events(self, limit=100):
         with self._lock:
@@ -559,6 +565,16 @@ class OrchestratorStore:
 
     def set_mission_meta(self, mission_id, *, pinned=None, archived=None, chat_mode=None, title=None):
         with self._lock:
+            row = self.get(mission_id)
+            if archived is not None and row and row['source'] not in ('ui:local_chat','chat_ui'):
+                if row['state'] == 'UNCERTAIN':
+                    if archived:
+                        self.archive_withdrawn_uncertain(mission_id)
+                        archived = None
+                    elif row.get('archived'):
+                        raise ValueError('Misiunea UNCERTAIN retrasă nu poate fi reactivată prin metadate.')
+                elif archived and row['state'] in ('DISPATCHED','RUNNING','VALIDATING'):
+                    raise ValueError('Nu poți ascunde o execuție încă activă.')
             with self.db:
                 if pinned is not None:
                     self.db.execute('UPDATE missions SET pinned=? WHERE id=?', (int(bool(pinned)), mission_id))
@@ -929,6 +945,8 @@ class OrchestratorStore:
             row = self.db.execute('SELECT * FROM missions WHERE id=?', (mission_id,)).fetchone()
             if not row:
                 raise ValueError('Misiune inexistentă.')
+            if mission_retired(self, mission_id) or row['archived']:
+                raise ValueError('Misiune retrasă sau arhivată: rezultatul tardiv nu reautorizează execuția.')
             if stop_fenced(self, row):
                 raise ValueError('Stop individual: rezultatul necesită verificare manuală.')
             late = bool(reconciliation_attempt and row['state'] == 'UNCERTAIN' and row['attempt_id'] == reconciliation_attempt)
@@ -962,7 +980,8 @@ class OrchestratorStore:
                                    recovered_artifact_ids=recovered_artifact_ids)
 
     def can_reconcile_browser(self, mission):
-        if not mission or mission['state'] != 'UNCERTAIN':
+        if (not mission or mission['state'] != 'UNCERTAIN'
+                or mission.get('archived') or mission_retired(self, mission['id'])):
             return False
         agent = mission['agent']
         return bool((agent in WORKER_AGENTS or self.is_dynamic_browser_agent(agent)) and not agent.startswith('CODEX') and agent not in ('OLLAMA_LOCAL', 'NEMOTRON')
@@ -1166,6 +1185,8 @@ class OrchestratorStore:
             row = self.db.execute('SELECT * FROM missions WHERE id=?', (mission_id,)).fetchone()
             if not row:
                 raise ValueError('Misiune inexistentă.')
+            if row['state']=='UNCERTAIN' and (row['archived'] or mission_retired(self,mission_id)):
+                raise ValueError('Rezultat incert retras: păstrez dovada și starea istorică, fără actualizare.')
             elapsed_s = self.measured_attempt_duration(dict(row))
             executor = row['actual_executor'] or row['agent']
             if state == 'RESULT_READY' and resp_text.strip():
@@ -1229,7 +1250,7 @@ class OrchestratorStore:
         retries = sum(max(0, int(r.get('attempts') or 0) - 1) for r in rows)
         fallbacks = sum(1 for r in rows if r.get('reallocation_reason'))
         done = sum(1 for r in rows if r['state'] in TERMINAL_OR_DONE_STATES)
-        blocked = sum(1 for r in rows if r['state'] in ('BLOCKED', 'FAILED'))
+        blocked = sum(1 for r in rows if r['state'] in ('BLOCKED', 'FAILED') and not r.get('archived'))
         dups = sum(1 for e in evs if e['event'] == 'DUPLICATE_PREVENTED')
         durations = [
             float(r['completed_at']) - float(r['dispatched_at'])
@@ -1344,7 +1365,8 @@ class OrchestratorStore:
         return bool(isinstance(ids, list) and ids and all(isinstance(m, str) and m for m in ids)
                     and isinstance(versions, dict) and len(ids) == len(set(ids)) and set(ids) == set(versions)
                     and all((row := self.get(mid)) and row['state'] in (('RESULT_READY','UNCERTAIN','BLOCKED','FAILED','CANCELLED') if followup else ('RESULT_READY',))
-                            and row['updated'] == versions[mid] and self.report_held(row) for mid in ids))
+                            and row['updated'] == versions[mid] and self.report_held(row)
+                    and not mission_retired(self,mid) and not row.get('archived') for mid in ids))
 
     def saved_reply_exists(self, rid, *, dismissed=False):
         prefix = ('dismissed_deferred_reply:' if dismissed else 'deferred_reply:') + rid + ':'
@@ -1451,13 +1473,41 @@ class OrchestratorStore:
                 item.update(state='DISPATCHED', attempt_id=attempt)
             return item
 
+    def archive_withdrawn_uncertain(self, mission_id):
+        """Archive, not delete, an irreversibly withdrawn UNCERTAIN attempt.
+
+        Both the visibility bit and audit event are committed atomically. No
+        state/result/attempt/artifact/report changes are permitted here.
+        """
+        with self._lock, self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            row = self.get(mission_id)
+            if not withdrawn_uncertain_authorized(self, row):
+                raise ValueError('UNCERTAIN fără retragere definitivă verificată de la Coordonator: arhivare refuzată.')
+            if row.get('archived'):
+                return False
+            now = time.time()
+            self.db.execute('UPDATE missions SET archived=1 WHERE id=? AND state=? AND COALESCE(archived,0)=0',
+                            (mission_id, 'UNCERTAIN'))
+            self.db.execute(
+                'INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
+                (now, mission_id, 'UNCERTAIN_WITHDRAWN_ARCHIVED',
+                 'Arhivată administrativ; rezultat incert, fără confirmare sau relansare.')
+            )
+            return True
+
     def delete_mission(self, mission_id):
         with self._lock:
+            row = self.get(mission_id)
+            if row and row['state'] == 'UNCERTAIN':
+                # Historical delete action becomes safe, metadata-only archive
+                # solely for an authoritatively withdrawn UNCERTAIN attempt.
+                return self.archive_withdrawn_uncertain(mission_id)
             with self.db:
                 self.db.execute('BEGIN IMMEDIATE')
                 row = self.db.execute('SELECT * FROM missions WHERE id=?', (mission_id,)).fetchone()
-                if row and row['state'] in ('DISPATCHED','RUNNING','VALIDATING','UNCERTAIN'):
-                    raise ValueError('Nu poți șterge o execuție activă sau incertă.')
+                if row and row['state'] in ('DISPATCHED','RUNNING','VALIDATING'):
+                    raise ValueError('Nu poți șterge o execuție activă.')
                 if row and row['source'] not in ('ui:local_chat','chat_ui'):
                     self.db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
                                     ('mission_deleted:'+mission_id,json.dumps(dict(row),ensure_ascii=False)))
@@ -2673,7 +2723,8 @@ class AutopilotController:
         versions = report.get('result_versions') or {}
         for mid in report.get('mission_ids') or []:
             mission = self.store.get(mid)
-            if not mission or mid not in versions or mission['updated'] != versions[mid]:
+            if (not mission or mission_retired(self.store,mid) or mission.get('archived')
+                    or mid not in versions or mission['updated'] != versions[mid]):
                 self.defer_pending_report(rid, f'Rezultatul {mid} a fost șters sau modificat; raportul vechi rămâne neconfirmat.')
                 return
         if report.get('recovery_only') and not self.store.get_setting('delivery_intent:' + rid):
@@ -2681,7 +2732,7 @@ class AutopilotController:
             return
         if report.get('review_target'):
             target = self.store.get(report['review_target'])
-            if not target or _version(target) != report.get('review_revision'):
+            if not target or mission_retired(self.store,target['id']) or _version(target) != report.get('review_revision'):
                 self.defer_pending_report(rid, 'Ținta notificării nu mai corespunde versiunii autorizate.')
                 return
         created = float(report.get('ts') or now)
@@ -2714,8 +2765,9 @@ class AutopilotController:
                 return False
             issues = [m for state in ('UNCERTAIN','BLOCKED','FAILED')
                       for m in self.store.list_missions(state, include_local_chat=False)]
-            priority = [m for m in issues if not self.store.report_held(m) and
-                        (m['state'] == 'UNCERTAIN' or review_requested(self.store,m))]
+            priority = [m for m in issues if not self.store.report_held(m)
+                        and visible_operational_issue(self.store,m)
+                        and (m['state'] == 'UNCERTAIN' or review_requested(self.store,m))]
             priority.sort(key=lambda m:(not review_requested(self.store,m),m['updated'],m['id']))
             if priority:
                 # Preserve the report's evidence and exact revision; never turn a
@@ -2841,7 +2893,8 @@ class AutopilotController:
                 return 0
             self._engineering_recovery_next=now+60
         rows=[m for m in self.store.list_missions('UNCERTAIN',include_local_chat=False)
-              if m.get('actual_executor') in ('OPENCODE','ANTIGRAVITY') and m.get('attempt_id')]
+              if not mission_retired(self.store,m['id'])
+              and m.get('actual_executor') in ('OPENCODE','ANTIGRAVITY') and m.get('attempt_id')]
         if not rows:
             return 0
         # Rotate a bounded batch so absent journal evidence does not starve
@@ -3278,7 +3331,7 @@ class AutopilotController:
             + self.store.list_missions('UNCERTAIN', include_local_chat=False)
         )
         ready = [m for m in ready if not self.store.report_held(m)
-                 and not (m['state']=='CANCELLED' and mission_retired(self.store,m['id']) and not m.get('attempt_id'))]
+                 and visible_operational_issue(self.store,m)]
         in_progress = []
         for st in ACTIVE_STATES:
             in_progress.extend(self.store.list_missions(st, include_local_chat=False))
@@ -3992,7 +4045,7 @@ class LocalBridgeServer:
                     if browser_worker:
                         active = [
                             m for m in bridge.store.list_missions('DISPATCHED', include_local_chat=False)
-                            if m['agent'] == role
+                            if m['agent'] == role and not mission_retired(bridge.store,m['id'])
                         ]
                         if active:
                             payload['dispatched_mission_id'] = active[0]['id']
@@ -4672,6 +4725,8 @@ class LocalBridgeServer:
                                 raise ValueError('Conversația sursă nu corespunde agentului responsabil.')
                             if exp_url and not attempt:
                                 raise ValueError('Identificatorul încercării este obligatoriu pentru workerul înregistrat.')
+                            if mission and mission_retired(bridge.store,mid):
+                                raise ValueError('Misiune retrasă: răspunsul nu mai poate reactiva încercarea.')
                             if mission and stop_fenced(bridge.store, mission):
                                 raise ValueError('Stop individual: rezultatul necesită verificare manuală.')
                             if (mission and attempt and attempt == mission['attempt_id']
@@ -4735,6 +4790,9 @@ class LocalBridgeServer:
                                 origin = body.get('conversation_url')
                                 if origin and m and _norm_url(origin) != _norm_url(_read_team_mapping(bridge.desk).get(m['agent'])):
                                     raise ValueError('Conversație worker diferită.')
+                                if m and (m.get('archived') or mission_retired(bridge.store,mid)):
+                                    self._send_json(200, {'ok': True, 'id': mid, 'uncertain': True, 'retired': True})
+                                    return
                                 if not m or m['state'] not in ('DISPATCHED', 'UNCERTAIN') or (attempt and attempt != m['attempt_id']):
                                     raise ValueError('Misiunea nu mai poate fi reprogramată din această încercare.')
                                 if stop_fenced(bridge.store, m):

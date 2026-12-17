@@ -1,6 +1,7 @@
 """Local-only operational controls. Model requests never authorize external actions."""
 from __future__ import annotations
 import json
+import re
 import time
 
 HOLD_PREFIX = 'brain_hold_v1:'
@@ -30,6 +31,54 @@ def mission_retired(store, mid):
             ('coordinator_disposition:'+mid, 'mission_replaced_by:'+mid, 'mission_deleted:'+mid)).fetchone()
             or store.db.execute(
             "SELECT 1 FROM events WHERE lower(mission)=lower(?) AND event='DELETED' LIMIT 1", (mid,)).fetchone())
+
+
+def withdrawn_uncertain_authorized(store, row):
+    """Only a live, provenance-bound Coordinator disposition may retire UNCERTAIN.
+
+    Archive is a visibility change. It never asserts completion, deletes the
+    attempt or grants permission to replace/replay it.
+    """
+    if (not row or row.get('state') != 'UNCERTAIN'
+            or row.get('source') in ('ui:local_chat', 'chat_ui')):
+        return False
+    record = _read(store, 'coordinator_disposition:' + row['id'])
+    return bool(
+        isinstance(record, dict)
+        and record.get('id') == row['id']
+        and record.get('status') in ('WITHDRAWN', 'CLOSED')
+        and isinstance(record.get('reason'), str) and record['reason'].strip()
+        and isinstance(record.get('origin'), str) and record['origin'].strip()
+        and isinstance(record.get('digest'), str)
+        and re.fullmatch(r'[0-9a-f]{64}', record['digest'])
+        and isinstance(record.get('at'), (int, float))
+        and record['at'] > 0
+        and mission_retired(store, row['id'])
+    )
+
+
+def visible_operational_issue(store, row):
+    """Retired issues remain evidence, never automatic alerts or reports."""
+    return not row.get('archived') and not mission_retired(store, row['id'])
+
+
+def archived_history(store, mission_id):
+    """Read-only original record and audit refs, including retired UNCERTAIN."""
+    row = store.get(mission_id)
+    if not row or not row.get('archived'):
+        return None
+    with store._lock:
+        return dict(
+            mission=row,
+            disposition=_read(store, 'coordinator_disposition:' + mission_id),
+            events=[dict(r) for r in store.db.execute(
+                'SELECT * FROM events WHERE mission=? ORDER BY seq', (mission_id,)
+            ).fetchall()],
+            reports=[dict(r) for r in store.db.execute(
+                "SELECT key,value FROM settings WHERE key LIKE 'deferred_report:%'"
+            ).fetchall() if mission_id in (r['value'] or '')],
+        )
+
 
 
 def coordinator_execution_paused(store):

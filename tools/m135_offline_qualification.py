@@ -637,7 +637,8 @@ def parent(src, git, output, authorization):
                 persist(manifest, report)
                 raise
             entry.update(exit_code=code, seconds=round(time.monotonic()-started, 3),
-                         direct_child_stopped=child_stopped, descendants_stopped=descendants_stopped,\n                         reason=reason,
+                         direct_child_stopped=child_stopped, descendants_stopped=descendants_stopped,
+                         reason=reason,
                          state="INCOMPLETE" if reason else "CAPTURED")
             # Preserve raw privately before parsing or generating review draft.
             durable_bytes(output / (name + ".private.log"), raw)
@@ -649,7 +650,7 @@ def parent(src, git, output, authorization):
             durable_bytes(output / (name + ".review.log"), log)
             entry["review_sha256"] = hashlib.sha256(log).hexdigest()
             persist(manifest, report)
-            if reason or not child_stopped:
+            if reason or not child_stopped or not descendants_stopped:
                 entry["termination"] = "UNCERTAIN"
                 persist(manifest, report)
                 raise RuntimeError("capture interrupted")

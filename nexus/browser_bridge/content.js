@@ -1196,25 +1196,48 @@
     return {...observed,msg_id:id,reply:state.ack,stableMs:ev.stableMs};
   }
 
+  const ROTATION_MENU_SELECTOR='button[aria-haspopup="menu"], button[data-testid*="history-item-menu"], button[data-testid*="conversation-options"]';
+
+  function rotationLinkTitle(link) {
+    const label=link?.querySelector?.('[data-testid="history-item-title"]') || link;
+    return String(label?.innerText||label?.textContent||"").trim();
+  }
+
+  function rotationRowAndMenu(link) {
+    let row=link;
+    for(let i=0; row && i<6; i++,row=row.parentElement) {
+      const links=[...(row.querySelectorAll?.('a[href]')||[])];
+      if (row!==link && (links.length!==1 || links[0]!==link)) break;
+      const buttons=[...(row.querySelectorAll?.(ROTATION_MENU_SELECTOR)||[])].filter(enabled);
+      if(buttons.length===1) return {row,button:buttons[0]};
+      if(buttons.length>1) break;
+    }
+    return null;
+  }
+
   // Supported visible UI only; never use private network endpoints. The exact
-  // new conversation link must be unique in the sidebar, not message content.
+  // new conversation link must be unique in the sidebar (or unanimous across
+  // duplicate sidebar views for the same conversation ID), not message content.
   function rotationTitleLink(page) {
+    const cid=page.split("/").at(-1);
     const links=[...document.querySelectorAll('nav a[href], aside a[href], a[data-testid^="history-item"]')].filter(a=>{
       if (!visible(a) || a.closest(ANY_MSG_CONTAINER_SELECTOR)) return false;
       try {
         const u=new URL(a.getAttribute("href"),location.origin);
         const path=u.pathname.replace(/\/$/,"");
-        return u.origin===location.origin && (u.origin+path===page || path==="/c/"+page.split("/").at(-1));
+        return u.origin===location.origin && (u.origin+path===page || path==="/c/"+cid);
       } catch (_) {return false;}
     });
-    return links.length===1 ? links[0] : null;
+    if (!links.length) return null;
+    if (links.length===1) return links[0];
+    const titles=links.map(rotationLinkTitle);
+    if (!titles[0] || titles.some(t=>t!==titles[0])) return null;
+    return links.find(a=>Boolean(rotationRowAndMenu(a))) || links[0];
   }
 
   function rotationTitle(page) {
     const link=rotationTitleLink(page);
-    if (!link) return "";
-    const label=link.querySelector?.('[data-testid="history-item-title"]') || link;
-    return String(label.innerText||label.textContent||"").trim();
+    return link ? rotationLinkTitle(link) : "";
   }
 
   async function rotationRename(page,title,authorize) {
@@ -1226,15 +1249,8 @@
     if (!link) return false;
     const prior=rotationTitle(page);
     if (!prior) return false;
-    const menuSelector='button[aria-haspopup="menu"], button[data-testid*="history-item-menu"], button[data-testid*="conversation-options"]';
-    let row=link, button=null;
-    for(let i=0; row && i<4; i++,row=row.parentElement) {
-      const links=[...(row.querySelectorAll?.('a[href]')||[])];
-      if (row!==link && (links.length!==1 || links[0]!==link)) break;
-      const buttons=[...(row.querySelectorAll?.(menuSelector)||[])].filter(enabled);
-      if(buttons.length===1){button=buttons[0];break;}
-      if(buttons.length>1) break;
-    }
+    const found=rotationRowAndMenu(link);
+    const row=found?.row, button=found?.button;
     if(!button || !same() || !await authorize() || !same() ||
         rotationTitleLink(page)!==link || !enabled(button)) return false;
     const menus=()=>[...document.querySelectorAll('[role="menu"]')].filter(visible);

@@ -302,3 +302,91 @@ test("F02: final context unavailable after ARM does not click or replay uncertai
   s.allowed=false;s.advance();await s.make().resume();assert.equal(s.clicked,0);
   s.allowed=true;s.advance();await s.make().resume();assert.equal(s.clicked,1);
 });
+
+test("M181: duplicate sidebar links for same conversation and depth-4 group menu rename cleanly; ambiguity/draft/auth fail closed",async()=>{
+  const s=fixture();s.land();await s.make().resume();s.answer();
+  const target=origin+base+"/c/new";
+  // Simulate observed ChatGPT sidebar DOM: 2 visible links (project + history) for exact same path/title,
+  // and menu button at depth 4 inside div[role="group"].
+  const makeNode=(text="",attrs={},extra={})=>({innerText:text,textContent:text,hidden:false,
+    getAttribute:k=>attrs[k]??null,getClientRects:()=>[{}],closest:()=>null,
+    querySelector:()=>null,querySelectorAll:()=>[],...extra});
+  let currentTitle="Confirmare rol NEXUS";
+  let menuOpen=false,editorOpen=false,clicks=0;
+  const titleInput={tagName:"INPUT",hidden:false,disabled:false,value:currentTitle,isConnected:true,
+    getAttribute:()=>null,getClientRects:()=>[{}],focus(){},dispatchEvent(){}};
+  const menuBtn=makeNode("",{"aria-haspopup":"menu","aria-label":"Acțiuni pentru conversație"},
+    {click(){clicks++;menuOpen=true;}});
+  const renameOpt=makeNode("Redenumește",{},{click(){menuOpen=false;editorOpen=true;titleInput.value=currentTitle;}});
+  const menuEl=makeNode("",{},{id:"m181-menu",isConnected:true,
+    querySelectorAll:()=>[renameOpt],dispatchEvent(){menuOpen=false;}});
+  const saveBtn=makeNode("Salvează",{},{click(){currentTitle=titleInput.value;editorOpen=false;}});
+
+  function buildSidebarLink(href){
+    const a=makeNode("",{href,"aria-label":currentTitle});
+    Object.defineProperty(a,"innerText",{get:()=>currentTitle});
+    Object.defineProperty(a,"textContent",{get:()=>currentTitle});
+    const d1=makeNode("",{},{querySelectorAll:sel=>sel==="a[href]"?[a]:[]});
+    const d2=makeNode("",{},{querySelectorAll:sel=>sel==="a[href]"?[a]:[]});
+    const d3=makeNode("",{},{querySelectorAll:sel=>sel==="a[href]"?[a]:[]});
+    const d4=makeNode("",{role:"group"},{querySelectorAll:sel=>{
+      if(sel==="a[href]") return [a];
+      if(sel.includes("aria-haspopup")) return [menuBtn];
+      if(sel.startsWith("input")) return editorOpen?[titleInput]:[];
+      if(sel==="button") return [menuBtn,saveBtn];
+      return [];
+    }});
+    a.parentElement=d1; d1.parentElement=d2; d2.parentElement=d3; d3.parentElement=d4; d4.parentElement=null;
+    return a;
+  }
+
+  let sidebarLinks=[buildSidebarLink(base+"/c/new"),buildSidebarLink("/c/new")];
+  const vm=require("node:vm"),doc={
+    location:{origin,href:target,pathname:base+"/c/new"},
+    querySelectorAll(sel){
+      if(sel.includes("nav a[href]")) return sidebarLinks;
+      if(sel==='[role="menu"]') return menuOpen?[menuEl]:[];
+      if(sel.includes('[role="dialog"]')) return [];
+      return [];
+    },
+    querySelector:()=>null
+  };
+  const ctx=vm.createContext({
+    location:doc.location,document:doc,window:{HTMLInputElement:function(){}},
+    URL,Event,KeyboardEvent:class{constructor(t,o){this.type=t;Object.assign(this,o);}},
+    sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+    setTimeout:fn=>{fn();return 1;},clearTimeout(){},
+    chrome:{runtime:{sendMessage(_m,cb){cb&&cb({});}}},
+    fetch:async()=>({ok:true,json:async()=>({ok:true})}),
+    getComputedStyle:()=>({display:"block",visibility:"visible"})
+  });
+  Object.defineProperty(ctx.window.HTMLInputElement.prototype,"value",{set(v){this.value=v;},configurable:true});
+  vm.runInContext(hooks,ctx);
+
+  // 1. Ambiguous titles across the 2 links must fail closed without clicking menu.
+  const otherLink=buildSidebarLink("/c/new");
+  Object.defineProperty(otherLink,"innerText",{get:()=>"Different Title"});
+  Object.defineProperty(otherLink,"textContent",{get:()=>"Different Title"});
+  sidebarLinks=[buildSidebarLink(base+"/c/new"),otherLink];
+  assert.equal(await ctx.testHooks.rotationRename(target,"WORKER_GPT_I",async()=>true),false);
+  assert.equal(clicks,0);
+
+  // 2. Unanimous duplicate links + depth-4 group menu must rename cleanly.
+  sidebarLinks=[buildSidebarLink(base+"/c/new"),buildSidebarLink("/c/new")];
+  assert.equal(await ctx.testHooks.rotationRename(target,"WORKER_GPT_I",async()=>true),true);
+  assert.equal(currentTitle,"WORKER_GPT_I");
+  assert.equal(clicks,1);
+
+  // 3. Revoked authority, draft in composer, or changed page must fail closed without clicking menu.
+  currentTitle="Confirmare rol NEXUS";clicks=0;
+  assert.equal(await ctx.testHooks.rotationRename(target,"WORKER_GPT_I",async()=>false),false);
+  assert.equal(clicks,0);
+  doc.querySelector=sel=>sel==="#prompt-textarea"?makeNode("operator draft"):null;
+  assert.equal(await ctx.testHooks.rotationRename(target,"WORKER_GPT_I",async()=>true),false);
+  assert.equal(clicks,0);
+  doc.querySelector=()=>null;
+  doc.location.href=origin+base+"/c/other";
+  doc.location.pathname=base+"/c/other";
+  assert.equal(await ctx.testHooks.rotationRename(target,"WORKER_GPT_I",async()=>true),false);
+  assert.equal(clicks,0);
+});

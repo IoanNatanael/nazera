@@ -235,6 +235,43 @@ class RequirementProvenanceTests(unittest.TestCase):
         self.assertFalse(ver_mismatch.passed)
         self.assertEqual(ver_mismatch.reason, "MISSION_REQUIREMENTS_PROVENANCE_MISMATCH")
 
+        for flag_variant in (
+            {"mission_execution": False},
+            {},
+        ):
+            runner_bypass = {
+                "ok": True,
+                "state": "RESULT_READY",
+                "response": "Done.",
+                "evidence_records": [],
+                "completed_steps": [],
+                **flag_variant,
+            }
+            ver_bypass = verify_local_agent_outcome(
+                result=runner_bypass,
+                expected_mission_tools=set(),
+                expected_mission_digest=digest,
+            )
+            self.assertFalse(ver_bypass.passed)
+            self.assertEqual(ver_bypass.reason, "MISSION_REQUIREMENTS_PROVENANCE_MISSING")
+            self.assertTrue(ver_bypass.checks.get("mission_provenance_missing"))
+            self.assertTrue(ver_bypass.checks.get("mission_provenance_mismatch"))
+
+        ver_match = verify_local_agent_outcome(
+            result={
+                "ok": True,
+                "state": "RESULT_READY",
+                "response": "Done.",
+                "evidence_records": [],
+                "completed_steps": [],
+                "mission_execution": False,
+                "mission_requirements_sha256": digest,
+            },
+            expected_mission_tools=set(),
+            expected_mission_digest=digest,
+        )
+        self.assertTrue(ver_match.passed)
+
         legacy_nonmission = {
             "ok": True,
             "state": "RESULT_READY",

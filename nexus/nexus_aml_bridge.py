@@ -816,7 +816,7 @@ def verify_local_agent_outcome(
         if expected_mission_digest is not None:
             reported = result.get("mission_requirements_sha256")
             checks["mission_requirements_sha256"] = expected_mission_digest
-            missing_digest = bool(result.get("mission_execution")) and not reported
+            missing_digest = not reported
             if missing_digest or (reported is not None and reported != expected_mission_digest):
                 checks["mission_provenance_mismatch"] = True
                 if missing_digest:

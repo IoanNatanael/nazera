@@ -808,7 +808,7 @@ def verify_local_agent_outcome(
             checks=checks,
         )
 
-    if ok and result.get("mission_execution"):
+    if ok and (expected_mission_tools is not None or result.get("mission_execution")):
         # AML independently checks the original coordinator mandate; a model,
         # injected wrapper or stale runner cannot downgrade its requirements.
         required_tools = (sorted(expected_mission_tools) if expected_mission_tools is not None

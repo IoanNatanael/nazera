@@ -17,6 +17,7 @@ from nexus_local_agent import (
     run_ollama_local_agent,
 )
 from nexus_aml_bridge import NexusAMLController
+from nexus_mission_provenance import mission_requirement_digest
 
 
 def mission_tempdir():
@@ -226,6 +227,9 @@ class MissionExecutorTests(unittest.TestCase):
                     'step_index': kwargs['resume_step_index'] + 1,
                     'context_level': 'L0_NATIVE', 'mission_execution': True,
                     'required_mission_tools': [],
+                    'mission_requirements_sha256': mission_requirement_digest(
+                        kwargs['mission_requirements_prompt']
+                    ),
                 }
 
             pause_event = threading.Event()

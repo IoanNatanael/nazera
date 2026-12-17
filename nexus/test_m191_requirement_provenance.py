@@ -207,6 +207,44 @@ class RequirementProvenanceTests(unittest.TestCase):
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(len(ctrl.aml_store.list_checkpoints()), before)
 
+    def test_mission_execution_missing_digest_fails_closed(self):
+        digest = mission_requirement_digest(INERT)
+        missing_digest_result = {
+            "ok": True,
+            "state": "RESULT_READY",
+            "response": "Done.",
+            "evidence_records": [],
+            "completed_steps": [],
+            "mission_execution": True,
+        }
+        ver_missing = verify_local_agent_outcome(
+            result=missing_digest_result,
+            expected_mission_tools=set(),
+            expected_mission_digest=digest,
+        )
+        self.assertFalse(ver_missing.passed)
+        self.assertEqual(ver_missing.reason, "MISSION_REQUIREMENTS_PROVENANCE_MISSING")
+        self.assertTrue(ver_missing.checks.get("mission_provenance_missing"))
+        self.assertTrue(ver_missing.checks.get("mission_provenance_mismatch"))
+
+        ver_mismatch = verify_local_agent_outcome(
+            result=dict(missing_digest_result, mission_requirements_sha256="0" * 64),
+            expected_mission_tools=set(),
+            expected_mission_digest=digest,
+        )
+        self.assertFalse(ver_mismatch.passed)
+        self.assertEqual(ver_mismatch.reason, "MISSION_REQUIREMENTS_PROVENANCE_MISMATCH")
+
+        legacy_nonmission = {
+            "ok": True,
+            "state": "RESULT_READY",
+            "response": "Legacy non-mission ok.",
+            "evidence_records": [],
+            "completed_steps": [],
+        }
+        ver_legacy = verify_local_agent_outcome(result=legacy_nonmission)
+        self.assertTrue(ver_legacy.passed)
+
 
 if __name__ == "__main__":
     unittest.main()

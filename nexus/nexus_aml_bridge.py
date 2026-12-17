@@ -586,8 +586,6 @@ def verify_synthetic_outcome(
     expect_justified_block: bool = False,
     min_evidence_count: int = 0,
     current_model: str = DEFAULT_MODEL,
-    expected_mission_tools: set[str] | None = None,
-    expected_mission_digest: str | None = None,
 ) -> DeterministicVerificationResult:
     """Deterministically verify AMLRuntime RunArtifact without trusting self-claims."""
     term = getattr(artifact.terminal_state, "value", str(artifact.terminal_state))
@@ -736,6 +734,8 @@ def verify_local_agent_outcome(
     prior_evidence: list[dict[str, Any]] | None = None,
     require_evidence: bool = False,
     current_model: str = DEFAULT_MODEL,
+    expected_mission_tools: set[str] | None = None,
+    expected_mission_digest: str | None = None,
 ) -> DeterministicVerificationResult:
     """Deterministically verify run_ollama_local_agent output against collected evidence."""
     ok = bool(result.get("ok"))
@@ -816,13 +816,20 @@ def verify_local_agent_outcome(
         if expected_mission_digest is not None:
             reported = result.get("mission_requirements_sha256")
             checks["mission_requirements_sha256"] = expected_mission_digest
-            if (reported is not None and reported != expected_mission_digest):
+            missing_digest = bool(result.get("mission_execution")) and not reported
+            if missing_digest or (reported is not None and reported != expected_mission_digest):
                 checks["mission_provenance_mismatch"] = True
+                if missing_digest:
+                    checks["mission_provenance_missing"] = True
                 return DeterministicVerificationResult(
                     verifier_version="nexus-aml-1.0.0",
                     passed=False, justified_block=True, needs_handoff_proposal=False,
                     recommended_target_model=None,
-                    reason="MISSION_REQUIREMENTS_PROVENANCE_MISMATCH",
+                    reason=(
+                        "MISSION_REQUIREMENTS_PROVENANCE_MISSING"
+                        if missing_digest
+                        else "MISSION_REQUIREMENTS_PROVENANCE_MISMATCH"
+                    ),
                     checks=checks,
                 )
         missing_tools = []

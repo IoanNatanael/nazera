@@ -3005,6 +3005,7 @@ class AutopilotController:
                         ares = self.aml_controller.run_supervised_local_mission(
                             mission_id=mid,
                             prompt=execution_prompt,
+                            evidence_prompt=m['prompt'],
                             workspace=ws,
                             sandbox=sb,
                             local_agent_runner=self.local_agent_runner,
@@ -3031,6 +3032,7 @@ class AutopilotController:
                             'model': ollama_model,
                             'reasoning': effective_reasoning,
                             'mission_execution': True,
+                            'mission_requirements_prompt': m['prompt'],
                             'max_mission_steps': mission_step_cap,
                             'max_duration_seconds': mission_timeout,
                             'max_context_tokens': mission_context_cap,

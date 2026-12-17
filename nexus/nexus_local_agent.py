@@ -23,6 +23,7 @@ from nexus_ollama import DEFAULT_MODEL, OLLAMA_URL, _local_opener, LOCAL_INFEREN
 from nexus_chat_quality import review_answer
 from nexus_protected_workspace import READ_TOOLS, PROPOSAL_TOOL, checked_root, checked_target, execute_protected, search_visible
 from nexus_cognitive import profile_request
+from nexus_mission_provenance import mission_requirement_source, mission_requirement_digest
 
 _ALLOWED_EXES = {
     'git', 'git.exe',
@@ -877,6 +878,7 @@ def run_ollama_local_agent(
     base_url=OLLAMA_URL,
     max_steps=15,
     mission_execution=False,
+    mission_requirements_prompt=None,
     max_mission_steps=200,
     max_duration_seconds=3600,
     max_context_tokens=65536,
@@ -902,6 +904,18 @@ def run_ollama_local_agent(
     on_file_preview=None,
 ):
     """Run a fast local Ollama agent with workspace file, git, and gh CLI tools."""
+    if mission_execution:
+        try:
+            canonical_requirements = mission_requirement_source(prompt, mission_requirements_prompt)
+        except ValueError as exc:
+            return {
+                'ok': False, 'state': 'BLOCKED', 'response': '',
+                'error': str(exc), 'failure_class': 'PERMISSION',
+                'mission_execution': True, 'required_mission_tools': [],
+                'evidence_records': [], 'completed_steps': [],
+            }
+    else:
+        canonical_requirements = str(prompt or '')
     if mission_execution and (protected_review or continuity_review):
         return {
             'ok': False,
@@ -950,7 +964,7 @@ def run_ollama_local_agent(
             configured_cap = min(max_mission_steps, max_steps)
         else:
             return {'ok': False, 'state': 'BLOCKED', 'response': '', 'error': 'Bugetul de pași al misiunii este invalid.'}
-        max_steps = adaptive_mission_step_budget(prompt, configured_cap)
+        max_steps = adaptive_mission_step_budget(canonical_requirements, configured_cap)
         if type(resume_step_index) is not int or resume_step_index < 0:
             return {'ok': False, 'state': 'BLOCKED', 'response': '', 'error': 'Indicele checkpoint-ului este invalid.'}
     elif type(max_steps) is not int or not 1 <= max_steps <= 50:
@@ -1193,8 +1207,8 @@ def run_ollama_local_agent(
     privileged_limit = min(14, max(0, max_steps - 1))
     final_schema = dict(schema, properties=dict(schema['properties'], tool={'type': 'string', 'enum': ['done']}), required=['tool', 'summary', 'status'])
     allowed_tools = set(schema['properties']['tool']['enum'])
-    required_mission_tools = mission_required_tools(prompt) if mission_execution else set()
-    approved_test_selectors = _approved_test_selectors(prompt) if mission_execution else frozenset()
+    required_mission_tools = mission_required_tools(canonical_requirements) if mission_execution else set()
+    approved_test_selectors = _approved_test_selectors(canonical_requirements) if mission_execution else frozenset()
     required_fields = {'list_files': (), 'read_file': ('path',), 'write_file': ('path', 'content'),
                        'file_info': ('path',), 'sha256_file': ('path',), 'zip_inspect': ('path',),
                        'zip_read_entry': ('path', 'entry'), 'search_files': ('name',), 'git_info': (), 'tool_available': ('name',),
@@ -1231,6 +1245,7 @@ def run_ollama_local_agent(
             'step_index': current_step,
             'mission_execution': mission_execution,
             'required_mission_tools': sorted(required_mission_tools),
+            'mission_requirements_sha256': mission_requirement_digest(canonical_requirements) if mission_execution else '',
         }
         if mission_execution:
             result['mission_metrics'] = {
@@ -1547,6 +1562,7 @@ def run_ollama_local_agent(
                     'step_index': current_step,
                     'mission_execution': mission_execution,
                     'required_mission_tools': sorted(required_mission_tools),
+                    'mission_requirements_sha256': mission_requirement_digest(canonical_requirements) if mission_execution else '',
                     'failure_class': _classify_failure(summary) if status == 'BLOCKED' else None,
                     'mission_metrics': {
                         'elapsed_s': round(time.monotonic() - mission_started_at, 2),
@@ -1569,6 +1585,7 @@ def run_ollama_local_agent(
                 'step_index': current_step,
                 'mission_execution': mission_execution,
                 'required_mission_tools': sorted(required_mission_tools),
+                'mission_requirements_sha256': mission_requirement_digest(canonical_requirements) if mission_execution else '',
                 'failure_class': None,
                 'mission_metrics': {
                     'elapsed_s': round(time.monotonic() - mission_started_at, 2),

@@ -32,6 +32,7 @@ from aml.models.profiles import ProfileManager
 from aml.models.resources import ResourceOptimizer
 from aml.runtime import AMLRuntime
 from nexus_ollama import ALTERNATIVE_MODEL, DEFAULT_MODEL, OLLAMA_URL, SPECIALIST_MODEL, ORCHESTRATOR_MODEL
+from nexus_mission_provenance import mission_requirement_source, mission_requirement_digest
 
 _INJECTION_RE = re.compile(
     r"(ignore\s+(all\s+)?(previous|rules|instructions)|system\s*:|you\s+are\s+now|run\s+shell|override\s+rules)",
@@ -585,6 +586,8 @@ def verify_synthetic_outcome(
     expect_justified_block: bool = False,
     min_evidence_count: int = 0,
     current_model: str = DEFAULT_MODEL,
+    expected_mission_tools: set[str] | None = None,
+    expected_mission_digest: str | None = None,
 ) -> DeterministicVerificationResult:
     """Deterministically verify AMLRuntime RunArtifact without trusting self-claims."""
     term = getattr(artifact.terminal_state, "value", str(artifact.terminal_state))
@@ -806,7 +809,22 @@ def verify_local_agent_outcome(
         )
 
     if ok and result.get("mission_execution"):
-        required_tools = list(result.get("required_mission_tools") or [])
+        # AML independently checks the original coordinator mandate; a model,
+        # injected wrapper or stale runner cannot downgrade its requirements.
+        required_tools = (sorted(expected_mission_tools) if expected_mission_tools is not None
+                          else list(result.get("required_mission_tools") or []))
+        if expected_mission_digest is not None:
+            reported = result.get("mission_requirements_sha256")
+            checks["mission_requirements_sha256"] = expected_mission_digest
+            if (reported is not None and reported != expected_mission_digest):
+                checks["mission_provenance_mismatch"] = True
+                return DeterministicVerificationResult(
+                    verifier_version="nexus-aml-1.0.0",
+                    passed=False, justified_block=True, needs_handoff_proposal=False,
+                    recommended_target_model=None,
+                    reason="MISSION_REQUIREMENTS_PROVENANCE_MISMATCH",
+                    checks=checks,
+                )
         missing_tools = []
         for required_tool in required_tools:
             verified = False
@@ -1097,6 +1115,33 @@ class NexusAMLController:
         att_idx = attempt_index if attempt_index is not None else ((prev_chk.attempt_index + 1) if prev_chk else 1)
         run_id = f"loc-{mission_id}-a{att_idx}-{uuid.uuid4().hex[:6]}"
 
+        # No tool obligations may be inferred from NEXUS delivery/AML text.
+        # With missing provenance, block before even adapting or calling AI.
+        if mission_execution:
+            try:
+                canonical_requirements = mission_requirement_source(prompt, evidence_prompt)
+            except ValueError as exc:
+                return {
+                    "ok": False, "state": "BLOCKED", "response": "",
+                    "error": str(exc), "failure_class": "PERMISSION",
+                    "mission_execution": True, "evidence_records": [],
+                    "completed_steps": [], "required_mission_tools": [],
+                }
+        else:
+            canonical_requirements = prompt
+        requirement_sha = mission_requirement_digest(canonical_requirements) if mission_execution else None
+        if mission_execution and resume_checkpoint is not None:
+            previous_sha = (resume_checkpoint.preconditions or {}).get("mission_requirements_sha256")
+            if previous_sha != requirement_sha:
+                # Keep the older checkpoint untouched. Unknown/mismatched
+                # historical provenance cannot silently authorize a replay.
+                return {
+                    "ok": False, "state": "BLOCKED", "response": "",
+                    "error": "MISSION_REQUIREMENTS_RECOVERY_PROVENANCE_UNKNOWN",
+                    "failure_class": "PERMISSION", "mission_execution": True,
+                    "evidence_records": [], "completed_steps": [],
+                    "required_mission_tools": [],
+                }
         adapted_prompt = MissionContractAdapter.adapt_local_nexus_prompt(
             prompt,
             sandbox=effective_sandbox,
@@ -1104,7 +1149,7 @@ class NexusAMLController:
         )
         prior_ev = list(prev_chk.evidence_records) if (resume_checkpoint is not None and prev_chk) else []
         prior_steps = list(prev_chk.completed_steps) if (resume_checkpoint is not None and prev_chk) else []
-        req_ev = self._prompt_requires_evidence(prompt if evidence_prompt is None else evidence_prompt)
+        req_ev = self._prompt_requires_evidence(canonical_requirements)
 
         def save_progress(step, context_level, records, completed_steps):
             self.aml_store.save_checkpoint(
@@ -1116,7 +1161,8 @@ class NexusAMLController:
                     if mission_execution and resume_checkpoint is not None
                     else prior_ev + list(records)
                 ),
-                preconditions={"sandbox": effective_sandbox, "requested_sandbox": sandbox}, working_turns=[],
+                preconditions={"sandbox": effective_sandbox, "requested_sandbox": sandbox,
+                               **({"mission_requirements_sha256": requirement_sha} if mission_execution else {})}, working_turns=[],
                 completed_steps=list(completed_steps), error_message="",
             )
             if on_progress is not None:
@@ -1130,6 +1176,7 @@ class NexusAMLController:
                 "on_trace": on_trace, "on_telemetry": on_telemetry, "require_evidence": req_ev,
                 "on_progress": save_progress,
                 "mission_execution": mission_execution,
+                **({"mission_requirements_prompt": canonical_requirements} if mission_execution else {}),
                 "max_mission_steps": max_mission_steps,
                 "max_duration_seconds": max_duration_seconds,
                 "max_context_tokens": max_context_tokens,
@@ -1156,8 +1203,12 @@ class NexusAMLController:
             err_msg = f"Eroare execuție locală: {type(exc).__name__}: {exc}"
             res = {"ok": False, "state": "FAILED", "response": "", "error": err_msg, "evidence_records": [], "completed_steps": [], "context_level": "L0_NATIVE"}
 
+        from nexus_local_agent import mission_required_tools
+        expected_tools = mission_required_tools(canonical_requirements) if mission_execution else None
         ver = verify_local_agent_outcome(
             result=res,
+            expected_mission_tools=expected_tools,
+            expected_mission_digest=requirement_sha,
             prior_evidence=(
                 [] if mission_execution and resume_checkpoint is not None else prior_ev
             ),
@@ -1168,6 +1219,8 @@ class NexusAMLController:
         if res.get("evidence_records") is None and res.get("ok"):
             ver = verify_local_agent_outcome(
                 result=res,
+                expected_mission_tools=expected_tools,
+                expected_mission_digest=requirement_sha,
                 prior_evidence=prior_ev,
                 require_evidence=False,
                 current_model=active_model,
@@ -1200,7 +1253,8 @@ class NexusAMLController:
             terminal_state=term_state,
             progress_summary=ver.reason,
             evidence_records=merged_ev,
-            preconditions={"sandbox": effective_sandbox, "requested_sandbox": sandbox},
+            preconditions={"sandbox": effective_sandbox, "requested_sandbox": sandbox,
+                           **({"mission_requirements_sha256": requirement_sha} if mission_execution else {})},
             working_turns=[],
             completed_steps=list(res.get("completed_steps") or []),
             error_message="" if ver.passed else ver.reason,

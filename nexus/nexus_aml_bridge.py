@@ -93,7 +93,7 @@ class CheckpointRecord:
     progress_summary: str
     evidence_manifest_sha256: str
     evidence_records: list[dict[str, Any]]
-    preconditions: dict[str, bool]
+    preconditions: dict[str, Any]
     working_turns: list[dict[str, str]]
     completed_steps: list[str]
     error_message: str
@@ -229,7 +229,7 @@ class NexusAMLStore:
         terminal_state: str,
         progress_summary: str,
         evidence_records: list[dict[str, Any]],
-        preconditions: dict[str, bool],
+        preconditions: dict[str, Any],
         working_turns: list[dict[str, str]],
         completed_steps: list[str],
         error_message: str = "",

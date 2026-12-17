@@ -45,7 +45,7 @@ function fixture(){
   const stop=node(),copy=node(),banner=node("Ai atins lungimea maximă permisă pentru această conversație");
   const titleInput=new Input();
   titleInput.tagName="INPUT";
-  const menuButton=node("",{"aria-haspopup":"menu","aria-controls":"rename-menu"},{click(){s.menu=true;}});
+  const menuButton=node("",{"aria-haspopup":"menu","aria-controls":"rename-menu","data-testid":"history-item-menu","aria-label":"Conversation options"},{click(){s.menu=true;}});
   const option=node("Rename",{},{click(){s.menu=false;s.editor=true;titleInput.value=s.title;}});
   const menu=node("",{},{id:"rename-menu",querySelectorAll:()=>[option],
     dispatchEvent(){s.menu=false;}});
@@ -53,7 +53,7 @@ function fixture(){
   const link=node("",{href:target});
   Object.defineProperty(link,"innerText",{get:()=>s.title});
   Object.defineProperty(link,"textContent",{get:()=>s.title});
-  const row=node("",{},{querySelectorAll(sel){
+  const row=node("",{role:"group"},{querySelectorAll(sel){
     if(sel==="a[href]")return [link];
     if(sel.includes("history-item-menu"))return [menuButton];
     if(sel.startsWith("input"))return s.editor?[titleInput]:[];
@@ -559,4 +559,230 @@ test("M183-F01: generic depth-4/5 ancestors and stale ownership across 3 async w
     assert.equal(h.state.wrongTitle,"Confirmare rol NEXUS",`wait #${waitIdx} mutated wrongTitle`);
     assert.equal(h.state.targetTitle,"Confirmare rol NEXUS",`wait #${waitIdx} mutated targetTitle`);
   }
+});
+
+function m185Harness(){
+  const vm=require("node:vm");
+  const target=origin+base+"/c/new";
+  const makeNode=(text="",attrs={},extra={})=>({innerText:text,textContent:text,hidden:false,isConnected:true,
+    getAttribute:k=>attrs[k]??null,getClientRects:()=>[{}],closest:()=>null,
+    querySelector:()=>null,querySelectorAll:()=>[],...extra});
+  const state={
+    targetTitle:"Confirmare rol NEXUS",
+    wrongTitle:"Confirmare rol NEXUS",
+    menuOpen:false,
+    editorOpen:false,
+    wrongMenuClicks:0,
+    wrongOptionClicks:0,
+    wrongSaveClicks:0,
+    rightMenuClicks:0,
+    rightSaveClicks:0,
+    sidebarLinks:[],
+    menus:[],
+    dialogs:[],
+  };
+  const doc={
+    location:{origin,href:target,pathname:base+"/c/new"},
+    querySelectorAll(sel){
+      if(sel.includes("nav a[href]")) return state.sidebarLinks;
+      if(sel==='[role="menu"]') return state.menuOpen?state.menus:[];
+      if(sel.includes('[role="dialog"]')) return state.editorOpen?state.dialogs:[];
+      return [];
+    },
+    querySelector:()=>null
+  };
+  const ctx=vm.createContext({
+    location:doc.location,document:doc,window:{HTMLInputElement:function(){}},
+    URL,Event,KeyboardEvent:class{constructor(t,o){this.type=t;Object.assign(this,o);}},
+    sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+    setTimeout:fn=>{fn();return 1;},clearTimeout(){},
+    chrome:{runtime:{sendMessage(_m,cb){cb&&cb({});}}},
+    fetch:async()=>({ok:true,json:async()=>({ok:true})}),
+    getComputedStyle:()=>({display:"block",visibility:"visible"})
+  });
+  Object.defineProperty(ctx.window.HTMLInputElement.prototype,"value",{set(v){this.value=v;},configurable:true});
+  vm.runInContext(hooks,ctx);
+  function buildRow({href,depth,rowAttrs,btnAttrs,getTitle,onMenu,onOpt,onSave,menuId="m185-menu"}){
+    const a=makeNode("",{href,"aria-label":getTitle()});
+    Object.defineProperty(a,"innerText",{get:getTitle});
+    Object.defineProperty(a,"textContent",{get:getTitle});
+    const input={tagName:"INPUT",hidden:false,disabled:false,value:getTitle(),isConnected:true,
+      getAttribute:()=>null,getClientRects:()=>[{}],focus(){},dispatchEvent(){}};
+    const btn=makeNode("",btnAttrs,{click(){onMenu();}});
+    const opt=makeNode("Redenumește",{},{click(){onOpt(input);}});
+    const menu=makeNode("",{},{id:menuId,isConnected:true,querySelectorAll:()=>[opt],dispatchEvent(){}});
+    const save=makeNode("Salvează",{},{click(){onSave(input.value);}});
+    let cur=a;
+    for(let d=1;d<=depth;d++){
+      const isTop=d===depth;
+      const node=makeNode("",isTop?rowAttrs:{},{
+        querySelectorAll:sel=>{
+          if(sel==="a[href]") return [a];
+          if(isTop && sel.includes("aria-haspopup")) return [btn];
+          if(isTop && sel.startsWith("input")) return input._open?[input]:[];
+          if(isTop && sel==="button") return [btn,save];
+          return [];
+        }
+      });
+      cur.parentElement=node;
+      cur=node;
+    }
+    cur.parentElement=null;
+    return {a,row:cur,btn,opt,menu,save,input};
+  }
+  return {target,state,doc,makeNode,buildRow,rename:ctx.testHooks.rotationRename};
+}
+
+test("M185-R1: unlabeled generic direct parent depth-1 must not be clicked; legitimate duplicate row succeeds",async()=>{
+  const h=m185Harness();
+  const generic=h.buildRow({
+    href:base+"/c/new",depth:1,rowAttrs:{},btnAttrs:{"aria-haspopup":"menu","aria-controls":"wrong-menu"},
+    getTitle:()=>h.state.targetTitle,menuId:"wrong-menu",
+    onMenu(){h.state.wrongMenuClicks++;h.state.menuOpen=true;h.state.menus=[generic.menu];},
+    onOpt(inp){h.state.wrongOptionClicks++;h.state.menuOpen=false;h.state.editorOpen=true;inp._open=true;inp.value=h.state.wrongTitle;},
+    onSave(v){h.state.wrongSaveClicks++;h.state.wrongTitle=v;h.state.editorOpen=false;}
+  });
+  const legit=h.buildRow({
+    href:"/c/new",depth:4,
+    rowAttrs:{role:"group","aria-label":"Confirmare rol NEXUS"},
+    btnAttrs:{"aria-haspopup":"menu","aria-label":"Acțiuni pentru conversație"},
+    getTitle:()=>h.state.targetTitle,menuId:"right-menu",
+    onMenu(){h.state.rightMenuClicks++;h.state.menuOpen=true;h.state.menus=[legit.menu];},
+    onOpt(inp){h.state.menuOpen=false;h.state.editorOpen=true;inp._open=true;inp.value=h.state.targetTitle;},
+    onSave(v){h.state.rightSaveClicks++;h.state.targetTitle=v;h.state.editorOpen=false;}
+  });
+  h.state.sidebarLinks=[generic.a];
+  assert.equal(await h.rename(h.target,"WORKER_GPT_I",async()=>true),false);
+  assert.equal(h.state.wrongMenuClicks,0);
+  assert.equal(h.state.wrongSaveClicks,0);
+  assert.equal(h.state.wrongTitle,"Confirmare rol NEXUS");
+  h.state.sidebarLinks=[generic.a,legit.a];
+  const ok=await h.rename(h.target,"WORKER_GPT_I",async()=>true);
+  assert.equal(ok,true);
+  assert.equal(h.state.wrongMenuClicks,0);
+  assert.equal(h.state.wrongSaveClicks,0);
+  assert.equal(h.state.wrongTitle,"Confirmare rol NEXUS");
+  assert.equal(h.state.targetTitle,"WORKER_GPT_I");
+});
+
+test("M185-R2: broad row-testid-only depth-4 container with unlabeled button must not be clicked; legitimate duplicate succeeds",async()=>{
+  const h=m185Harness();
+  const generic=h.buildRow({
+    href:base+"/c/new",depth:4,
+    rowAttrs:{"data-testid":"conversation-list"},
+    btnAttrs:{"aria-haspopup":"menu"},
+    getTitle:()=>h.state.targetTitle,menuId:"wrong-menu",
+    onMenu(){h.state.wrongMenuClicks++;h.state.menuOpen=true;h.state.menus=[generic.menu];},
+    onOpt(inp){h.state.wrongOptionClicks++;h.state.menuOpen=false;h.state.editorOpen=true;inp._open=true;inp.value=h.state.wrongTitle;},
+    onSave(v){h.state.wrongSaveClicks++;h.state.wrongTitle=v;h.state.editorOpen=false;}
+  });
+  const legit=h.buildRow({
+    href:"/c/new",depth:4,
+    rowAttrs:{role:"group","aria-label":"Confirmare rol NEXUS"},
+    btnAttrs:{"aria-haspopup":"menu","aria-label":"Acțiuni pentru conversație"},
+    getTitle:()=>h.state.targetTitle,menuId:"right-menu",
+    onMenu(){h.state.rightMenuClicks++;h.state.menuOpen=true;h.state.menus=[legit.menu];},
+    onOpt(inp){h.state.menuOpen=false;h.state.editorOpen=true;inp._open=true;inp.value=h.state.targetTitle;},
+    onSave(v){h.state.rightSaveClicks++;h.state.targetTitle=v;h.state.editorOpen=false;}
+  });
+  h.state.sidebarLinks=[generic.a];
+  assert.equal(await h.rename(h.target,"WORKER_GPT_I",async()=>true),false);
+  assert.equal(h.state.wrongMenuClicks,0);
+  assert.equal(h.state.wrongSaveClicks,0);
+  assert.equal(h.state.wrongTitle,"Confirmare rol NEXUS");
+  h.state.sidebarLinks=[generic.a,legit.a];
+  const ok=await h.rename(h.target,"WORKER_GPT_I",async()=>true);
+  assert.equal(ok,true);
+  assert.equal(h.state.wrongMenuClicks,0);
+  assert.equal(h.state.wrongSaveClicks,0);
+  assert.equal(h.state.wrongTitle,"Confirmare rol NEXUS");
+  assert.equal(h.state.targetTitle,"WORKER_GPT_I");
+});
+
+test("M185-R3: cached menu/option ownership changed during await 2 (aria-controls & option removed) must not mutate wrong target",async()=>{
+  const h=m185Harness();
+  let curControl="old-menu",oldMenuHasOpt=true;
+  const r=h.buildRow({
+    href:base+"/c/new",depth:4,
+    rowAttrs:{role:"group","aria-label":"Confirmare rol NEXUS"},
+    btnAttrs:{"aria-haspopup":"menu","aria-label":"Acțiuni pentru conversație"},
+    getTitle:()=>h.state.targetTitle,menuId:"old-menu",
+    onMenu(){h.state.rightMenuClicks++;h.state.menuOpen=true;},
+    onOpt(){},
+    onSave(){}
+  });
+  r.btn.getAttribute=k=>k==="aria-controls"?curControl:({"aria-haspopup":"menu","aria-label":"Acțiuni pentru conversație"}[k]??null);
+  const wrongOpt=h.makeNode("Redenumește",{},{click(){h.state.wrongOptionClicks++;h.state.wrongSaveClicks++;h.state.wrongTitle="WORKER_GPT_I";}});
+  r.menu.querySelectorAll=()=>oldMenuHasOpt?[wrongOpt]:[];
+  let cancelEvents=0;
+  r.menu.dispatchEvent=()=>{cancelEvents++;};
+  h.state.sidebarLinks=[r.a];
+  h.state.menus=[r.menu];
+  let authCall=0;
+  const ok=await h.rename(h.target,"WORKER_GPT_I",async()=>{
+    authCall++;
+    if(authCall===2){
+      curControl="fresh-menu";
+      oldMenuHasOpt=false;
+    }
+    return true;
+  });
+  assert.equal(ok,false);
+  assert.equal(h.state.wrongOptionClicks,0);
+  assert.equal(h.state.wrongSaveClicks,0);
+  assert.equal(h.state.wrongTitle,"Confirmare rol NEXUS");
+  assert.equal(h.state.targetTitle,"Confirmare rol NEXUS");
+  assert.equal(cancelEvents,0);
+});
+
+test("M185-R4: cached/unlinked or repurposed dialog during await 3 and post-input DOM mutation must not mutate wrong target or cancel unowned UI",async()=>{
+  const h=m185Harness();
+  let dlgLabel="Rename",dlgCancels=0;
+  const dlgInput={tagName:"INPUT",hidden:false,disabled:false,value:"Confirmare rol NEXUS",isConnected:true,
+    getAttribute:()=>null,getClientRects:()=>[{}],focus(){},dispatchEvent(ev){if(ev?.key==="Escape")dlgCancels++;}};
+  const dlgSave=h.makeNode("Save",{},{click(){h.state.wrongSaveClicks++;h.state.wrongTitle=dlgInput.value;}});
+  const dlg=h.makeNode("",{},{
+    isConnected:true,
+    getAttribute:k=>k==="aria-label"?dlgLabel:null,
+    querySelectorAll:sel=>{
+      if(sel.startsWith("input")) return [dlgInput];
+      if(sel==="button") return [dlgSave];
+      return [];
+    }
+  });
+  const r=h.buildRow({
+    href:base+"/c/new",depth:4,
+    rowAttrs:{role:"group","aria-label":"Confirmare rol NEXUS"},
+    btnAttrs:{"aria-haspopup":"menu","aria-label":"Acțiuni pentru conversație"},
+    getTitle:()=>h.state.targetTitle,menuId:"m185-menu",
+    onMenu(){h.state.rightMenuClicks++;h.state.menuOpen=true;},
+    onOpt(){h.state.menuOpen=false;h.state.editorOpen=true;},
+    onSave(){}
+  });
+  h.state.sidebarLinks=[r.a];
+  h.state.menus=[r.menu];
+  h.state.dialogs=[dlg];
+  // 1) Unlinked portal dialog (even with aria-label="Rename") must fail closed.
+  assert.equal(await h.rename(h.target,"WORKER_GPT_I",async()=>true),false);
+  assert.equal(h.state.wrongSaveClicks,0);
+  assert.equal(dlgCancels,0);
+  // 2) Linked dialog repurposed during await 3 must fail closed without save or cancel on repurposed dialog.
+  r.row.contains=x=>x===dlg;
+  let authCall=0;
+  const ok=await h.rename(h.target,"WORKER_GPT_I",async()=>{
+    authCall++;
+    if(authCall===3) dlgLabel="Rename project";
+    return true;
+  });
+  assert.equal(ok,false);
+  assert.equal(h.state.wrongSaveClicks,0);
+  assert.equal(dlgCancels,0);
+  assert.equal(h.state.wrongTitle,"Confirmare rol NEXUS");
+  assert.equal(h.state.targetTitle,"Confirmare rol NEXUS");
+  // 3) Synchronous input handler disconnecting input before Save must abort Save.
+  dlgLabel="Rename";
+  dlgInput.dispatchEvent=ev=>{if(ev?.type==="input") dlgInput.isConnected=false;};
+  assert.equal(await h.rename(h.target,"WORKER_GPT_I",async()=>true),false);
+  assert.equal(h.state.wrongSaveClicks,0);
+  assert.equal(h.state.wrongTitle,"Confirmare rol NEXUS");
 });

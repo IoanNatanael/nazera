@@ -1203,7 +1203,7 @@
     return String(label?.innerText||label?.textContent||"").trim();
   }
 
-  function isOwnedConversationRow(row, link, button, depth) {
+  function isOwnedConversationRow(row, link, button, prior) {
     if (!row || !link || !button || row === link) return false;
     if (row.isConnected === false || link.isConnected === false || button.isConnected === false) return false;
     if (!enabled(button)) return false;
@@ -1212,25 +1212,24 @@
     const btnTestId=String(button.getAttribute?.("data-testid")||"");
     const btnLabel=String(button.getAttribute?.("aria-label")||"").trim();
     const rowRole=String(row.getAttribute?.("role")||"").toLowerCase();
+    const rowAria=String(row.getAttribute?.("aria-label")||"").trim();
     const rowTestId=String(row.getAttribute?.("data-testid")||"");
     const rowTag=String(row.tagName||"").toUpperCase();
-    const explicitAction=/(?:history-item-menu|conversation-options)/i.test(btnTestId) ||
-      /(?:ac[țt]iuni pentru conversa[țt]ie|conversation\s*(?:options|actions)|chat\s*(?:options|actions))/iu.test(btnLabel);
-    const explicitRow=rowRole==="group" || rowTag==="LI" || /(?:history-item|conversation)/i.test(rowTestId);
-    if (depth>=2) {
-      return explicitRow && (explicitAction || (!btnLabel && /(?:history-item|conversation)/i.test(rowTestId)));
-    }
-    return !/(?:project|proiect|folder|workspace|fixeaz|pin)/iu.test(btnLabel) && (explicitAction || !btnLabel);
+    const explicitAction=/(?:^|-)history-item-menu(?:$|-)|(?:^|-)conversation-options(?:$|-)/i.test(btnTestId) ||
+      /^(?:ac[țt]iuni pentru conversa[țt]ie|conversation\s*(?:options|actions)|chat\s*(?:options|actions))$/iu.test(btnLabel);
+    const explicitRow=(rowRole==="group" && (!rowAria || !prior || rowAria===prior)) ||
+      rowTag==="LI" || /^history-item(?:-|$)/i.test(rowTestId);
+    return explicitRow && explicitAction;
   }
 
-  function rotationRowAndMenu(link) {
+  function rotationRowAndMenu(link, prior) {
     let row=link?.parentElement;
     for(let i=1; row && i<6; i++,row=row.parentElement) {
       const links=[...(row.querySelectorAll?.('a[href]')||[])];
       if (links.length!==1 || links[0]!==link) break;
       const buttons=[...(row.querySelectorAll?.(ROTATION_MENU_SELECTOR)||[])].filter(enabled);
       if(buttons.length===1) {
-        if (isOwnedConversationRow(row, link, buttons[0], i)) return {row,button:buttons[0]};
+        if (isOwnedConversationRow(row, link, buttons[0], prior)) return {row,button:buttons[0]};
         continue;
       }
       if(buttons.length>1) break;
@@ -1255,7 +1254,7 @@
     if (links.length===1) return links[0];
     const titles=links.map(rotationLinkTitle);
     if (!titles[0] || titles.some(t=>t!==titles[0])) return null;
-    return links.find(a=>Boolean(rotationRowAndMenu(a))) || links[0];
+    return links.find(a=>Boolean(rotationRowAndMenu(a,titles[0]))) || links[0];
   }
 
   function rotationTitle(page) {
@@ -1272,75 +1271,126 @@
     if (!link) return false;
     const prior=rotationTitle(page);
     if (!prior) return false;
-    const found=rotationRowAndMenu(link);
+    const found=rotationRowAndMenu(link,prior);
     const row=found?.row, button=found?.button;
     const ownershipIntact=()=>{
       if (!same() || rotationTitle(page)!==prior) return false;
       const curLink=rotationTitleLink(page);
       if (!curLink || curLink!==link) return false;
-      const cur=rotationRowAndMenu(curLink);
+      const cur=rotationRowAndMenu(curLink,prior);
       return Boolean(cur && cur.row===row && cur.button===button && enabled(button) &&
         row.isConnected!==false && link.isConnected!==false && button.isConnected!==false);
     };
     if(!button || !ownershipIntact() || !await authorize() || !ownershipIntact()) return false;
     const menus=()=>[...document.querySelectorAll('[role="menu"]')].filter(visible);
     if(menus().length) return false; // Do not touch the operator's menu.
-    let ownedMenu=null,ownedInput=null,verified=false;
+    const initialControl=button.getAttribute("aria-controls");
+    const cid=page.split("/").at(-1);
+    const resolveOwnedMenu=(expectedMenu, expectedOption, requireOption=true)=>{
+      if (!ownershipIntact()) return null;
+      const curControl=button.getAttribute("aria-controls");
+      if (initialControl && curControl!==initialControl) return null;
+      if (button.getAttribute("aria-expanded")==="false") return null;
+      const opened=menus();
+      if (opened.length!==1) return null;
+      const menu=opened[0];
+      if (menu.isConnected===false) return null;
+      if (expectedMenu && menu!==expectedMenu) return null;
+      if (curControl && menu.id!==curControl) return null;
+      const options=[...menu.querySelectorAll('[role="menuitem"], button')].filter(x=>enabled(x) &&
+        x.isConnected!==false &&
+        /^(rename|redenumire|redenumește|redenumeste)$/iu.test(String(x.innerText||x.textContent||"").trim()));
+      if (!requireOption) return {menu, option: options.length===1 ? options[0] : null};
+      if (options.length!==1) return null;
+      if (expectedOption && options[0]!==expectedOption) return null;
+      return {menu, option: options[0]};
+    };
+    const isOwnedDialog=dlg=>{
+      if (!dlg || dlg.isConnected===false || !visible(dlg)) return false;
+      const heading=String(dlg.querySelector?.('h1,h2,h3,[role="heading"]')?.textContent||
+        dlg.getAttribute?.("aria-label")||"").trim();
+      if (!/^(rename|redenumire|redenumește|redenumeste)(?: (?:chat|conversation|conversația))?$/iu.test(heading)) return false;
+      if (row.contains?.(dlg)) return true;
+      const dlgId=dlg.getAttribute?.("id")||dlg.id;
+      if (dlgId && [row.getAttribute?.("aria-controls"),row.getAttribute?.("aria-owns"),
+          button.getAttribute?.("aria-controls"),button.getAttribute?.("aria-owns")].includes(dlgId)) return true;
+      return [...(dlg.querySelectorAll?.('a[href]')||[])].some(a=>{
+        try {
+          const u=new URL(a.getAttribute("href"),location.origin);
+          const path=u.pathname.replace(/\/$/,"");
+          return u.origin===location.origin && (u.origin+path===page || path==="/c/"+cid);
+        } catch (_) {return false;}
+      });
+    };
+    const inputSelector='input:not([type]), input[type="text"]';
+    const resolveOwnedEditor=(beforeDialogs, expectedScope, expectedInput, expectedVal)=>{
+      if (!ownershipIntact()) return null;
+      const liveDialogs=[...document.querySelectorAll('[role="dialog"], dialog[open]')].filter(x=>
+        !beforeDialogs.includes(x) && isOwnedDialog(x));
+      const scopes=[row, ...liveDialogs];
+      const fields=scopes.flatMap(scope=>[...(scope?.querySelectorAll?.(inputSelector)||[])].filter(input=>
+        enabled(input) && input.isConnected!==false && input.value===expectedVal).map(input=>({scope,input})));
+      if (fields.length!==1) return null;
+      const {scope, input}=fields[0];
+      if (expectedScope && scope!==expectedScope) return null;
+      if (expectedInput && input!==expectedInput) return null;
+      return {scope, input};
+    };
+    let ownedMenu=null,ownedScope=null,ownedInput=null,beforeDialogs=[],verified=false;
     try {
     button.click();
     await sleep(250);
-    const opened=menus();
-    if(!ownershipIntact() || opened.length!==1) return false;
-    const menu=opened[0], control=button.getAttribute("aria-controls");
-    if(control && menu.id!==control) return false;
-    ownedMenu=menu;
-    const options=[...menu.querySelectorAll('[role="menuitem"], button')].filter(x=>enabled(x) &&
-      /^(rename|redenumire|redenumește|redenumeste)$/iu.test(String(x.innerText||x.textContent||"").trim()));
-    if(options.length!==1 || !ownershipIntact() || !await authorize() || !ownershipIntact()) {
-      if(menu.isConnected!==false && menus().includes(menu) && ownershipIntact()) {
-        menu.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
-      }
+    const m1=resolveOwnedMenu(null,null);
+    if(!m1) return false;
+    ownedMenu=m1.menu;
+    if(!await authorize()) {
+      const stillMenu=resolveOwnedMenu(m1.menu,null,false);
+      if(stillMenu) stillMenu.menu.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
       return false;
     }
-    const reMenus=menus();
-    if(reMenus.length!==1 || reMenus[0]!==menu || (control && menu.id!==control) || !enabled(options[0])) return false;
-    const beforeDialogs=[...document.querySelectorAll('[role="dialog"], dialog[open]')].filter(visible);
-    options[0].click();
+    const m2=resolveOwnedMenu(m1.menu,m1.option);
+    if(!m2) {
+      const stillMenu=resolveOwnedMenu(m1.menu,null,false);
+      if(stillMenu) stillMenu.menu.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+      return false;
+    }
+    beforeDialogs=[...document.querySelectorAll('[role="dialog"], dialog[open]')].filter(visible);
+    m2.option.click();
     await sleep(250);
-    if(!ownershipIntact()) return false;
-    const dialogs=[...document.querySelectorAll('[role="dialog"], dialog[open]')].filter(x=>visible(x)&&!beforeDialogs.includes(x));
-    const inputSelector='input:not([type]), input[type="text"]';
-    const scopes=[row,...dialogs.filter(x=>/^(rename|redenumire|redenumește|redenumeste)(?: (?:chat|conversation|conversația))?$/iu.test(
-      String(x.querySelector?.('h1,h2,h3,[role="heading"]')?.textContent||x.getAttribute?.("aria-label")||"").trim()))];
-    const fields=scopes.flatMap(scope=>[...(scope?.querySelectorAll?.(inputSelector)||[])].filter(input=>enabled(input) && input.value===prior).map(input=>({scope,input})));
-    if(fields.length!==1 || !ownershipIntact() || !await authorize() || !ownershipIntact()) return false;
-    const {scope,input}=fields[0];
-    if(input.isConnected===false || input.value!==prior || !enabled(input) ||
-       (scope!==row && !dialogs.includes(scope)) ||
-       ![...scope.querySelectorAll(inputSelector)].includes(input)) return false;
-    ownedInput=input;
+    const e1=resolveOwnedEditor(beforeDialogs,null,null,prior);
+    if(!e1) return false;
+    if(!await authorize()) return false;
+    const e2=resolveOwnedEditor(beforeDialogs,e1.scope,e1.input,prior);
+    if(!e2) return false;
+    const {scope,input}=e2;
+    ownedScope=scope; ownedInput=input;
     const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,"value")?.set;
     if(!setter) return false;
     input.focus(); setter.call(input,title);
     input.dispatchEvent(new Event("input",{bubbles:true}));
     input.dispatchEvent(new Event("change",{bubbles:true}));
-    if(!ownershipIntact() || input.value!==title) return false;
-    const saves=[...scope.querySelectorAll("button")].filter(x=>enabled(x) &&
+    const e3=resolveOwnedEditor(beforeDialogs,scope,input,title);
+    if(!e3) return false;
+    const saves=[...e3.scope.querySelectorAll("button")].filter(x=>enabled(x) && x.isConnected!==false &&
       /^(save|rename|salvează|salveaza|redenumește|redenumeste)$/iu.test(String(x.innerText||x.textContent||"").trim()));
     if(saves.length===1) saves[0].click();
-    else if(!saves.length) input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true,cancelable:true}));
+    else if(!saves.length) e3.input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true,cancelable:true}));
     else return false;
     await sleep(500);
     verified=rotationURL()===page && rotationTitle(page)===title;
     return verified;
     } finally {
-      // Cancel only the ephemeral editor/menu still owned by this call, never a
-      // recycled control, different operator draft, or arbitrary dialog.
-      if(!verified && rotationURL()===page && ownershipIntact()) {
+      // Cancel only the ephemeral editor/menu proven still owned by this call,
+      // never a recycled control, different operator draft, or arbitrary dialog.
+      if(!verified && rotationURL()===page) {
         const cancel=el=>el.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));
-        if(ownedInput?.isConnected!==false && ownedInput && visible(ownedInput) &&
-           (ownedInput.value===prior || ownedInput.value===title)) cancel(ownedInput);
-        if(ownedMenu && ownedMenu.isConnected!==false && menus().includes(ownedMenu)) cancel(ownedMenu);
+        const stillEditor=ownedInput && (
+          resolveOwnedEditor(beforeDialogs,ownedScope,ownedInput,prior) ||
+          resolveOwnedEditor(beforeDialogs,ownedScope,ownedInput,title)
+        );
+        if(stillEditor) cancel(stillEditor.input);
+        const stillMenu=ownedMenu && resolveOwnedMenu(ownedMenu,null,false);
+        if(stillMenu) cancel(stillMenu.menu);
       }
     }
   }

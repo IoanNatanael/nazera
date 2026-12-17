@@ -1132,7 +1132,7 @@ class NexusAMLController:
         requirement_sha = mission_requirement_digest(canonical_requirements) if mission_execution else None
         if mission_execution and resume_checkpoint is not None:
             previous_sha = (resume_checkpoint.preconditions or {}).get("mission_requirements_sha256")
-            if previous_sha != requirement_sha:
+            if resume_checkpoint.mission_id != mission_id or previous_sha != requirement_sha:
                 # Keep the older checkpoint untouched. Unknown/mismatched
                 # historical provenance cannot silently authorize a replay.
                 return {

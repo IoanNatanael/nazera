@@ -100,7 +100,7 @@ class ContractTests(unittest.TestCase):
                 'nexus_antigravity_admission.profile_settings'):
             agy.refresh_limits(ap)
             trusted.assert_called_once()
-            read.assert_called_once_with('fixture', verified_version='1.5.31',env=env,cwd=Path.home())
+            read.assert_called_once_with('fixture', verified_version='1.5.32',env=env,cwd=Path.home())
             self.assertIn('Gemini EXHAUSTED', agy.summary(ap, now=now))
             self.assertIn('3p EXHAUSTED', agy.summary(ap, now=now))
             self.assertEqual((ap.quota, ap.codex_blocked_until), ({'codex': 'unchanged'}, 42))

@@ -122,7 +122,7 @@ class AntigravityIntegrationTests(unittest.TestCase):
         self.add(LOCAL)
         def observed(job,cancel):
             self.calls.append('ANTIGRAVITY_CONTRACT')
-            return Result('SUCCESS','CONFIRMED',True,'LOCAL_EXECUTION_OBSERVED',cli_version='1.5.31',
+            return Result('SUCCESS','CONFIRMED',True,'LOCAL_EXECUTION_OBSERVED',cli_version='1.5.32',
                           provider='antigravity',evidence=self.evidence(job,session_id='fixture-session',text='candidate'))
         with patch.object(agy,'preflight',return_value=None), patch.object(agy,'run_host',side_effect=observed), patch(
                 'nexus_opencode_host.run_host') as opencode:
@@ -146,7 +146,7 @@ class AntigravityIntegrationTests(unittest.TestCase):
             self.assertTrue(pause['ok'])
             self.assertFalse(self.ap.continue_local_mission(job['mission_id'],job['attempt_id'])['ok'])
             self.assertTrue(cancel.is_set())
-            return Result('BLOCKED','NONE',True,agy.BLOCKER,cli_version='1.5.31',provider='antigravity',
+            return Result('BLOCKED','NONE',True,agy.BLOCKER,cli_version='1.5.32',provider='antigravity',
                           evidence=self.evidence(job,launch_started=False,session_id='fixture-session',text='partial'))
         with patch.object(agy,'preflight',return_value=None), patch.object(agy,'run_host',side_effect=interrupted), patch(
                 'nexus_opencode_host.run_host') as host:
@@ -200,9 +200,9 @@ class AntigravityIntegrationTests(unittest.TestCase):
             stop.set()
             cancelled=agy.run_host(job,stop)
             self.assertEqual((cancelled.status,cancelled.effect,cancelled.fallback_safe),('CANCELLED','NONE',False))
-        for bad in (None, Result('BLOCKED','NONE',True,agy.BLOCKER,cli_version='1.5.31',
+        for bad in (None, Result('BLOCKED','NONE',True,agy.BLOCKER,cli_version='1.5.32',
                                  provider='antigravity',evidence=dict(job,attempt_id='wrong',launch_started=False)),
-                    Result('BLOCKED','NONE',True,agy.BLOCKER,cli_version='1.5.31',
+                    Result('BLOCKED','NONE',True,agy.BLOCKER,cli_version='1.5.32',
                            provider='antigravity',evidence=dict(job,launch_started=False,session_id='fixture-session'))):
             result=agy.normalize_result(bad,job)
             self.assertEqual((result.status,result.effect,result.fallback_safe),('UNCERTAIN','UNKNOWN',False))

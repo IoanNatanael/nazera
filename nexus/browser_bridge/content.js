@@ -1203,13 +1203,36 @@
     return String(label?.innerText||label?.textContent||"").trim();
   }
 
+  function isOwnedConversationRow(row, link, button, depth) {
+    if (!row || !link || !button || row === link) return false;
+    if (row.isConnected === false || link.isConnected === false || button.isConnected === false) return false;
+    if (!enabled(button)) return false;
+    const links=[...(row.querySelectorAll?.('a[href]')||[])];
+    if (links.length!==1 || links[0]!==link) return false;
+    const btnTestId=String(button.getAttribute?.("data-testid")||"");
+    const btnLabel=String(button.getAttribute?.("aria-label")||"").trim();
+    const rowRole=String(row.getAttribute?.("role")||"").toLowerCase();
+    const rowTestId=String(row.getAttribute?.("data-testid")||"");
+    const rowTag=String(row.tagName||"").toUpperCase();
+    const explicitAction=/(?:history-item-menu|conversation-options)/i.test(btnTestId) ||
+      /(?:ac[țt]iuni pentru conversa[țt]ie|conversation\s*(?:options|actions)|chat\s*(?:options|actions))/iu.test(btnLabel);
+    const explicitRow=rowRole==="group" || rowTag==="LI" || /(?:history-item|conversation)/i.test(rowTestId);
+    if (depth>=2) {
+      return explicitRow && (explicitAction || (!btnLabel && /(?:history-item|conversation)/i.test(rowTestId)));
+    }
+    return !/(?:project|proiect|folder|workspace|fixeaz|pin)/iu.test(btnLabel) && (explicitAction || !btnLabel);
+  }
+
   function rotationRowAndMenu(link) {
-    let row=link;
-    for(let i=0; row && i<6; i++,row=row.parentElement) {
+    let row=link?.parentElement;
+    for(let i=1; row && i<6; i++,row=row.parentElement) {
       const links=[...(row.querySelectorAll?.('a[href]')||[])];
-      if (row!==link && (links.length!==1 || links[0]!==link)) break;
+      if (links.length!==1 || links[0]!==link) break;
       const buttons=[...(row.querySelectorAll?.(ROTATION_MENU_SELECTOR)||[])].filter(enabled);
-      if(buttons.length===1) return {row,button:buttons[0]};
+      if(buttons.length===1) {
+        if (isOwnedConversationRow(row, link, buttons[0], i)) return {row,button:buttons[0]};
+        continue;
+      }
       if(buttons.length>1) break;
     }
     return null;
@@ -1251,8 +1274,15 @@
     if (!prior) return false;
     const found=rotationRowAndMenu(link);
     const row=found?.row, button=found?.button;
-    if(!button || !same() || !await authorize() || !same() ||
-        rotationTitleLink(page)!==link || !enabled(button)) return false;
+    const ownershipIntact=()=>{
+      if (!same() || rotationTitle(page)!==prior) return false;
+      const curLink=rotationTitleLink(page);
+      if (!curLink || curLink!==link) return false;
+      const cur=rotationRowAndMenu(curLink);
+      return Boolean(cur && cur.row===row && cur.button===button && enabled(button) &&
+        row.isConnected!==false && link.isConnected!==false && button.isConnected!==false);
+    };
+    if(!button || !ownershipIntact() || !await authorize() || !ownershipIntact()) return false;
     const menus=()=>[...document.querySelectorAll('[role="menu"]')].filter(visible);
     if(menus().length) return false; // Do not touch the operator's menu.
     let ownedMenu=null,ownedInput=null,verified=false;
@@ -1260,28 +1290,33 @@
     button.click();
     await sleep(250);
     const opened=menus();
-    if(!same() || opened.length!==1) return false;
+    if(!ownershipIntact() || opened.length!==1) return false;
     const menu=opened[0], control=button.getAttribute("aria-controls");
     if(control && menu.id!==control) return false;
     ownedMenu=menu;
     const options=[...menu.querySelectorAll('[role="menuitem"], button')].filter(x=>enabled(x) &&
       /^(rename|redenumire|redenumește|redenumeste)$/iu.test(String(x.innerText||x.textContent||"").trim()));
-    if(options.length!==1 || !same() || !await authorize() || !same() || !enabled(options[0])) {
-      if(menu.isConnected!==false) menu.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+    if(options.length!==1 || !ownershipIntact() || !await authorize() || !ownershipIntact()) {
+      if(menu.isConnected!==false && menus().includes(menu) && ownershipIntact()) {
+        menu.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+      }
       return false;
     }
+    const reMenus=menus();
+    if(reMenus.length!==1 || reMenus[0]!==menu || (control && menu.id!==control) || !enabled(options[0])) return false;
     const beforeDialogs=[...document.querySelectorAll('[role="dialog"], dialog[open]')].filter(visible);
     options[0].click();
     await sleep(250);
-    if(!same()) return false;
+    if(!ownershipIntact()) return false;
     const dialogs=[...document.querySelectorAll('[role="dialog"], dialog[open]')].filter(x=>visible(x)&&!beforeDialogs.includes(x));
     const inputSelector='input:not([type]), input[type="text"]';
     const scopes=[row,...dialogs.filter(x=>/^(rename|redenumire|redenumește|redenumeste)(?: (?:chat|conversation|conversația))?$/iu.test(
       String(x.querySelector?.('h1,h2,h3,[role="heading"]')?.textContent||x.getAttribute?.("aria-label")||"").trim()))];
     const fields=scopes.flatMap(scope=>[...(scope?.querySelectorAll?.(inputSelector)||[])].filter(input=>enabled(input) && input.value===prior).map(input=>({scope,input})));
-    if(fields.length!==1 || !same() || !await authorize() || !same()) return false;
+    if(fields.length!==1 || !ownershipIntact() || !await authorize() || !ownershipIntact()) return false;
     const {scope,input}=fields[0];
     if(input.isConnected===false || input.value!==prior || !enabled(input) ||
+       (scope!==row && !dialogs.includes(scope)) ||
        ![...scope.querySelectorAll(inputSelector)].includes(input)) return false;
     ownedInput=input;
     const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,"value")?.set;
@@ -1289,7 +1324,7 @@
     input.focus(); setter.call(input,title);
     input.dispatchEvent(new Event("input",{bubbles:true}));
     input.dispatchEvent(new Event("change",{bubbles:true}));
-    if(!same() || input.value!==title) return false;
+    if(!ownershipIntact() || input.value!==title) return false;
     const saves=[...scope.querySelectorAll("button")].filter(x=>enabled(x) &&
       /^(save|rename|salvează|salveaza|redenumește|redenumeste)$/iu.test(String(x.innerText||x.textContent||"").trim()));
     if(saves.length===1) saves[0].click();
@@ -1299,9 +1334,9 @@
     verified=rotationURL()===page && rotationTitle(page)===title;
     return verified;
     } finally {
-      // Cancel only the ephemeral editor/menu opened by this call, never a
-      // different operator draft or arbitrary dialog.
-      if(!verified && rotationURL()===page) {
+      // Cancel only the ephemeral editor/menu still owned by this call, never a
+      // recycled control, different operator draft, or arbitrary dialog.
+      if(!verified && rotationURL()===page && ownershipIntact()) {
         const cancel=el=>el.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));
         if(ownedInput?.isConnected!==false && ownedInput && visible(ownedInput) &&
            (ownedInput.value===prior || ownedInput.value===title)) cancel(ownedInput);

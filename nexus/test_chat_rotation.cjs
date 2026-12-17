@@ -390,3 +390,173 @@ test("M181: duplicate sidebar links for same conversation and depth-4 group menu
   assert.equal(await ctx.testHooks.rotationRename(target,"WORKER_GPT_I",async()=>true),false);
   assert.equal(clicks,0);
 });
+
+test("M183-F01: generic depth-4/5 ancestors and stale ownership across 3 async waits must not mutate wrong target; legitimate depth-4/5 duplicates pass",async()=>{
+  const vm=require("node:vm");
+  const target=origin+base+"/c/new";
+  const makeNode=(text="",attrs={},extra={})=>({innerText:text,textContent:text,hidden:false,isConnected:true,
+    getAttribute:k=>attrs[k]??null,getClientRects:()=>[{}],closest:()=>null,
+    querySelector:()=>null,querySelectorAll:()=>[],...extra});
+
+  function setupHarness(){
+    const state={
+      targetTitle:"Confirmare rol NEXUS",
+      wrongTitle:"Confirmare rol NEXUS",
+      menuOpen:false,
+      editorOpen:false,
+      wrongMenuClicks:0,
+      wrongOptionClicks:0,
+      wrongSaveClicks:0,
+      rightMenuClicks:0,
+      rightSaveClicks:0,
+      cancelEvents:0,
+      sidebarLinks:[],
+      menus:[],
+      dialogs:[],
+    };
+    const doc={
+      location:{origin,href:target,pathname:base+"/c/new"},
+      querySelectorAll(sel){
+        if(sel.includes("nav a[href]")) return state.sidebarLinks;
+        if(sel==='[role="menu"]') return state.menuOpen?state.menus:[];
+        if(sel.includes('[role="dialog"]')) return state.editorOpen?state.dialogs:[];
+        return [];
+      },
+      querySelector:()=>null
+    };
+    const ctx=vm.createContext({
+      location:doc.location,document:doc,window:{HTMLInputElement:function(){}},
+      URL,Event,KeyboardEvent:class{constructor(t,o){this.type=t;Object.assign(this,o);}},
+      sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+      setTimeout:fn=>{fn();return 1;},clearTimeout(){},
+      chrome:{runtime:{sendMessage(_m,cb){cb&&cb({});}}},
+      fetch:async()=>({ok:true,json:async()=>({ok:true})}),
+      getComputedStyle:()=>({display:"block",visibility:"visible"})
+    });
+    Object.defineProperty(ctx.window.HTMLInputElement.prototype,"value",{set(v){this.value=v;},configurable:true});
+    vm.runInContext(hooks,ctx);
+    return {state,doc,rename:ctx.testHooks.rotationRename};
+  }
+
+  function buildDeepRow({href,depth,rowAttrs,btnAttrs,getTitle,onMenu,onOpt,onSave,menuId="m183-menu"}){
+    const a=makeNode("",{href,"aria-label":getTitle()});
+    Object.defineProperty(a,"innerText",{get:getTitle});
+    Object.defineProperty(a,"textContent",{get:getTitle});
+    const input={tagName:"INPUT",hidden:false,disabled:false,value:getTitle(),isConnected:true,
+      getAttribute:()=>null,getClientRects:()=>[{}],focus(){},dispatchEvent(){}};
+    const btn=makeNode("",btnAttrs,{click(){onMenu();}});
+    const opt=makeNode("Redenumește",{},{click(){onOpt(input);}});
+    const menu=makeNode("",{},{id:menuId,isConnected:true,querySelectorAll:()=>[opt],dispatchEvent(){}});
+    const save=makeNode("Salvează",{},{click(){onSave(input.value);}});
+    let cur=a;
+    for(let d=1;d<=depth;d++){
+      const isTop=d===depth;
+      const node=makeNode("",isTop?rowAttrs:{},{
+        querySelectorAll:sel=>{
+          if(sel==="a[href]") return [a];
+          if(isTop && sel.includes("aria-haspopup")) return [btn];
+          if(isTop && sel.startsWith("input")) return input._open?[input]:[];
+          if(isTop && sel==="button") return [btn,save];
+          return [];
+        }
+      });
+      cur.parentElement=node;
+      cur=node;
+    }
+    cur.parentElement=null;
+    return {a,row:cur,btn,opt,menu,save,input};
+  }
+
+  // 1 & 2: Generic depth-4 and depth-5 ancestors (no role="group", generic button) must NOT be clicked or mutate wrongTitle.
+  for(const depth of [4,5]){
+    const h=setupHarness();
+    const generic=buildDeepRow({
+      href:base+"/c/new",depth,rowAttrs:{},btnAttrs:{"aria-haspopup":"menu","aria-label":"Project options"},
+      getTitle:()=>h.state.wrongTitle,
+      onMenu(){h.state.wrongMenuClicks++;h.state.menuOpen=true;},
+      onOpt(inp){h.state.wrongOptionClicks++;h.state.menuOpen=false;h.state.editorOpen=true;inp._open=true;inp.value=h.state.wrongTitle;},
+      onSave(v){h.state.wrongSaveClicks++;h.state.wrongTitle=v;h.state.editorOpen=false;}
+    });
+    h.state.sidebarLinks=[generic.a];
+    h.state.menus=[generic.menu];
+    const ok=await h.rename(target,"WORKER_GPT_I",async()=>true);
+    assert.equal(ok,false,`depth-${depth} generic ancestor must fail`);
+    assert.equal(h.state.wrongMenuClicks,0,`depth-${depth} generic menu clicked`);
+    assert.equal(h.state.wrongSaveClicks,0,`depth-${depth} generic save clicked`);
+    assert.equal(h.state.wrongTitle,"Confirmare rol NEXUS",`depth-${depth} wrongTitle mutated`);
+  }
+
+  // Positive control: legitimate depth-4 & depth-5 duplicate rows with role="group" + conversation action rename cleanly.
+  for(const depth of [4,5]){
+    const h=setupHarness();
+    const r1=buildDeepRow({
+      href:base+"/c/new",depth,
+      rowAttrs:{role:"group","aria-label":"Confirmare rol NEXUS"},
+      btnAttrs:{"aria-haspopup":"menu","aria-label":"Acțiuni pentru conversație"},
+      getTitle:()=>h.state.targetTitle,
+      onMenu(){h.state.rightMenuClicks++;h.state.menuOpen=true;},
+      onOpt(inp){h.state.menuOpen=false;h.state.editorOpen=true;inp._open=true;inp.value=h.state.targetTitle;},
+      onSave(v){h.state.rightSaveClicks++;h.state.targetTitle=v;h.state.editorOpen=false;}
+    });
+    const r2=buildDeepRow({
+      href:"/c/new",depth,
+      rowAttrs:{role:"group","aria-label":"Confirmare rol NEXUS"},
+      btnAttrs:{"aria-haspopup":"menu","aria-label":"Acțiuni pentru conversație"},
+      getTitle:()=>h.state.targetTitle,
+      onMenu(){},onOpt(){},onSave(){}
+    });
+    h.state.sidebarLinks=[r1.a,r2.a];
+    h.state.menus=[r1.menu];
+    const ok=await h.rename(target,"WORKER_GPT_I",async()=>true);
+    assert.equal(ok,true,`legitimate depth-${depth} duplicate must succeed`);
+    assert.equal(h.state.targetTitle,"WORKER_GPT_I");
+    assert.equal(h.state.rightMenuClicks,1);
+    assert.equal(h.state.rightSaveClicks,1);
+  }
+
+  // 3, 4, 5: Stale ownership across each of the 3 async authorize() waits must not mutate wrongTitle.
+  for(const waitIdx of [1,2,3]){
+    const h=setupHarness();
+    const otherLink=makeNode("",{href:base+"/c/other"});
+    const recycled=buildDeepRow({
+      href:base+"/c/new",depth:4,
+      rowAttrs:{role:"group","aria-label":"Confirmare rol NEXUS"},
+      btnAttrs:{"aria-haspopup":"menu","aria-label":"Acțiuni pentru conversație"},
+      getTitle:()=>h.state.wrongTitle,
+      onMenu(){h.state.wrongMenuClicks++;h.state.menuOpen=true;},
+      onOpt(inp){h.state.wrongOptionClicks++;h.state.menuOpen=false;h.state.editorOpen=true;inp._open=true;inp.value=h.state.wrongTitle;},
+      onSave(v){h.state.wrongSaveClicks++;h.state.wrongTitle=v;h.state.editorOpen=false;}
+    });
+    const fresh=buildDeepRow({
+      href:base+"/c/new",depth:4,
+      rowAttrs:{role:"group","aria-label":"Confirmare rol NEXUS"},
+      btnAttrs:{"aria-haspopup":"menu","aria-label":"Acțiuni pentru conversație"},
+      getTitle:()=>h.state.targetTitle,
+      onMenu(){},onOpt(){},onSave(){}
+    });
+    h.state.sidebarLinks=[recycled.a];
+    h.state.menus=[recycled.menu];
+    let authCall=0;
+    const ok=await h.rename(target,"WORKER_GPT_I",async()=>{
+      authCall++;
+      if(authCall===waitIdx){
+        // Reassign recycled row to another conversation while target link moves to fresh row.
+        recycled.row.querySelectorAll=sel=>{
+          if(sel==="a[href]") return [otherLink];
+          if(sel.includes("aria-haspopup")) return [recycled.btn];
+          if(sel.startsWith("input")) return recycled.input._open?[recycled.input]:[];
+          if(sel==="button") return [recycled.btn,recycled.save];
+          return [];
+        };
+        h.state.sidebarLinks=[fresh.a];
+      }
+      return true;
+    });
+    assert.equal(ok,false,`stale wait #${waitIdx} must fail`);
+    if(waitIdx===1) assert.equal(h.state.wrongMenuClicks,0,"wait #1 clicked recycled menu");
+    if(waitIdx===2) assert.equal(h.state.wrongOptionClicks,0,"wait #2 clicked recycled rename option");
+    assert.equal(h.state.wrongSaveClicks,0,`wait #${waitIdx} clicked recycled save`);
+    assert.equal(h.state.wrongTitle,"Confirmare rol NEXUS",`wait #${waitIdx} mutated wrongTitle`);
+    assert.equal(h.state.targetTitle,"Confirmare rol NEXUS",`wait #${waitIdx} mutated targetTitle`);
+  }
+});

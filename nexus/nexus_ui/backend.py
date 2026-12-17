@@ -2493,7 +2493,7 @@ class BackendAdapter(QObject):
         }
         identity_scope = DiagnosticFilters(mission_id=scope.mission_id, agent=scope.agent)
         missions = []
-        for m in self.store.list_missions(include_local_chat=False):
+        for m in self.store.list_missions(include_local_chat=False, include_archived=True):
             entry = {**m, "mission_id": m["id"], "category": "Misiuni"}
             if identity_scope.matches(entry) and (scope.matches(entry) or m["id"] in related_missions):
                 missions.append(m)
@@ -2502,7 +2502,7 @@ class BackendAdapter(QObject):
         aml_entries = []
         mission_agents = {
             m["id"]: m.get("actual_executor") or m["agent"]
-            for m in self.store.list_missions(include_local_chat=True)
+            for m in self.store.list_missions(include_local_chat=True, include_archived=True)
         }
         for kind, category, rows in (
             ("checkpoint", "Checkpointuri", self.aml.aml_store.list_checkpoints()),

@@ -62,25 +62,6 @@ def visible_operational_issue(store, row):
     return not row.get('archived') and not mission_retired(store, row['id'])
 
 
-def archived_history(store, mission_id):
-    """Read-only original record and audit refs, including retired UNCERTAIN."""
-    row = store.get(mission_id)
-    if not row or not row.get('archived'):
-        return None
-    with store._lock:
-        return dict(
-            mission=row,
-            disposition=_read(store, 'coordinator_disposition:' + mission_id),
-            events=[dict(r) for r in store.db.execute(
-                'SELECT * FROM events WHERE mission=? ORDER BY seq', (mission_id,)
-            ).fetchall()],
-            reports=[dict(r) for r in store.db.execute(
-                "SELECT key,value FROM settings WHERE key LIKE 'deferred_report:%'"
-            ).fetchall() if mission_id in (r['value'] or '')],
-        )
-
-
-
 def coordinator_execution_paused(store):
     """Persisted Coordinator admission gate; desktop STOP remains independent."""
     receipt=_read(store,'coordinator_last_receipt')

@@ -789,7 +789,7 @@ class ChatOllamaPage(tk.Frame):
             w.destroy()
 
         query = self.search_var.get().strip().lower()
-        missions = self.store.list_missions()
+        missions = self.store.list_missions(include_archived=True)
         filtered = []
         for m in missions:
             is_arch = bool(m.get("archived"))

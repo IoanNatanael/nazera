@@ -183,12 +183,15 @@ class RequirementProvenanceTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             checkpoint = first["aml_checkpoint"]
             before = len(ctrl.aml_store.list_checkpoints())
-            for mismatched in ("Inspect no files.", None):
+            for mismatched in ("Inspect no files.", None, "WRONG_MISSION"):
                 # Old checkpoints lack new provenance. A changed mandate also
                 # cannot inherit previous effects or evidence by accident.
+                from dataclasses import replace
                 if mismatched is None:
-                    from dataclasses import replace
                     old = replace(checkpoint, preconditions={"sandbox": "workspace-write"})
+                    req = source
+                elif mismatched == "WRONG_MISSION":
+                    old = replace(checkpoint, mission_id="M-OTHER")
                     req = source
                 else:
                     old = checkpoint

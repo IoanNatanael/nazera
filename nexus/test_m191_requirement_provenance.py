@@ -15,7 +15,7 @@ from nexus_local_agent import mission_required_tools, run_ollama_local_agent
 from nexus_aml_bridge import NexusAMLController, MissionContractAdapter, verify_local_agent_outcome
 from test_local_agent_mission import MissionOllama
 
-INERT = "Explică pe scurt principiul reglării cu reacție negativă, fără fișiere."
+INERT = "Explică pe scurt principiul reglării cu reacție negativă."
 GITHUB_RULE = (
     "\n\n[NEXUS GITHUB DELIVERY RULE]: Dacă livrezi fișiere sau documente, "
     "oferă arhivă .zip sau fișiere descărcabile cu SHA-256; nu inventa artefacte."

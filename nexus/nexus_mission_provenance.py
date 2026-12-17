@@ -33,7 +33,11 @@ def mission_requirement_source(execution_prompt, original_prompt=None):
     if not shown.startswith(original):
         raise ValueError('MISSION_REQUIREMENTS_PROVENANCE_MISMATCH')
     suffix = shown[len(original):]
-    if not any(suffix.startswith('\n\n' + marker) for marker in _INTERNAL_MARKERS):
+    heading = suffix.lstrip(' \t\r\n')
+    spacer = suffix[:len(suffix) - len(heading)]
+    # The original may end in newlines; NEXUS appends two more. Whitespace
+    # may precede the known marker, but never arbitrary added task prose.
+    if spacer.count('\n') < 2 or not any(heading.startswith(marker) for marker in _INTERNAL_MARKERS):
         raise ValueError('MISSION_REQUIREMENTS_PROVENANCE_MISMATCH')
     return original
 

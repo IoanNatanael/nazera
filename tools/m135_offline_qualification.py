@@ -486,13 +486,32 @@ def sanitize(raw, roots):
     return text.replace("\r\n", "\n").encode("utf-8")
 
 
+def _contained_process(cmd, src, scratch):
+    """Reuse Windows Job containment, gated before test code launches."""
+    if os.name != "nt":
+        raise RuntimeError("HOLD_INTER_SUITE_CONTAINMENT: no per-suite OS gate")
+    # Reuse the exact candidate's existing managed_process, not a second
+    # process manager. Checkout bytes were verified before dispatch.
+    import importlib.util
+    path = src / "managed_process.py"
+    require(path.is_file() and not path.is_symlink(),
+            "trusted process lifecycle unavailable")
+    spec = importlib.util.spec_from_file_location("_m199_process_gate", path)
+    require(spec is not None and spec.loader is not None, "invalid managed process")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.start_windows(cmd, cwd=src, env=clean_env(scratch),
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
 def capture(cmd, src, scratch):
-    # Bound memory and retained raw output; never wait indefinitely for pipe EOF.
+    # All five suites retain bounded capture/timeout. No suite launch without
+    # an OS job assigned before the trusted bootstrap opens its execution gate.
     data = bytearray()
     overflow = threading.Event()
     reader_failed = threading.Event()
-    proc = subprocess.Popen(cmd, cwd=src, env=clean_env(scratch), stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, close_fds=True)
+    proc = job = None
+    proc, job = _contained_process(cmd, src, scratch)
     def drain():
         try:
             while True:
@@ -510,35 +529,52 @@ def capture(cmd, src, scratch):
     reader.start()
     deadline = time.monotonic() + TIMEOUT
     reason = None
+    direct_stopped = False
+    descendants_stopped = False
     try:
-        while proc.poll() is None:
-            if overflow.is_set() or reader_failed.is_set():
-                reason = "OUTPUT_LIMIT_OR_READ_ERROR"
-                break
-            if time.monotonic() >= deadline:
-                reason = "TIMEOUT"
-                break
-            time.sleep(.025)
-    except KeyboardInterrupt:
-        reason = "OPERATOR_STOP"
+        try:
+            while proc.poll() is None:
+                if overflow.is_set() or reader_failed.is_set():
+                    reason = "OUTPUT_LIMIT_OR_READ_ERROR"
+                    break
+                if time.monotonic() >= deadline:
+                    reason = "TIMEOUT"
+                    break
+                time.sleep(.025)
+        except KeyboardInterrupt:
+            reason = "OPERATOR_STOP"
     finally:
-        if proc.poll() is None:
-            try:
-                proc.kill()
+        try:
+            # Even clean child exit does not prove descendants are gone.
+            # Terminate and read actual OS job accounting before next suite.
+            job.terminate()
+            count = job.active()
+            descendants_stopped = type(count) is int and count == 0
+            if proc.poll() is None:
                 proc.wait(timeout=STOP_GRACE)
-            except (OSError, subprocess.TimeoutExpired):
-                reason = "STOP_UNCONFIRMED"
+            direct_stopped = proc.poll() is not None
+        except (Exception, KeyboardInterrupt):
+            reason = reason or "JOB_TERMINATION_UNCONFIRMED"
+        # Always close the job even when termination/accounting failed.
+        try:
+            job.close()
+        except (Exception, KeyboardInterrupt):
+            descendants_stopped = False
+            reason = reason or "JOB_CLOSE_UNCONFIRMED"
         reader.join(STOP_GRACE)
+        if reader.is_alive() or not direct_stopped:
+            reason = reason or "STOP_OR_PIPE_UNCONFIRMED"
+        if not reader.is_alive():
+            try:
+                proc.stdout.close()
+            except (OSError, ValueError):
+                reason = reason or "PIPE_CLOSE_UNCONFIRMED"
     if overflow.is_set() or reader_failed.is_set():
         reason = reason or "OUTPUT_LIMIT_OR_READ_ERROR"
-    if reader.is_alive() or proc.poll() is None:
-        reason = "STOP_OR_PIPE_UNCONFIRMED"
-    if not reader.is_alive():
-        proc.stdout.close()
-    # Direct child only. A timeout/stop/overflow never proves descendant
-    # termination; preserve scratch and stop all further launches.
-    return bytes(data), proc.returncode, reason, not reader.is_alive() and proc.poll() is not None
-
+    if reason or not descendants_stopped or not direct_stopped:
+        reason = reason or "DESCENDANT_TERMINATION_UNCONFIRMED"
+    # Keep incomplete output; the parent persists it before checking gate.
+    return bytes(data), proc.returncode, reason, direct_stopped, descendants_stopped
 
 def durable_bytes(path, data):
     with path.open("xb") as f:
@@ -591,15 +627,23 @@ def parent(src, git, output, authorization):
             report["suites"].append(entry)
             persist(manifest, report)
             uncertain = True
-            raw, code, reason, child_stopped = capture(cmd, src, scratch)
+            try:
+                raw, code, reason, child_stopped, descendants_stopped = capture(cmd, src, scratch)
+            except (Exception, KeyboardInterrupt) as exc:
+                # A failed bootstrap can be uncertain; no additional suite.
+                entry.update(state="INCOMPLETE", termination="UNCERTAIN",
+                             reason=type(exc).__name__ + ": OS containment unavailable",
+                             descendants_stopped=False)
+                persist(manifest, report)
+                raise
             entry.update(exit_code=code, seconds=round(time.monotonic()-started, 3),
-                         direct_child_stopped=child_stopped, reason=reason,
+                         direct_child_stopped=child_stopped, descendants_stopped=descendants_stopped,\n                         reason=reason,
                          state="INCOMPLETE" if reason else "CAPTURED")
             # Preserve raw privately before parsing or generating review draft.
             durable_bytes(output / (name + ".private.log"), raw)
             entry["raw_sha256"] = hashlib.sha256(raw).hexdigest()
             entry["raw_bytes"] = len(raw)
-            entry["termination"] = "UNCERTAIN" if reason or not child_stopped else "DIRECT_CHILD_CONFIRMED_EXTERNAL_CONTAINMENT_REQUIRED"
+            entry["termination"] = "UNCERTAIN" if reason or not (child_stopped and descendants_stopped) else "JOB_ACCOUNTING_ZERO_CONFIRMED"
             persist(manifest, report)
             log = sanitize(raw, (src, root, runner.parent, output))
             durable_bytes(output / (name + ".review.log"), log)
@@ -610,7 +654,7 @@ def parent(src, git, output, authorization):
                 persist(manifest, report)
                 raise RuntimeError("capture interrupted")
             uncertain = False
-            entry["termination"] = "DIRECT_CHILD_CONFIRMED_EXTERNAL_CONTAINMENT_REQUIRED"
+            entry["termination"] = "JOB_ACCOUNTING_ZERO_CONFIRMED"
             verify_checkout(src, git, env)
             lines = [line[12:] for line in raw.decode("utf-8").splitlines()
                      if line.startswith("M135_RESULT ")]

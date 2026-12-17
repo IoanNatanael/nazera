@@ -39,6 +39,8 @@ class RequirementProvenanceTests(unittest.TestCase):
         self.assertEqual(mission_requirement_source(full, INERT), INERT)
         self.assertEqual(mission_required_tools(mission_requirement_source(full, INERT)), set())
         self.assertEqual(mission_requirement_digest(INERT), hashlib.sha256(INERT.encode()).hexdigest())
+        trailing = INERT + "\n  \n" + GITHUB_RULE
+        self.assertEqual(mission_requirement_source(trailing, INERT + "\n  "), INERT)
 
     def test_genuine_archive_hash_extract_and_test_are_preserved(self):
         original = "Inspect ZIP archive sample.zip, verify SHA-256, extract the archive and run test_sample."
@@ -114,7 +116,8 @@ class RequirementProvenanceTests(unittest.TestCase):
             self.assertEqual(result["required_mission_tools"], ["zip_inspect"])
             self.assertTrue(any(rec["tool"] == "zip_inspect" and rec["ok"]
                                 for rec in result["evidence_records"]))
-            synthetic_missing = dict(result, evidence_records=[], required_mission_tools=[])
+            synthetic_missing = dict(result, evidence_records=[], required_mission_tools=[],
+                                     mission_execution=False)
             checked = verify_local_agent_outcome(
                 result=synthetic_missing, expected_mission_tools={"zip_inspect"},
                 expected_mission_digest=mission_requirement_digest(source),

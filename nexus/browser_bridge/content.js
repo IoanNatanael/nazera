@@ -1284,11 +1284,11 @@
     if(!button || !ownershipIntact() || !await authorize() || !ownershipIntact()) return false;
     const menus=()=>[...document.querySelectorAll('[role="menu"]')].filter(visible);
     if(menus().length) return false; // Do not touch the operator's menu.
-    const initialControl=button.getAttribute("aria-controls");
-    const cid=page.split("/").at(-1);
+    const initialControl=button.getAttribute("aria-controls")||button.getAttribute("aria-owns")||"";
     const resolveOwnedMenu=(expectedMenu, expectedOption, requireOption=true)=>{
       if (!ownershipIntact()) return null;
-      const curControl=button.getAttribute("aria-controls");
+      const curControls=[button.getAttribute("aria-controls"),button.getAttribute("aria-owns")].filter(Boolean);
+      const curControl=curControls[0]||"";
       if (initialControl && curControl!==initialControl) return null;
       if (button.getAttribute("aria-expanded")==="false") return null;
       const opened=menus();
@@ -1296,7 +1296,8 @@
       const menu=opened[0];
       if (menu.isConnected===false) return null;
       if (expectedMenu && menu!==expectedMenu) return null;
-      if (curControl && menu.id!==curControl) return null;
+      const bound=(menu.id && curControls.includes(menu.id)) || Boolean(row.contains?.(menu));
+      if (!bound) return null;
       const options=[...menu.querySelectorAll('[role="menuitem"], button')].filter(x=>enabled(x) &&
         x.isConnected!==false &&
         /^(rename|redenumire|redenumește|redenumeste)$/iu.test(String(x.innerText||x.textContent||"").trim()));
@@ -1312,15 +1313,8 @@
       if (!/^(rename|redenumire|redenumește|redenumeste)(?: (?:chat|conversation|conversația))?$/iu.test(heading)) return false;
       if (row.contains?.(dlg)) return true;
       const dlgId=dlg.getAttribute?.("id")||dlg.id;
-      if (dlgId && [row.getAttribute?.("aria-controls"),row.getAttribute?.("aria-owns"),
-          button.getAttribute?.("aria-controls"),button.getAttribute?.("aria-owns")].includes(dlgId)) return true;
-      return [...(dlg.querySelectorAll?.('a[href]')||[])].some(a=>{
-        try {
-          const u=new URL(a.getAttribute("href"),location.origin);
-          const path=u.pathname.replace(/\/$/,"");
-          return u.origin===location.origin && (u.origin+path===page || path==="/c/"+cid);
-        } catch (_) {return false;}
-      });
+      return Boolean(dlgId && [row.getAttribute?.("aria-controls"),row.getAttribute?.("aria-owns"),
+          button.getAttribute?.("aria-controls"),button.getAttribute?.("aria-owns")].includes(dlgId));
     };
     const inputSelector='input:not([type]), input[type="text"]';
     const resolveOwnedEditor=(beforeDialogs, expectedScope, expectedInput, expectedVal)=>{
@@ -1366,8 +1360,12 @@
     ownedScope=scope; ownedInput=input;
     const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,"value")?.set;
     if(!setter) return false;
-    input.focus(); setter.call(input,title);
+    input.focus();
+    if(!resolveOwnedEditor(beforeDialogs,scope,input,prior)) return false;
+    setter.call(input,title);
+    if(!resolveOwnedEditor(beforeDialogs,scope,input,title)) return false;
     input.dispatchEvent(new Event("input",{bubbles:true}));
+    if(!resolveOwnedEditor(beforeDialogs,scope,input,title)) return false;
     input.dispatchEvent(new Event("change",{bubbles:true}));
     const e3=resolveOwnedEditor(beforeDialogs,scope,input,title);
     if(!e3) return false;

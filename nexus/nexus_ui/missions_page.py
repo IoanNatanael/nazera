@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from nexus_ollama import SCOPES, WORKER_AGENTS
+from aml.operation_actions import withdrawn_uncertain_authorized
 from nexus_ui.components import MissionInspectorWidget, format_ts
 from nexus_ui.theme import (
     ACCENT_MINT,
@@ -167,6 +168,13 @@ class MissionsPage(QWidget):
         filt.addWidget(self.btn_trace)
         left_lay.addLayout(filt)
 
+        self.archive_btn = QPushButton("Arhivează retrasă")
+        self.archive_btn.setObjectName("GhostBtn")
+        self.archive_btn.setToolTip("Ascunde o misiune UNCERTAIN retrasă definitiv. Istoricul rămâne accesibil.")
+        self.archive_btn.clicked.connect(self._archive_selected_withdrawn)
+        self.archive_btn.setVisible(False)
+        left_lay.addWidget(self.archive_btn)
+
         self.mission_list = QListWidget()
         self.mission_list.currentItemChanged.connect(self._on_select)
         left_lay.addWidget(self.mission_list, 1)
@@ -183,7 +191,7 @@ class MissionsPage(QWidget):
 
     def _pick_state_filter(self) -> None:
         menu = QMenu(self)
-        states = ["Toate", "PENDING_APPROVAL", "APPROVED", "DISPATCHED", "WAITING", "RESULT_READY", "UNCERTAIN", "REPORTED", "BLOCKED", "FAILED", "CANCELLED"]
+        states = ["Toate", "PENDING_APPROVAL", "APPROVED", "DISPATCHED", "WAITING", "RESULT_READY", "UNCERTAIN", "REPORTED", "BLOCKED", "FAILED", "CANCELLED", "Arhivate"]
         for s in states:
             act = menu.addAction(s)
             act.setCheckable(True)
@@ -246,16 +254,42 @@ class MissionsPage(QWidget):
         except Exception as exc:
             QMessageBox.warning(self, "Mandat invalid", str(exc))
 
+    def _archive_selected_withdrawn(self) -> None:
+        cur = self.mission_list.currentItem()
+        mid = cur.data(Qt.ItemDataRole.UserRole) if cur else None
+        row = self.backend.store.get(mid) if mid else None
+        if not withdrawn_uncertain_authorized(self.backend.store, row) or row.get("archived"):
+            QMessageBox.warning(self, "Arhivare indisponibilă",
+                                "Misiunea UNCERTAIN nu are retragere definitivă verificată.")
+            self.refresh()
+            return
+        answer = QMessageBox.question(
+            self, "Arhivare administrativă",
+            f"Arhivezi {mid}? Rezultatul rămâne UNCERTAIN, iar dovezile și rapoartele nu sunt șterse.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.backend.store.archive_withdrawn_uncertain(mid)
+        except (ValueError, KeyError) as exc:
+            QMessageBox.warning(self, "Arhivare indisponibilă", str(exc))
+        self.refresh()
+        self.backend.missions_changed.emit()
+
     def refresh(self) -> None:
         pending = self.backend.deferred_replies_for_review() if hasattr(self.backend, 'deferred_replies_for_review') else []
         self.deferred_btn.setVisible(bool(pending))
         if pending:
             self.deferred_btn.setText(f"Răspuns tardiv conservat · verifică proveniența ({len(pending)})")
-        missions = self.backend.store.list_missions()
+        missions = self.backend.store.list_missions(include_archived=self._state_filter == "Arhivate")
         q = self.search_edit.text().strip().lower()
         filtered = []
         for m in missions:
-            if self._state_filter != "Toate" and m.get("state") != self._state_filter:
+            if self._state_filter == "Arhivate":
+                if not m.get("archived"):
+                    continue
+            elif self._state_filter != "Toate" and m.get("state") != self._state_filter:
                 continue
             if self._agent_filter != "Toți" and m.get("agent") != self._agent_filter:
                 continue
@@ -274,15 +308,21 @@ class MissionsPage(QWidget):
             ag = m.get("actual_executor") or m.get("agent", "")
             model_txt = f" · {m.get('model')}" if m.get("model") else ""
             upd = format_ts(m.get("updated_at"))
-            item = QListWidgetItem(f"{title}\n{m['id']} · {ag}{model_txt} · {m.get('state', '')} · {upd}")
+            display_state = ("Arhivată · " if m.get("archived") else "") + m.get("state", "")
+            item = QListWidgetItem(f"{title}\n{m['id']} · {ag}{model_txt} · {display_state} · {upd}")
             item.setData(Qt.ItemDataRole.UserRole, m["id"])
             item.setToolTip(f"{m['id']}\n\n{(m.get('prompt') or '')[:700]}")
             self.mission_list.addItem(item)
             if m["id"] == sel_id:
                 self.mission_list.setCurrentItem(item)
 
-        if sel_id:
+        selected = self.backend.store.get(sel_id) if sel_id and any(m["id"] == sel_id for m in filtered) else None
+        self.archive_btn.setVisible(bool(selected and not selected.get("archived")
+                                         and withdrawn_uncertain_authorized(self.backend.store, selected)))
+        if selected:
             self.inspector.set_mission(sel_id)
+        else:
+            self.inspector.setVisible(False)
 
     def _review_deferred_reply(self) -> None:
         pending = self.backend.deferred_replies_for_review()
@@ -331,8 +371,12 @@ class MissionsPage(QWidget):
 
     def _on_select(self, cur: QListWidgetItem | None, _prev: QListWidgetItem | None) -> None:
         if not cur:
+            self.archive_btn.setVisible(False)
             return
         mid = cur.data(Qt.ItemDataRole.UserRole)
-        if mid:
+        row = self.backend.store.get(mid) if mid else None
+        self.archive_btn.setVisible(bool(row and not row.get("archived")
+                                         and withdrawn_uncertain_authorized(self.backend.store, row)))
+        if row:
             self.inspector.setVisible(True)
             self.inspector.set_mission(mid)

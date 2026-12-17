@@ -50,7 +50,7 @@ class NativeTrustTests(unittest.TestCase):
         self.env.update(NEXUS_USER_DATA_DIR=str(self.data),
                         NEXUS_AGY_NATIVE_CONFIG=str(self.config),
                         NEXUS_AGY_QUOTA_EXE=str(self.exe),
-                        NEXUS_AGY_QUOTA_VERSION='1.5.31',
+                        NEXUS_AGY_QUOTA_VERSION='1.5.32',
                         NEXUS_AGY_QUOTA_SHA256=self.sha(self.exe.read_bytes()),
                         GITHUB_TOKEN='fixture-must-not-forward')
         self.outputs={
@@ -166,7 +166,15 @@ class NativeTrustTests(unittest.TestCase):
 
     def test_paid_routes_refused_without_cli_probes(self):
         job=self.job()
-        for key in ('GEMINI_API_KEY','AGY_ADC_AUTH'):
+        # OpenCode GEMINI_API_KEY in parent env is separated process-locally for AGY child env,
+        # while non-OpenCode paid/ADC env vars are still refused.
+        with patch.dict(os.environ,{'GEMINI_API_KEY':'opencode-key-preserved'}):
+            auth=self.binding(job)
+            self.assertIsNotNone(auth)
+            self.assertNotIn('GEMINI_API_KEY',auth.env)
+            self.assertEqual(os.environ.get('GEMINI_API_KEY'),'opencode-key-preserved')
+        self.probes.clear()
+        for key in ('AGY_ADC_AUTH','GOOGLE_APPLICATION_CREDENTIALS'):
             with self.subTest(key=key),patch.dict(os.environ,{key:'fixture-never-forward'}):
                 self.assertIsNone(self.binding(job))
         for settings in ({'useG1Credits':True},{'modelProvider':'gemini'}):
@@ -174,6 +182,14 @@ class NativeTrustTests(unittest.TestCase):
             self.assertIsNone(self.binding(job))
         self.assertEqual(self.probes,[])
         self.assertEqual(self.f.launches,0)
+
+    def test_unknown_version_and_hash_fail_closed(self):
+        job=self.job()
+        for bad_ver in ('1.5.31','1.5.33',''):
+            with self.subTest(bad_ver=bad_ver),patch.dict(os.environ,{'NEXUS_AGY_QUOTA_VERSION':bad_ver}):
+                self.assertIsNone(self.binding(job))
+        with patch.dict(os.environ,{'NEXUS_AGY_QUOTA_SHA256':'0'*64}):
+            self.assertIsNone(self.binding(job))
 
     def test_expired_scope_and_identity_denied(self):
         job=self.job()
@@ -261,7 +277,14 @@ class NativeTrustTests(unittest.TestCase):
             self.assertNotIn('GEMINI_API_KEY',kwargs['env'])
             self.assertEqual(ap.quota,{'codex':'unchanged'})
         ap._next_antigravity_limits=0
-        with patch.dict(os.environ,{'GEMINI_API_KEY':'fixture-key'}), patch.object(agy,'read_usage') as read:
+        with patch.dict(os.environ,{'GEMINI_API_KEY':'opencode-key-preserved'}), patch.object(agy,'read_usage') as read:
+            read.return_value=Observation(time.time(),(),'OBSERVED')
+            agy.refresh_limits(ap)
+            read.assert_called_once()
+            self.assertNotIn('GEMINI_API_KEY',read.call_args.kwargs['env'])
+            self.assertEqual(os.environ.get('GEMINI_API_KEY'),'opencode-key-preserved')
+        ap._next_antigravity_limits=0
+        with patch.dict(os.environ,{'AGY_ADC_AUTH':'fixture-adc'}), patch.object(agy,'read_usage') as read:
             agy.refresh_limits(ap)
             read.assert_not_called()
             self.assertEqual(ap._antigravity_quota.reason,'AGY_QUOTA_READ_FAILED')

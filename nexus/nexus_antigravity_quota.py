@@ -1,4 +1,4 @@
-"""Dormant, read-only Antigravity 1.5.31 quota preflight; never execution authority."""
+"""Dormant, read-only Antigravity 1.5.32 quota preflight; never execution authority."""
 from dataclasses import dataclass
 from datetime import datetime
 import json
@@ -11,7 +11,7 @@ import subprocess
 import threading
 import time
 
-VERSION = '1.5.31'
+VERSION = '1.5.32'
 STALE_SECONDS = 660  # same freshness convention as existing Codex display
 MAX_BYTES = 256 * 1024
 FAMILIES = ('gemini', '3p')

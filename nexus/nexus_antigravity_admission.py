@@ -17,13 +17,15 @@ from nexus_antigravity_quota import VERSION, Observation, balances, read_usage, 
 
 MODEL = 'gemini-4-hydrogen-low'
 FAMILY = 'gemini'
-PILOT_EXE_SHA256 = '398ebccb80f95b5f181b8217efaa871d32ef98b4675b1d1188327102325e9c8b'
+PILOT_EXE_SHA256 = 'bf14c83056131bbb96e0c33ce2596483664cfe94cd3702744f1644f41280902a'
 REPO = 'IoanNatanael/nazera'
 MAX_CONFIG = 262144
+OPENCODE_ONLY_PAID_ENV = ('GEMINI_API_KEY',)
 PAID_ENV = ('GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GEMINI_BASE_URL',
             'AGY_ADC_AUTH', 'GOOGLE_APPLICATION_CREDENTIALS',
             'GOOGLE_CLOUD_QUOTA_PROJECT', 'GOOGLE_CLOUD_PROJECT',
             'GOOGLE_CLOUD_LOCATION')
+HARD_PAID_ENV = tuple(k for k in PAID_ENV if k not in OPENCODE_ONLY_PAID_ENV)
 
 
 def _path(value, *, directory):
@@ -162,7 +164,7 @@ def inspect_config(env, home, *, spec=None, deadline=None, quota=None, now=None)
         exe=None
         note('cli_identity','UNVERIFIED')
 
-    note('paid_env','PRESENT' if any(env.get(k) for k in PAID_ENV) else 'NOT_OBSERVED')
+    note('paid_env','PRESENT' if any(env.get(k) for k in HARD_PAID_ENV) else ('SEPARATED_FOR_CHILD' if any(env.get(k) for k in OPENCODE_ONLY_PAID_ENV) else 'NOT_OBSERVED'))
     if home is not None:
         try:
             settings=home/'.gemini'/'antigravity-cli'/'settings.json'
@@ -205,12 +207,12 @@ def inspect_native(*, spec=None, deadline=None, quota=None, read_only_quota=Fals
     if os.name!='nt':
         return {'admission':'BLOCKED','process_scope':'AGY_NATIVE_WINDOWS_REQUIRED'}
     checks,exe=inspect_config(os.environ,Path.home(),spec=spec,deadline=deadline,quota=quota)
-    if (read_only_quota and exe is not None and checks.get('paid_env')=='NOT_OBSERVED'
+    if (read_only_quota and exe is not None and checks.get('paid_env') in ('NOT_OBSERVED','SEPARATED_FOR_CHILD')
             and checks.get('cli_settings') not in ('PAID_OR_ALTERNATE_ROUTE','UNVERIFIED')
             and checks.get('shared_adc')!='PRESENT'):
         # Existing quota reader, one read only, no prompt or inference.
         # Recheck executable hash after reading; do not retain raw usage output.
-        obs=read_usage(exe,verified_version=VERSION)
+        obs=read_usage(exe,verified_version=VERSION,env=native_environment(os.environ,Path.home()),cwd=Path.home())
         checks,_=inspect_config(os.environ,Path.home(),spec=spec,deadline=deadline,quota=obs)
     return checks
 
@@ -236,8 +238,9 @@ def native_environment(environ, home):
     # Explicit allowlist; never forward API keys, Git tokens, injected
     # interpreter/Git config, proxy credentials, or arbitrary AGY overrides.
     env = {k.upper():v for k,v in environ.items() if k.upper() in ENV_KEYS}
-    if any(v for k,v in environ.items() if k.upper() in PAID_ENV):
+    if any(v for k,v in environ.items() if k.upper() in HARD_PAID_ENV):
         raise ValueError('AGY_PAID_ENV_PRESENT')
+    assert not any(k in env for k in PAID_ENV)
     home = _path(home,directory=True)
     for k in ('HOME','USERPROFILE'):
         if env.get(k) and _path(env[k],directory=True)!=home:

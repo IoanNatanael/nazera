@@ -89,9 +89,10 @@ class ParseTests(unittest.TestCase):
 
     def test_version_path_timeout_fences_before_launch(self):
         with patch('nexus_antigravity_quota.subprocess.Popen', side_effect=AssertionError('no launch')):
-            self.assertEqual(read_usage('agy', verified_version='1.5.32').reason, 'UNVERIFIED_VERSION')
-            self.assertEqual(read_usage('agy', verified_version='1.5.31').reason, 'INVALID_EXECUTABLE')
-            self.assertEqual(read_usage('agy', verified_version='1.5.31', timeout=16).reason, 'INVALID_TIMEOUT')
+            self.assertEqual(read_usage('agy', verified_version='1.5.31').reason, 'UNVERIFIED_VERSION')
+            self.assertEqual(read_usage('agy', verified_version='1.5.33').reason, 'UNVERIFIED_VERSION')
+            self.assertEqual(read_usage('agy', verified_version='1.5.32').reason, 'INVALID_EXECUTABLE')
+            self.assertEqual(read_usage('agy', verified_version='1.5.32', timeout=16).reason, 'INVALID_TIMEOUT')
 
 
 @unittest.skipUnless(os.name == 'posix', 'native POSIX fake executable; Windows real CLI NOT_RUN')
@@ -101,7 +102,7 @@ class ProcessTests(unittest.TestCase):
             exe = Path(tmp)/'agy'
             exe.write_text('#!'+sys.executable+'\nimport sys,time\nassert sys.argv[1:] == ["usage","--json"]\n'+body)
             exe.chmod(0o700)
-            return read_usage(exe, verified_version='1.5.31', timeout=timeout)
+            return read_usage(exe, verified_version='1.5.32', timeout=timeout)
 
     def test_real_local_subprocess_valid_output(self):
         obs = self.run_fake('sys.stdout.buffer.write('+repr(encoded())+')\n')

@@ -80,6 +80,8 @@ class AdmissionFactsTests(unittest.TestCase):
     def test_paid_route_and_no_secret_output(self):
         secret='fixture-secret-never-print'
         self.env['GEMINI_API_KEY']=secret
+        self.assertEqual(self.check()['paid_env'],'SEPARATED_FOR_CHILD')
+        self.env['AGY_ADC_AUTH']=secret
         self.settings.write_text(json.dumps(dict(useG1Credits=True,modelProvider='gemini')))
         checks=self.check()
         self.assertEqual(checks['paid_env'],'PRESENT')

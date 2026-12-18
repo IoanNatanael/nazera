@@ -1004,7 +1004,11 @@ def main():
     btn(mis_actions, 'Reaprobă selectată', requeue_stuck)
     btn(mis_actions, 'Rulează Local (Codex / Ollama)', manual_run_local)
     def archive_or_delete_selected():
-        mid = selected_mission_id()
+        try:
+            mid = selected_mission_id()
+        except (ValueError, KeyError, TypeError):
+            messagebox.showwarning('Misiune indisponibilă', 'Selectează o misiune existentă.', parent=app)
+            return
         row = store.get(mid)
         if not row:
             messagebox.showwarning('Misiune indisponibilă', 'Selectează o misiune existentă.', parent=app)
@@ -1025,9 +1029,15 @@ def main():
                 f'Arhivezi {mid}? Starea UNCERTAIN, rapoartele și dovezile rămân păstrate. '
                 'Nu poate fi reactivată ori reexecutată sub același ID.', parent=app):
                 return
-            store.archive_withdrawn_uncertain(mid)
+            try:
+                changed = store.archive_withdrawn_uncertain(mid)
+            except ValueError as exc:
+                messagebox.showwarning('Arhivare indisponibilă', str(exc), parent=app)
+                refresh_queue()
+                return
             refresh_queue()
-            status_var.set(f'Arhivată {mid}. Istoricul și dovezile sunt păstrate.')
+            status_var.set(f'Arhivată {mid}. Istoricul și dovezile sunt păstrate.'
+                           if changed else f'Misiunea {mid} este deja arhivată.')
             return
         if row['state'] in ('DISPATCHED','RUNNING','VALIDATING'):
             messagebox.showwarning('Execuție activă', 'Execuțiile active nu pot fi șterse.', parent=app)

@@ -195,6 +195,7 @@ class WithdrawnUncertainArchiveTests(unittest.TestCase):
         self.add(active)
         self.store.close()
         self.store = OrchestratorStore(self.root)
+        self.addCleanup(self.store.close)
         self.assertTrue(self.store.get(retired)["archived"])
         self.assertEqual(self.store.get(retired)["attempt_id"], attempt)
         self.assertTrue(mission_retired(self.store, retired))

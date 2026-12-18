@@ -1,6 +1,8 @@
 """Local-only operational controls. Model requests never authorize external actions."""
 from __future__ import annotations
+import hashlib
 import json
+import math
 import re
 import time
 
@@ -43,18 +45,29 @@ def withdrawn_uncertain_authorized(store, row):
             or row.get('source') in ('ui:local_chat', 'chat_ui')):
         return False
     record = _read(store, 'coordinator_disposition:' + row['id'])
-    return bool(
-        isinstance(record, dict)
-        and record.get('id') == row['id']
-        and record.get('status') in ('WITHDRAWN', 'CLOSED')
-        and isinstance(record.get('reason'), str) and record['reason'].strip()
-        and isinstance(record.get('origin'), str) and record['origin'].strip()
-        and isinstance(record.get('digest'), str)
-        and re.fullmatch(r'[0-9a-f]{64}', record['digest'])
-        and isinstance(record.get('at'), (int, float))
-        and record['at'] > 0
-        and mission_retired(store, row['id'])
-    )
+    if (not isinstance(record, dict) or record.get('id') != row['id']
+            or record.get('status') not in ('WITHDRAWN', 'CLOSED')
+            or not isinstance(record.get('reason'), str) or not record['reason'].strip()
+            or not isinstance(record.get('origin'), str) or not record['origin'].strip()
+            or not isinstance(record.get('digest'), str)
+            or not re.fullmatch(r'[0-9a-f]{64}', record['digest'])
+            or type(record.get('at')) not in (int, float)
+            or not math.isfinite(record['at']) or record['at'] <= 0):
+        return False
+    # The event, record and source receipt are produced in one authorized
+    # Coordinator import transaction. A bare setting/tombstone cannot confer
+    # archival authority; verify its original receipt bytes without AI.
+    receipt = _read(store, 'coordinator_decision:' + record['digest'])
+    if (not isinstance(receipt, dict) or receipt.get('origin') != record['origin']
+            or not isinstance(receipt.get('text'), str)
+            or hashlib.sha256(receipt['text'].encode('utf-8')).hexdigest() != record['digest']):
+        return False
+    with store._lock:
+        event = store.db.execute(
+            "SELECT 1 FROM events WHERE mission=? AND event=? AND detail=? LIMIT 1",
+            (row['id'], 'COORD_MISSION_' + record['status'], record['reason']),
+        ).fetchone()
+    return bool(event and mission_retired(store, row['id']))
 
 
 def visible_operational_issue(store, row):

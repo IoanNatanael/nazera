@@ -15,6 +15,7 @@ from nexus_chat_page import ChatOllamaPage
 from nexus_paths import ensure_migrated_user_data
 from nexus_conversations import Desk, ROLES, valid_url
 from nexus_governance import preflight_local_execution
+from aml.operation_actions import withdrawn_uncertain_authorized
 from nexus_local_agent import run_ollama_local_agent, decode_local_text
 from nexus_ollama import (
     COORDINATOR_PROTOCOL,
@@ -559,7 +560,7 @@ def main():
     lbl(filter_bar, 'Caută:', 9, MUTED, bg=BG).pack(side='left', padx=(0, 4))
     q_ent = tk.Entry(filter_bar, textvariable=query_var, bg=INPUT, fg=FG, insertbackground=FG, relief='flat', width=20, font=('Segoe UI', 9))
     q_ent.pack(side='left', padx=(0, 8), ipady=4)
-    f_cmb = ttk.Combobox(filter_bar, textvariable=filter_var, values=['Toate', 'În lucru', 'Rezultate', 'Atenție'], width=12, state='readonly')
+    f_cmb = ttk.Combobox(filter_bar, textvariable=filter_var, values=['Toate', 'În lucru', 'Rezultate', 'Atenție', 'Arhivate'], width=12, state='readonly')
     f_cmb.pack(side='left')
 
     tab_pane = tk.PanedWindow(pg_mis, orient='vertical', bg=BG, sashwidth=7, sashrelief='flat', bd=0)
@@ -723,14 +724,17 @@ def main():
         if f == 'Rezultate':
             return st in ('RESULT_READY', 'REPORTED')
         if f == 'Atenție':
-            return st in ('FAILED', 'BLOCKED')
+            return st in ('FAILED', 'BLOCKED', 'UNCERTAIN')
+        if f == 'Arhivate':
+            return bool(m.get('archived'))
         return True
 
     def refresh_queue():
         sel = q_tree.selection()
         for item in q_tree.get_children():
             q_tree.delete(item)
-        all_rows = store.list_missions()
+        all_rows = store.list_missions(include_archived=filter_var.get() == 'Arhivate')
+        live_rows = [m for m in all_rows if not m.get('archived')]
         filtered = [m for m in all_rows if _matches_filter(m)]
         for m in filtered:
             preview = m['prompt'].replace('\n', ' ')[:110]
@@ -738,7 +742,9 @@ def main():
             req_ag = m.get('requested_agent') or m['agent']
             act_ag = m.get('actual_executor') or req_ag
             ag_disp = f'{req_ag} → {act_ag}' if act_ag != req_ag else act_ag
-            q_tree.insert('', 'end', iid=m['id'], values=(m['id'], ag_disp, cfg, m['state'], preview), tags=(m['state'],))
+            shown_state = m['state'] + (' · ARHIVATĂ' if m.get('archived') else '')
+            q_tree.insert('', 'end', iid=m['id'], values=(m['id'], ag_disp, cfg, shown_state, preview),
+                          tags=('REPORTED',) if m.get('archived') else (m['state'],))
         if chat_page_ref[0] is not None:
             chat_page_ref[0].refresh()
         if sel and q_tree.exists(sel[0]):
@@ -748,10 +754,10 @@ def main():
         on_select_mission()
 
         # Update Overview KPIs & recent table
-        kpi_vars['active'].set(str(sum(1 for r in all_rows if r['state'] in ('PENDING_APPROVAL', 'APPROVED', 'DISPATCHED'))))
-        kpi_vars['ready'].set(str(sum(1 for r in all_rows if r['state'] == 'RESULT_READY')))
-        kpi_vars['reported'].set(str(sum(1 for r in all_rows if r['state'] == 'REPORTED')))
-        kpi_vars['attention'].set(str(sum(1 for r in all_rows if r['state'] in ('FAILED', 'BLOCKED'))))
+        kpi_vars['active'].set(str(sum(1 for r in live_rows if r['state'] in ('PENDING_APPROVAL', 'APPROVED', 'DISPATCHED'))))
+        kpi_vars['ready'].set(str(sum(1 for r in live_rows if r['state'] == 'RESULT_READY')))
+        kpi_vars['reported'].set(str(sum(1 for r in live_rows if r['state'] == 'REPORTED')))
+        kpi_vars['attention'].set(str(sum(1 for r in live_rows if r['state'] in ('FAILED', 'BLOCKED', 'UNCERTAIN'))))
         st = store.get_operational_stats()
         ov_stats_var.set(
             f"Misiuni unice: {st['unique_missions']}  ·  Execuții: {st['total_attempts']}  ·  "
@@ -761,7 +767,7 @@ def main():
         )
         for item in ov_tree.get_children():
             ov_tree.delete(item)
-        for m in all_rows[:12]:
+        for m in live_rows[:12]:
             ov_tree.insert('', 'end', iid='ov_' + m['id'], values=(m['id'], m['agent'], STATE_LABELS.get(m['state'], m['state']), m['prompt'].replace('\n', ' ')[:95]))
 
     query_var.trace_add('write', lambda *_: refresh_queue())
@@ -997,7 +1003,53 @@ def main():
     btn(mis_actions, 'Aprobă toate', lambda: (store.approve_all(), refresh_queue()))
     btn(mis_actions, 'Reaprobă selectată', requeue_stuck)
     btn(mis_actions, 'Rulează Local (Codex / Ollama)', manual_run_local)
-    btn(mis_actions, 'Șterge', lambda: (store.delete_mission(selected_mission_id()), refresh_queue()), variant='ghost')
+    def archive_or_delete_selected():
+        try:
+            mid = selected_mission_id()
+        except (ValueError, KeyError, TypeError):
+            messagebox.showwarning('Misiune indisponibilă', 'Selectează o misiune existentă.', parent=app)
+            return
+        row = store.get(mid)
+        if not row:
+            messagebox.showwarning('Misiune indisponibilă', 'Selectează o misiune existentă.', parent=app)
+            return
+        if row['state'] == 'UNCERTAIN':
+            if not withdrawn_uncertain_authorized(store, row):
+                messagebox.showwarning(
+                    'Arhivare indisponibilă',
+                    'Rezultatul UNCERTAIN rămâne vizibil până la retragerea definitivă '
+                    'confirmată de Coordonator. Istoricul nu poate fi șters.',
+                    parent=app)
+                return
+            if row.get('archived'):
+                messagebox.showinfo('Deja arhivată', 'Dovezile istorice sunt păstrate.', parent=app)
+                return
+            if not messagebox.askyesno(
+                'Arhivare fără ștergere',
+                f'Arhivezi {mid}? Starea UNCERTAIN, rapoartele și dovezile rămân păstrate. '
+                'Nu poate fi reactivată ori reexecutată sub același ID.', parent=app):
+                return
+            try:
+                changed = store.archive_withdrawn_uncertain(mid)
+            except ValueError as exc:
+                messagebox.showwarning('Arhivare indisponibilă', str(exc), parent=app)
+                refresh_queue()
+                return
+            refresh_queue()
+            status_var.set(f'Arhivată {mid}. Istoricul și dovezile sunt păstrate.'
+                           if changed else f'Misiunea {mid} este deja arhivată.')
+            return
+        if row['state'] in ('DISPATCHED','RUNNING','VALIDATING'):
+            messagebox.showwarning('Execuție activă', 'Execuțiile active nu pot fi șterse.', parent=app)
+            return
+        if row.get('archived'):
+            messagebox.showwarning('Istoric păstrat', 'Misiunea arhivată nu se șterge din acest ecran.', parent=app)
+            return
+        if messagebox.askyesno('Șterge misiunea', f'Ștergi {mid}?', parent=app):
+            store.delete_mission(mid)
+            refresh_queue()
+
+    btn(mis_actions, 'Arhivează / Șterge', archive_or_delete_selected, variant='ghost')
 
     # ---- PAGE 2.5: FULL CHAT OLLAMA ----
     pg_chat = pages['Chat Ollama']

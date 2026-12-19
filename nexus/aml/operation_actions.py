@@ -1,6 +1,9 @@
 """Local-only operational controls. Model requests never authorize external actions."""
 from __future__ import annotations
+import hashlib
 import json
+import math
+import re
 import time
 
 HOLD_PREFIX = 'brain_hold_v1:'
@@ -30,6 +33,46 @@ def mission_retired(store, mid):
             ('coordinator_disposition:'+mid, 'mission_replaced_by:'+mid, 'mission_deleted:'+mid)).fetchone()
             or store.db.execute(
             "SELECT 1 FROM events WHERE lower(mission)=lower(?) AND event='DELETED' LIMIT 1", (mid,)).fetchone())
+
+
+def withdrawn_uncertain_authorized(store, row):
+    """Only a live, provenance-bound Coordinator disposition may retire UNCERTAIN.
+
+    Archive is a visibility change. It never asserts completion, deletes the
+    attempt or grants permission to replace/replay it.
+    """
+    if (not row or row.get('state') != 'UNCERTAIN'
+            or row.get('source') in ('ui:local_chat', 'chat_ui')):
+        return False
+    record = _read(store, 'coordinator_disposition:' + row['id'])
+    if (not isinstance(record, dict) or record.get('id') != row['id']
+            or record.get('status') not in ('WITHDRAWN', 'CLOSED')
+            or not isinstance(record.get('reason'), str) or not record['reason'].strip()
+            or not isinstance(record.get('origin'), str) or not record['origin'].strip()
+            or not isinstance(record.get('digest'), str)
+            or not re.fullmatch(r'[0-9a-f]{64}', record['digest'])
+            or type(record.get('at')) not in (int, float)
+            or not math.isfinite(record['at']) or record['at'] <= 0):
+        return False
+    # The event, record and source receipt are produced in one authorized
+    # Coordinator import transaction. A bare setting/tombstone cannot confer
+    # archival authority; verify its original receipt bytes without AI.
+    receipt = _read(store, 'coordinator_decision:' + record['digest'])
+    if (not isinstance(receipt, dict) or receipt.get('origin') != record['origin']
+            or not isinstance(receipt.get('text'), str)
+            or hashlib.sha256(receipt['text'].encode('utf-8')).hexdigest() != record['digest']):
+        return False
+    with store._lock:
+        event = store.db.execute(
+            "SELECT 1 FROM events WHERE mission=? AND event=? AND detail=? LIMIT 1",
+            (row['id'], 'COORD_MISSION_' + record['status'], record['reason']),
+        ).fetchone()
+    return bool(event and mission_retired(store, row['id']))
+
+
+def visible_operational_issue(store, row):
+    """Retired issues remain evidence, never automatic alerts or reports."""
+    return not row.get('archived') and not mission_retired(store, row['id'])
 
 
 def coordinator_execution_paused(store):

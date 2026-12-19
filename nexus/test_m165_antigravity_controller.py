@@ -29,11 +29,12 @@ class ControllerTests(unittest.TestCase):
 
     def test_native_candidate_route_real_store(self):
         f=self.prepare()
-        with patch('nexus_opencode_host.run_host') as other:
+        from nexus_opencode_project import Result
+        with patch('nexus_opencode_host.run_host', return_value=Result('BLOCKED','NONE',True,'OPENCODE_UNAVAILABLE')) as other:
             self.ap.step_once()
-            other.assert_not_called()
+            other.assert_called_once()
         row=self.store.get('M-FALLBACK')
-        self.assertEqual((row['actual_executor'],row['state'],row['attempts']),('ANTIGRAVITY','RESULT_READY',2))
+        self.assertEqual((row['actual_executor'],row['state'],row['attempts']),('ANTIGRAVITY','RESULT_READY',3))
         self.assertEqual(f.launches,1)
         self.assertIn('AGY_LOCAL_EXECUTION_OBSERVED',row['response'])
         self.assertEqual(self.calls,['CODEX'])

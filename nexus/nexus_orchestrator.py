@@ -3137,8 +3137,33 @@ class AutopilotController:
                 self.store.log(mid, 'CODEX_UNAVAILABLE', reason_msg)
                 self.store.add_chat_msg(mid, 'err', 'Codex indisponibil: ' + reason_msg)
                 local_task = execution_mode(m, required=bool(required))=='ENGINEERING'
-                # Experimental slot, within the existing route and attempt owner.
-                # Production M161 preflight always blocks an agent launch.
+                if re.search(r'(?i)\b(?:no\s+(?:opencode|gemini)|f[aă]r[aă]\s+(?:opencode|gemini)|nu\s+realoca\s+(?:spre|la)\s+(?:opencode|gemini))\b',m['prompt']):
+                    op_reason='OPENCODE_EXCLUDED_BY_MANDATE'
+                elif not local_task and self.store.get_setting('opencode_text_fallback','0')!='1':
+                    op_reason='NOT_AUTHORIZED: OpenCode text-only disabled.'
+                else:
+                    replacement,outcome=dispatch_engineering(
+                        self,m,cancel_event,replaces_attempt=attempt_id,
+                        reallocation_reason='Codex indisponibil: '+reason_msg,
+                        mode='ENGINEERING' if local_task else 'TEXT')
+                    if not replacement:
+                        return
+                    attempt_id=replacement
+                    if not (outcome.status=='BLOCKED' and outcome.effect=='NONE' and outcome.fallback_safe):
+                        record_dispatch_result(self,mid,attempt_id,outcome)
+                        return
+                    op_reason=outcome.reason_code
+                if cancel_event.is_set():
+                    self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
+                    self.on_change()
+                    return
+                # Record the exact reason BEFORE considering Antigravity / Ornith.
+                op_reason = redact_secrets(op_reason or 'NO_USABLE_RESULT: fără rezultat OpenCode.')[:900]
+                self.store.log(mid, 'OPENCODE_FALLBACK_FAILED', op_reason)
+                self.store.add_chat_msg(mid, 'err', 'OpenCode indisponibil: ' + op_reason)
+                self._set_status(f'OpenCode indisponibil [{mid}]: {op_reason}')
+                self.on_change()
+                chain_prefix='Codex: '+reason_msg+' | OpenCode: '+op_reason
                 agy_reason=''
                 from nexus_antigravity_executor import enabled as agy_enabled, preflight as agy_preflight
                 if agy_enabled(self.store):
@@ -3146,7 +3171,7 @@ class AutopilotController:
                     if agy_reason is None:
                         replacement,outcome=dispatch_engineering(
                             self,m,cancel_event,replaces_attempt=attempt_id,executor='ANTIGRAVITY',
-                            reallocation_reason='Codex indisponibil: '+reason_msg,mode='ENGINEERING')
+                            reallocation_reason=chain_prefix,mode='ENGINEERING')
                         if replacement:
                             attempt_id=replacement
                         if not (outcome.status=='BLOCKED' and outcome.effect=='NONE' and outcome.fallback_safe):
@@ -3156,50 +3181,19 @@ class AutopilotController:
                         agy_reason=outcome.reason_code
                     self.store.log(mid,'AGY_FALLBACK_SKIPPED',agy_reason)
                     self.store.add_chat_msg(mid,'err','Antigravity indisponibil: '+agy_reason)
-                chain_prefix='Codex: '+reason_msg+(' | Antigravity: '+agy_reason if agy_reason else '')
-                if cancel_event.is_set():
-                    self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
-                    self.on_change()
-                    return
-                if re.search(r'(?i)\b(?:no\s+(?:opencode|gemini)|f[aă]r[aă]\s+(?:opencode|gemini)|nu\s+realoca\s+(?:spre|la)\s+(?:opencode|gemini))\b',m['prompt']):
-                    op_reason='OPENCODE_EXCLUDED_BY_MANDATE'
-                elif not local_task and self.store.get_setting('opencode_text_fallback','0')!='1':
-                    op_reason='NOT_AUTHORIZED: OpenCode text-only disabled.'
-                else:
-                    replacement,outcome=dispatch_engineering(
-                        self,m,cancel_event,replaces_attempt=attempt_id,
-                        reallocation_reason=('Codex indisponibil: '+reason_msg if not agy_reason else chain_prefix),
-                        mode='ENGINEERING' if local_task else 'TEXT')
-                    if not replacement:
-                        return
-                    attempt_id=replacement
-                    if not (outcome.status=='BLOCKED' and outcome.effect=='NONE' and outcome.fallback_safe):
-                        record_dispatch_result(self,mid,attempt_id,outcome)
-                        return
-                    op_reason=outcome.reason_code
-                    if local_task:
-                        # Current Ornith lacks the exact pinned-source/branch
-                        # broker. It is not a compatible replacement here.
-                        self.store.log(mid,'FALLBACK_INELIGIBLE','ORNITH_SOURCE_CONTRACT_UNSUPPORTED: '+op_reason)
-                        record_dispatch_result(self,mid,attempt_id,outcome)
-                        return
+                chain=chain_prefix+(' | Antigravity: '+agy_reason if agy_reason else '')
                 if local_task:
+                    # Current Ornith lacks the exact pinned-source/branch
+                    # broker. It is not a compatible replacement here.
+                    self.store.log(mid,'FALLBACK_INELIGIBLE','ORNITH_SOURCE_CONTRACT_UNSUPPORTED: '+op_reason)
                     self.store.record_result(mid,'',state='BLOCKED',
-                                             error=chain_prefix+' | OpenCode: '+op_reason+
-                                                   ' | Ornith: pinned engineering scope unsupported.')
+                                             error=chain+' | Ornith: pinned engineering scope unsupported.')
                     self.on_change()
                     return
                 if cancel_event.is_set():
                     self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator')
                     self.on_change()
                     return
-                # Record the exact reason BEFORE considering the final fallback.
-                op_reason = redact_secrets(op_reason or 'NO_USABLE_RESULT: fără rezultat OpenCode.')[:900]
-                self.store.log(mid, 'OPENCODE_FALLBACK_FAILED', op_reason)
-                self.store.add_chat_msg(mid, 'err', 'OpenCode indisponibil: ' + op_reason)
-                self._set_status(f'OpenCode indisponibil [{mid}]: {op_reason}')
-                self.on_change()
-                chain = chain_prefix + ' | OpenCode: ' + op_reason
                 if required or not self.store.local_fallback_allowed() or re.search(
                         r'(?i)\b(?:no\s+(?:ollama|ornith)|f[aă]r[aă]\s+(?:ollama|ornith)|nu\s+realoca\s+(?:spre|la)\s+(?:ollama|ornith))\b', m['prompt']):
                     full_error = chain + ' | Ornith: rezervă locală dezactivată sau interzisă prin mandat.'

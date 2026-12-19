@@ -59,7 +59,7 @@ class AntigravityIntegrationTests(unittest.TestCase):
         with patch.object(agy,'preflight',side_effect=preflight), patch.object(agy,'run_host') as host:
             self.run_with(dict(ok=False,response='',code='DAILY_LIMIT'))
             host.assert_not_called()
-        self.assertEqual(self.calls,['CODEX','AGY_PREFLIGHT','OPENCODE','ORNITH'])
+        self.assertEqual(self.calls,['CODEX','OPENCODE','AGY_PREFLIGHT','ORNITH'])
         row=self.store.get('M-FALLBACK')
         self.assertIn('AGY_SCOPE_UNSUPPORTED',row['reallocation_reason'])
         self.assertEqual(row['attempts'],3)
@@ -81,7 +81,7 @@ class AntigravityIntegrationTests(unittest.TestCase):
         self.assertEqual(self.calls,['CODEX','OPENCODE'])
         row=self.store.get('M-FALLBACK')
         self.assertEqual(row['attempts'],2)
-        self.assertIn(agy.BLOCKER,row['reallocation_reason'])
+        self.assertIn('Codex',row['reallocation_reason'])
 
     def test_local_contract_and_stale_quota(self):
         self.enable(0.5)
@@ -105,35 +105,40 @@ class AntigravityIntegrationTests(unittest.TestCase):
             self.calls.append('ANTIGRAVITY_CONTRACT')
             self.assertEqual(job['executor'],'ANTIGRAVITY')
             return original(job,cancel)
+        def opencode_unavailable(job,cancel):
+            self.calls.append('OPENCODE')
+            return Result('BLOCKED','NONE',True,'OPENCODE_QUOTA_EXHAUSTED')
         # Test-only entry into the dormant boundary, never a production gate.
         with patch.object(agy,'preflight',return_value=None), patch.object(agy,'run_host',side_effect=no_launch), patch(
-                'nexus_opencode_host.run_host',side_effect=self.opencode), patch(
+                'nexus_opencode_host.run_host',side_effect=opencode_unavailable), patch(
                 'subprocess.Popen',side_effect=AssertionError('no agent process')):
             self.ap.step_once()
-        self.assertEqual(self.calls,['CODEX','ANTIGRAVITY_CONTRACT','OPENCODE'])
+        self.assertEqual(self.calls,['CODEX','OPENCODE','ANTIGRAVITY_CONTRACT'])
         row=self.store.get('M-FALLBACK')
-        self.assertEqual((row['actual_executor'],row['attempts']),('OPENCODE',3))
-        saved=json.loads(self.store.get_setting('engineering_result:M-FALLBACK-ATT-2'))
+        self.assertEqual((row['actual_executor'],row['state'],row['attempts']),('ANTIGRAVITY','BLOCKED',3))
+        saved=json.loads(self.store.get_setting('engineering_result:M-FALLBACK-ATT-3'))
         self.assertEqual((saved['status'],saved['effect'],saved['fallback_safe']),('BLOCKED','NONE',True))
         self.assertIs(saved['evidence']['launch_started'],False)
 
     def test_claimed_effect_or_ambiguous_result_never_falls_through(self):
         self.enable(0.5)
         self.add(LOCAL)
+        def opencode_unavailable(job,cancel):
+            self.calls.append('OPENCODE')
+            return Result('BLOCKED','NONE',True,'OPENCODE_UNAVAILABLE')
         def observed(job,cancel):
             self.calls.append('ANTIGRAVITY_CONTRACT')
             return Result('SUCCESS','CONFIRMED',True,'LOCAL_EXECUTION_OBSERVED',cli_version='1.5.32',
                           provider='antigravity',evidence=self.evidence(job,session_id='fixture-session',text='candidate'))
         with patch.object(agy,'preflight',return_value=None), patch.object(agy,'run_host',side_effect=observed), patch(
-                'nexus_opencode_host.run_host') as opencode:
+                'nexus_opencode_host.run_host',side_effect=opencode_unavailable):
             self.ap.step_once()
-            opencode.assert_not_called()
         row=self.store.get('M-FALLBACK')
         self.assertEqual((row['actual_executor'],row['state'],row['attempts'],row['session_id']),
-                         ('ANTIGRAVITY','UNCERTAIN',2,'fixture-session'))
+                         ('ANTIGRAVITY','UNCERTAIN',3,'fixture-session'))
         self.assertIn('candidate',row['response'])
         self.assertIn('AGY_EFFECT_VALIDATION_REQUIRED',row['response'])
-        self.assertEqual(self.calls,['CODEX','ANTIGRAVITY_CONTRACT'])
+        self.assertEqual(self.calls,['CODEX','OPENCODE','ANTIGRAVITY_CONTRACT'])
         self.ap.step_once()
         self.assertEqual(self.ap.pending_report['mission_ids'],['M-FALLBACK'])
         self.assertIn('UNCERTAIN',self.ap.pending_report['text'])
@@ -149,11 +154,11 @@ class AntigravityIntegrationTests(unittest.TestCase):
             return Result('BLOCKED','NONE',True,agy.BLOCKER,cli_version='1.5.32',provider='antigravity',
                           evidence=self.evidence(job,launch_started=False,session_id='fixture-session',text='partial'))
         with patch.object(agy,'preflight',return_value=None), patch.object(agy,'run_host',side_effect=interrupted), patch(
-                'nexus_opencode_host.run_host') as host:
+                'nexus_opencode_host.run_host',return_value=Result('BLOCKED','NONE',True,'OPENCODE_UNAVAILABLE')) as host:
             self.ap.step_once()
-            host.assert_not_called()
+            host.assert_called_once()
         row=self.store.get('M-FALLBACK')
-        self.assertEqual((row['state'],row['attempts'],row['session_id']),('UNCERTAIN',2,'fixture-session'))
+        self.assertEqual((row['state'],row['attempts'],row['session_id']),('UNCERTAIN',3,'fixture-session'))
         self.assertIn('partial',row['response'])
         self.assertIn('STOP_OR_PAUSE',row['response'])
 

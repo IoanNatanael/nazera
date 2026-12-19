@@ -93,9 +93,14 @@ def parse_usage(raw, *, observed_at):
                 if (type(ident) is not str or ident in seen or type(disabled) is not bool
                         or not number(fraction) or not 0 <= fraction <= 1):
                     raise ValueError('Invalid bucket')
+                if 'reset_time' in bucket and bucket['reset_time'] is None:
+                    raise ValueError('Null reset_time not permitted')
                 reset = bucket.get('reset_time')
                 reset_at = utc_timestamp(reset) if reset is not None else None
-                if not disabled and (reset_at is None or reset_at <= 0):
+                if not disabled and (
+                    (reset_at is None and float(fraction) != 1.0)
+                    or (reset_at is not None and reset_at <= 0)
+                ):
                     raise ValueError('Enabled window requires reset')
                 seen.add(ident)
                 ids.add(ident)
@@ -129,7 +134,11 @@ def balances(observation, *, now=None):
             continue
         if any(w.reset_at is not None and w.reset_at > now and w.remaining_fraction == 0 for w in active):
             unknown[family] = 'EXHAUSTED'
-        elif all(w.reset_at is not None and w.reset_at > now and w.remaining_fraction > 0 for w in active):
+        elif all(
+            (w.reset_at is None and w.remaining_fraction == 1.0)
+            or (w.reset_at is not None and w.reset_at > now and w.remaining_fraction > 0)
+            for w in active
+        ):
             unknown[family] = 'POSITIVE_BALANCE'
     return unknown
 

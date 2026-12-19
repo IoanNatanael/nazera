@@ -1056,10 +1056,15 @@ def run_ollama_local_agent(
                       ' Shell-ul oferă doar comenzi Git/GH read-only aprobate; folosește instrumentele dedicate pentru testare, extragere ZIP și patch Git.')
         if mission_permission_notice:
             mode_note += ' ' + mission_permission_notice
+    done_example = (
+        '{"tool": "done", "summary": "...", "status": "COMPLETED"}'
+        if mission_execution
+        else '{"tool": "done", "summary": "..."}'
+    )
     system_prompt = (
         f'Ești agentul local rapid NEXUS (Ollama). Lucrezi în workspace: {workdir}\n'
         f'{mode_note}\n'
-        'REGULĂ: Dacă utilizatorul pune o întrebare directă (ex. ce acces ai, ce poți face), răspunde imediat cu `{"tool": "done", "summary": "..."}` fără să citești fișiere inutile.\n'
+        f'REGULĂ: Dacă utilizatorul pune o întrebare directă (ex. ce acces ai, ce poți face), răspunde imediat cu `{done_example}` fără să citești fișiere inutile.\n'
         'Instrumente deterministe disponibile (PREFERĂ-LE în locul `run_shell`; returnează DOAR JSON valid):\n'
         '- file_info (path): dimensiune în bytes, tip (file/dir) și data modificării\n'
         '- sha256_file (path): calculează exact SHA-256 și size_bytes pentru un fișier\n'
@@ -1071,7 +1076,7 @@ def run_ollama_local_agent(
         '- read_file (path, start_line, end_line): citește un fișier din workspace\n'
         '- write_file (path, content): scrie/actualizează un fișier (doar în workspace-write)\n'
         '- run_shell (command): execută o comandă permisă fără metacaractere shell\n'
-        '- done (summary, status): încheie cu datele reale observate; status COMPLETED, BLOCKED sau FAILED.\n\n'
+        '- done (summary, status): încheie cu datele reale observate; câmpul `status` este OBLIGATORIU (`COMPLETED`, `BLOCKED` sau `FAILED`).\n\n'
         'Reguli stricte:\n'
         '1. Pentru SHA-256, dimensiuni, ZIP-uri, git status sau disponibilitate tool, folosește ÎNTOTDEAUNA instrumentele deterministe dedicate.\n'
         '2. Nu inventa rezultate, fișiere, commit-uri sau tag-uri.\n'
@@ -1199,6 +1204,7 @@ def run_ollama_local_agent(
                 pass
     max_context_level = 'L0_NATIVE'
     premature_rejected = False
+    missing_status_rejected = 0
     # Preserve the original operational ceiling; extra budget is for workspace analysis.
     privileged_calls = sum(
         1 for record in evidence_records
@@ -1466,9 +1472,22 @@ def run_ollama_local_agent(
             if not summary:
                 return blocked('Rezumat final gol.')
             status = action.get('status')
-            if mission_execution and status not in ('COMPLETED', 'BLOCKED', 'FAILED'):
-                return blocked('Raportul misiunii nu conține un status final explicit.')
-            if protected_review and status not in ('COMPLETED', 'BLOCKED', 'FAILED'):
+            if (mission_execution or protected_review) and status not in ('COMPLETED', 'BLOCKED', 'FAILED'):
+                if not final_only and local_step < max_steps and missing_status_rejected < 2:
+                    missing_status_rejected += 1
+                    messages.append({'role': 'assistant', 'content': json.dumps(action, ensure_ascii=False)})
+                    messages.append({
+                        'role': 'user',
+                        'content': (
+                            'Raport final respins: când apelezi `done`, câmpul `status` este obligatoriu și '
+                            'trebuie să fie exact `COMPLETED`, `BLOCKED` sau `FAILED`, pe baza dovezilor reale '
+                            'observate (nu inventa rezultate). Execută verificarea necesară sau reapelează `done` '
+                            'cu `summary` și `status` explicit.'
+                        ),
+                    })
+                    continue
+                if mission_execution:
+                    return blocked('Raportul misiunii nu conține un status final explicit.')
                 return blocked('Status final neexplicit; rezultatul nu poate fi confirmat.')
             previews = [r for r in evidence_records if r.get('tool') == PROPOSAL_TOOL and r.get('ok')] if protected_review else []
             if protected_review and (previews or (evidence_records and not any(r.get('ok') for r in evidence_records))):

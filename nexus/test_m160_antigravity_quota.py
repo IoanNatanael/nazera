@@ -56,6 +56,34 @@ class ParseTests(unittest.TestCase):
         groups[0]['buckets'][0]['disabled'] = True
         self.assertEqual(balances(parse_usage(encoded(data), observed_at=NOW), now=NOW)['gemini'], 'UNKNOWN')
 
+    def test_real_1532_omitted_reset_on_full_3p_and_ambiguous_fail_closed(self):
+        real_shape = {
+            'status': 'SUCCESS',
+            'command': {'name': 'usage', 'data': {'groups': [
+                {'buckets': [
+                    {'id': 'gemini-weekly', 'remaining_fraction': 0.86, 'reset_time': '2026-12-23T13:54:57Z'},
+                    {'id': 'gemini-5h', 'remaining_fraction': 0.85, 'reset_time': '2026-12-20T02:30:13Z'},
+                ]},
+                {'buckets': [
+                    {'id': '3p-weekly', 'remaining_fraction': 1},
+                    {'id': '3p-5h', 'remaining_fraction': 1},
+                ]},
+            ]}},
+        }
+        now_1532 = utc_timestamp('2026-12-20T00:54:00Z')
+        obs = parse_usage(encoded(real_shape), observed_at=now_1532)
+        self.assertEqual(obs.reason, 'OBSERVED')
+        self.assertEqual(balances(obs, now=now_1532), {'gemini': 'POSITIVE_BALANCE', '3p': 'POSITIVE_BALANCE'})
+
+        # Ambiguous: omitted reset_time with fraction < 1 or explicit null must still fail closed.
+        for bad_fraction in (0.99, 0):
+            ambiguous = copy.deepcopy(real_shape)
+            ambiguous['command']['data']['groups'][1]['buckets'][0]['remaining_fraction'] = bad_fraction
+            self.assertEqual(parse_usage(encoded(ambiguous), observed_at=now_1532).reason, 'INVALID_USAGE')
+        explicit_null = copy.deepcopy(real_shape)
+        explicit_null['command']['data']['groups'][1]['buckets'][0]['reset_time'] = None
+        self.assertEqual(parse_usage(encoded(explicit_null), observed_at=now_1532).reason, 'INVALID_USAGE')
+
     def test_invalid_bucket_fields(self):
         for key, value in [('remaining_fraction', True), ('remaining_fraction', '1'),
                            ('remaining_fraction', -1), ('remaining_fraction', 1.1),

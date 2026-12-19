@@ -30,12 +30,26 @@ class LlamaBrainTests(unittest.TestCase):
         post.assert_called_once()
         path, payload = post.call_args.args
         self.assertEqual(path, '/v1/chat/completions')
-        self.assertEqual(post.call_args.kwargs, {'base_url': 'http://127.0.0.1:8080', 'timeout': 120})
-        self.assertEqual(payload['max_tokens'], 768)
+        self.assertEqual(post.call_args.kwargs, {'base_url': 'http://127.0.0.1:8080', 'timeout': 240})
+        self.assertEqual(payload['max_tokens'], 4096)
+        self.assertNotEqual(payload.get('chat_template_kwargs', {}).get('enable_thinking'), False)
         self.assertFalse(payload['stream'] or payload['cache_prompt'])
         self.assertNotIn('tools', payload)
         self.assertEqual(payload['response_format']['schema'], self.schema)
         self.assertEqual((self.messages, self.schema), before)
+
+    def test_brain_budget_and_truncation_are_distinct(self):
+        for used in (769, 2048, 4096):
+            with self.subTest(used=used), patch.object(llama, '_post_json',
+                    return_value=dict(self.response, usage={'completion_tokens': used})):
+                self.assertEqual(self.call(), self.text)
+        truncated = dict(self.response, choices=[{'finish_reason': 'length',
+                         'message': {'content': self.text, 'reasoning_content': 'private'}}])
+        with patch.object(llama, '_post_json', return_value=truncated) as post:
+            with self.assertRaisesRegex(RuntimeError, 'finish_reason=length') as ctx:
+                self.call()
+            self.assertNotIn('private', str(ctx.exception))
+            post.assert_called_once()
 
     def test_wrong_model_or_invalid_input_never_calls(self):
         with patch.object(llama, '_post_json') as post:

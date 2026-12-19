@@ -34,6 +34,9 @@ class OrnithContractTests(unittest.TestCase):
         self.assertEqual(res['status'], 'PAIR_FIXTURE_PASS')
         self.assertEqual(res['runtime'], 'ollama')
         self.assertEqual(ollama_post.call_count, 2)
+        for call, context, limit in zip(ollama_post.call_args_list, (8192, 4096), (4096, 2048)):
+            options = call.args[1]['options']
+            self.assertEqual((options['num_ctx'], options['num_predict']), (context, limit))
         self.assertEqual(res['brain']['transport']['completion_tokens_reported'], 20)
         self.assertEqual(res['agent']['transport']['completion_tokens_reported'], 180)
 

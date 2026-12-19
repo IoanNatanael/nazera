@@ -41,7 +41,7 @@ class OrnithRoleProfile:
         return canonical_sha256(asdict(self))
 
 
-ORNITH_BRAIN = OrnithRoleProfile("1.0", "brain", "ornith:9b", 768, 120, 8000)
+ORNITH_BRAIN = OrnithRoleProfile("1.1", "brain", "ornith:9b", 4096, 240, 8000)
 ORNITH_AGENT_FIXTURE = OrnithRoleProfile("1.0", "agent_fixture", "ornith:9b", 2048, 180, 16000)
 
 

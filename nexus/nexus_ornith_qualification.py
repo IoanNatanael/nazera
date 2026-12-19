@@ -38,7 +38,9 @@ def _request_ollama(model, messages, schema, *, role, evidence=None):
             'stream': False,
             'think': False,
             'format': schema,
-            'options': {'temperature': 0, 'num_ctx': 4096, 'num_predict': max_tokens},
+            # Leave room for the qualification prompt as well as the reply.
+            'options': {'temperature': 0, 'num_ctx': 8192 if role == 'brain' else 4096,
+                        'num_predict': max_tokens},
         }
         started = time.monotonic()
         result = _post_json('/api/chat', payload, base_url=OLLAMA_URL, timeout=timeout)

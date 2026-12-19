@@ -54,6 +54,10 @@ def _request_json(model, messages, schema, *, role, evidence=None):
         if not isinstance(result, dict) or result.get('model') != model:
             raise RuntimeError('Identitatea raportată a modelului llama.cpp nu corespunde.')
         choices = result.get('choices')
+        if (isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict)
+                and choices[0].get('finish_reason') == 'length'):
+            # No partial JSON, reasoning text or raw provider output in diagnostics.
+            raise RuntimeError(f'Răspuns llama.cpp trunchiat (finish_reason=length, max_tokens={max_tokens}).')
         if (not isinstance(choices, list) or len(choices) != 1
                 or not isinstance(choices[0], dict) or choices[0].get('finish_reason') != 'stop'):
             raise RuntimeError('Răspuns llama.cpp incomplet sau neașteptat.')

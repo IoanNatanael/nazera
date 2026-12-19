@@ -56,7 +56,7 @@ class PairTests(unittest.TestCase):
         self.assertEqual(res['status'], 'PAIR_FIXTURE_PASS')
         self.assertFalse(res['production_ready'] or res['execution_performed'])
         self.assertEqual(len(self.requests), 2)
-        for (path, payload), role, cap, count in zip(self.requests, ('brain', 'agent'), (768, 2048), (25, 200)):
+        for (path, payload), role, cap, count in zip(self.requests, ('brain', 'agent'), (4096, 2048), (25, 200)):
             self.assertEqual(path, '/v1/chat/completions')
             self.assertEqual(payload['max_tokens'], cap)
             self.assertFalse(payload['cache_prompt'])
@@ -89,7 +89,7 @@ class PairTests(unittest.TestCase):
         self.assertIsNone(pair.qualify_pair()['brain']['transport']['completion_tokens_reported'])
 
     def test_reported_budget_violation_rejected(self):
-        self.replies = [(200, reply(BRAIN, 769))]
+        self.replies = [(200, reply(BRAIN, 4097))]
         res = pair.qualify_pair()
         self.assertEqual(res['brain']['status'], 'ERROR')
         self.assertEqual(len(self.requests), 1)

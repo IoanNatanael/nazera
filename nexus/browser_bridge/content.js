@@ -1,6 +1,6 @@
 (() => {
   const BRIDGE = "http://127.0.0.1:8765";
-  const BRIDGE_VERSION = "0.9.22.4";
+  const BRIDGE_VERSION = "0.9.22.5";
   let currentMissionId = null;
   let busy = false;
   let livePreviewEnabled = false;
@@ -1069,7 +1069,11 @@
 
       if (!generating && !reconnectingOrReasoning && (!doneEnough || !cur || !isNewTurn)) {
         if (!idleNoGenSince) idleNoGenSince = now;
-        if (now - idleNoGenSince >= (recoverOnly && !turn ? 60000 : 120000)) {
+        // A visible Coordinator report may sit idle between reasoning phases.
+        // Keep the worker deadlines and the absolute observation cap unchanged.
+        const observedReport = turn && missionId === deliveryId && /^(REP|SYNC)-/.test(deliveryId);
+        const idleLimit = recoverOnly && !turn ? 60000 : observedReport ? 300000 : 120000;
+        if (now - idleNoGenSince >= idleLimit) {
           telemetry.elapsed_ms = Math.round(now - start);
           if (cur && isNewTurn) {
             telemetry.reason = "Text modificat fără buton Copy (semnale insuficiente)";
@@ -1078,7 +1082,7 @@
               msgId: curMsgId,
               prevMsgId,
               uncertain: true,
-              uncertainReason: "Semnale insuficiente de finalizare după 120s fără generare.",
+              uncertainReason: `Semnale insuficiente de finalizare după ${idleLimit / 1000}s fără generare.`,
               telemetry,
             };
           }
@@ -1905,8 +1909,10 @@
         if (reports) reportChecks.set(item.id, check.reason);
         if (!turn) { lateCandidates.delete(item.attempt_id); continue; }
         const old = lateCandidates.get(item.attempt_id);
-        if (!old || old.msgId !== turn.msgId || old.text !== turn.text || old.node !== turn.reply) {
-          lateCandidates.set(item.attempt_id, { msgId: turn.msgId, text: turn.text, node: turn.reply, since: now });
+        if (!old || old.msgId !== turn.msgId || old.text !== turn.text || old.node !== turn.reply ||
+            (reports && (old.prevMsgId !== turn.prevMsgId || old.prompt !== item.prompt || old.page !== location.href))) {
+          lateCandidates.set(item.attempt_id, { msgId: turn.msgId, text: turn.text, node: turn.reply, since: now,
+            prevMsgId: turn.prevMsgId, prompt: item.prompt, page: location.href });
           continue;
         }
         if (now - old.since < 8000 || (old.retryAfter && now < old.retryAfter)) continue;
@@ -1914,7 +1920,7 @@
         if (reports) {
           // No Send, composer interaction, tab rotation, file transfer or worker dispatch.
           const reply = await apiJson("/api/coordinator/ingest", { method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ report_id: item.id, historical: true, prompt: item.prompt,
+            body: JSON.stringify({ report_id: item.id, source_delivery: item.id, historical: true, prompt: item.prompt,
               msg_id: turn.msgId, prev_msg_id: turn.prevMsgId, text: turn.text,
               structured_only: true, conversation_url: location.href }) });
           if (reply?.ok || reply?.deferred_reply) {
@@ -1923,6 +1929,15 @@
             reportChecks.delete(item.id);
             statusLbl.textContent = reply.ok ? "Răspuns verificat fără retrimitere: " + item.id
               : "Răspuns păstrat pentru verificare: " + item.id;
+            // Do not ingest the very same answer again through the generic watcher.
+            if (old.page === location.href && latestUserDelivery() === item.id &&
+                latestAssistant() === turn.reply && lastAssistantMsgId() === turn.msgId &&
+                lastAssistantText() === turn.text) {
+              lastHash = simpleHash(turn.text);
+              sessionStorage.setItem(storageKey, lastHash);
+              candidateHash = ""; candidateStableTicks = 0;
+              lastReceiptLabel = statusLbl.textContent;
+            }
             return true;
           }
           reportChecks.set(item.id, "REJECTED");
@@ -1985,7 +2000,12 @@
         const page = location.href;
         const scan = shouldScan(scanNow, occupied, page);
         const checks = Array.from(reportChecks, ([id, code]) => id + ":" + code).slice(0, 4).join(",");
-        const data = await apiJson(`/api/autopilot/poll?scan_reports=${scan ? 1 : 0}&bridge_version=${BRIDGE_VERSION}&chat_limit=${limited ? 1 : 0}&report_checks=${encodeURIComponent(checks)}&url=${encodeURIComponent(page)}&resume_attempt=${encodeURIComponent(attempt)}&recover_active=1&protocol=0912&observe=${occupied ? 1 : 0}&stage=${stage}${diagnosticParam()}`);
+        // Ask the server for the original prompt even between periodic scans.
+        // A delivery marker alone is never sufficient proof of a historical turn.
+        const delivery = !occupied && latestAssistant() ? latestUserDelivery() : "";
+        const target = /^(REP|SYNC)-[A-Za-z0-9_-]{1,64}$/.test(delivery) && !inspected.has(delivery)
+          ? delivery : "";
+        const data = await apiJson(`/api/autopilot/poll?scan_reports=${scan ? 1 : 0}&history_target=${encodeURIComponent(target)}&bridge_version=${BRIDGE_VERSION}&chat_limit=${limited ? 1 : 0}&report_checks=${encodeURIComponent(checks)}&url=${encodeURIComponent(page)}&resume_attempt=${encodeURIComponent(attempt)}&recover_active=1&protocol=0912&observe=${occupied ? 1 : 0}&stage=${stage}${diagnosticParam()}`);
         if (!data.ok || page !== location.href) return;
         reportChecks.clear();
         livePreviewEnabled = data.live_preview === true;
@@ -2008,8 +2028,21 @@
         }
         if (["idle","rotation_pending"].includes(data.action) && data.recoverable?.length && !screenBusy() &&
             await reconcileLateResults(data.recoverable)) return;
-        if (data.action==="send_report" && data.historical_reports?.length && !screenBusy() &&
-            await checkReportHistory(data.historical_reports,scanNow)) return;
+        if (["send_report", "watch_coordinator"].includes(data.action) && data.historical_reports?.length) {
+          if (screenBusy()) { lateCandidates.clear(); return; }
+          if (target && (composerText() || target !== latestUserDelivery())) {
+            lateCandidates.delete(target);
+            return;
+          }
+          if (await checkReportHistory(data.historical_reports, scanNow)) return;
+          // While exact evidence stabilizes, the faster generic watcher must
+          // not save an originless reply or advance to an unrelated send.
+          const waiting = lateCandidates.get(target);
+          if (waiting && waiting.node === latestAssistant() && performance.now() - waiting.since < 18000) {
+            statusLbl.textContent = "Verific tura originală fără retrimitere · " + target;
+            return;
+          }
+        }
         if (isConversationLimitReached()) {
           if (!data.role) {
             statusLbl.textContent = "Limită · fila veche nu mai este asociată.";
@@ -2203,8 +2236,6 @@
 
         if (data.action === "watch_coordinator") {
           if (screenBusy()) { lateCandidates.clear(); return; }
-          if (Array.isArray(data.historical_reports) &&
-              await checkReportHistory(data.historical_reports, scanNow)) return;
           await watchCoordinator();
           return;
         }

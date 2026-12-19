@@ -607,6 +607,25 @@ class OrchestratorStore:
                     rid = receipt_key.removeprefix('report_reply:')
                     if self.get_setting('deferred_report:' + rid) and not verified_deferred:
                         raise ValueError('Raport amânat: răspunsul tardiv necesită verificare, fără import automat.')
+                    if verified_deferred:
+                        # Under BEGIN IMMEDIATE, validate the original group BEFORE
+                        # this very receipt can close/replace one of its members.
+                        # Each final UPDATE still compares the original version.
+                        if (not isinstance(verified_deferred, dict) or
+                                json.loads(self.get_setting('deferred_report:' + rid, '{}')) != verified_deferred or
+                                self.get_setting('deferred_reply:' + rid + ':' + response_hash) != reply_text or
+                                not (self.held_report_current(verified_deferred,followup=True)
+                                     or (rid.startswith('SYNC-') and verified_deferred.get('mission_ids')==[]))):
+                            raise ValueError('Raportul sau dovezile s-au schimbat. Verifică din nou.')
+                        if self.get_setting('coordinator_report_archive:' + rid):
+                            raise ValueError('Raport arhivat înainte de reconciliere.')
+                        if decision is not None:
+                            from nexus_operational_directives import read
+                            permit = read(self, 'delivery_authority:' + rid)
+                            if (permit.get('origin') != decision_origin
+                                    or permit.get('seq') != read(self, 'coordinator_last_receipt').get('authority_seq', 0)
+                                    or permit.get('hash') != self.get_setting('coordinator_last_hash', '')):
+                                raise ValueError('Autoritatea s-a schimbat înainte de reconciliere.')
                 missions = list(missions)
                 # One transaction for live dispositions, new mandates and receipt.
                 if decision is not None:
@@ -783,14 +802,6 @@ class OrchestratorStore:
                                     ('coordinator_decision:'+decision_digest,json.dumps(dict(origin=decision_origin,text=reply_text),ensure_ascii=False)))
                 if report_reply:
                     if verified_deferred:
-                        # Keep import, receipt, held result versions and audit in ONE transaction.
-                        # Another SQLite connection may have changed a result since inspection.
-                        if (not isinstance(verified_deferred, dict) or
-                                json.loads(self.get_setting('deferred_report:' + rid, '{}')) != verified_deferred or
-                                self.get_setting('deferred_reply:' + rid + ':' + response_hash) != reply_text or
-                                not (self.held_report_current(verified_deferred,followup=True)
-                                     or (rid.startswith('SYNC-') and verified_deferred.get('mission_ids')==[]))):
-                            raise ValueError('Raportul sau dovezile s-au schimbat. Verifică din nou.')
                         for mid,version in (verified_deferred.get('result_versions') or {}).items():
                             current = self.get(mid)
                             if current and current['state'] == 'UNCERTAIN' and current['updated'] == version:
@@ -1374,11 +1385,17 @@ class OrchestratorStore:
             return bool(self.db.execute("SELECT 1 FROM settings WHERE substr(key,1,?)=? LIMIT 1",
                                         (len(prefix), prefix)).fetchone())
 
-    def historical_reports(self, origin, limit=4):
+    def historical_reports(self, origin, limit=4, *, target=None):
         """Read-only candidates for the mapped Coordinator. No permit, queue or inference."""
         items = []
         with self._lock:
-            rows = self.db.execute("SELECT key,value FROM settings WHERE key LIKE 'deferred_report:%' ORDER BY rowid DESC")
+            # A DOM marker is only a lookup hint. Apply the same eligibility
+            # checks as the rotating scan without moving its page cursor.
+            if target is not None:
+                rows = self.db.execute("SELECT key,value FROM settings WHERE key=?",
+                                       ('deferred_report:' + target,))
+            else:
+                rows = self.db.execute("SELECT key,value FROM settings WHERE key LIKE 'deferred_report:%' ORDER BY rowid DESC")
             for key, raw in rows:
                 rid = key.removeprefix('deferred_report:')
                 if (not rid.startswith(('REP-','SYNC-')) or self.get_setting('report_reply:'+rid)
@@ -1402,6 +1419,8 @@ class OrchestratorStore:
                                    (len(prefix), prefix)).fetchone():
                     continue
                 items.append(dict(id=rid, prompt=rep['text']))
+            if target is not None:
+                return items
             # Keep each page stable long enough for the bridge's two-sample
             # check, but rotate absent turns so older reports cannot starve.
             pages=getattr(self,'_history_pages',{})
@@ -3719,7 +3738,8 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
             and sent_authority['seq']==current_seq
             and sent_authority.get('hash')==store.get_setting('coordinator_last_hash',''))
         commands,unclear_directive=parse(text)
-        extracted = try_parse_json_missions(text, valid_agents=set(store.dynamic_agents()))
+        extracted = try_parse_json_missions(text, valid_agents=set(store.dynamic_agents()),
+                                            expected_report=report)
         if not extracted and exact_turn and (commands or unclear_directive) and not text.lstrip().startswith(('{','```')):
             # An exact reply establishes receipt, but only unchanged authority
             # at the original send permit may change communication policy.
@@ -3738,6 +3758,8 @@ def reconcile_deferred_reply(store, desk, report_id, response_hash, conversation
         # Original turn plus unchanged authority baseline makes a late
         # decision current. Without it, existing missing-ID checks still apply.
         baseline_current=directive_current
+        if historical and not operator_verified and store.get_setting('auto_sync_coordinator', '1') != '1':
+            raise ValueError('Sincronizarea automată este oprită. Răspuns păstrat.')
         if historical and extracted['missions'] and coordinator_execution_paused(store):
             raise ValueError('STOP/PAUSE: mandat istoric conservat, fără import nou.')
         current_historical=baseline_current
@@ -4173,6 +4195,17 @@ class LocalBridgeServer:
                                 and not bridge.autopilot.pending_report
                                 and (scan_requested or qs.get('scan_reports')==['1'])):
                             payload['historical_reports']=bridge.store.historical_reports(tab_url)
+                        if role == 'COORDONATOR' and qs.get('observe') != ['1'] and not rotating:
+                            target = qs.get('history_target', [''])[0]
+                            if (re.fullmatch(r'(?:REP|SYNC)-[A-Za-z0-9_-]{1,64}', target)
+                                    and bridge.store.get_setting('auto_sync_coordinator', '1') == '1'):
+                                matches = bridge.store.historical_reports(tab_url, target=target)
+                                if matches:
+                                    others = payload.get('historical_reports', [])
+                                    # Keep the regular page intact so a continuously
+                                    # visible but invalid target cannot starve item 4.
+                                    payload['historical_reports'] = matches + [
+                                        r for r in others if r['id'] != target]
                     raw_diag = qs.get('ui_diag', [''])[0]
                     try:
                         screen_signals = normalize_screen_signals(json.loads(raw_diag)) if role and 0 < len(raw_diag) <= 512 else {}
@@ -4261,7 +4294,9 @@ class LocalBridgeServer:
                             raw = bridge.store.get_setting('deferred_report:' + report_id)
                             if (not bridge.autopilot or not bridge.autopilot.enabled or not origin_url
                                     or not raw or not report_id.startswith(('REP-','SYNC-'))
-                                    or not body.get('msg_id') or body['msg_id'] == body.get('prev_msg_id')
+                                    or body.get('source_delivery', report_id) != report_id
+                                    or not isinstance(body.get('msg_id'), str) or not body['msg_id'].strip()
+                                    or len(body['msg_id']) > 180 or body['msg_id'] == body.get('prev_msg_id')
                                     or not body.get('prompt') or json.loads(raw).get('text') != body['prompt']
                                     or bridge.store.get_setting('delivery_origin:' + report_id) != _norm_url(origin_url)
                                     or not bridge.store.get_setting('delivery_intent:' + report_id)):

@@ -626,7 +626,7 @@ def coordinator_metadata(obj, *, explicit_done=False):
             'structured': True, **dispositions}
 
 
-def try_parse_json_missions(raw_text, valid_agents=None):
+def try_parse_json_missions(raw_text, valid_agents=None, *, expected_report=None):
     """Fast deterministic parser if the Coordinator output already contains JSON missions."""
     if not isinstance(raw_text, str) or not raw_text.strip():
         return None
@@ -653,6 +653,18 @@ def try_parse_json_missions(raw_text, valid_agents=None):
             obj = json.loads(cand)
         except ValueError:
             continue
+        if expected_report is not None and isinstance(obj, dict):
+            # An optional ACK can contradict the turn binding. It never grants
+            # authority, replaces DOM proof or establishes success by itself.
+            rid = expected_report['id']
+            if obj.get('report_id', rid) != rid:
+                raise ValueError('Decizia indică alt raport.')
+            ack = obj.get('ack')
+            for entry in (ack if isinstance(ack, list) else [ack]):
+                if isinstance(entry, dict) and (
+                        entry.get('report_id', rid) != rid
+                        or ('mission_id' in entry and entry['mission_id'] not in expected_report['mission_ids'])):
+                    raise ValueError('ACK incompatibil cu raportul original.')
         if isinstance(obj, dict) and not isinstance(obj.get('missions'), list):
             decision_fields = ('status', 'roadmap_complete', 'roadmap_completed', 'pending_missions', 'mission_dispositions', 'report_dispositions', 'operational_directives')
             if any(field in obj for field in decision_fields):

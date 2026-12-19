@@ -32,8 +32,10 @@ class RoleProfileTests(unittest.TestCase):
                 llama._request_json(llama.ORNITH_MODEL, [], {}, role='unknown')
             post.assert_not_called()
 
-    def test_existing_role_limits_preserved(self):
-        self.assertEqual((llama.MAX_OUTPUT_TOKENS, ORNITH_BRAIN.request_timeout_s), (768, 120))
+    def test_brain_v11_and_unchanged_fixture_limits(self):
+        self.assertEqual((ORNITH_BRAIN.version, ORNITH_BRAIN.max_output_chars,
+                          ORNITH_BRAIN.max_input_bytes), ("1.1", 8000, 40000))
+        self.assertEqual((llama.MAX_OUTPUT_TOKENS, ORNITH_BRAIN.request_timeout_s), (4096, 240))
         self.assertEqual((fixture.OUTPUT_TOKENS, fixture.REQUEST_TIMEOUT), (2048, 180))
 
     def test_qualification_receipts_identify_actual_profile(self):

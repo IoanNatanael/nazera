@@ -3491,7 +3491,7 @@ class AutopilotController:
             filename = Path(name.group(1).strip().strip('"\'').rstrip('.')).name
             expected_size = int(size.group(1))
             expected_sha = digest.group(1).lower()
-            source_mission = re.match(r'ART-(M-\d+)-', ref.group(1))
+            source_mission = re.match(r'ART-((?:M|NX|NZ)-\d+)-', ref.group(1))
             if (not filename or filename not in prompt
                     or (source_mission and source_mission.group(1).lower() not in receipt_context)):
                 continue
@@ -3634,7 +3634,7 @@ def required_artifacts_preflight(artifacts, mission):
             deps = [deps]
     ids = [str(d) for d in deps if str(d).startswith('ART-')]
     ids += re.findall(r'(?im)^\s*[-*]?\s*referin(?:ta|ță|ţă)\s*:\s*(ART-[\w-]+)', prompt)
-    source_ids = {m.group(1) for aid in ids if (m := re.match(r'ART-(M-\d+)-', aid))}
+    source_ids = {m.group(1) for aid in ids if (m := re.match(r'ART-((?:M|NX|NZ)-\d+)-', aid))}
     verified = []
     for name in names:
         matches = [a for a in artifacts.list_all(limit=1000)

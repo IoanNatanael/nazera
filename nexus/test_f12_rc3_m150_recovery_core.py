@@ -14,6 +14,7 @@ import threading
 import time
 import unittest
 import zipfile
+from aml.operation_actions import mission_retired
 from nexus_governance import ArtifactStore, sha256_text
 
 ROOT=Path(__file__).parent
@@ -32,7 +33,8 @@ def load_methods():
     env=dict(hashlib=hashlib,json=json,re=re,time=time,sha256_text=sha256_text,
         WORKER_AGENTS={'ARHITECT_II'},stop_fenced=lambda s,m:m.get('stopped',False),
         browser_delivery_prompt=lambda m,s:m['prompt'],_norm_url=lambda u:u.rstrip('/'),
-        redact_secrets=lambda v:v,report_archived=lambda s,r:bool(s.get_setting('coordinator_report_archive:'+r)))
+        redact_secrets=lambda v:v,mission_retired=mission_retired,
+        report_archived=lambda s,r:bool(s.get_setting('coordinator_report_archive:'+r)))
     exec(compile(ast.Module(body=defs,type_ignores=[]),'tracked-methods','exec'),env)
     assert METHODS<=set(env)
     return env
@@ -46,7 +48,8 @@ class Store:
         self.db=sqlite3.connect(root/'fixture.db')
         self.db.row_factory=sqlite3.Row
         self.db.executescript('''CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS missions(id TEXT PRIMARY KEY,result_msg_id TEXT,data TEXT NOT NULL);''')
+            CREATE TABLE IF NOT EXISTS missions(id TEXT PRIMARY KEY,result_msg_id TEXT,data TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS events(at REAL,mission TEXT,event TEXT,detail TEXT);''')
         self.artifacts=ArtifactStore(self.db,root)
         self._lock=threading.RLock()
         self.fail_commit=False

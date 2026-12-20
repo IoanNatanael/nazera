@@ -2,6 +2,7 @@
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -24,7 +25,7 @@ class OpenCodeQuotaTests(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def seed(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('CREATE TABLE local_attempts(provider TEXT,model TEXT,ts REAL,tokens INTEGER)')
             db.execute('CREATE TABLE gemini_exhausted(model TEXT PRIMARY KEY, ts REAL)')
             db.executemany('INSERT INTO local_attempts VALUES(?,?,?,?)', [

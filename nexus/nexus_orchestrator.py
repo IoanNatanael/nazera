@@ -4058,6 +4058,7 @@ class LocalBridgeServer:
                     hb_stage = str(qs.get('stage', [''])[0] or '').strip()
                     hb_mid = str(qs.get('mission_id', [''])[0] or '').strip()
                     payload = {'ok': True, 'autopilot': auto_on, 'role': role, 'action': 'idle'}
+                    payload['control_paused'] = coordinator_execution_paused(bridge.store)
                     payload['live_preview'] = bool(role and auto_on and bridge.store.get_setting('brain_live_preview', '0') == '1')
                     browser_worker = (
                         role in WORKER_AGENTS or bridge.store.is_dynamic_browser_agent(role)
@@ -4690,6 +4691,9 @@ class LocalBridgeServer:
                         with ap._lock:
                             if not ap.enabled:
                                 raise ValueError('Autopilot oprit; nu se trimite.')
+                            from nexus_operational_directives import read as _read_dir
+                            if str(_read_dir(bridge.store, 'coordinator_last_receipt').get('control_status') or '').upper() == 'STOP':
+                                raise ValueError('Autopilot oprit (STOP); nu se trimite.')
                             for role, mapped in team.items():
                                 if _norm_url(mapped) == url and nexus_rotation.pending(bridge.store, role, url):
                                     raise ValueError('Transferul rolului este în curs. Nu trimit în conversația veche.')

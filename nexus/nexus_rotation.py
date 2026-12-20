@@ -11,7 +11,7 @@ from nexus_ollama import WORKER_AGENTS
 PROJECT = re.compile(r'(https://chatgpt\.com/g/g-p-[0-9a-f]{32}-nazera)/c/[A-Za-z0-9_-]+')
 ROLE = re.compile(r'[A-Z][A-Z0-9_]{0,62}')
 PREFIX = 'chat_handover:'
-VERSION = '0.9.22.6'
+VERSION = '0.9.22.7'
 PROTOCOL = 2
 TOKEN = re.compile(r'[A-Za-z0-9_-]{1,100}')
 MESSAGE = re.compile(r'[A-Za-z0-9_.:-]{1,180}')

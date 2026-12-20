@@ -1,6 +1,12 @@
 (() => {
   const BRIDGE = "http://127.0.0.1:8765";
-  const BRIDGE_VERSION = "0.9.22.6";
+  const BRIDGE_VERSION = "0.9.22.7";
+  const DELIVERY_STATES = Object.freeze({
+    NOT_ATTEMPTED: "NOT_ATTEMPTED",
+    SUBMIT_ATTEMPTED: "SUBMIT_ATTEMPTED",
+    DELIVERY_CONFIRMED: "DELIVERY_CONFIRMED",
+    DELIVERY_UNCERTAIN: "DELIVERY_UNCERTAIN",
+  });
   let currentMissionId = null;
   let busy = false;
   let livePreviewEnabled = false;
@@ -613,116 +619,162 @@
     return { scope: scopes[0] || null, btn: null };
   }
 
-  function submissionTookEffect(expectedText, deliveryId = "") {
-    if (isGenerating() || isReconnectingOrReasoning() || isConversationLimitReached()) return true;
-    if (sentTurn(expectedText, deliveryId)) return true;
-    const curText = composerText();
-    if (!curText) return true;
-    return !composerDraftMatches(curText, expectedText, findComposer());
+  function selectCompatibleSendMethod(composer) {
+    if (!composer) return { ok: false, code: "SEND_COMPOSER_MISSING", method: null, scope: null, btn: null };
+    const { scope, btn } = findComposerSendButton(composer);
+    if (enabled(btn) && !btn.closest?.(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`)) {
+      return {
+        ok: true,
+        method: "button_click",
+        scope,
+        btn,
+        execute: () => btn.click(),
+      };
+    }
+    const form = composer.closest?.("form");
+    if (form && typeof form.requestSubmit === "function") {
+      const anySendButton = [...(form.querySelectorAll?.("button") || [])].some(
+        (b) => isComposerSendButton(b) && !b.closest?.(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`)
+      );
+      if (!anySendButton) {
+        return {
+          ok: true,
+          method: "form_request_submit",
+          scope: form,
+          btn: null,
+          execute: () => form.requestSubmit(),
+        };
+      }
+    }
+    return { ok: false, code: "SEND_BUTTON_NOT_CONFIRMED", method: null, scope, btn };
   }
 
-  async function waitForSubmissionEffect(expectedText, deliveryId, ticks = 6, intervalMs = 250) {
-    for (let t = 0; t < ticks; t++) {
-      await sleep(intervalMs);
-      if (submissionTookEffect(expectedText, deliveryId)) return true;
+  function normalizeConversationUrl(url) {
+    try {
+      const parsed = new URL(url);
+      return parsed.origin + parsed.pathname.replace(/\/$/, "");
+    } catch (_) {
+      return String(url || "").split(/[?#]/, 1)[0].replace(/\/$/, "");
     }
-    return submissionTookEffect(expectedText, deliveryId);
+  }
+
+  function verifyDeliveredTurn(
+    expectedText,
+    deliveryId,
+    expectedOrigin = "",
+    currentUrl = (typeof location !== "undefined" ? location.href : "")
+  ) {
+    if (!deliveryId || !expectedText) return null;
+    const normExpectedOrigin = expectedOrigin ? normalizeConversationUrl(expectedOrigin) : "";
+    const normCurrent = currentUrl ? normalizeConversationUrl(currentUrl) : "";
+    if (normExpectedOrigin && normCurrent && normExpectedOrigin !== normCurrent) {
+      return null;
+    }
+    const tag = `[NEXUS delivery: ${deliveryId}]`;
+    const expectedPrompt = expectedText.includes(tag)
+      ? expectedText
+      : `${String(expectedText).trim()}\n\n${tag}`;
+    const expectedNorm = normalizePrompt(expectedPrompt);
+    const turns = allMessages();
+    const matches = [];
+    for (let i = 0; i < turns.length; i++) {
+      const node = turns[i];
+      if (messageRole(node) !== "user" || !visible(node)) continue;
+      const body = normalizePrompt(extractMessageText(node));
+      const full = body !== expectedNorm ? normalizePrompt(node.innerText || "") : "";
+      if (body === expectedNorm || full === expectedNorm) {
+        matches.push(i);
+      } else if (body.includes(tag) || full.includes(tag)) {
+        return null;
+      }
+    }
+    if (matches.length !== 1) return null;
+    const idx = matches[0];
+    if (deliverySuperseded(deliveryId)) return null;
+    const previous = turns[idx - 1];
+    const tail = turns.at(-1);
+    return {
+      confirmed: true,
+      deliveryId,
+      origin: normCurrent || normExpectedOrigin,
+      userNode: turns[idx],
+      userMsgId: messageId(turns[idx]),
+      previousId: messageRole(previous) === "assistant" ? messageId(previous) : "",
+      reply: turns.length > idx + 1 ? tail : null,
+    };
+  }
+
+  function classifyDeliveryState({
+    attempted = false,
+    expectedText = "",
+    deliveryId = "",
+    expectedOrigin = "",
+    currentUrl = (typeof location !== "undefined" ? location.href : ""),
+    timedOut = false,
+  } = {}) {
+    if (!attempted) return DELIVERY_STATES.NOT_ATTEMPTED;
+    const normExpectedOrigin = expectedOrigin ? normalizeConversationUrl(expectedOrigin) : "";
+    const normCurrent = currentUrl ? normalizeConversationUrl(currentUrl) : "";
+    if (normExpectedOrigin && normCurrent && normExpectedOrigin !== normCurrent) {
+      return DELIVERY_STATES.DELIVERY_UNCERTAIN;
+    }
+    if (verifyDeliveredTurn(expectedText, deliveryId, normExpectedOrigin, normCurrent)) {
+      return DELIVERY_STATES.DELIVERY_CONFIRMED;
+    }
+    if (timedOut || isReconnectingOrReasoning() || isConversationLimitReached()) {
+      return DELIVERY_STATES.DELIVERY_UNCERTAIN;
+    }
+    const comp = findComposer();
+    const cur = composerText();
+    if (!comp || !cur || !composerDraftMatches(cur, expectedText, comp)) {
+      return DELIVERY_STATES.DELIVERY_UNCERTAIN;
+    }
+    return DELIVERY_STATES.SUBMIT_ATTEMPTED;
   }
 
   async function clickSendButton(expectedText, reportDiagnostic = () => {}, stillCurrent = () => true, fence = null) {
     for (let i = 0; i < 32; i++) {
-      if (!stillCurrent()) return false;
+      if (!stillCurrent()) {
+        reportDiagnostic({ ...sendGuardDiagnostic(expectedText), code: "SEND_GUARD_CHANGED", deliveryState: DELIVERY_STATES.NOT_ATTEMPTED });
+        return false;
+      }
       const diagnostic = sendGuardDiagnostic(expectedText);
       if (diagnostic.code !== "SEND_GUARDS_OK") {
-        reportDiagnostic(diagnostic);
+        reportDiagnostic({ ...diagnostic, deliveryState: DELIVERY_STATES.NOT_ATTEMPTED });
         return false;
       }
       const composer = findComposer();
-      const { scope, btn } = findComposerSendButton(composer);
-      if (enabled(btn) && !btn.closest(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`)) {
+      const plan = selectCompatibleSendMethod(composer);
+      if (plan.ok) {
         if (fence) {
-          // Wait for authorization after a real ready button, then recheck
-          // the same DOM target immediately before invoking click.
+          // Wait for authorization after selecting the single compatible submit target,
+          // then recheck every DOM invariant immediately before invoking it once.
           if (!await fence.beforeClick()) {
-            reportDiagnostic({code:"SEND_NOT_ARMED"});
+            reportDiagnostic({ code: "SEND_NOT_ARMED", deliveryState: DELIVERY_STATES.NOT_ATTEMPTED });
             return false;
           }
-          if (!stillCurrent() || sendGuardDiagnostic(expectedText).code!=="SEND_GUARDS_OK" ||
-              findComposer()!==composer || btn.isConnected===false || !enabled(btn) ||
-              ![...(scope?.querySelectorAll("button")||[])].includes(btn) ||
-              !isComposerSendButton(btn) || btn.closest(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`)) {
-            reportDiagnostic({code:"SEND_GUARD_CHANGED"});
+          const btnStillValid = plan.method === "button_click"
+            ? Boolean(plan.btn && plan.btn.isConnected !== false && enabled(plan.btn) &&
+                [...(plan.scope?.querySelectorAll("button") || [])].includes(plan.btn) &&
+                isComposerSendButton(plan.btn) &&
+                !plan.btn.closest?.(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`))
+            : Boolean(plan.scope && plan.scope.isConnected !== false && plan.scope === composer?.closest?.("form"));
+          if (!stillCurrent() || sendGuardDiagnostic(expectedText).code !== "SEND_GUARDS_OK" ||
+              findComposer() !== composer || !btnStillValid) {
+            reportDiagnostic({ code: "SEND_GUARD_CHANGED", deliveryState: DELIVERY_STATES.NOT_ATTEMPTED });
             return false;
           }
           fence.attempted();
         }
-        btn.click();
-        if (!fence || !fence.confirmSubmit) {
-          return true;
-        }
-        const deliveryId = fence.deliveryId || "";
-        if (await waitForSubmissionEffect(expectedText, deliveryId, 6, 250)) {
-          return true;
-        }
-        // Fallback 1: our exact draft is still sitting unsubmitted in composer with no turn or generation.
-        if (stillCurrent() && sendGuardDiagnostic(expectedText).code === "SEND_GUARDS_OK" && !sentTurn(expectedText, deliveryId)) {
-          const liveComposer = findComposer();
-          const { btn: liveBtn } = findComposerSendButton(liveComposer);
-          const form = liveComposer?.closest?.("form");
-          let fallbackTriggered = false;
-          if (form && typeof form.requestSubmit === "function") {
-            try {
-              if (liveBtn && enabled(liveBtn) && (!form.contains || form.contains(liveBtn))) {
-                form.requestSubmit(liveBtn);
-              } else {
-                form.requestSubmit();
-              }
-              fallbackTriggered = true;
-            } catch (_) {}
-          }
-          if (!fallbackTriggered && liveBtn && enabled(liveBtn)) {
-            try {
-              if (typeof PointerEvent === "function") {
-                liveBtn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
-                liveBtn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true }));
-              }
-              if (typeof MouseEvent === "function") {
-                liveBtn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-                liveBtn.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
-              }
-            } catch (_) {}
-            liveBtn.click();
-            fallbackTriggered = true;
-          }
-          if (fallbackTriggered && (await waitForSubmissionEffect(expectedText, deliveryId, 6, 250))) {
-            return true;
-          }
-        }
-        // Fallback 2: ProseMirror Enter keydown directly on the verified composer holding our exact draft.
-        if (stillCurrent() && sendGuardDiagnostic(expectedText).code === "SEND_GUARDS_OK" && !sentTurn(expectedText, deliveryId)) {
-          const liveComposer = findComposer();
-          if (liveComposer && typeof KeyboardEvent === "function") {
-            try {
-              liveComposer.focus?.();
-              liveComposer.dispatchEvent(new KeyboardEvent("keydown", {
-                key: "Enter", code: "Enter", keyCode: 13, which: 13,
-                bubbles: true, cancelable: true, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false,
-              }));
-            } catch (_) {}
-            if (await waitForSubmissionEffect(expectedText, deliveryId, 8, 250)) {
-              return true;
-            }
-          }
-        }
-        if (submissionTookEffect(expectedText, deliveryId)) {
-          return true;
-        }
-        reportDiagnostic({ ...sendGuardDiagnostic(expectedText), code: "SEND_CLICK_NO_EFFECT" });
-        return false;
+        // Strictly at most one effective submit action per delivery authorization.
+        // Never follow up with requestSubmit, extra clicks, or Enter on DOM timeout.
+        plan.execute();
+        reportDiagnostic({ code: "SUBMIT_ATTEMPTED", deliveryState: DELIVERY_STATES.SUBMIT_ATTEMPTED, method: plan.method });
+        return true;
       }
       await sleep(250);
     }
-    reportDiagnostic({...sendGuardDiagnostic(expectedText), code: "SEND_BUTTON_NOT_CONFIRMED"});
+    reportDiagnostic({ ...sendGuardDiagnostic(expectedText), code: "SEND_BUTTON_NOT_CONFIRMED", deliveryState: DELIVERY_STATES.NOT_ATTEMPTED });
     return false;
   }
 
@@ -1100,11 +1152,14 @@
 
   async function sendAndWaitForReply(text, statusLbl, attachments, missionId, deliveryId, recoveryOnly = false) {
     if (!deliveryId) throw new Error("Identificator de livrare NEXUS absent");
+    const deliveryOrigin = normalizeConversationUrl(location.href);
     const prompt = `${text.trim()}\n\n[NEXUS delivery: ${deliveryId}]`;
     const intentKey = `nexus_sent:${location.pathname}:${deliveryId}`;
     const telemetry = {
       stages: [],
       signals: {},
+      deliveryState: DELIVERY_STATES.NOT_ATTEMPTED,
+      origin: deliveryOrigin,
       elapsed_ms: 0,
       reason: "",
     };
@@ -1115,8 +1170,14 @@
     };
 
     let recoverOnly = recoveryOnly;
-    if (missionId !== deliveryId && deliverySuperseded(deliveryId)) throw new Error("DELIVERY_SUPERSEDED: un mesaj ulterior a înlocuit tura urmărită; nu asociez răspunsul nou celei vechi.");
-    if (sentTurn(prompt, deliveryId)) {
+    let submitAttempted = false;
+    if (missionId !== deliveryId && deliverySuperseded(deliveryId)) {
+      telemetry.deliveryState = DELIVERY_STATES.DELIVERY_UNCERTAIN;
+      throw new Error("DELIVERY_SUPERSEDED: un mesaj ulterior a înlocuit tura urmărită; nu asociez răspunsul nou celei vechi.");
+    }
+    if (verifyDeliveredTurn(prompt, deliveryId, deliveryOrigin)) {
+      submitAttempted = true;
+      telemetry.deliveryState = DELIVERY_STATES.DELIVERY_CONFIRMED;
       statusLbl.textContent = "Recuperez răspuns existent (fără retransmitere)...";
       markStage("PROMPT_RECOVERED");
     } else {
@@ -1124,10 +1185,15 @@
         // The click may have reached ChatGPT even when the bridge could not
         // observe the resulting turn. Never resend; recover by the same ID.
         recoverOnly = true;
-        statusLbl.textContent = "Livrare incerta; verific aceeasi trimitere fara duplicare...";
+        submitAttempted = true;
+        telemetry.deliveryState = DELIVERY_STATES.DELIVERY_UNCERTAIN;
+        statusLbl.textContent = "Livrare incertă; verific aceeasi trimitere fără duplicare...";
         markStage("PROMPT_RECOVERY_PENDING");
       } else {
         await activateTab();
+        if (normalizeConversationUrl(location.href) !== deliveryOrigin) {
+          throw new Error("PRE_SEND_BUSY: conversația s-a schimbat înainte de pregătire.");
+        }
         // Never overwrite an operator's draft or interrupt an ongoing turn.
         if (screenBusy() || (composerText() && !composerDraftMatches(composerText(), prompt, findComposer()))) {
           throw new Error("PRE_SEND_BUSY: chat ocupat sau draft al operatorului; nu am trimis nimic.");
@@ -1135,7 +1201,8 @@
         if (attachments && attachments.length) {
           await attachFilesToChatGPT(attachments, statusLbl);
         }
-        if (screenBusy() || (composerText() && !composerDraftMatches(composerText(), prompt, findComposer()))) {
+        if (normalizeConversationUrl(location.href) !== deliveryOrigin ||
+            screenBusy() || (composerText() && !composerDraftMatches(composerText(), prompt, findComposer()))) {
           throw new Error("PRE_SEND_BUSY: starea chatului s-a schimbat înainte de trimitere.");
         }
         let insertedOwnDraft = false;
@@ -1146,15 +1213,13 @@
           insertedOwnDraft = true;
           await sleep(500);
         }
-        // Claim the SQLite permit only after draft + ready Send button are confirmed,
-        // immediately before invoking click. A lost HTTP reply or reload is recovery-only.
+        // Claim the SQLite permit only after draft + compatible Submit control are
+        // verified, immediately before the single submit action.
         let permitGranted = true;
         let intentClaimed = false;
         let clickAttempted = false;
-        let sendDiagnostic = {code: "SEND_UNKNOWN"};
+        let sendDiagnostic = { code: "SEND_UNKNOWN", deliveryState: DELIVERY_STATES.NOT_ATTEMPTED };
         const sendFence = {
-          confirmSubmit: true,
-          deliveryId,
           beforeClick: async () => {
             sessionStorage.setItem(intentKey, "permit-requested");
             const permit = await apiJson("/api/autopilot/send_intent", {
@@ -1175,29 +1240,43 @@
           },
           attempted: () => {
             clickAttempted = true;
+            submitAttempted = true;
+            telemetry.deliveryState = DELIVERY_STATES.SUBMIT_ATTEMPTED;
             sessionStorage.setItem(intentKey, "1");
           },
         };
-        const sentOk = await clickSendButton(prompt, diagnostic => { sendDiagnostic = diagnostic; }, () => true, sendFence);
+        let sentOk = false;
+        try {
+          sentOk = await clickSendButton(
+            prompt,
+            (diagnostic) => { sendDiagnostic = diagnostic; },
+            () => normalizeConversationUrl(location.href) === deliveryOrigin,
+            sendFence
+          );
+        } catch (preClickErr) {
+          if (!clickAttempted && insertedOwnDraft) clearComposerIfExact(prompt);
+          throw preClickErr;
+        }
         if (!permitGranted) {
           if (insertedOwnDraft && !clickAttempted) {
             clearComposerIfExact(prompt);
           }
           recoverOnly = true;
+          submitAttempted = true;
+          telemetry.deliveryState = DELIVERY_STATES.DELIVERY_UNCERTAIN;
           markStage("PROMPT_RECOVERY_PENDING");
         } else if (!sentOk) {
           console.warn("[NEXUS] Send blocked", sendDiagnostic);
           if (!intentClaimed && !clickAttempted) {
             if (insertedOwnDraft) clearComposerIfExact(prompt);
+            telemetry.deliveryState = DELIVERY_STATES.NOT_ATTEMPTED;
             throw new Error(`PRE_SEND_BUSY: ${sendDiagnostic.code}; niciun click executat; ${JSON.stringify(sendDiagnostic)}`);
           }
-          if (sendDiagnostic.code === "SEND_CLICK_NO_EFFECT") {
-            throw new Error(`RECOVERY_PENDING: SEND_CLICK_NO_EFFECT; butonul de trimitere nu a eliberat ciorna; nu retransmit.`);
-          }
-          throw new Error(`PRE_SEND_BUSY: ${sendDiagnostic.code}; draft păstrat; ${JSON.stringify(sendDiagnostic)}`);
+          telemetry.deliveryState = DELIVERY_STATES.DELIVERY_UNCERTAIN;
+          throw new Error(`RECOVERY_PENDING: ${sendDiagnostic.code}; stare incertă; fără retransmitere.`);
         } else {
-          markStage("PROMPT_TRANSMITTED");
-          statusLbl.textContent = "Aștept răspuns ChatGPT...";
+          markStage("SUBMIT_ATTEMPTED");
+          statusLbl.textContent = "Trimitere inițiată · aștept confirmarea turei...";
         }
       }
     }
@@ -1209,7 +1288,8 @@
     let lastHbTs = -Infinity;
     let lastSeen = "";
     let stableKey = "";
-    let promptObserved = false;
+    let promptObserved = Boolean(verifyDeliveredTurn(prompt, deliveryId, deliveryOrigin));
+    if (promptObserved) telemetry.deliveryState = DELIVERY_STATES.DELIVERY_CONFIRMED;
     const deadline = performance.now() + 7200000;
     // An orphaned attempt with no observed prompt never becomes a new send.
     let lastWaitLabel = "";
@@ -1218,10 +1298,27 @@
     let lastPreviewText = "";
     let stopOffer = null;
     let stopOfferSeen = "";
-    const observeHeartbeat = (stage) => sendHeartbeat(stage, missionId, deliveryId).then(o => { if (missionId !== deliveryId && o?.operator_stop) stopOffer = o.operator_stop; });
+    let controlHalted = false;
+    const observeHeartbeat = (stage) => sendHeartbeat(stage, missionId, deliveryId).then((o) => {
+      if (missionId !== deliveryId && o?.operator_stop) stopOffer = o.operator_stop;
+      if (o && (o.autopilot === false || (missionId !== deliveryId && o.control_paused === true))) {
+        controlHalted = true;
+      }
+    });
     while (performance.now() < deadline) {
       await sleep(1000);
+      if (normalizeConversationUrl(location.href) !== deliveryOrigin) {
+        telemetry.deliveryState = DELIVERY_STATES.DELIVERY_UNCERTAIN;
+        markStage("DELIVERY_UNCERTAIN");
+        const navErr = new Error("RECOVERY_PENDING: ORIGIN_CHANGED: conversația s-a schimbat în timpul livrării; fără retransmitere.");
+        navErr.telemetry = telemetry;
+        throw navErr;
+      }
       if (isConversationLimitReached()) {
+        if (!promptObserved) {
+          telemetry.deliveryState = DELIVERY_STATES.DELIVERY_UNCERTAIN;
+          markStage("DELIVERY_UNCERTAIN");
+        }
         throw new Error("LIMITA_CHAT_ATINSA: Conversația a atins lungimea maximă permisă.");
       }
       const now = performance.now();
@@ -1232,12 +1329,33 @@
           await applyOperatorStop(offer, text, missionId, deliveryId, statusLbl);
         }
       }
-      if (deliverySuperseded(deliveryId)) throw new Error("DELIVERY_SUPERSEDED: există o tură nouă; rezultatul nu poate fi atribuit automat.");
-      const turn = sentTurn(prompt, deliveryId);
-      if (turn && !promptObserved) {
-        promptObserved = true;
-        lastHbTs = now;
-        observeHeartbeat("PROMPT_OBSERVED");
+      if (deliverySuperseded(deliveryId)) {
+        telemetry.deliveryState = DELIVERY_STATES.DELIVERY_UNCERTAIN;
+        markStage("DELIVERY_UNCERTAIN");
+        throw new Error("DELIVERY_SUPERSEDED: există o tură nouă; rezultatul nu poate fi atribuit automat.");
+      }
+      const confirmed = verifyDeliveredTurn(prompt, deliveryId, deliveryOrigin);
+      const turn = confirmed ? { previousId: confirmed.previousId, reply: confirmed.reply } : null;
+      if (confirmed) {
+        telemetry.deliveryState = DELIVERY_STATES.DELIVERY_CONFIRMED;
+        if (!promptObserved) {
+          promptObserved = true;
+          lastHbTs = now;
+          markStage("DELIVERY_CONFIRMED");
+          observeHeartbeat("PROMPT_OBSERVED");
+        }
+      } else {
+        const liveState = classifyDeliveryState({
+          attempted: submitAttempted || recoverOnly,
+          expectedText: prompt,
+          deliveryId,
+          expectedOrigin: deliveryOrigin,
+          timedOut: false,
+        });
+        telemetry.deliveryState = liveState;
+        if (liveState === DELIVERY_STATES.DELIVERY_UNCERTAIN) {
+          markStage("DELIVERY_UNCERTAIN");
+        }
       }
       const cur = extractMessageText(turn?.reply);
       const curMsgId = messageId(turn?.reply);
@@ -1268,12 +1386,40 @@
         }
       }
       if (reconnectingOrReasoning) {
-        statusLbl.textContent = "Conexiune întreruptă / raționament activ, aștept...";
+        statusLbl.textContent = confirmed
+          ? "Conexiune întreruptă / raționament activ, aștept..."
+          : "Livrare incertă · reconectare activă, verific fără retransmitere...";
       }
 
-      telemetry.signals = { generating, hasCopy, reconnectingOrReasoning, isNewTurn, feedback: evidence.feedback, composerReady: evidence.ready, decision: evidence.state, confidence: evidence.confidence };
-      const doneEnough = evidence.complete && Boolean(turn?.reply) && !generating && !reconnectingOrReasoning;
-      const label = generating || reconnectingOrReasoning ? "Generează / raționează · aștept" : doneEnough ? "Răspuns nou · verific stabilitatea" : "Aștept dovezi de finalizare";
+      telemetry.signals = {
+        generating,
+        hasCopy,
+        reconnectingOrReasoning,
+        isNewTurn,
+        feedback: evidence.feedback,
+        composerReady: evidence.ready,
+        decision: evidence.state,
+        confidence: evidence.confidence,
+        deliveryState: telemetry.deliveryState,
+        origin: deliveryOrigin,
+      };
+      if (controlHalted && !promptObserved && !generating) {
+        telemetry.deliveryState = DELIVERY_STATES.DELIVERY_UNCERTAIN;
+        markStage("DELIVERY_UNCERTAIN");
+        const haltErr = new Error("RECOVERY_PENDING: STOP/PAUSE activ înainte de confirmarea livrării; fără retransmitere.");
+        haltErr.telemetry = telemetry;
+        throw haltErr;
+      }
+      const doneEnough = Boolean(confirmed) && evidence.complete && Boolean(turn?.reply) && !generating && !reconnectingOrReasoning;
+      const label = generating || reconnectingOrReasoning
+        ? "Generează / raționează · aștept"
+        : doneEnough
+          ? "Răspuns nou · verific stabilitatea"
+          : confirmed
+            ? "Tura confirmată · aștept finalizarea"
+            : telemetry.deliveryState === DELIVERY_STATES.DELIVERY_UNCERTAIN
+              ? "Livrare incertă · verific istoricul fără retrimitere"
+              : "Aștept confirmarea livrării";
       if (label !== lastWaitLabel) { statusLbl.textContent = label; lastWaitLabel = label; }
       if (doneEnough && isNewTurn && cur) {
         const key = JSON.stringify([curMsgId, cur, evidence.stableMs]);
@@ -1284,7 +1430,7 @@
             markStage("RESPONSE_EXTRACTED");
             telemetry.elapsed_ms = Math.round(now - start);
             telemetry.reason = hasCopy ? "Copy de tură + generare oprită + stabil 3s" : "Feedback de tură + composer disponibil + stabil 8s";
-            return { text: cur, msgId: curMsgId, prevMsgId, uncertain: false, telemetry };
+            return { text: cur, msgId: curMsgId, prevMsgId, uncertain: false, deliveryState: DELIVERY_STATES.DELIVERY_CONFIRMED, telemetry };
           }
         } else {
           lastSeen = cur;
@@ -1300,9 +1446,9 @@
       if (!generating && !reconnectingOrReasoning && (!doneEnough || !cur || !isNewTurn)) {
         if (!idleNoGenSince) idleNoGenSince = now;
         // A visible Coordinator report may sit idle between reasoning phases.
-        // Keep the worker deadlines and the absolute observation cap unchanged.
+        // Recovery-only checks allow 75s so 60s ChatGPT latency never cuts off prematurely.
         const observedReport = turn && missionId === deliveryId && /^(REP|SYNC)-/.test(deliveryId);
-        const idleLimit = recoverOnly && !turn ? 60000 : observedReport ? 300000 : 120000;
+        const idleLimit = recoverOnly && !turn ? 75000 : observedReport ? 300000 : 120000;
         if (now - idleNoGenSince >= idleLimit) {
           telemetry.elapsed_ms = Math.round(now - start);
           if (cur && isNewTurn) {
@@ -1312,10 +1458,13 @@
               msgId: curMsgId,
               prevMsgId,
               uncertain: true,
+              deliveryState: telemetry.deliveryState,
               uncertainReason: `Semnale insuficiente de finalizare după ${idleLimit / 1000}s fără generare.`,
               telemetry,
             };
           }
+          telemetry.deliveryState = DELIVERY_STATES.DELIVERY_UNCERTAIN;
+          markStage("DELIVERY_UNCERTAIN");
           const idleErr = new Error("RECOVERY_PENDING: fără răspuns nou verificabil în perioada idle; nu retransmit.");
           idleErr.telemetry = telemetry;
           throw idleErr;
@@ -1324,9 +1473,13 @@
         idleNoGenSince = 0;
       }
     }
-    throw new Error(recoverOnly
-      ? "RECOVERY_PENDING: trimiterea existentă nu a putut fi confirmată; promptul nu a fost retransmis pentru a evita duplicatele. Reîncearcă verificarea cu același ID."
-      : "Timeout așteptare răspuns nou ChatGPT (120m; fără retransmitere)");
+    telemetry.deliveryState = DELIVERY_STATES.DELIVERY_UNCERTAIN;
+    markStage("DELIVERY_UNCERTAIN");
+    const capErr = new Error(recoverOnly
+      ? "RECOVERY_PENDING: trimiterea existentă nu a putut fi confirmată; promptul nu a fost retransmis pentru a evita duplicatele."
+      : "RECOVERY_PENDING: timeout așteptare răspuns nou ChatGPT (120m; fără retransmitere)");
+    capErr.telemetry = telemetry;
+    throw capErr;
   }
 
   async function submitWorkerResult(api, payload) {
@@ -2383,11 +2536,13 @@
             if (performance.now() - recoveryWait.since >= 45000 || !data.intent_saved) {
               const held = await apiJson("/api/autopilot/report_defer", { method: "POST", headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ report_id: data.report_id, conversation_url: location.href,
-                  reason: "Dovezi insuficiente: verifică manual tura exactă, răspunsul unic și finalizarea. Nu am retransmis." }) });
+                  reason: "RECOVERY_PENDING: stare incertă fără tură confirmată; pornesc inspecția istoricului fără retransmitere." }) });
               if (held?.ok) {
                 lateCandidates.delete(data.report_id);
                 recoveryWait = null;
-                statusLbl.textContent = "Dovezi insuficiente · verificare necesară în NEXUS";
+                scanAfter = 0;
+                scanUntil = performance.now() + 30000;
+                statusLbl.textContent = "Raport incert păstrat · verificare automată în curs · " + data.report_id;
               }
             }
             return;
@@ -2448,12 +2603,17 @@
             statusLbl.title = receipt?.decision?.reason || lastReceiptLabel;
           } catch (err) {
             statusLbl.textContent = String(err.message || "").includes("RECOVERY_PENDING")
-              ? "Confirmare în așteptare. Apasă din nou «Trimite → NEXUS» pentru verificarea aceluiași ID; promptul nu va fi duplicat."
+              ? "Confirmare incertă · pornesc recuperarea automată fără retransmitere..."
               : `Eroare raport: ${err.message}`;
             if (/RECOVERY_PENDING|DELIVERY_SUPERSEDED|timeout/i.test(String(err.message || ""))) {
               try {
                 const held = await apiJson("/api/autopilot/report_defer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ report_id: data.report_id, conversation_url: location.href, reason: err.message }) });
-                if (held?.ok) { sessionStorage.removeItem(reportIntent); statusLbl.textContent = "Raport incert păstrat · monitorizare reluată"; }
+                if (held?.ok) {
+                  sessionStorage.removeItem(reportIntent);
+                  scanAfter = 0;
+                  scanUntil = performance.now() + 30000;
+                  statusLbl.textContent = "Raport incert păstrat · verificare automată în curs...";
+                }
               } catch (_) {}
             }
             if (String(err.message || "").includes("LIMITA_CHAT_ATINSA")) {

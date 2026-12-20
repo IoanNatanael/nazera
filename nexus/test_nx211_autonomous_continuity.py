@@ -760,15 +760,18 @@ function runScenario(mode) {
     },
   };
 
+  let noButton = false;
   const form = {
     tagName: "FORM",
+    isConnected: true,
     contains: () => true,
-    querySelectorAll: sel => sel === "button" ? [sendBtn] : [],
+    querySelectorAll: sel => (sel === "button" && !noButton) ? [sendBtn] : [],
     requestSubmit() {
       requestSubmitCalls++;
-      if (mode === "fallback_request_submit") submitDraft();
+      if (mode === "form_only_submit") submitDraft();
     },
   };
+  if (mode === "form_only_submit") noButton = true;
 
   class Textarea {
     constructor() { this.tagName = "TEXTAREA"; this.value = ""; this.hidden = false; }
@@ -839,34 +842,34 @@ function runScenario(mode) {
     assert.equal(s.session.getItem("nexus_sent:/c/coord:REP-A"), null);
   }
 
-  // B. First btn.click() is a no-op -> form.requestSubmit() fallback submits once cleanly
+  // B. Slow click response with no DOM effect for 2500ms must NOT fire requestSubmit/Enter (at most 1 click!)
   {
-    const s = runScenario("fallback_request_submit");
-    const res = await s.h.sendAndWaitForReply("Raport cu link [Issue #160](https://github.com/IoanNatanael/nazera/issues/160)", {}, [], "REP-B", "REP-B", false);
+    const s = runScenario("slow_noop");
+    await assert.rejects(
+      s.h.sendAndWaitForReply("Raport cu link [Issue #160](https://github.com/IoanNatanael/nazera/issues/160)", {}, [], "REP-B", "REP-B", false),
+      /RECOVERY_PENDING/
+    );
+    assert.deepEqual(s.counts(), { intentCalls: 1, clickCalls: 1, requestSubmitCalls: 0, enterKeyCalls: 0 });
+    assert.equal(s.session.getItem("nexus_sent:/c/coord:REP-B"), "1");
+  }
+
+  // C. Form-only submit (when chosen BEFORE any click) invokes requestSubmit exactly once cleanly
+  {
+    const s = runScenario("form_only_submit");
+    const res = await s.h.sendAndWaitForReply("Raport form submit", {}, [], "REP-C", "REP-C", false);
+    assert.equal(res.uncertain, false);
+    assert.deepEqual(s.counts(), { intentCalls: 1, clickCalls: 0, requestSubmitCalls: 1, enterKeyCalls: 0 });
+    assert.equal(s.composer.value, "");
+  }
+
+  // D. Single click that immediately succeeds confirms once cleanly
+  {
+    const s = runScenario("click_ok");
+    const res = await s.h.sendAndWaitForReply("Raport ok", {}, [], "REP-D", "REP-D", false);
     assert.equal(res.uncertain, false);
     assert.equal(res.text, '{"status":"CONTINUE","missions":[]}');
-    assert.deepEqual(s.counts(), { intentCalls: 1, clickCalls: 1, requestSubmitCalls: 1, enterKeyCalls: 0 });
+    assert.deepEqual(s.counts(), { intentCalls: 1, clickCalls: 1, requestSubmitCalls: 0, enterKeyCalls: 0 });
     assert.equal(s.composer.value, "");
-  }
-
-  // C. Both btn.click() and form.requestSubmit() no-op -> Enter keydown fallback submits once cleanly
-  {
-    const s = runScenario("fallback_enter");
-    const res = await s.h.sendAndWaitForReply("Raport fallback enter", {}, [], "REP-C", "REP-C", false);
-    assert.equal(res.uncertain, false);
-    assert.deepEqual(s.counts(), { intentCalls: 1, clickCalls: 1, requestSubmitCalls: 1, enterKeyCalls: 1 });
-    assert.equal(s.composer.value, "");
-  }
-
-  // D. All submit triggers fail to clear draft -> fails closed immediately with SEND_CLICK_NO_EFFECT (keeps intent fence)
-  {
-    const s = runScenario("all_noop");
-    await assert.rejects(
-      s.h.sendAndWaitForReply("Raport blocat", {}, [], "REP-D", "REP-D", false),
-      /RECOVERY_PENDING: SEND_CLICK_NO_EFFECT/
-    );
-    assert.deepEqual(s.counts(), { intentCalls: 1, clickCalls: 1, requestSubmitCalls: 1, enterKeyCalls: 1 });
-    assert.equal(s.session.getItem("nexus_sent:/c/coord:REP-D"), "1");
   }
 })().catch(e => { console.error(e); process.exitCode = 1; });
 """

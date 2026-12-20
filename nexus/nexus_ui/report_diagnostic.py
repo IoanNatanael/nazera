@@ -146,7 +146,7 @@ def report_action_request(text):
 
 SCAN_ADVICE = {
     'OFFLINE': 'Fila Coordonatorului nu a contactat recent Bridge. Verifică asocierea și conexiunea.',
-    'OLD_BRIDGE': 'Fila folosește un script vechi. Reîncarcă extensia NEXUS 0.9.22.6 și fila Coordonatorului când este liberă.',
+    'OLD_BRIDGE': 'Fila folosește un script vechi. Reîncarcă extensia NEXUS 0.9.22.7 și fila Coordonatorului când este liberă.',
     'BUSY': 'Fila este ocupată. Așteaptă finalizarea răspunsului și păstrează orice ciornă.',
     'WAITING': 'Aștept verificarea în fila Coordonatorului.',
     'NOT_VISIBLE': 'Marcajul lipsește din istoricul afișat. Caută ID-ul raportului în fila Coordonatorului, afișează mesajul complet și apasă „Verifică toate”.',

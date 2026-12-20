@@ -522,7 +522,7 @@ def _normalize_mission(item, idx, seen_ids, valid_agents=None):
 def coordinator_dispositions(obj):
     """Explicit administrative decisions, never inferred from free text."""
     result = {}
-    for key, allowed in (('mission_dispositions', {'CLOSED', 'WITHDRAWN'}),
+    for key, allowed in (('mission_dispositions', {'CLOSED', 'WITHDRAWN', 'ACCEPTED'}),
                          ('report_dispositions', {'ARCHIVED'})):
         values = obj.get(key, [])
         if not isinstance(values, list) or len(values) > 100:

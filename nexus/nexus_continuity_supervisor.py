@@ -43,6 +43,9 @@ def apply_dispositions(store, decision, digest, origin, now):
         row = store.get(mid)
         if row and row['source'] in ('ui:local_chat','chat_ui'):
             raise ValueError('Dispoziția nu poate modifica o sesiune locală.')
+        if item['status'] == 'ACCEPTED':
+            if not row or row['state'] not in ('RESULT_READY', 'REPORTED', 'ACCEPTED', 'COMPLETED', 'DELIVERED'):
+                raise ValueError('Dispoziția ACCEPTED necesită un rezultat existent; nu poate accepta o misiune incertă sau nefinalizată.')
         store.db.execute('INSERT INTO settings(key,value) VALUES(?,?)',
                          (key,json.dumps(record,ensure_ascii=False)))
         if row and row['state'] in (

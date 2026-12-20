@@ -3419,7 +3419,8 @@ class AutopilotController:
                     f'{len(uncertain_missions)} rezultate UNCERTAIN: '+', '.join(m['id'] for m in uncertain_missions[:6])+
                     '. Verific originalele accesibile; dacă lipsesc, păstrez dovezile și cer înlocuire când comunicarea permite.'
                 )
-            elif any(self.store.report_held(m) for m in self.store.list_missions('RESULT_READY', include_local_chat=False)):
+            elif any(self.store.report_held(m) and not mission_retired(self.store, m['id'])
+                     for m in self.store.list_missions('RESULT_READY', include_local_chat=False)):
                 self._set_status('Rapoarte neconfirmate. Verific istoricul și urmăresc deciziile Coordonatorului.')
             elif self.roadmap_completed:
                 self._set_status('ROADMAP COMPLET — sistem în STANDBY.')

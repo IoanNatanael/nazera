@@ -11,7 +11,7 @@ from nexus_ollama import WORKER_AGENTS
 PROJECT = re.compile(r'(https://chatgpt\.com/g/g-p-[0-9a-f]{32}-nazera)/c/[A-Za-z0-9_-]+')
 ROLE = re.compile(r'[A-Z][A-Z0-9_]{0,62}')
 PREFIX = 'chat_handover:'
-VERSION = '0.9.22.5'
+VERSION = '0.9.22.6'
 PROTOCOL = 2
 TOKEN = re.compile(r'[A-Za-z0-9_-]{1,100}')
 MESSAGE = re.compile(r'[A-Za-z0-9_.:-]{1,180}')
@@ -80,12 +80,32 @@ def _check(bridge, role, old):
         raise ValueError('Conversația veche nu mai este asociată acestui rol.')
 
 
+def _coordinator_quiet_report_ready(bridge):
+    from aml.operation_actions import mission_retired
+    from nexus_operational_directives import qualifying_result
+    store = getattr(bridge, 'store', None)
+    ap = getattr(bridge, 'autopilot', None)
+    rep = getattr(ap, 'pending_report', None) if ap else None
+    if not store or not ap or not ap.enabled or not rep:
+        return False
+    rid = str(rep.get('id') or '')
+    if not rid.startswith('REP-'):
+        return False
+    if store.get_setting('delivery_intent:' + rid) or store.get_setting('report_reply:' + rid):
+        return False
+    if not qualifying_result(store, rep):
+        return False
+    return all(not mission_retired(store, mid) for mid in rep.get('mission_ids') or ())
+
+
 def _mutation_allowed(bridge, role):
     from aml.operation_actions import coordinator_execution_paused
     from nexus_operational_directives import outbound_allowed
-    return bool(bridge.autopilot and bridge.autopilot.enabled
-                and not coordinator_execution_paused(bridge.store)
-                and (role != 'COORDONATOR' or outbound_allowed(bridge.store)))
+    if not bridge.autopilot or not bridge.autopilot.enabled or coordinator_execution_paused(bridge.store):
+        return False
+    if role != 'COORDONATOR':
+        return True
+    return bool(outbound_allowed(bridge.store) or _coordinator_quiet_report_ready(bridge))
 
 
 def _prepare_work(store, role, old):
@@ -373,6 +393,8 @@ def finish(bridge, body):
                              (time.time(),None,'CHAT_ROTATED',f'{role} · identitate confirmată · {old} → {new}'))
         with bridge._trace_lock:
             bridge.tab_polls.pop(role,None)
+            if role == 'COORDONATOR':
+                bridge._coord_channel = {'available': False, 'stage': 'ROTATED', 'url': '', 'poll_ts': 0.0, 'available_since': 0.0}
             for aid in moved:
                 bridge.delivery_seen[aid] = 0
     if bridge.on_change:

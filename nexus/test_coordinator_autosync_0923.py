@@ -72,11 +72,12 @@ class CoordinatorAutoSyncTests(unittest.TestCase):
         self.assertIsNotNone(rep)
         self.assertTrue(rep["id"].startswith("SYNC-"))
         self.assertIn("M-046", rep["text"])
-        self.assertIn("M-043", rep["text"])
-        self.assertIn('"missions"', rep["text"])
+        self.assertNotIn("M-043", rep["text"])
+        self.assertIn("missions", rep["text"])
 
         # Anti-loop: if Coordinator stubbornly replies with the same missing M-046 again, do NOT loop!
         repeat_waiting = dict(waiting, reason="Încă aștept M-046.")
+        self.assertTrue(self.store.claim_send_intent(rep["id"], self.coord))
         r2 = self.post(
             "/api/coordinator/ingest",
             {
@@ -124,6 +125,7 @@ class CoordinatorAutoSyncTests(unittest.TestCase):
         self.assertIn("JSON", rep["text"])
 
         # Reply again with unstructured text -> ack succeeds, streak prevents infinite loop
+        self.assertTrue(self.store.claim_send_intent(rep["id"], self.coord))
         self.post(
             "/api/coordinator/ingest",
             {"text": "Tot fără JSON.", "dedup": True, "structured_only": True, "report_id": rep["id"], "conversation_url": self.coord},
@@ -156,20 +158,24 @@ class CoordinatorAutoSyncTests(unittest.TestCase):
         self.assertIn("deja înregistrate", rep["text"])
 
     def test_incomplete_standby_consults_but_operator_blocked_does_not_auto_sync(self):
-        # RC3 changes the old clean STANDBY policy: incomplete roadmap is
-        # reconciled at a bounded cadence; explicit operator block remains.
+        # M157 policy preserves explicit STANDBY without unsolicited SYNC-; an explicit
+        # transition (e.g. CONTINUE) releases STANDBY, while BLOCKED_REQUIRES_OPERATOR stays halted.
         obj = {"missions": [], "status": "STANDBY", "roadmap_complete": False}
         self.post("/api/coordinator/ingest", {"text": json.dumps(obj), "dedup": True,
                   "structured_only": True, "conversation_url": self.coord})
         self.ap.step_once()
+        self.assertIsNone(self.ap.pending_report)
+        self.assertTrue(self.ap.maybe_queue_coordinator_sync(
+            json.loads(self.store.get_setting("coordinator_last_receipt")), operator_requested=True))
         rep = self.ap.pending_report
         self.assertIsNotNone(rep)
-        self.assertIn('misiuni nerezolvate', rep['text'])
-        self.store.set_setting('report_reply:' + rep['id'], 'fixture')
-        self.ap.ack_report(rep['id'])
-        obj = {"missions": [], "status": "BLOCKED_REQUIRES_OPERATOR", "roadmap_complete": False}
-        self.post("/api/coordinator/ingest", {"text": json.dumps(obj), "dedup": True,
-                  "structured_only": True, "conversation_url": self.coord})
+        self.assertTrue(rep["id"].startswith("SYNC-"))
+        self.assertTrue(self.store.claim_send_intent(rep["id"], self.coord))
+        self.post("/api/coordinator/ingest", {
+            "text": json.dumps({"missions": [], "status": "BLOCKED_REQUIRES_OPERATOR", "roadmap_complete": False}),
+            "dedup": True, "structured_only": True, "report_id": rep["id"], "conversation_url": self.coord,
+        })
+        self.assertTrue(self.ap.ack_report(rep["id"]))
         self.ap.step_once()
         self.assertIsNone(self.ap.pending_report)
 
@@ -231,14 +237,17 @@ class CoordinatorAutoSyncTests(unittest.TestCase):
         report = self.ap.pending_report
         self.assertIsNotNone(report)
         self.assertTrue(report["id"].startswith("SYNC-"))
-        self.assertIn("COORD_SYNC_BLOCKER_CLEARED", [
+        self.assertIn("COORD_CONTINUITY_QUERY", [
             row["event"] for row in self.store.db.execute(
-                "SELECT event FROM events WHERE event='COORD_SYNC_BLOCKER_CLEARED'"
+                "SELECT event FROM events WHERE event='COORD_CONTINUITY_QUERY'"
             )
         ])
+        self.assertIn("BLK-053", report["text"])
         self.assertIn("M-054", report["text"])
+        self.assertIn("M-052", report["text"])
         self.assertIn(artifact["artifact_id"], report["text"])
-        self.assertIn("nu a creat nicio misiune", report["text"])
+        self.assertIn(digest, report["text"])
+        self.assertIn("Nicio misiune nu a fost importată automat.", report["text"])
         self.assertIsNone(self.store.get("M-054"))
 
         self.assertFalse(self.ap.ack_report(report["id"]))
@@ -347,8 +356,11 @@ class CoordinatorAutoSyncTests(unittest.TestCase):
         self.ap.step_once()
         report = self.ap.pending_report
         self.assertIsNotNone(report)
-        self.assertIn("receipt-ul istoric nu păstrează", report["text"].lower())
-        self.assertIn("nu va deduce sau crea un mandat", report["text"])
+        self.assertTrue(report["id"].startswith("SYNC-"))
+        self.assertIn("LEGACY-M-053", report["text"])
+        self.assertIn(artifact["artifact_id"], report["text"])
+        self.assertIn(digest, report["text"])
+        self.assertIn("Nicio misiune nu a fost importată automat.", report["text"])
         self.assertEqual(self.store.list_missions("APPROVED"), [])
 
     def test_compile_orchestrator(self):

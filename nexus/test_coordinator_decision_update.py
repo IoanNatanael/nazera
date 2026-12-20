@@ -13,10 +13,11 @@ def parse(obj):
 class TestCoordinatorDecision(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         self.store = OrchestratorStore(Path(self.tmp.name) / "orch")
+        self.addCleanup(self.store.close)
     def tearDown(self):
-        self.store.close()
-        self.tmp.cleanup()
+        pass
     def outcome(self, obj):
         return parse(obj)["decision"]["outcome"]
     def receipt(self, obj):

@@ -1,6 +1,6 @@
 (() => {
   const BRIDGE = "http://127.0.0.1:8765";
-  const BRIDGE_VERSION = "0.9.22.5";
+  const BRIDGE_VERSION = "0.9.22.6";
   let currentMissionId = null;
   let busy = false;
   let livePreviewEnabled = false;
@@ -227,14 +227,16 @@
   const STOP_SELECTOR = '[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label="Oprește generarea"], button[aria-label*="Stop generating"], button[aria-label*="Oprește răspunsul"], form button[aria-label="Oprește"], form button[aria-label="Stop"], form button[aria-label*="Oprește"], form button[aria-label*="Stop"]';
   const COPY_SELECTOR = 'button[data-testid*="copy-turn-action"], button[aria-label="Copy"], button[aria-label*="Copy"], button[aria-label*="Copiază"], button[aria-label*="Copiere"], button[title*="Copy"], button[title*="Copiază"], button[title*="Copiere"]';
   const FEEDBACK_SELECTOR = 'button[data-testid="good-response-turn-action-button"], button[data-testid="bad-response-turn-action-button"], button[data-testid*="response-turn-action"], button[aria-label*="Good response"], button[aria-label*="Bad response"], button[aria-label*="Răspuns bun"], button[aria-label*="Răspuns slab"], button[aria-label*="Feedback"], button[data-testid*="feedback"]';
-  const SEND_BUTTON_TEST_IDS = new Set(["send-button", "composer-send-button", "send-prompt-button"]);
-  const SEND_BUTTON_LABELS = /^(send|send prompt|send message|trimite|trimite promptul|trimite mesajul|trimite mesaj|întreabă|întreabă chatgpt)$/i;
-  const NON_SEND_LABELS = /stop|oprește|opreste|voce|voice|dicteaz|dictat|adaugă|adauga|add|ataș|atas|new chat|chat nou|model|selectează|selecteaza|mai multe/i;
+  const SEND_BUTTON_TEST_IDS = new Set(["send-button", "composer-send-button", "send-prompt-button", "composer-submit-button"]);
+  const SEND_BUTTON_LABELS = /^(send|send prompt|send message|submit|submit prompt|trimite|trimite promptul|trimite mesajul|trimite mesaj|trimiteți|trimiteti|trimiteți promptul|trimiteti promptul|trimiteți mesajul|trimiteti mesajul|întreabă|întreabă chatgpt)$/i;
+  const NON_SEND_LABELS = /stop|oprește|opreste|voce|voice|dicteaz|dictat|adaugă|adauga|add|ataș|atas|new chat|chat nou|model|selectează|selecteaza|mai multe|extinde|expand|minimize|restrânge|restrange|instant|thinking|gândire|gandire|ridicată|ridicata|medie|scăzută|scazuta|auto|search|caută|cauta|canvas|reason/i;
 
   function isComposerSendButton(button) {
     if (!button || typeof button.getAttribute !== "function") return false;
+    if (button.getAttribute("data-composer-voice-start") || button.getAttribute("data-dictation-button")) return false;
     const testId = (button.getAttribute("data-testid") || "").trim().toLowerCase();
-    if (SEND_BUTTON_TEST_IDS.has(testId)) return true;
+    const btnId = (button.getAttribute("id") || "").trim().toLowerCase();
+    if (SEND_BUTTON_TEST_IDS.has(testId) || SEND_BUTTON_TEST_IDS.has(btnId)) return true;
     const label = (button.getAttribute("aria-label") || "").trim();
     const title = (button.getAttribute("title") || "").trim();
     if (SEND_BUTTON_LABELS.test(label) || SEND_BUTTON_LABELS.test(title)) return true;
@@ -242,8 +244,6 @@
     if (
       btnType === "submit" &&
       !button.getAttribute("aria-haspopup") &&
-      !button.getAttribute("data-composer-voice-start") &&
-      !button.getAttribute("data-dictation-button") &&
       !button.getAttribute("data-composer-navigation-target") &&
       !NON_SEND_LABELS.test(`${label} ${title}`)
     ) {
@@ -432,11 +432,22 @@
         range.selectNodeContents(el);
         sel.removeAllRanges();
         sel.addRange(range);
-        ok = document.execCommand("insertText", false, text);
+        if (typeof document.execCommand === "function") {
+          ok = document.execCommand("insertText", false, text);
+        }
       } catch (_) {}
 
-      // 2. Fallback: ProseMirror ClipboardEvent paste
-      if (!ok || !(el.innerText || "").trim()) {
+      // 2. Fallback: ProseMirror plain-text beforeinput (avoids rich-paste URL chip transforms when unfocused)
+      if (!ok || !(el.innerText || el.textContent || "").trim()) {
+        try {
+          if (typeof InputEvent === "function") {
+            el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: text }));
+          }
+        } catch (_) {}
+      }
+
+      // 3. Fallback: ProseMirror ClipboardEvent paste
+      if (!(el.innerText || el.textContent || "").trim()) {
         try {
           const dt = new DataTransfer();
           dt.setData("text/plain", text);
@@ -444,7 +455,7 @@
         } catch (_) {}
       }
 
-      // 3. Fallback: direct <p> nodes + InputEvent
+      // 4. Fallback: direct <p> nodes + InputEvent
       if (!(el.innerText || el.textContent || "").trim()) {
         el.innerHTML = "";
         const lines = String(text).split(/\r?\n/);
@@ -454,16 +465,96 @@
           else p.appendChild(document.createElement("br"));
           el.appendChild(p);
         }
-        el.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true, inputType: "insertText", data: text }));
+        try {
+          if (typeof InputEvent === "function") {
+            el.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true, inputType: "insertText", data: text }));
+          } else {
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+        } catch (_) {
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        }
       }
       el.dispatchEvent(new Event("change", { bubbles: true }));
     }
     return ((el.innerText || el.value || el.textContent || "").trim().length > 0);
   }
 
+  function composerLogicalTexts(el) {
+    if (!el || el.tagName === "TEXTAREA") {
+      return [String(el?.value || "")];
+    }
+    const BLOCK_TAGS = new Set(["P", "DIV", "LI", "PRE", "BLOCKQUOTE", "H1", "H2", "H3", "H4", "H5", "H6"]);
+    const SKIP_TAGS = new Set(["SVG", "STYLE", "SCRIPT", "NOSCRIPT"]);
+    const walk = (node, out, expandHref) => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        out.push(node.nodeValue || "");
+        return;
+      }
+      const tag = String(node.tagName || "").toUpperCase();
+      if (SKIP_TAGS.has(tag)) return;
+      if (node.getAttribute?.("aria-hidden") === "true" && !(node.textContent || "").trim()) return;
+      if (tag === "BR") {
+        out.push("\n");
+        return;
+      }
+      if (expandHref) {
+        const rawHref = (tag === "A" ? node.getAttribute?.("href") : null) || node.getAttribute?.("data-url") || "";
+        if (/^https?:\/\//i.test(rawHref)) {
+          const inner = String(node.innerText || node.textContent || "").trim();
+          if (inner && !inner.includes(rawHref)) {
+            out.push(rawHref);
+            return;
+          }
+        }
+      }
+      const isBlock = node !== el && BLOCK_TAGS.has(tag);
+      if (isBlock && out.length && !out[out.length - 1].endsWith("\n")) out.push("\n");
+      const kids = node.childNodes || node._children || [];
+      if (kids.length) {
+        for (const child of kids) walk(child, out, expandHref);
+      } else if (node !== el) {
+        out.push(node.innerText || node.textContent || "");
+      }
+      if (isBlock && out.length && !out[out.length - 1].endsWith("\n")) out.push("\n");
+    };
+    const kids = el.childNodes || el._children;
+    if (kids && kids.length) {
+      const plainParts = [];
+      const hrefParts = [];
+      walk(el, plainParts, false);
+      walk(el, hrefParts, true);
+      return [plainParts.join(""), hrefParts.join("")];
+    }
+    return [String(el.innerText || el.textContent || "")];
+  }
+
+  function normalizeDraftUrlSpacing(value) {
+    return normalizePrompt(value)
+      .replace(/([(\[<"'«])\s+(https?:\/\/)/giu, "$1$2")
+      .replace(/(https?:\/\/\S+?)\s+([)\]>,"'.;:!?»])/giu, "$1$2");
+  }
+
+  function composerDraftMatches(actualRaw, expectedRaw, composerEl = null) {
+    const expNorm = normalizePrompt(expectedRaw);
+    const actNorm = normalizePrompt(actualRaw);
+    if (!expNorm) return !actNorm;
+    if (actNorm === expNorm) return true;
+    const expUrl = normalizeDraftUrlSpacing(expNorm);
+    if (normalizeDraftUrlSpacing(actNorm) === expUrl) return true;
+    if (composerEl) {
+      for (const candidate of composerLogicalTexts(composerEl)) {
+        const candNorm = normalizePrompt(candidate);
+        if (candNorm === expNorm || normalizeDraftUrlSpacing(candNorm) === expUrl) return true;
+      }
+    }
+    return false;
+  }
+
   function clearComposerIfExact(expectedText) {
     const el = findComposer();
-    if (!el || normalizePrompt(composerText()) !== normalizePrompt(expectedText)) return;
+    if (!el || !composerDraftMatches(composerText(), expectedText, el)) return;
     try {
       if (el.tagName === "TEXTAREA") {
         const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
@@ -482,12 +573,60 @@
     const reasoning = isReconnectingOrReasoning();
     const dialog = hasBlockingDialog();
     const composer = findComposer();
-    const actual = normalizePrompt(composerText());
+    const rawActual = composerText();
+    const actual = normalizePrompt(rawActual);
     const expected = normalizePrompt(expectedText);
+    const matched = Boolean(composer) && composerDraftMatches(rawActual, expectedText, composer);
     const code = generating || reasoning || dialog ? "SEND_UI_BUSY" :
-      !composer ? "SEND_COMPOSER_MISSING" : actual !== expected ? "SEND_DRAFT_MISMATCH" : "SEND_GUARDS_OK";
+      !composer ? "SEND_COMPOSER_MISSING" : !matched ? "SEND_DRAFT_MISMATCH" : "SEND_GUARDS_OK";
     return {code, generating, reasoning, dialog, composerFound: Boolean(composer),
-      actualLength: actual.length, expectedLength: expected.length, sameText: actual === expected};
+      actualLength: actual.length, expectedLength: expected.length, sameText: matched};
+  }
+
+  function findComposerSendButton(composer) {
+    if (!composer) return { scope: null, btn: null };
+    const scopes = [];
+    const form = composer.closest?.("form");
+    if (form) scopes.push(form);
+    const testScope = composer.closest?.('[data-testid*="composer"]');
+    if (testScope && !scopes.includes(testScope)) scopes.push(testScope);
+    let cur = composer.parentElement;
+    for (let depth = 0; cur && depth < 4; depth++, cur = cur.parentElement) {
+      const tag = String(cur.tagName || "").toUpperCase();
+      if (tag === "MAIN" || tag === "ARTICLE" || tag === "BODY") break;
+      if (!scopes.includes(cur)) scopes.push(cur);
+    }
+    for (const scope of scopes) {
+      const allBtns = [...(scope?.querySelectorAll?.("button") || [])];
+      const buttons = allBtns.filter((b) =>
+        isComposerSendButton(b) && !b.closest?.(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`)
+      );
+      if (buttons.length) {
+        const btn = buttons.find((button) => {
+          const tid = (button.getAttribute("data-testid") || "").trim().toLowerCase();
+          const bid = (button.getAttribute("id") || "").trim().toLowerCase();
+          return SEND_BUTTON_TEST_IDS.has(tid) || SEND_BUTTON_TEST_IDS.has(bid);
+        }) || buttons[0];
+        return { scope, btn };
+      }
+    }
+    return { scope: scopes[0] || null, btn: null };
+  }
+
+  function submissionTookEffect(expectedText, deliveryId = "") {
+    if (isGenerating() || isReconnectingOrReasoning() || isConversationLimitReached()) return true;
+    if (sentTurn(expectedText, deliveryId)) return true;
+    const curText = composerText();
+    if (!curText) return true;
+    return !composerDraftMatches(curText, expectedText, findComposer());
+  }
+
+  async function waitForSubmissionEffect(expectedText, deliveryId, ticks = 6, intervalMs = 250) {
+    for (let t = 0; t < ticks; t++) {
+      await sleep(intervalMs);
+      if (submissionTookEffect(expectedText, deliveryId)) return true;
+    }
+    return submissionTookEffect(expectedText, deliveryId);
   }
 
   async function clickSendButton(expectedText, reportDiagnostic = () => {}, stillCurrent = () => true, fence = null) {
@@ -499,16 +638,11 @@
         return false;
       }
       const composer = findComposer();
-      const scope = composer?.closest('form') || composer?.closest('[data-testid*="composer"]') || composer?.parentElement?.parentElement || composer?.parentElement;
-      const allBtns = [...(scope?.querySelectorAll("button") || [])];
-      const buttons = allBtns.filter(isComposerSendButton);
-      const btn = buttons.find((button) => SEND_BUTTON_TEST_IDS.has(
-        (button.getAttribute("data-testid") || "").trim().toLowerCase()
-      )) || buttons[0];
+      const { scope, btn } = findComposerSendButton(composer);
       if (enabled(btn) && !btn.closest(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`)) {
         if (fence) {
-          // Rotation only: wait for authorization after a real ready button,
-          // then recheck the same DOM target immediately before invoking click.
+          // Wait for authorization after a real ready button, then recheck
+          // the same DOM target immediately before invoking click.
           if (!await fence.beforeClick()) {
             reportDiagnostic({code:"SEND_NOT_ARMED"});
             return false;
@@ -523,7 +657,68 @@
           fence.attempted();
         }
         btn.click();
-        return true;
+        if (!fence || !fence.confirmSubmit) {
+          return true;
+        }
+        const deliveryId = fence.deliveryId || "";
+        if (await waitForSubmissionEffect(expectedText, deliveryId, 6, 250)) {
+          return true;
+        }
+        // Fallback 1: our exact draft is still sitting unsubmitted in composer with no turn or generation.
+        if (stillCurrent() && sendGuardDiagnostic(expectedText).code === "SEND_GUARDS_OK" && !sentTurn(expectedText, deliveryId)) {
+          const liveComposer = findComposer();
+          const { btn: liveBtn } = findComposerSendButton(liveComposer);
+          const form = liveComposer?.closest?.("form");
+          let fallbackTriggered = false;
+          if (form && typeof form.requestSubmit === "function") {
+            try {
+              if (liveBtn && enabled(liveBtn) && (!form.contains || form.contains(liveBtn))) {
+                form.requestSubmit(liveBtn);
+              } else {
+                form.requestSubmit();
+              }
+              fallbackTriggered = true;
+            } catch (_) {}
+          }
+          if (!fallbackTriggered && liveBtn && enabled(liveBtn)) {
+            try {
+              if (typeof PointerEvent === "function") {
+                liveBtn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+                liveBtn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true }));
+              }
+              if (typeof MouseEvent === "function") {
+                liveBtn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+                liveBtn.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+              }
+            } catch (_) {}
+            liveBtn.click();
+            fallbackTriggered = true;
+          }
+          if (fallbackTriggered && (await waitForSubmissionEffect(expectedText, deliveryId, 6, 250))) {
+            return true;
+          }
+        }
+        // Fallback 2: ProseMirror Enter keydown directly on the verified composer holding our exact draft.
+        if (stillCurrent() && sendGuardDiagnostic(expectedText).code === "SEND_GUARDS_OK" && !sentTurn(expectedText, deliveryId)) {
+          const liveComposer = findComposer();
+          if (liveComposer && typeof KeyboardEvent === "function") {
+            try {
+              liveComposer.focus?.();
+              liveComposer.dispatchEvent(new KeyboardEvent("keydown", {
+                key: "Enter", code: "Enter", keyCode: 13, which: 13,
+                bubbles: true, cancelable: true, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false,
+              }));
+            } catch (_) {}
+            if (await waitForSubmissionEffect(expectedText, deliveryId, 8, 250)) {
+              return true;
+            }
+          }
+        }
+        if (submissionTookEffect(expectedText, deliveryId)) {
+          return true;
+        }
+        reportDiagnostic({ ...sendGuardDiagnostic(expectedText), code: "SEND_CLICK_NO_EFFECT" });
+        return false;
       }
       await sleep(250);
     }
@@ -743,7 +938,7 @@
   }
 
   function normalizePrompt(value) {
-    return String(value || "").replace(/\s+/gu, " ").trim();
+    return String(value || "").replace(/[\u200B-\u200D\u2060\uFEFF]+/gu, "").replace(/\s+/gu, " ").trim();
   }
 
   function sentTurn(text, deliveryId = "") {
@@ -934,38 +1129,73 @@
       } else {
         await activateTab();
         // Never overwrite an operator's draft or interrupt an ongoing turn.
-        if (screenBusy() || (composerText() && normalizePrompt(composerText()) !== normalizePrompt(prompt))) {
+        if (screenBusy() || (composerText() && !composerDraftMatches(composerText(), prompt, findComposer()))) {
           throw new Error("PRE_SEND_BUSY: chat ocupat sau draft al operatorului; nu am trimis nimic.");
         }
-        // The SQLite permit is committed before the click. A lost HTTP reply or reload is recovery-only.
-        {
-          sessionStorage.setItem(intentKey, "permit-requested");
-          const permit = await apiJson("/api/autopilot/send_intent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ delivery_id: deliveryId, mission_id: missionId, conversation_url: location.href }) });
-          if (!permit?.ok) throw new Error(permit?.error || "Permisiunea de trimitere nu a fost confirmată");
-          if (!permit.granted) {
-            recoverOnly = true;
-            markStage("PROMPT_RECOVERY_PENDING");
-          }
+        if (attachments && attachments.length) {
+          await attachFilesToChatGPT(attachments, statusLbl);
         }
-        if (!recoverOnly) {
-          if (attachments && attachments.length) {
-            await attachFilesToChatGPT(attachments, statusLbl);
-          }
-          if (screenBusy() || (composerText() && normalizePrompt(composerText()) !== normalizePrompt(prompt))) {
-            throw new Error("PRE_SEND_BUSY: starea chatului s-a schimbat înainte de trimitere.");
-          }
+        if (screenBusy() || (composerText() && !composerDraftMatches(composerText(), prompt, findComposer()))) {
+          throw new Error("PRE_SEND_BUSY: starea chatului s-a schimbat înainte de trimitere.");
+        }
+        let insertedOwnDraft = false;
+        if (!composerDraftMatches(composerText(), prompt, findComposer())) {
           if (!setComposerText(prompt)) {
             throw new Error("Composer ChatGPT negăsit");
           }
+          insertedOwnDraft = true;
           await sleep(500);
-          sessionStorage.setItem(intentKey, "1");
-          let sendDiagnostic = {code: "SEND_UNKNOWN"};
-          if (!(await clickSendButton(prompt, diagnostic => { sendDiagnostic = diagnostic; }))) {
-            // Preserve the draft and the existing intent fence for inspection.
-            // Log only guard flags and lengths, never prompt contents.
-            console.warn("[NEXUS] Send blocked", sendDiagnostic);
-            throw new Error(`PRE_SEND_BUSY: ${sendDiagnostic.code}; draft păstrat; ${JSON.stringify(sendDiagnostic)}`);
+        }
+        // Claim the SQLite permit only after draft + ready Send button are confirmed,
+        // immediately before invoking click. A lost HTTP reply or reload is recovery-only.
+        let permitGranted = true;
+        let intentClaimed = false;
+        let clickAttempted = false;
+        let sendDiagnostic = {code: "SEND_UNKNOWN"};
+        const sendFence = {
+          confirmSubmit: true,
+          deliveryId,
+          beforeClick: async () => {
+            sessionStorage.setItem(intentKey, "permit-requested");
+            const permit = await apiJson("/api/autopilot/send_intent", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ delivery_id: deliveryId, mission_id: missionId, conversation_url: location.href }),
+            });
+            if (!permit?.ok) {
+              sessionStorage.removeItem(intentKey);
+              throw new Error(permit?.error || "Permisiunea de trimitere nu a fost confirmată");
+            }
+            if (!permit.granted) {
+              permitGranted = false;
+              return false;
+            }
+            intentClaimed = true;
+            return true;
+          },
+          attempted: () => {
+            clickAttempted = true;
+            sessionStorage.setItem(intentKey, "1");
+          },
+        };
+        const sentOk = await clickSendButton(prompt, diagnostic => { sendDiagnostic = diagnostic; }, () => true, sendFence);
+        if (!permitGranted) {
+          if (insertedOwnDraft && !clickAttempted) {
+            clearComposerIfExact(prompt);
           }
+          recoverOnly = true;
+          markStage("PROMPT_RECOVERY_PENDING");
+        } else if (!sentOk) {
+          console.warn("[NEXUS] Send blocked", sendDiagnostic);
+          if (!intentClaimed && !clickAttempted) {
+            if (insertedOwnDraft) clearComposerIfExact(prompt);
+            throw new Error(`PRE_SEND_BUSY: ${sendDiagnostic.code}; niciun click executat; ${JSON.stringify(sendDiagnostic)}`);
+          }
+          if (sendDiagnostic.code === "SEND_CLICK_NO_EFFECT") {
+            throw new Error(`RECOVERY_PENDING: SEND_CLICK_NO_EFFECT; butonul de trimitere nu a eliberat ciorna; nu retransmit.`);
+          }
+          throw new Error(`PRE_SEND_BUSY: ${sendDiagnostic.code}; draft păstrat; ${JSON.stringify(sendDiagnostic)}`);
+        } else {
           markStage("PROMPT_TRANSMITTED");
           statusLbl.textContent = "Aștept răspuns ChatGPT...";
         }
@@ -1930,7 +2160,8 @@
             statusLbl.textContent = reply.ok ? "Răspuns verificat fără retrimitere: " + item.id
               : "Răspuns păstrat pentru verificare: " + item.id;
             // Do not ingest the very same answer again through the generic watcher.
-            if (old.page === location.href && latestUserDelivery() === item.id &&
+            if (typeof latestUserDelivery === "function" &&
+                old.page === location.href && latestUserDelivery() === item.id &&
                 latestAssistant() === turn.reply && lastAssistantMsgId() === turn.msgId &&
                 lastAssistantText() === turn.text) {
               lastHash = simpleHash(turn.text);

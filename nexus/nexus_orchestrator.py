@@ -774,7 +774,7 @@ class OrchestratorStore:
                     complete=bool(old_receipt.get('roadmap_complete',
                                       old_receipt.get('outcome')=='ROADMAP_COMPLET'))
                     if decision.get('structured') and decision.get('outcome')!='UNCERTAIN':
-                        status=decision.get('status','')
+                        status=str(decision.get('status') or '').upper()
                         if status in ('STOP','PAUSE','CONTINUE','RESUME_EXISTING_WORK'):
                             control=status
                         elif control not in ('STOP','PAUSE'):
@@ -782,6 +782,11 @@ class OrchestratorStore:
                                 control='STANDBY'
                             elif missions and control=='STANDBY':
                                 control='CONTINUE'
+                            elif control=='STANDBY' and (
+                                    status in ('NO_NEW_MISSIONS','ACTIVE','WAITING','WAITING_FOR_RESULTS',
+                                               'AWAITING_DECISION','BLOCKED')
+                                    or status.startswith(('WAITING','AWAITING','BLOCKED','RESUME'))):
+                                control=''
                         if decision.get('outcome')=='ROADMAP_COMPLET':
                             complete=True
                         elif status in ('CONTINUE','RESUME_EXISTING_WORK') or missions:
@@ -3865,9 +3870,12 @@ class LocalBridgeServer:
         self.on_change = on_change
         self.get_model = get_model or (lambda: ORCHESTRATOR_MODEL)
         self.autopilot = autopilot
+        if autopilot is not None:
+            autopilot._bridge = self
         self._last_coord_hash = None
         self.dialogue = None
         self.tab_polls = {}
+        self._coord_channel = {'available': False, 'stage': 'OFFLINE', 'url': '', 'poll_ts': 0.0, 'available_since': 0.0}
         # Ephemeral diagnostics only. A scan never creates a send intent or receipt.
         self._scan_request = None
         self._scan_status = {}
@@ -4068,14 +4076,18 @@ class LocalBridgeServer:
                             payload['dispatched_attempt_id'] = active[0]['attempt_id']
                     rotating = (qs.get('chat_limit') == ['1'] or nexus_rotation.pending(bridge.store, role, tab_url))
                     from nexus_operational_directives import quiet, outbound_allowed
-                    payload['coordinator_quiet']=bool(role=='COORDONATOR' and quiet(bridge.store))
+                    quiet_blocked = bool(
+                        role == 'COORDONATOR' and quiet(bridge.store)
+                        and not nexus_rotation._coordinator_quiet_report_ready(bridge)
+                    )
+                    payload['coordinator_quiet'] = quiet_blocked
                     recovery_poll=qs.get('recovery_only')==['1']
                     if recovery_poll:
                         if auto_on:
                             payload['action']='recover_original'
                             payload['recoverable']=bridge.store.recovery_candidates(tab_url)
                             payload['historical_reports']=bridge.store.historical_reports(tab_url)
-                    elif rotating and not (role=='COORDONATOR' and quiet(bridge.store)):
+                    elif rotating and not quiet_blocked:
                         payload['action'] = 'rotation_pending'
                     elif is_hb:
                         payload['action'] = 'heartbeat'
@@ -4218,8 +4230,9 @@ class LocalBridgeServer:
                         m['id'] == hb_mid and m['attempt_id'] == observed_attempt for m in active
                     ) else ''
                     with bridge._trace_lock:
+                        now_poll = time.time()
                         bridge.tab_polls[role or 'UNMAPPED'] = {
-                            'ts': time.time(),
+                            'ts': now_poll,
                             'action': payload.get('action', 'idle'),
                             'stage': hb_stage,
                             'screen_signals': screen_signals,
@@ -4228,6 +4241,20 @@ class LocalBridgeServer:
                             'mission_id': hb_mid or payload.get('mission_id') or payload.get('dispatched_mission_id') or payload.get('report_id') or '',
                             'url': tab_url,
                         }
+                        if role == 'COORDONATOR':
+                            avail_now = (hb_stage in ('', 'IDLE') and not rotating and qs.get('observe') != ['1'])
+                            prev_ch = getattr(bridge, '_coord_channel', {})
+                            avail_since = float(prev_ch.get('available_since') or 0.0)
+                            norm_tab = _norm_url(tab_url)
+                            if avail_now and (not prev_ch.get('available') or prev_ch.get('url') != norm_tab):
+                                avail_since = now_poll
+                            bridge._coord_channel = {
+                                'available': avail_now,
+                                'stage': 'ROTATING' if rotating else (hb_stage or 'IDLE'),
+                                'url': norm_tab,
+                                'poll_ts': now_poll,
+                                'available_since': avail_since if avail_now else 0.0,
+                            }
                     bridge.operator_stop.expire()
                     if screen_mid and screen_signals.get('generating') is True and not screen_signals.get('dialog'):
                         offer = bridge.operator_stop.offer(screen_mid, observed_attempt, tab_url)

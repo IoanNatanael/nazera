@@ -147,6 +147,150 @@ def consultation_due(previous, fingerprint, now):
         return True
 
 
+RETRY_BACKOFF_SECONDS = (30, 60, 120, 300, 600)
+_AMBIGUOUS_DEFER_MARKERS = (
+    'DELIVERY_SUPERSEDED',
+    'RECOVERY_PENDING',
+    'Dovezi insuficiente',
+    'Limită la Coordonator',
+    'Rezultate modificate',
+    'Decizie independentă',
+    'Decizie contradictorie',
+)
+
+
+def _unsent_proof_blockers(store, rid, rep):
+    """Return a reason string if delivery may have occurred or provenance is ambiguous."""
+    if report_archived(store, rid):
+        return 'ARCHIVED'
+    if store.get_setting('report_reply:' + rid) or store.get_setting('confirmed_report:' + rid):
+        return 'ALREADY_CONFIRMED'
+    if (store.get_setting('delivery_intent:' + rid)
+            or store.get_setting('delivery_observed:' + rid)
+            or store.get_setting('delivery_origin:' + rid)
+            or store.get_setting('delivery_protocol:' + rid)):
+        return 'DELIVERY_EVIDENCE_EXISTS'
+    if store.saved_reply_exists(rid, dismissed=False) or store.saved_reply_exists(rid, dismissed=True):
+        return 'SAVED_REPLY_EXISTS'
+    hist_prefix = 'historical_reply:' + rid + ':'
+    if store.db.execute(
+            'SELECT 1 FROM settings WHERE substr(key,1,?)=? LIMIT 1',
+            (len(hist_prefix), hist_prefix)).fetchone():
+        return 'HISTORICAL_REPLY_EXISTS'
+    if isinstance(rep, dict):
+        if rep.get('recovery_only'):
+            return 'RECOVERY_ONLY'
+        reason = str(rep.get('deferred_reason') or '')
+        if any(marker in reason for marker in _AMBIGUOUS_DEFER_MARKERS):
+            return 'AMBIGUOUS_DEFER_REASON'
+    return ''
+
+
+def _read_retry_state(raw, deferred_at=0.0):
+    """Decode delivery_retry setting with backwards compatibility for legacy markers."""
+    import math
+    if raw is None or raw == '':
+        return {'count': 0, 'last_at': 0.0, 'next_at': 0.0, 'ceiling': False, 'last_channel': {}}
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if isinstance(parsed, (int, float)) and not isinstance(parsed, bool):
+        val = float(parsed)
+        if not math.isfinite(val) or val < 0:
+            return None
+        last_at = val if val >= 1_000_000 else float(deferred_at or 0.0)
+        return {
+            'count': 1,
+            'last_at': last_at,
+            'next_at': last_at + RETRY_BACKOFF_SECONDS[1],
+            'ceiling': False,
+            'last_channel': {},
+            'legacy': True,
+        }
+    if not isinstance(parsed, dict):
+        return None
+    count = parsed.get('count', 0)
+    last_at = parsed.get('last_at', 0.0)
+    if (isinstance(count, bool) or not isinstance(count, int) or count < 0
+            or isinstance(last_at, bool) or not isinstance(last_at, (int, float)) or not math.isfinite(float(last_at))):
+        return None
+    next_at = parsed.get('next_at')
+    if next_at is not None and (isinstance(next_at, bool) or not isinstance(next_at, (int, float)) or not math.isfinite(float(next_at))):
+        return None
+    ch = parsed.get('last_channel')
+    return {
+        'count': count,
+        'last_at': float(last_at),
+        'next_at': float(next_at) if next_at is not None else None,
+        'ceiling': bool(parsed.get('ceiling', False)),
+        'reason': str(parsed.get('reason') or ''),
+        'last_channel': dict(ch) if isinstance(ch, dict) else {},
+    }
+
+
+def _coordinator_channel(ap, now):
+    custom = getattr(ap, '_coordinator_channel', None)
+    if callable(custom):
+        custom = custom(now)
+    if isinstance(custom, dict):
+        return {
+            'available': bool(custom.get('available')),
+            'stage': str(custom.get('stage') or ('IDLE' if custom.get('available') else 'BUSY')),
+            'url': str(custom.get('url') or ''),
+            'poll_ts': float(custom.get('poll_ts') or now),
+            'available_since': float(custom.get('available_since') or (now if custom.get('available') else 0.0)),
+        }
+    bridge = getattr(ap, '_bridge', None)
+    if not bridge:
+        return {'available': False, 'stage': 'UNKNOWN', 'url': '', 'poll_ts': 0.0, 'available_since': 0.0}
+    with bridge._trace_lock:
+        ch = dict(getattr(bridge, '_coord_channel', {}) or {})
+    poll_ts = float(ch.get('poll_ts') or 0.0)
+    fresh = bool(poll_ts > 0 and (abs(time.time() - poll_ts) <= 60 or abs(now - poll_ts) <= 60))
+    available = bool(ch.get('available')) and fresh
+    return {
+        'available': available,
+        'stage': str(ch.get('stage') or 'OFFLINE') if fresh else 'OFFLINE',
+        'url': str(ch.get('url') or ''),
+        'poll_ts': poll_ts,
+        'available_since': float(ch.get('available_since') or 0.0) if available else 0.0,
+    }
+
+
+def _unsent_retry_decision(store, ap, rid, rep, retry_state, chan, now):
+    """Evaluate progressive retry eligibility for a cleanly unsent report."""
+    if retry_state is None:
+        return False, None, 'CORRUPT_RETRY_MARKER'
+    count = retry_state['count']
+    try:
+        defer_at = float(rep.get('deferred_at') or 0.0)
+    except (TypeError, ValueError):
+        return False, None, 'INVALID_DEFER_TIME'
+    if (rid.startswith('OPMSG-')
+            and str(rep.get('deferred_reason') or '').startswith('DIRECTIVE_QUIET')
+            and count == 0):
+        return True, now, 'DIRECTIVE_QUIET_LIFTED'
+    if count < len(RETRY_BACKOFF_SECONDS):
+        delay = RETRY_BACKOFF_SECONDS[count]
+        base_at = defer_at if count == 0 else max(defer_at, float(retry_state.get('last_at') or 0.0))
+        due_at = base_at + delay
+        if now >= due_at:
+            return True, due_at, ''
+        return False, due_at, f'BACKOFF_{delay}s'
+    base_at = max(defer_at, float(retry_state.get('last_at') or 0.0))
+    prev_ch = retry_state.get('last_channel') or {}
+    avail_since = float(chan.get('available_since') or 0.0)
+    changed = bool(chan.get('available')) and (
+        not prev_ch.get('available')
+        or bool(chan.get('url') and prev_ch.get('url') != chan.get('url'))
+        or avail_since > float(retry_state.get('last_at') or 0.0)
+    )
+    if changed and (now - base_at >= 30):
+        return True, now, 'CHANNEL_RECOVERED'
+    return False, None, 'CEILING'
+
+
 def restore_unsent_report(store,report,old,marker_key,marker_value):
     """Move a conserved, positively unclicked intent back to the existing slot.
     Keep the old exact evidence, but remove the deferred admission fence so
@@ -154,11 +298,18 @@ def restore_unsent_report(store,report,old,marker_key,marker_value):
     Caller holds the store/controller locks.
     """
     rid=report['id']
+    _proof_fn = globals().get('_unsent_proof_blockers')
+    _retired_fn = globals().get('mission_retired')
+    _held_fn = getattr(store, 'held_report_current', None)
     with store.db:
         store.db.execute('BEGIN IMMEDIATE')
-        if (store.get_setting('pending_report_json') or store.get_setting('delivery_intent:'+rid)
-                or store.get_setting('report_reply:'+rid)
-                or report_archived(store,rid)
+        _blocked = (
+            _proof_fn(store, rid, old)
+            if _proof_fn is not None
+            else bool(report_archived(store, rid) or store.get_setting('report_reply:' + rid) or store.get_setting('delivery_intent:' + rid))
+        )
+        if (store.get_setting('pending_report_json')
+                or _blocked
                 or not store.get_setting('deferred_report:'+rid)):
             return False
         try:
@@ -168,8 +319,10 @@ def restore_unsent_report(store,report,old,marker_key,marker_value):
             return False
         if report.get('id')!=old.get('id') or report.get('text')!=old.get('text') or report.get('result_versions')!=old.get('result_versions'):
             return False
-        if any(mission_retired(store,mid) or not store.get(mid) or store.get(mid).get('archived')
+        if any((_retired_fn(store,mid) if _retired_fn else False) or not store.get(mid) or store.get(mid).get('archived')
                for mid in report.get('mission_ids') or []):
+            return False
+        if report.get('mission_ids') and callable(_held_fn) and not _held_fn(old, followup=True):
             return False
         store.db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
                          ('retry_source:'+rid,json.dumps(old,ensure_ascii=False)))
@@ -179,10 +332,24 @@ def restore_unsent_report(store,report,old,marker_key,marker_value):
     return True
 
 
+def _format_waiting_retry_status(waiting_retries, now):
+    rid, due_at, count, _, def_reason = waiting_retries[0]
+    if due_at is not None:
+        rem = max(0, int(round(due_at - now)))
+        return (
+            f'Raport netrimis {rid}: încercarea #{count + 1}/{len(RETRY_BACKOFF_SECONDS)} peste {rem}s'
+            + (f' ({def_reason[:80]})' if def_reason else ''))
+    return (
+        f'Raport netrimis {rid}: plafon retry ({count}/{len(RETRY_BACKOFF_SECONDS)}); '
+        f'aștept eliberarea canalului Coordonator.')
+
+
 def queue_operational_continuity(ap, now=None, *, operator_requested=False):
     """Single automatic owner of continuation and reconciliation consultations."""
     now = time.time() if now is None else float(now)
     store = ap.store
+    queued_status = ''
+    wait_status = ''
     with ap._lock, store._lock:
         if (not ap.enabled or ap.report_load_error or ap.pending_report is not None
                 or (not operator_requested and store.get_setting('auto_sync_coordinator','1') != '1')):
@@ -210,31 +377,60 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
         rejected=blocked_delegations(store,last,by_id)
         active=[m for m in rows if m['state'] in ('DISPATCHED','RUNNING','VALIDATING')
                 or (m['state'] in ('APPROVED','QUEUED') and eligible(m['id']) and not is_held(store,m))]
+        from nexus_operational_directives import outbound_allowed, clarification_ids
+        chan = _coordinator_channel(ap, now)
         # Current version, not all historic deferred records, determines an incident.
         held={}
         unsent=[]
-        for key, raw in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'deferred_report:%'").fetchall():
+        waiting_retries=[]
+        for key, raw in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'deferred_report:%' ORDER BY rowid").fetchall():
             rid=key.removeprefix('deferred_report:')
-            if (not rid.startswith('REP-') or report_archived(store,rid)
-                    or store.get_setting('report_reply:'+rid)
-                    or store.saved_reply_exists(rid,dismissed=True)):
+            if not rid.startswith(('REP-','OPMSG-')):
                 continue
             try:
                 rep=json.loads(raw)
             except (TypeError,ValueError):
                 continue
-            if not isinstance(rep,dict) or not store.held_report_current(rep,followup=True):
+            if not isinstance(rep,dict) or rep.get('id')!=rid:
                 continue
-            mids=[mid for mid in rep['mission_ids'] if mid in by_id and eligible(mid) and not stop_fenced(store,by_id[mid])]
-            if mids:
+            if rid.startswith('REP-'):
+                if report_archived(store,rid) or store.get_setting('report_reply:'+rid) or store.saved_reply_exists(rid,dismissed=True):
+                    continue
+                if not store.held_report_current(rep,followup=True):
+                    continue
+                mids=[mid for mid in rep['mission_ids'] if mid in by_id and eligible(mid) and not stop_fenced(store,by_id[mid])]
+                if not mids:
+                    continue
                 held[rid]=mids
-                try:
-                    due=now-float(rep.get('deferred_at') or now)>=60
-                except (ValueError,TypeError):
-                    due=False
-                if (due and not store.get_setting('delivery_intent:'+rid)
-                        and not store.get_setting('delivery_retry:'+rid)):
-                    unsent.append((rid,rep))
+            if not outbound_allowed(store, rep):
+                continue
+            if _unsent_proof_blockers(store, rid, rep):
+                continue
+            rstate = _read_retry_state(store.get_setting('delivery_retry:'+rid), deferred_at=rep.get('deferred_at') or 0.0)
+            due, due_at, reason_code = _unsent_retry_decision(store, ap, rid, rep, rstate, chan, now)
+            if due:
+                unsent.append((0 if rid.startswith('OPMSG-') else 1, rid, rep, rstate, reason_code))
+            elif rstate is not None:
+                count = rstate['count']
+                if count >= len(RETRY_BACKOFF_SECONDS):
+                    prev_ch = rstate.get('last_channel') or {}
+                    need_save = not rstate.get('ceiling') or (prev_ch.get('available') and not chan.get('available'))
+                    if need_save:
+                        marker_obj = {
+                            'count': count,
+                            'last_at': rstate.get('last_at') or now,
+                            'next_at': None,
+                            'delay_s': None,
+                            'ceiling': True,
+                            'reason': str(rep.get('deferred_reason') or '')[:240],
+                            'last_deferred_at': rep.get('deferred_at'),
+                            'last_channel': chan,
+                        }
+                        store.set_setting('delivery_retry:'+rid, json.dumps(marker_obj, ensure_ascii=False))
+                        if not rstate.get('ceiling'):
+                            store.log(None, 'REPORT_RETRY_CEILING',
+                                      f'{rid}: plafon retry atins ({count}/{len(RETRY_BACKOFF_SECONDS)}); aștept eliberarea canalului Coordonator.')
+                waiting_retries.append((rid, due_at, count, reason_code, str(rep.get('deferred_reason') or '')))
         unresolved={m['id']:m['state'] for m in rows if m['state']=='UNCERTAIN'
                     and eligible(m['id']) and not stop_fenced(store,m)}
         for item in last.get('pending_existing') or []:
@@ -256,133 +452,163 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                and not store.report_held(m) and not mission_retired(store,m['id'])]
         if ready:
             return False
-        from nexus_operational_directives import outbound_allowed
-        if outbound_allowed(store):
-            # Resume the same unclicked explicit message after quiet, rather
-            # than losing it or issuing a replacement ID. Automatic stale
-            # consultations are reconsidered by their existing owner.
-            for key,raw in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'deferred_report:OPMSG-%' ORDER BY rowid").fetchall():
-                rid=key.removeprefix('deferred_report:')
-                rep=read(key)
-                if (rep.get('id')!=rid or not str(rep.get('deferred_reason','')).startswith('DIRECTIVE_QUIET')
-                        or store.get_setting('delivery_intent:'+rid) or store.get_setting('report_reply:'+rid)
-                        or store.get_setting('delivery_retry:'+rid) or report_archived(store,rid)):
-                    continue
-                report=dict(rep,ts=now)
-                report.pop('deferred_at',None)
-                report.pop('deferred_reason',None)
-                if not restore_unsent_report(store,report,rep,'delivery_retry:'+rid,str(now)):
-                    continue
-                ap.pending_report=report
-                ap.pending_report_ts=now
-                return True
         if unsent:
-            # One retry of the original report revision under the original ID,
-            # only if the durable send permit was never granted.
-            rid,old=min(unsent,key=lambda pair:pair[0])
-            report=dict(old,ts=now)
-            report.pop('deferred_at',None)
-            report.pop('deferred_reason',None)
-            if not restore_unsent_report(store,report,old,'delivery_retry:'+rid,str(now)):
+            # Progressive retry of the exact original revision under its original ID,
+            # strictly when proven unsent and backed by live channel availability after ceiling.
+            _, rid, old, rstate, trigger = min(unsent, key=lambda item: (item[0], item[1]))
+            new_count = rstate['count'] + 1
+            next_delay = RETRY_BACKOFF_SECONDS[new_count] if new_count < len(RETRY_BACKOFF_SECONDS) else None
+            next_at = (now + next_delay) if next_delay is not None else None
+            marker_obj = {
+                'count': new_count,
+                'last_at': now,
+                'next_at': next_at,
+                'delay_s': next_delay,
+                'ceiling': False,
+                'reason': str(old.get('deferred_reason') or '')[:240],
+                'last_deferred_at': old.get('deferred_at'),
+                'last_channel': chan,
+            }
+            report = dict(old, ts=now)
+            report.pop('deferred_at', None)
+            report.pop('deferred_reason', None)
+            if not restore_unsent_report(store, report, old, 'delivery_retry:' + rid, json.dumps(marker_obj, ensure_ascii=False)):
                 return False
-            store.log(None,'REPORT_RETRY_UNSENT',rid)
-            ap.pending_report=report
-            ap.pending_report_ts=now
-            return True
-        from nexus_operational_directives import outbound_allowed, clarification_ids
-        if not outbound_allowed(store):
-            return False
-        # Explicit standby is not idle-without-instructions. Keep incident
-        # evidence and original report recovery above, but do not consult
-        # again until authorized progress or an explicit operator request.
-        if not operator_requested and explicit_standby(store):
-            return False
-        clarifications=clarification_ids(store)
-        idle=not active
-        if not (missing or rejected or unresolved or held or resolved or idle or clarifications):
-            return False
-        # Work progress is the generation, not a changing reply hash, timestamps
-        # in prose or the number of SYNC/DLG messages.
-        progress=[(m['id'],m['state'],m['attempt_id'],m['updated']) for m in rows
-                  if not mission_retired(store,m['id'])]
-        artifact=(resolved['artifact']['artifact_id'],resolved['artifact']['sha256']) if resolved else None
-        fingerprint=sha256_text(json.dumps([sorted(progress),missing,sorted(rejected),
-            sorted(unresolved.items()),sorted(held.items()),sorted(conserved.items()),artifact,clarifications],ensure_ascii=False))
-        previous=read('continuity_last_query')
-        if not operator_requested and not consultation_due(previous,fingerprint,now):
-            # Retry one time under the SAME ID only if no delivery intent exists.
-            # Ambiguous transport is never replayed without exact-turn evidence.
-            rid=previous.get('report_id')
-            deferred=read('deferred_report:'+str(rid))
-            if (previous.get('fingerprint')==fingerprint and rid and deferred
-                    and not report_archived(store,rid) and not store.get_setting('report_reply:'+rid)
-                    and not store.get_setting('delivery_intent:'+rid)
-                    and not previous.get('retried') and now-float(previous.get('at',0))>=120):
-                report=dict(id=rid,text=deferred['text'],mission_ids=[],ts=now,
-                            authority_hash=deferred.get('authority_hash',''))
-                previous.update(at=now,retried=True)
-                if not restore_unsent_report(store,report,deferred,'continuity_last_query',json.dumps(previous)):
-                    return False
-                ap.pending_report=report
-                ap.pending_report_ts=now
-                return True
-            if (previous.get('fingerprint')==fingerprint and rid and deferred
-                    and not report_archived(store,rid) and not store.get_setting('report_reply:'+rid)
-                    and (previous.get('retried') or store.get_setting('delivery_intent:'+rid))
-                    and not store.get_setting('continuity_blocker:'+rid)):
-                with store.db:
-                    store.db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
-                                     ('continuity_blocker:'+rid,'DELIVERY_UNCONFIRMED'))
-                    store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
-                                     (now,None,'CONTINUITY_BLOCKED',rid+': livrare neconfirmată; fără retransmitere oarbă.'))
-            return False
-        lines=['NEXUS — continuare / reconciliere. Nicio relansare implicită.']
-        if clarifications:
-            lines.append('Clarifică instrucțiunile neacceptate (SHA-256): '+', '.join(clarifications)+
-                         '. Folosește operational_directives cu WAIT_FOR_REPORT, RESUME_COMMUNICATION, CONTINUE_INDEPENDENT sau REFRESH_CODEX.')
-        if missing:
-            lines.append('Mandate indicate restante, absente local: '+', '.join(missing)+'.')
-        if conserved:
-            lines.append('Mandate istorice conservate, fără autorizare de relansare: '+ '; '.join(
-                rid+'/'+','.join(ids) for rid,ids in sorted(conserved.items()))+'.')
-        for mid,r in sorted(rejected.items()):
-            lines.append(mid+' BLOCKED_EXECUTOR; '+str(r.get('reason') or '')[:240]+
-                         '; executori autorizați: '+(', '.join(r.get('requested') or []) or 'UNKNOWN')+'.')
-        if unresolved:
-            lines.append('Stări care contrazic lista restantă: '+', '.join(mid+'/'+st for mid,st in sorted(unresolved.items()))+'.')
-        if held:
-            lines.append('Rapoarte curente neconfirmate (nu retransmit): '+ '; '.join(
-                rid+'/'+','.join(ids) for rid,ids in sorted(held.items()))+'.')
-        if resolved:
-            lines.append('Precondiție artefact verificată: '+artifact[0]+' SHA-256 '+artifact[1]+'.')
-        if idle:
-            lines.append('Nu există execuții eligibile active. Emite următoarele misiuni independente sau confirmă motivul așteptării.')
+            detail = (
+                f"{rid} · recuperare canal disponibil (#{new_count})"
+                if trigger == 'CHANNEL_RECOVERED'
+                else f"{rid} · încercare #{new_count}/{len(RETRY_BACKOFF_SECONDS)}"
+                     + (f" (următorul backoff {next_delay}s)" if next_delay else " (plafon)")
+                     + (f" · motiv: {old.get('deferred_reason','')[:120]}" if old.get('deferred_reason') else '')
+            )
+            store.log(None, 'REPORT_RETRY_UNSENT', detail)
+            ap.pending_report = report
+            ap.pending_report_ts = now
+            queued_status = f'Reiau {rid} ({detail})'
         else:
-            lines.append('Activități active: '+', '.join(m['id']+'/'+m['state'] for m in active)+'.')
-        lines.append('Emite un singur JSON cu missions, pending_missions și status. '
-                     'Închide explicit incidentele rezolvate în mission_dispositions: '
-                     '[{"id":"M-...","status":"CLOSED" sau "WITHDRAWN","reason":"..."}]. '
-                     'Pentru rapoarte istorice care nu mai necesită reconciliere: report_dispositions: '
-                     '[{"id":"REP-...","status":"ARCHIVED","reason":"..."}]. '
-                     'Arhivarea nu confirmă primirea. Reemiterea necesită ID nou și supersedes. '
-                     'Directive operaționale disponibile: operational_directives cu WAIT_FOR_REPORT, RESUME_COMMUNICATION, '
-                     'CONTINUE_INDEPENDENT, REFRESH_CODEX. Dacă proiectul este terminat, roadmap_complete: true.')
-        rid='SYNC-'+uuid.uuid4().hex
-        report=dict(id=rid,text='\n'.join(lines),mission_ids=[],ts=now,
-                    authority_hash=store.get_setting('coordinator_last_hash',''),
-                    operator_requested=bool(operator_requested))
-        marker=json.dumps(dict(at=now,fingerprint=fingerprint,report_id=rid))
-        with store.db:
-            store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-                [('pending_report_json',json.dumps(report,ensure_ascii=False)),('continuity_last_query',marker)])
-            for digest in clarifications:
-                store.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
-                                 ('directive_clarification:'+digest,rid))
-            store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
-                             (now,None,'COORD_CONTINUITY_QUERY',rid))
-        ap.pending_report=report
-        ap.pending_report_ts=now
-    ap._set_status('Continuitate: consultare unică pentru situația curentă.')
+            has_active_backoff = any(cnt >= 1 for _, _, cnt, _, _ in waiting_retries)
+            if has_active_backoff or not outbound_allowed(store) or (not operator_requested and explicit_standby(store)):
+                if waiting_retries:
+                    wait_status = _format_waiting_retry_status(waiting_retries, now)
+                else:
+                    return False
+            else:
+                clarifications=clarification_ids(store)
+                idle=not active
+                if not (missing or rejected or unresolved or held or resolved or idle or clarifications):
+                    if waiting_retries:
+                        wait_status = _format_waiting_retry_status(waiting_retries, now)
+                    else:
+                        return False
+                else:
+                    # Work progress is the generation, not a changing reply hash, timestamps
+                    # in prose or the number of SYNC/DLG messages.
+                    progress=[(m['id'],m['state'],m['attempt_id'],m['updated']) for m in rows
+                              if not mission_retired(store,m['id'])]
+                    artifact=(resolved['artifact']['artifact_id'],resolved['artifact']['sha256']) if resolved else None
+                    fingerprint=sha256_text(json.dumps([sorted(progress),missing,sorted(rejected),
+                        sorted(unresolved.items()),sorted(held.items()),sorted(conserved.items()),artifact,clarifications],ensure_ascii=False))
+                    previous=read('continuity_last_query')
+                    if not operator_requested and not consultation_due(previous,fingerprint,now):
+                        # Retry one time under the SAME ID only if no delivery intent exists.
+                        # Ambiguous transport is never replayed without exact-turn evidence.
+                        rid=previous.get('report_id')
+                        deferred=read('deferred_report:'+str(rid))
+                        if (previous.get('fingerprint')==fingerprint and rid and deferred
+                                and not report_archived(store,rid) and not store.get_setting('report_reply:'+rid)
+                                and not store.get_setting('delivery_intent:'+rid)
+                                and not previous.get('retried') and now-float(previous.get('at',0))>=120):
+                            report=dict(id=rid,text=deferred['text'],mission_ids=[],ts=now,
+                                        authority_hash=deferred.get('authority_hash',''))
+                            previous.update(at=now,retried=True)
+                            if not restore_unsent_report(store,report,deferred,'continuity_last_query',json.dumps(previous)):
+                                return False
+                            ap.pending_report=report
+                            ap.pending_report_ts=now
+                            queued_status = 'Continuitate: consultare unică pentru situația curentă.'
+                        else:
+                            if (previous.get('fingerprint')==fingerprint and rid and deferred
+                                    and not report_archived(store,rid) and not store.get_setting('report_reply:'+rid)
+                                    and (previous.get('retried') or store.get_setting('delivery_intent:'+rid))
+                                    and not store.get_setting('continuity_blocker:'+rid)):
+                                with store.db:
+                                    store.db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
+                                                     ('continuity_blocker:'+rid,'DELIVERY_UNCONFIRMED'))
+                                    store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
+                                                     (now,None,'CONTINUITY_BLOCKED',rid+': livrare neconfirmată; fără retransmitere oarbă.'))
+                            if waiting_retries:
+                                wait_status = _format_waiting_retry_status(waiting_retries, now)
+                            else:
+                                return False
+                    else:
+                        lines=['NEXUS — continuare / reconciliere. Nicio relansare implicită.']
+                        if last.get('outcome')=='ALREADY_REGISTERED':
+                            lines.append('Ultimul răspuns a conținut doar misiuni deja înregistrate.')
+                        if clarifications:
+                            lines.append('Clarifică instrucțiunile neacceptate (SHA-256): '+', '.join(clarifications)+
+                                         '. Folosește operational_directives cu WAIT_FOR_REPORT, RESUME_COMMUNICATION, CONTINUE_INDEPENDENT sau REFRESH_CODEX.')
+                        if missing:
+                            lines.append('Mandate indicate restante, absente local: '+', '.join(missing)+'.')
+                        if conserved:
+                            lines.append('Mandate istorice conservate, fără autorizare de relansare: '+ '; '.join(
+                                rid+'/'+','.join(ids) for rid,ids in sorted(conserved.items()))+'.')
+                        for mid,r in sorted(rejected.items()):
+                            lines.append(mid+' BLOCKED_EXECUTOR; '+str(r.get('reason') or '')[:240]+
+                                         '; executori autorizați: '+(', '.join(r.get('requested') or []) or 'UNKNOWN')+'.')
+                        if unresolved:
+                            lines.append('Stări care contrazic lista restantă: '+', '.join(mid+'/'+st for mid,st in sorted(unresolved.items()))+'.')
+                        if held:
+                            lines.append('Rapoarte curente neconfirmate (nu retransmit): '+ '; '.join(
+                                rid+'/'+','.join(ids) for rid,ids in sorted(held.items()))+'.')
+                        if resolved:
+                            blocker_obj = resolved.get('blocker') or {}
+                            next_obj = resolved.get('next_mission') or {}
+                            art_obj = resolved.get('artifact') or {}
+                            ctx_parts = []
+                            if blocker_obj.get('id'):
+                                ctx_parts.append('blocker ' + str(blocker_obj['id']))
+                            if next_obj.get('id'):
+                                ctx_parts.append('next_mission ' + str(next_obj['id']))
+                            if art_obj.get('mission_id'):
+                                ctx_parts.append('misiune sursă ' + str(art_obj['mission_id']))
+                            prefix = f" ({', '.join(ctx_parts)})" if ctx_parts else ''
+                            lines.append(
+                                f"Precondiție artefact verificată{prefix}: "
+                                f"{artifact[0]} ({art_obj.get('transfer_status') or 'DELIVERED_VERIFIED'}) SHA-256 {artifact[1]}. "
+                                f"Nicio misiune nu a fost importată automat."
+                            )
+                        if idle:
+                            lines.append('Nu există execuții eligibile active. Emite următoarele misiuni independente sau confirmă motivul așteptării.')
+                        else:
+                            lines.append('Activități active: '+', '.join(m['id']+'/'+m['state'] for m in active)+'.')
+                        lines.append('Emite un singur JSON cu missions, pending_missions și status. '
+                                     'Închide explicit incidentele rezolvate în mission_dispositions: '
+                                     '[{"id":"M-...","status":"CLOSED" sau "WITHDRAWN","reason":"..."}]. '
+                                     'Pentru rapoarte istorice care nu mai necesită reconciliere: report_dispositions: '
+                                     '[{"id":"REP-...","status":"ARCHIVED","reason":"..."}]. '
+                                     'Arhivarea nu confirmă primirea. Reemiterea necesită ID nou și supersedes. '
+                                     'Directive operaționale disponibile: operational_directives cu WAIT_FOR_REPORT, RESUME_COMMUNICATION, '
+                                     'CONTINUE_INDEPENDENT, REFRESH_CODEX. Dacă proiectul este terminat, roadmap_complete: true.')
+                        rid='SYNC-'+uuid.uuid4().hex
+                        report=dict(id=rid,text='\n'.join(lines),mission_ids=[],ts=now,
+                                    authority_hash=store.get_setting('coordinator_last_hash',''),
+                                    operator_requested=bool(operator_requested))
+                        marker=json.dumps(dict(at=now,fingerprint=fingerprint,report_id=rid))
+                        with store.db:
+                            store.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                                [('pending_report_json',json.dumps(report,ensure_ascii=False)),('continuity_last_query',marker)])
+                            for digest in clarifications:
+                                store.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+                                                 ('directive_clarification:'+digest,rid))
+                            store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
+                                             (now,None,'COORD_CONTINUITY_QUERY',rid))
+                        ap.pending_report=report
+                        ap.pending_report_ts=now
+                        queued_status = 'Continuitate: consultare unică pentru situația curentă.'
+    if wait_status:
+        ap._set_status(wait_status)
+        return False
+    ap._set_status(queued_status or 'Continuitate: consultare unică pentru situația curentă.')
     ap.on_change()
     return True
 

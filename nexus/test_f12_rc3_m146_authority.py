@@ -117,14 +117,24 @@ class AuthorityTests(unittest.TestCase):
         ap.enabled=True
         rid='REP-fixture-retry'
         version=self.store.get(mid)['updated']
+        t0=time.time()
         self.assertTrue(ap._queue_report(rid,'fixture result',[mid],result_versions={mid:version}))
         self.assertTrue(ap.defer_pending_report(rid,'unsent'))
-        self.assertTrue(queue_operational_continuity(ap,time.time()+65))
+        self.assertTrue(queue_operational_continuity(ap,t0+65))
         self.assertEqual(ap.pending_report['id'],rid)
         self.assertEqual(ap.pending_report['result_versions'],{mid:version})
         self.assertTrue(ap.defer_pending_report(rid,'unsent retry'))
         self.assertTrue(self.store.get_setting('delivery_retry:'+rid))
-        queue_operational_continuity(ap,time.time()+130)
+        # Progressive backoff fence: not due before +60s from t0+65, due at +130s while unsent.
+        self.assertFalse(queue_operational_continuity(ap,t0+100))
+        self.assertNotEqual((ap.pending_report or {}).get('id'),rid)
+        self.assertTrue(queue_operational_continuity(ap,t0+130))
+        self.assertEqual(ap.pending_report['id'],rid)
+        self.assertEqual(ap.pending_report['result_versions'],{mid:version})
+        # Once send_intent is granted, future deferrals must never replay rid
+        self.assertTrue(self.store.claim_send_intent(rid,'https://chatgpt.com/c/fixture'))
+        self.assertTrue(ap.defer_pending_report(rid,'sent uncertain'))
+        queue_operational_continuity(ap,t0+5000)
         self.assertNotEqual((ap.pending_report or {}).get('id'),rid)
 
     def test_archive_not_ack(self):

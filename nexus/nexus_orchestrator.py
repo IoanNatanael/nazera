@@ -1944,6 +1944,8 @@ def run_codex_mission(
         cli_args += ['--sandbox', codex_sandbox, '--skip-git-repo-check', '--json']
         if profile is None:
             cli_args += ['-c', 'model_provider="openai"']
+            if os.name == 'nt' and codex_sandbox in ('read-only', 'workspace-write'):
+                cli_args += ['-c', 'windows.sandbox="elevated"']
         cli_args += ['--output-last-message', str(out_path)]
         args = [codex_exe, *cli_args] if profile is None else [launcher[0], launcher[1], *cli_args]
         if model and model.strip() and model.strip().lower() != 'default':

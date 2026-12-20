@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import time
 
-from nexus_antigravity_quota import VERSION, Observation, balances, read_usage, unique_object, reject_constant
+from nexus_antigravity_quota import VERSION, SUPPORTED_VERSIONS, is_supported_version, Observation, balances, read_usage, unique_object, reject_constant
 
 EXECUTOR = 'ANTIGRAVITY'
 BLOCKER = 'AGY_FREE_ONLY_AND_NATIVE_AUTHORITY_UNVERIFIED'
@@ -49,7 +49,9 @@ def refresh_limits(ap):
             home=Path.home()
             env=native_environment(os.environ,home)
             profile_settings(home)
-            obs=read_usage(path,verified_version=VERSION,env=env,cwd=home)
+            raw_ver=os.environ.get('NEXUS_AGY_QUOTA_VERSION')
+            ver=raw_ver if is_supported_version(raw_ver) else VERSION
+            obs=read_usage(path,verified_version=ver,env=env,cwd=home)
         except Exception:
             obs=Observation(reason='AGY_QUOTA_READ_FAILED')
     ap._antigravity_quota = obs
@@ -200,13 +202,13 @@ def normalize_result(result, job):
     safe = (exact and result.status == 'BLOCKED' and result.effect == 'NONE' and result.fallback_safe is True
             and evidence.get('launch_started') is False
             and set(evidence) == {'mission_id', 'attempt_id', 'launch_started'}
-            and result.reason_code in (BLOCKER,'AGY_FREE_ONLY_AND_CONTAINMENT_UNVERIFIED') and result.cli_version == VERSION
+            and result.reason_code in (BLOCKER,'AGY_FREE_ONLY_AND_CONTAINMENT_UNVERIFIED') and is_supported_version(result.cli_version)
             and type(result.calls) is int and result.calls == 0 and not result.commit)
     if safe:
         return result
     if (exact and result.status == 'CANCELLED' and result.effect == 'NONE'
             and result.fallback_safe is False and result.reason_code == 'STOP_OR_PAUSE'
-            and result.cli_version == VERSION and result.calls == 0 and not result.commit
+            and is_supported_version(result.cli_version) and result.calls == 0 and not result.commit
             and set(evidence) == {'mission_id','attempt_id','launch_started'}
             and evidence['launch_started'] is False):
         return result

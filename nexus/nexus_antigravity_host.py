@@ -10,7 +10,7 @@ import stat
 import time
 
 from nexus_antigravity_native import headless_argv, run_windows
-from nexus_antigravity_quota import VERSION
+from nexus_antigravity_quota import VERSION, is_supported_version
 from nexus_opencode_attempt import Attempt, MAX_BYTES, MAX_EVENTS
 from nexus_opencode_project import ID, HEX, Result
 from nexus_opencode_workspace import prepare_clone
@@ -172,7 +172,7 @@ def recover(job, cancel):
             return unknown('AGY_RECOVERY_HASH_MISMATCH')
         saved = Result(**json.loads(raw_final))
         ev = saved.evidence
-        if (saved.provider != 'antigravity' or saved.cli_version != VERSION
+        if (saved.provider != 'antigravity' or not is_supported_version(saved.cli_version)
                 or saved.fallback_safe or saved.commit or saved.calls != 0
                 or not all(ev.get(k) == v for k,v in identity(job).items())
                 or ev.get('attempt_key') != journal.key

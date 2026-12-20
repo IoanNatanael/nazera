@@ -13,11 +13,21 @@ import re
 import stat
 import time
 
-from nexus_antigravity_quota import VERSION, Observation, balances, read_usage, unique_object, reject_constant
+from nexus_antigravity_quota import VERSION, SUPPORTED_VERSIONS, is_supported_version, Observation, balances, read_usage, unique_object, reject_constant
 
 MODEL = 'gemini-4-hydrogen-low'
 FAMILY = 'gemini'
 PILOT_EXE_SHA256 = 'bf14c83056131bbb96e0c33ce2596483664cfe94cd3702744f1644f41280902a'
+PILOT_EXE_PINS = {
+    '1.5.32': PILOT_EXE_SHA256,
+    '1.6.1': 'd198efc2f2b164e5f8662646967354df2ff73f7d36180ff4d5d9833a2190060b',
+}
+
+
+def expected_exe_sha256(version):
+    if version == VERSION:
+        return PILOT_EXE_SHA256
+    return PILOT_EXE_PINS.get(version) if is_supported_version(version) else None
 REPO = 'IoanNatanael/nazera'
 MAX_CONFIG = 262144
 OPENCODE_ONLY_PAID_ENV = ('GEMINI_API_KEY',)
@@ -152,11 +162,13 @@ def inspect_config(env, home, *, spec=None, deadline=None, quota=None, now=None)
 
     exe=None
     try:
-        if env.get('NEXUS_AGY_QUOTA_VERSION')!=VERSION:
+        ver=env.get('NEXUS_AGY_QUOTA_VERSION')
+        expected_pin=expected_exe_sha256(ver)
+        if not is_supported_version(ver) or not expected_pin:
             raise ValueError('version pin')
         pin=env.get('NEXUS_AGY_QUOTA_SHA256','')
         exe=_path(env.get('NEXUS_AGY_QUOTA_EXE',''),directory=False)
-        if (exe.name.lower()!='agy.exe' or pin!=PILOT_EXE_SHA256
+        if (exe.name.lower()!='agy.exe' or pin!=expected_pin
                 or _sha(exe)!=pin):
             raise ValueError('executable pin')
         note('cli_identity','HASH_MATCH')
@@ -212,7 +224,9 @@ def inspect_native(*, spec=None, deadline=None, quota=None, read_only_quota=Fals
             and checks.get('shared_adc')!='PRESENT'):
         # Existing quota reader, one read only, no prompt or inference.
         # Recheck executable hash after reading; do not retain raw usage output.
-        obs=read_usage(exe,verified_version=VERSION,env=native_environment(os.environ,Path.home()),cwd=Path.home())
+        raw_ver=os.environ.get('NEXUS_AGY_QUOTA_VERSION')
+        ver=raw_ver if is_supported_version(raw_ver) else VERSION
+        obs=read_usage(exe,verified_version=ver,env=native_environment(os.environ,Path.home()),cwd=Path.home())
         checks,_=inspect_config(os.environ,Path.home(),spec=spec,deadline=deadline,quota=obs)
     return checks
 
@@ -296,11 +310,13 @@ def profile_settings(home):
 
 
 def native_cli(environ):
-    if environ.get('NEXUS_AGY_QUOTA_VERSION')!=VERSION:
+    ver=environ.get('NEXUS_AGY_QUOTA_VERSION')
+    expected_pin=expected_exe_sha256(ver)
+    if not is_supported_version(ver) or not expected_pin:
         raise ValueError('AGY_VERSION_PIN')
     exe=_path(environ.get('NEXUS_AGY_QUOTA_EXE',''),directory=False)
-    if (exe.name.lower()!='agy.exe' or environ.get('NEXUS_AGY_QUOTA_SHA256')!=PILOT_EXE_SHA256
-            or _sha(exe)!=PILOT_EXE_SHA256):
+    if (exe.name.lower()!='agy.exe' or environ.get('NEXUS_AGY_QUOTA_SHA256')!=expected_pin
+            or _sha(exe)!=expected_pin):
         raise ValueError('AGY_EXECUTABLE_PIN')
     return exe
 
@@ -467,9 +483,10 @@ def load_native_binding(job,spec,cancel):
             def is_set(self):
                 return not ready()
         fence=Fence()
+        exe_expected_pin=expected_exe_sha256(os.environ.get('NEXUS_AGY_QUOTA_VERSION'))
         def verify():
             try:
-                if not ready() or _sha(cfg)!=cfg_hash or _sha(exe)!=PILOT_EXE_SHA256 or _sha(git)!=raw['git_sha256']:
+                if not ready() or _sha(cfg)!=cfg_hash or not exe_expected_pin or _sha(exe)!=exe_expected_pin or _sha(git)!=raw['git_sha256']:
                     return False
                 if profile_settings(home)!=marks:
                     return False

@@ -1,6 +1,6 @@
 (() => {
   const BRIDGE = "http://127.0.0.1:8765";
-  const BRIDGE_VERSION = "0.9.22.7";
+  const BRIDGE_VERSION = "0.9.22.8";
   const DELIVERY_STATES = Object.freeze({
     NOT_ATTEMPTED: "NOT_ATTEMPTED",
     SUBMIT_ATTEMPTED: "SUBMIT_ATTEMPTED",
@@ -486,13 +486,31 @@
     return ((el.innerText || el.value || el.textContent || "").trim().length > 0);
   }
 
-  function composerLogicalTexts(el) {
+  function isShortenedUrlLabel(inner, rawHref) {
+    const cleanInner = String(inner || "").replace(/[\u200B-\u200D\u2060\uFEFF]+/gu, "").trim();
+    const cleanHref = String(rawHref || "").trim();
+    if (!cleanInner || !cleanHref) return false;
+    if (cleanInner === cleanHref || cleanInner.includes(cleanHref)) return true;
+    const strippedHref = cleanHref.replace(/^https?:\/\/(?:www\.)?/i, "");
+    const strippedInner = cleanInner.replace(/^https?:\/\/(?:www\.)?/i, "").replace(/(?:…|\.\.\.)+$/u, "").trim();
+    if (!strippedInner) return false;
+    if (strippedHref.toLowerCase().startsWith(strippedInner.toLowerCase())) return true;
+    try {
+      const parsed = new URL(cleanHref);
+      const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
+      const lowerInner = strippedInner.toLowerCase();
+      if (lowerInner === host || lowerInner.startsWith(host + "/")) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function logicalDomTexts(el) {
     if (!el || el.tagName === "TEXTAREA") {
       return [String(el?.value || "")];
     }
     const BLOCK_TAGS = new Set(["P", "DIV", "LI", "PRE", "BLOCKQUOTE", "H1", "H2", "H3", "H4", "H5", "H6"]);
     const SKIP_TAGS = new Set(["SVG", "STYLE", "SCRIPT", "NOSCRIPT"]);
-    const walk = (node, out, expandHref) => {
+    const walk = (node, out, mode) => {
       if (!node) return;
       if (node.nodeType === 3) {
         out.push(node.nodeValue || "");
@@ -505,13 +523,35 @@
         out.push("\n");
         return;
       }
-      if (expandHref) {
+      if (mode !== "plain") {
         const rawHref = (tag === "A" ? node.getAttribute?.("href") : null) || node.getAttribute?.("data-url") || "";
         if (/^https?:\/\//i.test(rawHref)) {
           const inner = String(node.innerText || node.textContent || "").trim();
-          if (inner && !inner.includes(rawHref)) {
-            out.push(rawHref);
-            return;
+          if (mode === "href") {
+            if (inner && !inner.includes(rawHref)) {
+              out.push(rawHref);
+              return;
+            }
+          } else if (mode === "markdown") {
+            const prev = out.join("").trimEnd();
+            if (prev.endsWith("](")) {
+              out.push(rawHref);
+              return;
+            }
+            if (inner && !inner.includes(rawHref)) {
+              out.push(`[${inner}](${rawHref})`);
+              return;
+            }
+          } else if (mode === "mixed") {
+            const prev = out.join("").trimEnd();
+            if (prev.endsWith("](") || isShortenedUrlLabel(inner, rawHref)) {
+              out.push(rawHref);
+              return;
+            }
+            if (inner) {
+              out.push(`[${inner}](${rawHref})`);
+              return;
+            }
           }
         }
       }
@@ -519,7 +559,7 @@
       if (isBlock && out.length && !out[out.length - 1].endsWith("\n")) out.push("\n");
       const kids = node.childNodes || node._children || [];
       if (kids.length) {
-        for (const child of kids) walk(child, out, expandHref);
+        for (const child of kids) walk(child, out, mode);
       } else if (node !== el) {
         out.push(node.innerText || node.textContent || "");
       }
@@ -527,13 +567,24 @@
     };
     const kids = el.childNodes || el._children;
     if (kids && kids.length) {
-      const plainParts = [];
-      const hrefParts = [];
-      walk(el, plainParts, false);
-      walk(el, hrefParts, true);
-      return [plainParts.join(""), hrefParts.join("")];
+      const seen = new Set();
+      const results = [];
+      for (const mode of ["plain", "href", "markdown", "mixed"]) {
+        const parts = [];
+        walk(el, parts, mode);
+        const joined = parts.join("");
+        if (!seen.has(joined)) {
+          seen.add(joined);
+          results.push(joined);
+        }
+      }
+      return results;
     }
     return [String(el.innerText || el.textContent || "")];
+  }
+
+  function composerLogicalTexts(el) {
+    return logicalDomTexts(el);
   }
 
   function normalizeDraftUrlSpacing(value) {
@@ -550,11 +601,19 @@
     const expUrl = normalizeDraftUrlSpacing(expNorm);
     if (normalizeDraftUrlSpacing(actNorm) === expUrl) return true;
     if (composerEl) {
-      for (const candidate of composerLogicalTexts(composerEl)) {
+      for (const candidate of logicalDomTexts(composerEl)) {
         const candNorm = normalizePrompt(candidate);
         if (candNorm === expNorm || normalizeDraftUrlSpacing(candNorm) === expUrl) return true;
       }
     }
+    return false;
+  }
+
+  function userNodeMatchesPrompt(node, expectedPrompt) {
+    if (!node || !expectedPrompt) return false;
+    const bodyEl = node.querySelector?.(".whitespace-pre-wrap") || node.querySelector?.("[data-content-search-unit-key]") || node;
+    if (composerDraftMatches(extractMessageText(node), expectedPrompt, bodyEl)) return true;
+    if (bodyEl !== node && composerDraftMatches(node.innerText || node.textContent || "", expectedPrompt, node)) return true;
     return false;
   }
 
@@ -680,12 +739,14 @@
     for (let i = 0; i < turns.length; i++) {
       const node = turns[i];
       if (messageRole(node) !== "user" || !visible(node)) continue;
-      const body = normalizePrompt(extractMessageText(node));
-      const full = body !== expectedNorm ? normalizePrompt(node.innerText || "") : "";
-      if (body === expectedNorm || full === expectedNorm) {
+      if (userNodeMatchesPrompt(node, expectedPrompt)) {
         matches.push(i);
-      } else if (body.includes(tag) || full.includes(tag)) {
-        return null;
+      } else {
+        const body = normalizePrompt(extractMessageText(node));
+        const full = body !== expectedNorm ? normalizePrompt(node.innerText || "") : "";
+        if (body.includes(tag) || full.includes(tag)) {
+          return null;
+        }
       }
     }
     if (matches.length !== 1) return null;
@@ -999,9 +1060,8 @@
     if (index < 0) return null;
     const user = turns[index];
     const normBody = normalizePrompt(extractMessageText(user));
-    const normText = normalizePrompt(text);
     const tag = deliveryId ? `[NEXUS delivery: ${deliveryId}]` : "";
-    const matched = (normText && normBody === normText) || (tag && normBody.endsWith(tag));
+    const matched = userNodeMatchesPrompt(user, text) || (tag && normBody.endsWith(tag));
     if (!matched) return null;
     const previous = turns[index - 1];
     const reply = turns.at(-1);
@@ -1017,18 +1077,22 @@
     check.reason = "NOT_VISIBLE";
     if (!prompt || !deliveryId) return null;
     const tag = `[NEXUS delivery: ${deliveryId}]`;
-    const expected = normalizePrompt(`${prompt.trim()}\n\n${tag}`);
+    const expectedPrompt = `${prompt.trim()}\n\n${tag}`;
+    const expected = normalizePrompt(expectedPrompt);
     const turns = allMessages();
     const indices = [];
     for (let i = 0; i < turns.length; i++) {
       const n = turns[i];
       if (messageRole(n) !== "user" || !visible(n)) continue;
-      const body = normalizePrompt(extractMessageText(n));
-      // A long report may be split across several text spans. Require the
-      // complete normalized prompt AND marker, never the ID alone.
-      const full = check.report && body !== expected ? normalizePrompt(n.innerText) : "";
-      if (body === expected || full === expected) indices.push(i);
-      else if (body.includes(tag) || full.includes(tag)) check.reason = "PROMPT_MISMATCH";
+      if (userNodeMatchesPrompt(n, expectedPrompt)) {
+        indices.push(i);
+      } else {
+        const body = normalizePrompt(extractMessageText(n));
+        // A long report may be split across several text spans. Require the
+        // complete normalized prompt AND marker, never the ID alone.
+        const full = check.report && body !== expected ? normalizePrompt(n.innerText) : "";
+        if (body.includes(tag) || full.includes(tag)) check.reason = "PROMPT_MISMATCH";
+      }
     }
     if (indices.length > 1 || (indices.length && check.reason === "PROMPT_MISMATCH")) {
       check.reason = "DUPLICATE";

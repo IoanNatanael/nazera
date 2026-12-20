@@ -12,7 +12,12 @@ import threading
 import time
 
 VERSION = '1.5.32'
+SUPPORTED_VERSIONS = frozenset({'1.5.32', '1.6.1'})
 STALE_SECONDS = 660  # same freshness convention as existing Codex display
+
+
+def is_supported_version(version):
+    return type(version) is str and version in SUPPORTED_VERSIONS
 MAX_BYTES = 256 * 1024
 FAMILIES = ('gemini', '3p')
 EXPECTED = {frozenset((f+'-weekly', f+'-5h')) for f in FAMILIES}
@@ -149,7 +154,7 @@ def read_usage(exe, *, verified_version, timeout=15, env=None, cwd=None):
     No shell, prompt, model selection, credentials logging, retry or persistence.
     Limit retained stdout to MAX_BYTES+1; discard stderr. Direct child only.
     """
-    if verified_version != VERSION:
+    if not is_supported_version(verified_version):
         return Observation(reason='UNVERIFIED_VERSION')
     if not number(timeout) or not 0 < timeout <= 15:
         return Observation(reason='INVALID_TIMEOUT')

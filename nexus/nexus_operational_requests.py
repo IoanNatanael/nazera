@@ -226,11 +226,16 @@ def availability_report(backend, now=None):
     with ap._lock:
         quota = dict(ap.quota)
         cooldown = ap.codex_blocked_until
+        reg = getattr(ap, 'resource_registry', None)
+    snap = reg.build_snapshot(now=now, mode='LIVE') if reg is not None else None
+    c1_snap = reg.codex_quota_snapshot('CODEX_1', now=now) if reg is not None else None
+    c2_snap = reg.codex_quota_snapshot('CODEX_2', now=now) if reg is not None else None
     missions = store.list_missions(include_local_chat=False)
     busy = {m.get('actual_executor') or m['agent'] for m in missions
             if m['state'] in ('DISPATCHED', 'RUNNING', 'VALIDATING', 'UNCERTAIN')}
+    rev_note = f' (snapshot rev {snap["revision"]})' if snap is not None else ''
     lines = ['Răspuns direct NEXUS — disponibilitate executori locali (fără misiune).',
-             'Date observate/configurate la ' + time.strftime('%Y-%m-%d %H:%M:%S %z', time.localtime(now)) + '.']
+             'Date observate/configurate la ' + time.strftime('%Y-%m-%d %H:%M:%S %z', time.localtime(now)) + rev_note + '.']
     def age(stamp):
         try:
             delta = now - float(stamp)
@@ -243,25 +248,46 @@ def availability_report(backend, now=None):
         lines.append(agent + ': ' + status)
 
     installed = bool(backend.display_codex_path())
-    quota_age = age(quota.get('at'))
-    if not installed:
-        codex = 'CLI nedetectat'
-    elif cooldown > now:
-        codex = 'în pauză de cotă până la ' + time.strftime('%Y-%m-%d %H:%M:%S %z',time.localtime(cooldown))
-    elif quota_age is None or quota_age > 660 or type(quota.get('limited')) is not bool:
-        codex = 'CLI detectat; cotă neconfirmată sau veche'
-    elif quota['limited']:
-        codex = 'ultima observație: cotă epuizată; reconfirmare necesară'
+    def describe_codex(cx_snap, fallback_quota, fallback_cooldown):
+        q = cx_snap if (cx_snap is not None and (cx_snap.get('at') or not cx_snap.get('configured'))) else fallback_quota
+        cd = max(float(cx_snap.get('until') or 0.0), float(fallback_cooldown or 0.0)) if (
+            cx_snap is not None and (cx_snap.get('executor') == 'CODEX_1' or cx_snap.get('shared'))
+        ) else float((cx_snap or {}).get('until') or 0.0)
+        if cx_snap is not None and not cx_snap.get('configured'):
+            return 'neconfigurat (AUTH_REQUIRED); fără fallback implicit la CODEX_1', q, None
+        q_age = age(q.get('at'))
+        if not installed:
+            desc = 'CLI nedetectat'
+        elif cd > now:
+            desc = 'în pauză de cotă până la ' + time.strftime('%Y-%m-%d %H:%M:%S %z', time.localtime(cd))
+        elif q_age is None or q_age > 660 or type(q.get('limited')) is not bool:
+            desc = 'CLI detectat; cotă neconfirmată sau veche'
+        elif q['limited']:
+            desc = 'ultima observație: cotă epuizată; reconfirmare necesară'
+        else:
+            desc = 'CLI detectat; ultima cotă neepuizată (observată acum %ss)' % q_age
+        return desc, q, q_age
+
+    c1_desc, c1_q, c1_age = describe_codex(c1_snap, quota, cooldown)
+    add('CODEX_1', c1_desc)
+    if c2_snap is not None:
+        c2_desc, c2_q, _c2_age = describe_codex(c2_snap, {}, 0.0)
+        if c2_snap.get('configured') and c2_snap.get('shared'):
+            c2_desc += '; aceeași cotă Codex comună'
+        elif c2_snap.get('configured'):
+            c2_desc += '; profil independent configurat'
     else:
-        codex = 'CLI detectat; ultima cotă neepuizată (observată acum %ss)' % quota_age
-    add('CODEX_1', codex)
-    add('CODEX_2', codex + '; aceeași cotă Codex locală')
-    lines.append('Sursa cotei: cache local codex_limits_v1 / snapshot runtime; observație: ' +
-        (time.strftime('%Y-%m-%d %H:%M:%S %z',time.localtime(float(quota['at']))) if quota_age is not None else 'UNKNOWN')+
+        c2_desc, c2_q = c1_desc + '; aceeași cotă Codex locală', c1_q
+    add('CODEX_2', c2_desc)
+    lines.append('Sursa cotei: ResourceRegistry / codex_limits_v1; observație CODEX_1: ' +
+        (time.strftime('%Y-%m-%d %H:%M:%S %z', time.localtime(float(c1_q['at']))) if c1_age is not None else 'UNKNOWN') +
         '; nu am lansat o probă.')
     from nexus_ui.quota_display import quota_rows
-    lines.append('Cotă Codex observată: ' + ' | '.join(
-        label + ': ' + summary for label, summary, _ in quota_rows(quota, now=now)))
+    lines.append('Cotă CODEX_1 observată: ' + ' | '.join(
+        label + ': ' + summary for label, summary, _ in quota_rows(c1_q, now=now)))
+    if c2_snap is not None and c2_snap.get('configured'):
+        lines.append('Cotă CODEX_2 observată: ' + ' | '.join(
+            label + ': ' + summary for label, summary, _ in quota_rows(c2_q, now=now)))
 
     lines.extend(opencode_status_lines(store, now))
     # Ornith is the logical executor; Ollama is only a possible runtime.

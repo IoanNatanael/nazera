@@ -418,6 +418,18 @@ class ResourceRegistry:
             self._save_state()
             return prof['profile_rev']
 
+    def codex_profile(self, executor: str) -> dict:
+        if executor not in ('CODEX_1', 'CODEX_2'):
+            raise ValueError('Invalid Codex executor')
+        with self._lock:
+            return dict(self._state['codex_profiles'][executor])
+
+    def codex_domain_key(self, executor: str) -> str:
+        if executor not in ('CODEX_1', 'CODEX_2'):
+            raise ValueError('Invalid Codex executor')
+        with self._lock:
+            return self._codex_domain_key(executor)
+
     def _codex_domain_key(self, executor: str) -> str:
         p1 = self._state['codex_profiles']['CODEX_1']
         p2 = self._state['codex_profiles']['CODEX_2']
@@ -452,12 +464,21 @@ class ResourceRegistry:
                 return False
             if profile_rev is not None and profile_rev != prof.get('profile_rev'):
                 return False  # Reject late response from previous profile
+            other = 'CODEX_2' if executor == 'CODEX_1' else 'CODEX_1'
+            old_self_key = self._codex_domain_key(executor)
+            old_other_key = self._codex_domain_key(other)
             if obs.identity_verified and obs.account_id:
                 prof['account_id'] = obs.account_id
                 prof['identity_verified'] = True
             key = self._codex_domain_key(executor)
+            new_other_key = self._codex_domain_key(other)
+            if new_other_key != old_other_key and not new_other_key.startswith('codex:unconfigured:'):
+                shared_rec = self._state['codex_domains'].get(old_other_key)
+                if shared_rec and shared_rec.get('writer_executor') == other and new_other_key not in self._state['codex_domains']:
+                    self._domain_id(new_other_key)
+                    self._state['codex_domains'][new_other_key] = dict(shared_rec)
             self._domain_id(key)
-            prev = self._state['codex_domains'].get(key) or {}
+            prev = self._state['codex_domains'].get(key) or (self._state['codex_domains'].get(old_self_key) or {})
             # Never let a failed read erase an active block/cooldown
             if not obs.ok and prev.get('blocked_until', 0.0) > stamp:
                 prev['last_error'] = obs.reason
@@ -501,6 +522,7 @@ class ResourceRegistry:
                 'reason': 'LIMIT_REACHED' if exhausted else obs.reason,
                 'ok': bool(obs.ok),
                 'profile_rev': prof['profile_rev'],
+                'writer_executor': executor,
                 'extra_domains': [
                     {
                         'limit_id': ed['limit_id'],
@@ -525,6 +547,184 @@ class ResourceRegistry:
             rec = self._state['codex_domains'].get(key) or {}
             until = float(rec.get('blocked_until') or 0.0)
             return until if until > stamp else 0.0
+
+    def codex_quota_snapshot(self, executor: str, *, now: float | None = None) -> dict:
+        """Return executor-specific quota state derived purely from its authoritative domain."""
+        if executor not in ('CODEX_1', 'CODEX_2'):
+            raise ValueError('Invalid Codex executor')
+        stamp = float(self.clock() if now is None else now)
+        with self._lock:
+            prof = dict(self._state['codex_profiles'][executor])
+            shared = self.is_codex_shared_quota()
+            if not prof.get('configured'):
+                return {
+                    'executor': executor,
+                    'configured': False,
+                    'shared': False,
+                    'state': 'UNCONFIGURED',
+                    'reason': 'AUTH_REQUIRED',
+                    'at': 0.0,
+                    'until': 0.0,
+                    'limited': False,
+                    'windows': {},
+                    'profile_dir': str(prof.get('profile_dir') or ''),
+                    'profile_rev': int(prof.get('profile_rev') or 0),
+                }
+            key = self._codex_domain_key(executor)
+            rec = self._state['codex_domains'].get(key)
+            if not rec:
+                return {
+                    'executor': executor,
+                    'configured': True,
+                    'shared': shared,
+                    'state': 'UNKNOWN',
+                    'reason': 'INCOMPLETE',
+                    'at': 0.0,
+                    'until': 0.0,
+                    'limited': False,
+                    'windows': {},
+                    'profile_dir': str(prof.get('profile_dir') or ''),
+                    'profile_rev': int(prof.get('profile_rev') or 0),
+                }
+            windows_map = {}
+            any_exhausted = False
+            any_stale = False
+            for w in rec.get('windows', ()):
+                dur = str(w.get('duration_min'))
+                ra = w.get('reset_at')
+                rts = None
+                if ra:
+                    try:
+                        rts = datetime.fromisoformat(str(ra).replace('Z', '+00:00')).timestamp()
+                    except ValueError:
+                        rts = None
+                st = w.get('state')
+                if st == 'EXHAUSTED':
+                    any_exhausted = True
+                    windows_map[dur] = [0, rts]
+                elif st == 'OBSERVED' and 'remaining_pct' in w:
+                    if rts is not None and rts <= stamp:
+                        any_stale = True
+                        windows_map[dur] = [w['remaining_pct'], rts]
+                    else:
+                        windows_map[dur] = [w['remaining_pct'], rts]
+                elif st == 'STALE':
+                    any_stale = True
+                    if rts is not None:
+                        windows_map[dur] = [w.get('remaining_pct'), rts]
+            obs_at = float(rec.get('observed_at') or 0.0)
+            until = float(rec.get('blocked_until') or 0.0)
+            if until <= stamp:
+                until = 0.0
+            limited = bool(any_exhausted or until > stamp)
+            age = stamp - obs_at if obs_at else float('inf')
+            if limited:
+                st, reason = 'EXHAUSTED', 'LIMIT_REACHED'
+            elif age > MAX_OBSERVATION_AGE_S or any_stale:
+                st, reason = 'STALE', 'EXPIRED'
+            elif not rec.get('ok', True) or not windows_map:
+                st, reason = 'UNKNOWN', str(rec.get('reason') or 'INCOMPLETE')
+            else:
+                st, reason = 'READY', 'CHECKED'
+            return {
+                'executor': executor,
+                'configured': True,
+                'shared': shared,
+                'state': st,
+                'reason': reason,
+                'at': obs_at,
+                'until': until,
+                'limited': limited,
+                'windows': windows_map,
+                'profile_dir': str(prof.get('profile_dir') or ''),
+                'profile_rev': int(prof.get('profile_rev') or 0),
+                'account_id': str(prof.get('account_id') or ''),
+                'identity_verified': bool(prof.get('identity_verified')),
+            }
+
+    def sync_codex_profiles_from_store(self, store) -> None:
+        """Apply explicit official Codex profile settings without disturbing unchanged profiles."""
+        if store is None:
+            return
+        with self._lock:
+            p1_dir = str(store.get_setting('codex_1_profile_dir', '') or '').strip()
+            p1_acct = str(store.get_setting('codex_1_account_id', '') or '').strip()
+            cur1 = self._state['codex_profiles']['CODEX_1']
+            if p1_dir and p1_dir != str(cur1.get('profile_dir') or ''):
+                self.configure_codex_profile(
+                    'CODEX_1', p1_dir, account_id=p1_acct,
+                    identity_verified=bool(p1_acct), configured=True,
+                )
+            p2_dir = str(store.get_setting('codex_2_profile_dir', '') or '').strip()
+            p2_acct = str(store.get_setting('codex_2_account_id', '') or '').strip()
+            cur2 = self._state['codex_profiles']['CODEX_2']
+            if p2_dir:
+                if (not cur2.get('configured') or p2_dir != str(cur2.get('profile_dir') or '')
+                        or (p2_acct and opaque_hash('codex', p2_acct) != cur2.get('account_id') and p2_acct != cur2.get('account_id'))):
+                    self.configure_codex_profile(
+                        'CODEX_2', p2_dir, account_id=p2_acct,
+                        identity_verified=bool(p2_acct), configured=True,
+                    )
+            elif cur2.get('configured') and store.get_setting('codex_2_profile_dir', None) is not None and not p2_dir:
+                self.configure_codex_profile('CODEX_2', '', account_id='', identity_verified=False, configured=False)
+
+    def sync_opencode_from_store(
+        self,
+        store,
+        *,
+        project_id: str | None = None,
+        now: float | None = None,
+    ) -> list[str]:
+        """Project local OpenCode Gemini quota & policy into ResourceRegistry without API probes."""
+        import os as _os
+        stamp = float(self.clock() if now is None else now)
+        try:
+            from aml.provider_budget import default_budget_path, gemini_quota_snapshot
+            snap = gemini_quota_snapshot(default_budget_path(), stamp)
+        except Exception:
+            return []
+        proj = str(
+            project_id
+            or _os.environ.get('GOOGLE_CLOUD_PROJECT')
+            or _os.environ.get('GEMINI_PROJECT_ID')
+            or (store.get_setting('gemini_project_id', '') if store is not None else '')
+            or 'default'
+        ).strip()
+        consent = (store.get_setting('opencode_text_fallback', '0') == '1') if store is not None else False
+        has_key = bool(_os.environ.get('GEMINI_API_KEY', '').strip())
+        authority_ok = bool(consent and has_key)
+        recorded = []
+        for row in snap.get('models', ()):
+            model = str(row.get('model') or '').strip()
+            if not model or model == 'Antigravity':
+                continue
+            rpd_lim = int(row.get('rpd') or 0)
+            rpm_lim = int(row.get('rpm') or 0)
+            tpm_lim = int(row.get('tpm') or 0)
+            used = row.get('used')
+            rpm_used = row.get('calls_60s')
+            tpm_used = row.get('estimated_tokens_60s')
+            state = str(row.get('state') or '')
+            # Preserve existing provider-verified or restriction states when no local ledger change occurred
+            key = self.record_opencode_status(
+                project_id=proj,
+                model=model,
+                rpm_limit=rpm_lim,
+                tpm_limit=tpm_lim,
+                rpd_limit=rpd_lim,
+                rpm_used=rpm_used if isinstance(rpm_used, int) else None,
+                tpm_used=tpm_used if isinstance(tpm_used, int) else None,
+                rpd_used=used if isinstance(used, int) else None,
+                provider_quota_verified=False,
+                billing_enabled=False,
+                authority_ok=authority_ok,
+                probe_budget_ok=(state != 'DISABLED'),
+                ledger_available=(used is not None),
+                exhausted_today=(state in ('DAILY_LIMIT_OBSERVED', 'LOCAL_DAILY_LIMIT')),
+                now=stamp,
+            )
+            recorded.append(key)
+        return recorded
 
     # --- Antigravity native adapter ---
 
@@ -762,6 +962,30 @@ class ResourceRegistry:
             }
             self._state['revision'] += 1
             self._save_state()
+
+    def sync_ornith_status(
+        self,
+        *,
+        online: bool,
+        backend: str = 'llama.cpp',
+        model: str = 'ornith:9b',
+        local_fallback_allowed: bool = True,
+        now: float | None = None,
+    ) -> None:
+        """Project cached Ornith health and active admission slots into ResourceRegistry."""
+        stamp = float(self.clock() if now is None else now)
+        with self._domain_lock('ornith:local'):
+            busy = len(self._active_attempts.get('ornith:local') or {})
+        slots_free = 0 if (busy > 0 or not online or not local_fallback_allowed) else 1
+        roles = ('BRAIN', 'TOOLS') if local_fallback_allowed else ()
+        self.record_ornith_status(
+            online=bool(online),
+            backend=backend,
+            model=model,
+            slots_free=slots_free,
+            roles=roles,
+            now=stamp,
+        )
 
     # --- Concurrent local admission guard ---
 

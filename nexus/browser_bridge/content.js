@@ -509,8 +509,11 @@
     const walk = (node) => {
       if (!node || node.nodeType === 3) return false;
       const tag = String(node.tagName || "").toUpperCase();
-      const rawHref = (tag === "A" ? node.getAttribute?.("href") : null) || node.getAttribute?.("data-url") || "";
-      if (/^https?:\/\//i.test(rawHref)) return true;
+      const rawHref = tag === "A" ? node.getAttribute?.("href") : null;
+      const dataUrl = node.getAttribute?.("data-url");
+      if (tag === "A" || (typeof rawHref === "string" && rawHref.trim() !== "") || (typeof dataUrl === "string" && dataUrl.trim() !== "")) {
+        return true;
+      }
       const kids = node.childNodes || node._children || [];
       for (const child of kids) {
         if (walk(child)) return true;
@@ -526,6 +529,22 @@
     }
     const BLOCK_TAGS = new Set(["P", "DIV", "LI", "PRE", "BLOCKQUOTE", "H1", "H2", "H3", "H4", "H5", "H6"]);
     const SKIP_TAGS = new Set(["SVG", "STYLE", "SCRIPT", "NOSCRIPT"]);
+    const isVerifiableHttp = (raw) => {
+      const s = String(raw || "").trim();
+      const m = /^(https?):\/\/([^\/?#\s]+)(\/[^?#\s]*)?(\?[^#\s]*)?(#[^\s]*)?$/i.exec(s);
+      if (!m) return false;
+      const hostPort = m[2].includes("@") ? m[2].split("@").pop() : m[2];
+      if (!hostPort) return false;
+      if (typeof URL === "function") {
+        try {
+          const parsed = new URL(s);
+          return (parsed.protocol === "http:" || parsed.protocol === "https:") && Boolean(parsed.hostname);
+        } catch (_) {
+          return false;
+        }
+      }
+      return true;
+    };
     const walk = (node, out, mode) => {
       if (!node) return;
       if (node.nodeType === 3) {
@@ -539,8 +558,15 @@
         out.push("\n");
         return;
       }
-      const rawHref = (tag === "A" ? node.getAttribute?.("href") : null) || node.getAttribute?.("data-url") || "";
-      if (/^https?:\/\//i.test(rawHref)) {
+      const attrHref = node.getAttribute?.("href");
+      const attrDataUrl = node.getAttribute?.("data-url");
+      const isLinkNode = tag === "A" || (typeof attrHref === "string" && attrHref.trim() !== "") || (typeof attrDataUrl === "string" && attrDataUrl.trim() !== "");
+      if (isLinkNode) {
+        const rawHref = String(attrHref || attrDataUrl || "").trim();
+        if (!isVerifiableHttp(rawHref)) {
+          out.push(`[UNVERIFIABLE_LINK:${rawHref || "empty"}]`);
+          return;
+        }
         const inner = String(node.innerText || node.textContent || "").trim();
         if (mode === "plain") {
           out.push(rawHref);
@@ -616,9 +642,57 @@
   }
 
   function canonicalizeProseMirrorLinks(value) {
+    const parseHttpUrl = (raw) => {
+      const s = String(raw || "").trim();
+      const m = /^(https?):\/\/([^\/?#\s]+)(\/[^?#\s]*)?(\?[^#\s]*)?(#[^\s]*)?$/i.exec(s);
+      if (!m) return null;
+      const authHost = m[2];
+      let userinfo = "";
+      let hostPort = authHost;
+      if (authHost.includes("@")) {
+        const idx = authHost.lastIndexOf("@");
+        userinfo = authHost.slice(0, idx);
+        hostPort = authHost.slice(idx + 1);
+      }
+      if (!hostPort) return null;
+      const scheme = m[1].toLowerCase();
+      const hp = /^(.*):(\d+)$/.exec(hostPort);
+      const host = (hp ? hp[1] : hostPort).toLowerCase();
+      const port = hp ? hp[2] : "";
+      const normPort = ((scheme === "http" && port === "80") || (scheme === "https" && port === "443")) ? "" : port;
+      return {
+        scheme,
+        userinfo,
+        host,
+        port: normPort,
+        path: m[3] || "/",
+        query: m[4] || "",
+        fragment: m[5] || "",
+      };
+    };
+    const urlsEqual = (aRaw, bRaw) => {
+      const a = parseHttpUrl(aRaw);
+      const b = parseHttpUrl(bRaw);
+      if (!a || !b) return false;
+      return (
+        a.scheme === b.scheme &&
+        a.userinfo === b.userinfo &&
+        a.host === b.host &&
+        a.port === b.port &&
+        a.path === b.path &&
+        a.query === b.query &&
+        a.fragment === b.fragment
+      );
+    };
     return normalizeDraftUrlSpacing(value)
-      .replace(/\]\\\s*\(\s*\[(https?:\/\/[^\s\]]+)\]\s*\(\1\)\s*\)/giu, "]($1)")
-      .replace(/\[(https?:\/\/[^\s\]]+)\]\s*\(\1\)/giu, "$1");
+      .replace(
+        /\]\\\s*\(\s*\[(https?:\/\/[^\s\]]+)\]\s*\((https?:\/\/[^\s)]+)\)\s*\)/giu,
+        (full, labelUrl, hrefUrl) => (urlsEqual(labelUrl, hrefUrl) ? `](${hrefUrl})` : full)
+      )
+      .replace(
+        /\[(https?:\/\/[^\s\]]+)\]\s*\((https?:\/\/[^\s)]+)\)/giu,
+        (full, labelUrl, hrefUrl) => (urlsEqual(labelUrl, hrefUrl) ? hrefUrl : full)
+      );
   }
 
   function composerDraftMatches(actualRaw, expectedRaw, composerEl = null) {
@@ -1092,7 +1166,10 @@
     const user = turns[index];
     const normBody = normalizePrompt(extractMessageText(user));
     const tag = deliveryId ? `[NEXUS delivery: ${deliveryId}]` : "";
-    const matched = userNodeMatchesPrompt(user, text) || (tag && normBody.endsWith(tag));
+    const hasText = Boolean(normalizePrompt(text));
+    const matched = hasText
+      ? userNodeMatchesPrompt(user, text)
+      : Boolean(tag && normBody.endsWith(tag));
     if (!matched) return null;
     const previous = turns[index - 1];
     const reply = turns.at(-1);

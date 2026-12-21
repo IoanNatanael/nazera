@@ -21,7 +21,7 @@ class Policy(unittest.TestCase):
                     nx.run_codex_mission('synthetic', _dispatch=nx._AUTOPILOT_CODEX)
                 lookup.assert_called_once()
         with patch.dict(os.environ, NEXUS_PRIMARY_CODEX_MANUAL='ALLOW'):
-            self.assertTrue(nx.manual_codex_allowed())
+            self.assertFalse(nx.manual_codex_allowed())  # unconfigured profile
 
     def test_contract(self):
         import jsonschema

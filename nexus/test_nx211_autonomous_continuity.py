@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import nx220_fixture
 from urllib.request import Request, urlopen
 
 from nexus_continuity_supervisor import (
@@ -45,6 +46,7 @@ class NX211ContinuityTests(unittest.TestCase):
         self.addCleanup(self.bridge.stop)
 
     def post(self, path, body):
+        nx220_fixture.attach(self.bridge, path, body)
         from urllib.error import HTTPError
         req = Request(
             f'http://127.0.0.1:{self.bridge.port}{path}',
@@ -59,7 +61,7 @@ class NX211ContinuityTests(unittest.TestCase):
 
     def poll(self, url=COORD_OLD, **params):
         from urllib.parse import urlencode
-        q = urlencode({'url': url, 'bridge_version': VERSION, 'protocol': '0912', **params})
+        q = urlencode({**nx220_fixture.proof(self.bridge, url), 'url': url, 'bridge_version': VERSION, 'protocol': '0912', **params})
         with urlopen(f'http://127.0.0.1:{self.bridge.port}/api/autopilot/poll?{q}', timeout=5) as resp:
             return json.load(resp)
 
@@ -601,7 +603,7 @@ const {jsPath} = JSON.parse(fs.readFileSync(0, "utf8"));
 const src = fs.readFileSync(jsPath, "utf8");
 const hooks = src.replace(
   "  setTimeout(createBar, 1500);",
-  "  globalThis.testHooks = { isComposerSendButton, findComposerSendButton, composerDraftMatches, sendGuardDiagnostic };"
+  "  guardEpoch='a'.repeat(64); globalThis.testHooks = { isComposerSendButton, findComposerSendButton, composerDraftMatches, sendGuardDiagnostic };"
 );
 assert.notEqual(hooks, src);
 
@@ -704,7 +706,7 @@ const {jsPath} = JSON.parse(fs.readFileSync(0, "utf8"));
 const src = fs.readFileSync(jsPath, "utf8");
 const hooks = src.replace(
   "  setTimeout(createBar, 1500);",
-  "  globalThis.testHooks = { sendAndWaitForReply, clickSendButton };"
+  "  guardEpoch='a'.repeat(64); globalThis.testHooks = { sendAndWaitForReply, clickSendButton };"
 );
 assert.notEqual(hooks, src);
 
@@ -791,7 +793,8 @@ function runScenario(mode) {
   const doc = {
     querySelector: sel => sel === "#prompt-textarea" ? composer : null,
     querySelectorAll: sel => {
-      if (sel.includes("model-switcher-dropdown-button")) return [{innerText:"Instant"}];
+      if (sel.includes("model-switcher-dropdown-button") || sel.startsWith('[data-testid="reasoning-effort"]'))
+        return [{tagName:"BUTTON",getAttribute:k=>({"aria-pressed":"true","aria-controls":"prompt-textarea"})[k],innerText:sel.includes("reasoning-effort")?"Instant":"Instant"}];
       if (sel === '[data-message-author-role="user"]') return turns.filter(t => t.getAttribute("data-message-author-role") === "user");
       if (sel.includes("data-message-author-role")) return turns;
       return [];
@@ -818,7 +821,7 @@ function runScenario(mode) {
     fetch: async (url) => {
       if (url.endsWith("/api/autopilot/send_intent")) {
         intentCalls++;
-        return { json: async () => ({ ok: true, granted: true }) };
+        return { json: async () => ({ ok: true, granted: true, guard:{allowed:true,version:"0.9.23.0",caps:"r1.atomic.instant.control",epoch:"a".repeat(64)} }) };
       }
       if (url.includes("/api/autopilot/poll?")) {
         return { json: async () => ({ ok: true }) };

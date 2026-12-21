@@ -65,7 +65,8 @@ function fixture(){
     hasFocus:()=>true,
     querySelector:sel=>sel==="#prompt-textarea"&&!s.noComposer?composer:null,
     querySelectorAll(sel){
-      if (sel.includes("model-switcher-dropdown-button")) return [{innerText:"Instant"}];
+      if (sel.includes("model-switcher-dropdown-button") || sel.startsWith('[data-testid="reasoning-effort"]'))
+        return [{tagName:"BUTTON",getAttribute:k=>({"aria-pressed":"true","aria-controls":"prompt-textarea"})[k],innerText:sel.includes("reasoning-effort")?"Instant":"Instant"}];
       if(sel.includes("data-message-author-role=\"user\"")&&sel.includes("data-message-author-role=\"assistant\""))return s.turns;
       if(sel.includes("stop-button"))return s.busy?[stop]:[];
       if(sel.startsWith('[role="alert"]'))return s.limited?[banner]:[];
@@ -77,7 +78,7 @@ function fixture(){
   const msgNode=(role,id,body)=>node(body,{"data-message-author-role":role,"data-message-id":id},
     {querySelectorAll:sel=>role==="assistant"&&sel.includes("copy-turn-action")?[copy]:[]});
   function state(extra={}){
-    return {ok:true,allowed:s.allowed,prompt,ack,sent:!!s.submitted,intent:s.intent,
+    return {ok:true,guard:{allowed:true,version:"0.9.23.0",caps:"r1.atomic.instant.control",epoch:"a".repeat(64)},allowed:s.allowed,prompt,ack,sent:!!s.submitted,intent:s.intent,
       legacy:!!s.legacy,action_id:s.intent?record.binding:null,done:s.done,
       mapping_committed:false,title:record.role,rename_status:s.renameStatus,
       rename_attempts:s.renameCount,rename_limit:3,...extra};

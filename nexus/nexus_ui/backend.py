@@ -49,7 +49,7 @@ from nexus_orchestrator import (
     nemotron_gateway_ready,
     persist_nemotron_event,
     operational_delivery_prompt,
-    run_codex_mission,
+    run_codex_mission, manual_codex_allowed,
 )
 from nexus_redaction import redact_obj as _redact_obj, redact_secrets
 from nexus_ui.quota_display import quota_rows
@@ -628,7 +628,7 @@ class BackendAdapter(QObject):
             prompt = ('Răspunde numai la mesajele JSON de mai jos. Nu folosi instrumente și nu citi fișiere. '
                       + ('Returnează numai obiectul JSON cerut, fără Markdown.\n' if aml else '\n') + payload)
             try:
-                result = run_codex_mission(prompt, workspace=workspace, sandbox='read-only',
+                result = run_codex_mission(prompt, policy_store=self.store, workspace=workspace, sandbox='read-only',
                                            model=self.store.get_setting('codex_chat_model', 'gpt-6-sol'),
                                            reasoning='low', output_schema=output_schema,
                                            cancel_event=cancel_event, timeout=120)
@@ -2765,7 +2765,7 @@ class BackendAdapter(QObject):
                     }, ensure_ascii=False))
                     effective_sandbox = nemotron_mission_sandbox(m.get('scope'), self.sandbox())
                     res = run_codex_mission(
-                        execution_prompt,
+                        execution_prompt, policy_store=self.store,
                         workspace=self.workspace(),
                         sandbox=effective_sandbox,
                         model=chosen_model,
@@ -2801,7 +2801,7 @@ class BackendAdapter(QObject):
                     final_status = "STOP_CONFIRMED"
                 elif use_codex:
                     res = run_codex_mission(
-                        execution_prompt,
+                        execution_prompt, policy_store=self.store,
                         workspace=self.workspace(),
                         sandbox=self.sandbox(),
                         model=m.get("model"),
@@ -2925,6 +2925,9 @@ class BackendAdapter(QObject):
             )
             cancel_ev = threading.Event()
             use_codex = str(m.get("agent", "")).startswith("CODEX") and self.codex_mode() == "primary" and override_model is None
+            if (use_codex or use_nemotron) and not manual_codex_allowed(self.store):
+                self.status_message.emit('Codex rezervat înainte de revendicare')
+                return
             attempt = self.store.mark_dispatched(
                 mid, detail=f"Execuție locală pornită ({chosen_model})",
                 actual_executor="NEMOTRON" if use_nemotron else (m.get("agent") if use_codex else "OLLAMA_LOCAL"),

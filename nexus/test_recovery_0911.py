@@ -2,6 +2,7 @@ import json
 import tempfile
 import time
 import unittest
+import nx220_fixture
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -33,10 +34,11 @@ class RecoveryTests(unittest.TestCase):
         self.store.add_missions([{'id': mid, 'agent': agent, 'scope': 'REVIEW', 'prompt': 'Review ' + mid}], auto_approve=True)
 
     def poll(self, url=None, **kw):
-        with urlopen(f'http://127.0.0.1:{self.bridge.port}/api/autopilot/poll?' + urlencode(dict(url=url or self.worker, **kw)), timeout=5) as r:
+        with urlopen(f'http://127.0.0.1:{self.bridge.port}/api/autopilot/poll?' + urlencode({**nx220_fixture.proof(self.bridge, url or self.worker), "url":url or self.worker, **kw}), timeout=5) as r:
             return json.load(r)
 
     def post(self, path, body):
+        nx220_fixture.attach(self.bridge, path, body)
         req = Request(f'http://127.0.0.1:{self.bridge.port}{path}', data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
         try:
             response = urlopen(req, timeout=5)

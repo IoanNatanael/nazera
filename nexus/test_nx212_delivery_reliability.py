@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+import nx220_fixture
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -61,6 +62,7 @@ class NX212DeliveryReliabilityTests(unittest.TestCase):
                 pass
 
     def _http_post(self, path, body):
+        nx220_fixture.attach(self.bridge, path, body)
         req = Request(
             f'http://127.0.0.1:{self.bridge.port}{path}',
             data=json.dumps(body).encode('utf-8'),
@@ -73,7 +75,7 @@ class NX212DeliveryReliabilityTests(unittest.TestCase):
             return exc.code, json.loads(exc.read().decode('utf-8'))
 
     def _http_poll(self, url, **params):
-        q = urlencode({'url': url, 'bridge_version': VERSION, 'protocol': '0912', **params})
+        q = urlencode({**nx220_fixture.proof(self.bridge, url), 'url': url, 'bridge_version': VERSION, 'protocol': '0912', **params})
         with urlopen(f'http://127.0.0.1:{self.bridge.port}/api/autopilot/poll?{q}', timeout=5) as resp:
             return json.load(resp)
 
@@ -106,7 +108,7 @@ const {jsPath} = JSON.parse(fs.readFileSync(0, "utf8"));
 const src = fs.readFileSync(jsPath, "utf8");
 const hooks = src.replace(
   "  setTimeout(createBar, 1500);",
-  "  globalThis.testHooks = { DELIVERY_STATES, sendAndWaitForReply, clickSendButton, verifyDeliveredTurn, classifyDeliveryState };"
+  "  guardEpoch='a'.repeat(64); globalThis.testHooks = { DELIVERY_STATES, sendAndWaitForReply, clickSendButton, verifyDeliveredTurn, classifyDeliveryState };"
 );
 assert.notEqual(hooks, src);
 
@@ -171,7 +173,8 @@ async function runLatencyCase(latencyMs, keepDraftUntilTurnMounts, change = "") 
   const doc = {
     querySelector: sel => sel === "#prompt-textarea" ? composer : null,
     querySelectorAll: sel => {
-      if (sel.includes("model-switcher-dropdown-button")) return [{innerText:model}];
+      if (sel.includes("model-switcher-dropdown-button") || sel.startsWith('[data-testid="reasoning-effort"]'))
+        return [{tagName:"BUTTON",getAttribute:k=>({"aria-pressed":"true","aria-controls":"prompt-textarea"})[k],innerText:sel.includes("reasoning-effort")?"Instant":model}];
       maybeMountDelayedTurn();
       if (sel === '[data-message-author-role="user"]') return turns.filter(t => t.getAttribute("data-message-author-role") === "user");
       if (sel.includes("data-message-author-role")) return turns;
@@ -199,7 +202,7 @@ async function runLatencyCase(latencyMs, keepDraftUntilTurnMounts, change = "") 
         intentCount++;
         if (change === "before") model = "GPT-5 Instant";
         storage.set("last_did", JSON.parse(opts.body).delivery_id);
-        return { json: async () => ({ ok: true, granted: true }) };
+        return { json: async () => ({ ok: true, granted: true, guard:{allowed:true,version:"0.9.23.0",caps:"r1.atomic.instant.control",epoch:"a".repeat(64)} }) };
       }
       if (url.includes("/api/autopilot/poll?")) return { json: async () => ({ ok: true }) };
       throw Error("Unexpected fetch: " + url);
@@ -245,7 +248,7 @@ const {jsPath} = JSON.parse(fs.readFileSync(0, "utf8"));
 const src = fs.readFileSync(jsPath, "utf8");
 const hooks = src.replace(
   "  setTimeout(createBar, 1500);",
-  "  globalThis.testHooks = { DELIVERY_STATES, classifyDeliveryState, verifyDeliveredTurn };"
+  "  guardEpoch='a'.repeat(64); globalThis.testHooks = { DELIVERY_STATES, classifyDeliveryState, verifyDeliveredTurn };"
 );
 
 const st = { url: "https://chatgpt.com/c/nx212-coord", composerText: "Msg\n\n[NEXUS delivery: REP-1]", hasComposer: true, reconnecting: false, limit: false, turns: [] };
@@ -320,7 +323,7 @@ const {jsPath} = JSON.parse(fs.readFileSync(0, "utf8"));
 const src = fs.readFileSync(jsPath, "utf8");
 const hooks = src.replace(
   "  setTimeout(createBar, 1500);",
-  "  globalThis.testHooks = { sendAndWaitForReply, clickSendButton, DELIVERY_STATES };"
+  "  guardEpoch='a'.repeat(64); globalThis.testHooks = { sendAndWaitForReply, clickSendButton, DELIVERY_STATES };"
 );
 
 async function runAdverse(scenario) {
@@ -361,7 +364,8 @@ async function runAdverse(scenario) {
   const doc = {
     querySelector: sel => sel === "#prompt-textarea" ? composer : null,
     querySelectorAll: sel => {
-      if (sel.includes("model-switcher-dropdown-button")) return [{innerText:"Instant"}];
+      if (sel.includes("model-switcher-dropdown-button") || sel.startsWith('[data-testid="reasoning-effort"]'))
+        return [{tagName:"BUTTON",getAttribute:k=>({"aria-pressed":"true","aria-controls":"prompt-textarea"})[k],innerText:sel.includes("reasoning-effort")?"Instant":"Instant"}];
       if (sel.includes("reconnect") && reconnecting) return [{ innerText: "Reconnecting", getClientRects: () => [{}], closest: () => null, matches: () => false, querySelector: () => null, querySelectorAll: () => [] }];
       if (sel.includes("data-message-author-role")) return turns;
       return [];
@@ -384,7 +388,7 @@ async function runAdverse(scenario) {
           replacedButton = true;
           sendBtn1.isConnected = false;
         }
-        return { json: async () => ({ ok: true, granted: true }) };
+        return { json: async () => ({ ok: true, granted: true, guard:{allowed:true,version:"0.9.23.0",caps:"r1.atomic.instant.control",epoch:"a".repeat(64)} }) };
       }
       if (url.includes("/api/autopilot/poll?")) return { json: async () => ({ ok: true }) };
       throw Error("Unexpected fetch: " + url);
@@ -418,6 +422,13 @@ async function runAdverse(scenario) {
         _run_node(script, {}, timeout=45)
 
     def test_05_refresh_tab_reopen_late_reply_and_no_premature_operator_prompt(self):
+        self._session_probe(False)
+
+    def test_09_guard_standby_control_ingest(self):
+        self._session_probe(True)
+
+    def _session_probe(self, blocked):
+        nx220_fixture.proof(self.bridge, COORD_URL)
         # End-to-end real LocalBridgeServer + SQLite + Orchestrator + simulated refresh & closed/reopened tab
         self.store.add_missions([
             {'id': 'NZ-LATE', 'agent': 'CODEX_1', 'scope': 'LOCAL_AND_GIT', 'prompt': 'Check late'}
@@ -439,7 +450,7 @@ async function runAdverse(scenario) {
 const fs = require("node:fs");
 const vm = require("node:vm");
 const assert = require("node:assert/strict");
-const {jsPath, baseUrl, coordUrl, reportId, reportText, replyJson} = JSON.parse(fs.readFileSync(0, "utf8"));
+const {jsPath, baseUrl, coordUrl, reportId, reportText, replyJson, blocked} = JSON.parse(fs.readFileSync(0, "utf8"));
 
 function runTabSession(phase, initialStorage = {}) {
   let now = 10000;
@@ -492,7 +503,10 @@ function runTabSession(phase, initialStorage = {}) {
     getElementById: () => null,
     querySelector: sel => sel === "#prompt-textarea" ? composer : null,
     querySelectorAll: sel => {
-      if (sel.includes("model-switcher-dropdown-button")) return [{innerText:"Instant"}];
+      if (blocked && sel.includes("model-switcher")) return [];
+      if (blocked && sel.includes("alertdialog")) return [{innerText:"Quota reached"}];
+      if (sel.includes("model-switcher-dropdown-button") || sel.startsWith('[data-testid="reasoning-effort"]'))
+        return [{tagName:"BUTTON",getAttribute:k=>({"aria-pressed":"true","aria-controls":"prompt-textarea"})[k],innerText:sel.includes("reasoning-effort")?"Instant":"Instant"}];
       if (sel === '[data-message-author-role="user"]') return turns.filter(t => t.getAttribute("data-message-author-role") === "user");
       if (sel.includes("data-message-author-role")) return turns;
       return [];
@@ -507,7 +521,7 @@ function runTabSession(phase, initialStorage = {}) {
     localStorage: { getItem: k => storage.get("L:" + k) ?? null, setItem: (k, v) => storage.set("L:" + k, String(v)), removeItem: k => storage.delete("L:" + k) },
     sessionStorage: { getItem: k => storage.get("S:" + k) ?? null, setItem: (k, v) => storage.set("S:" + k, String(v)), removeItem: k => storage.delete("S:" + k) },
     getComputedStyle: () => ({ display: "block", visibility: "visible" }),
-    performance: { now: () => now }, Date: { now: () => now }, console: { warn() {} },
+    performance: { now: () => now }, Date: { now: () => Date.now() }, console: { warn() {} },
     setTimeout(fn, ms) {
       if (fn?.name === "createBar") {
         // Intercept third child created as statusLbl via createBar wrapper
@@ -525,6 +539,10 @@ function runTabSession(phase, initialStorage = {}) {
   vm.runInNewContext(fs.readFileSync(jsPath, "utf8"), env);
   return {
     poll: async (dt = 0) => { now += dt; await pollFn(); },
+    decision: status => {
+      turns.push(makeTurn("user","q-"+status,"Independent control"));
+      turns.push(makeTurn("assistant","a-"+status, JSON.stringify({status,missions:[]})));
+    },
     addTurnsNow: () => {
       turns.push(makeTurn("user", "u-orig", reportText.trim() + "\n\n[NEXUS delivery: " + reportId + "]"));
       turns.push(makeTurn("assistant", "a-orig", replyJson));
@@ -537,6 +555,15 @@ function runTabSession(phase, initialStorage = {}) {
 (async () => {
   // Tab 1: clicks ONCE, ChatGPT does not reflect turn within idleLimit -> defers cleanly WITHOUT resending or demanding manual UI click
   const tab1 = runTabSession("initial_slow_uncertain");
+  if (blocked) {
+    for(const state of ["STOP","PAUSE","CONTINUE"]){
+      tab1.decision(state);
+      await tab1.poll(0);
+      await tab1.poll(9000);
+      assert.equal(tab1.clicks(),0);
+    }
+    return;
+  }
   await tab1.poll(0);
   assert.equal(tab1.clicks(), 1);
 
@@ -553,13 +580,20 @@ function runTabSession(phase, initialStorage = {}) {
 })().catch(e => { console.error(e); process.exitCode = 1; });
 """
         _run_node(script, {
-            'baseUrl': f'http://127.0.0.1:{self.bridge.port}',
+            'blocked': blocked, 'baseUrl': f'http://127.0.0.1:{self.bridge.port}',
             'coordUrl': COORD_URL,
             'reportId': rid,
             'reportText': rep['text'],
             'replyJson': reply_json,
         }, timeout=30)
 
+        if blocked:
+            controls = [row[0] for row in self.store.db.execute(
+                "SELECT detail FROM events WHERE event='GUARD_CONTROL' ORDER BY rowid")]
+            self.assertEqual(controls, ['STOP','PAUSE','CONTINUE'])
+            self.assertEqual(rep, self.ap.pending_report)
+            self.assertFalse(self.store.get_setting('delivery_intent:'+rid))
+            return
         # Verify server reconciled NZ-LATE -> REPORTED and imported NZ-NEXT once without manual action
         self.assertEqual(self.store.get('NZ-LATE')['state'], 'REPORTED')
         self.assertIsNotNone(self.store.get('NZ-NEXT'))
@@ -665,7 +699,7 @@ const {jsPath} = JSON.parse(fs.readFileSync(0, "utf8"));
 const src = fs.readFileSync(jsPath, "utf8");
 const hooks = src.replace(
   "  setTimeout(createBar, 1500);",
-  "  globalThis.testHooks = { sendAndWaitForReply, composerDraftMatches, verifyDeliveredTurn };"
+  "  guardEpoch='a'.repeat(64); globalThis.testHooks = { sendAndWaitForReply, composerDraftMatches, verifyDeliveredTurn };"
 );
 
 for (const [mid, did, rawPrompt] of [
@@ -718,7 +752,8 @@ for (const [mid, did, rawPrompt] of [
     createTextNode: (t) => ({ nodeType: 3, nodeValue: t }),
     querySelector: sel => sel === "#prompt-textarea" ? composer : null,
     querySelectorAll: sel => {
-      if (sel.includes("model-switcher-dropdown-button")) return [{innerText:"Instant"}];
+      if (sel.includes("model-switcher-dropdown-button") || sel.startsWith('[data-testid="reasoning-effort"]'))
+        return [{tagName:"BUTTON",getAttribute:k=>({"aria-pressed":"true","aria-controls":"prompt-textarea"})[k],innerText:sel.includes("reasoning-effort")?"Instant":"Instant"}];
       if (sel === '[data-message-author-role="user"]') return turns.filter(t => t.getAttribute("data-message-author-role") === "user");
       if (sel.includes("data-message-author-role")) return turns;
       return [];
@@ -738,7 +773,7 @@ for (const [mid, did, rawPrompt] of [
     setTimeout: (fn, ms) => { now += Number(ms || 0); Promise.resolve().then(fn); return 1; },
     clearTimeout() {},
     fetch: async (url) => {
-      if (url.endsWith("/api/autopilot/send_intent")) return { json: async () => ({ ok: true, granted: true }) };
+      if (url.endsWith("/api/autopilot/send_intent")) return { json: async () => ({ ok: true, granted: true, guard:{allowed:true,version:"0.9.23.0",caps:"r1.atomic.instant.control",epoch:"a".repeat(64)} }) };
       if (url.includes("/api/autopilot/poll?")) return { json: async () => ({ ok: true }) };
       throw Error("Unexpected fetch: " + url);
     },

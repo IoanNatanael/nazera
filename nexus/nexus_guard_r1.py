@@ -1,0 +1,140 @@
+"""NX-220-R1. One local coordinator/store owns all quota domains.
+Trusted read-only evidence enters only through the local observer, never HTTP.
+"""
+import hashlib
+import json
+import re
+import time
+
+from aml.operation_actions import coordinator_execution_paused
+
+VERSION = '0.9.23.0'
+CAPS = 'r1.atomic.instant.control'
+LIMITS = {'UNKNOWN', 'EXHAUSTED', 'LOCKED', 'CREDITS', 'UPGRADE', 'TEMPORARY'}
+REASONS = LIMITS | {'SELECTOR', 'IDENTITY', 'MODEL_CHANGED', 'REASONING',
+                    'UI_UNAVAILABLE', 'STORAGE_UNKNOWN', 'RECHECK_REQUIRED'}
+
+
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+class DomainGuard:
+    def __init__(self, store, clock=time.time):
+        self.store, self.clock = store, clock
+        self.observer = None
+        self.bindings = {}
+
+    def bind(self, url, domain):
+        """Trusted provisioning only. Rebind requires a new service and fresh evidence."""
+        if not re.fullmatch(r'D[1-9][0-9]{0,5}', domain):
+            raise ValueError('unverified domain')
+        with self.store._lock:
+            if self.bindings.setdefault(url, domain) != domain:
+                raise ValueError('domain switch denied')
+
+    def submitted(self, url, action):
+        with self.store._lock:
+            key = 'guard_r1:' + self.bindings.get(url, 'unknown')
+            state = json.loads(self.store.get_setting(key, '{}'))
+            if action and state.get('busy_id') == digest(action):
+                state.pop('busy_until', None)
+                state.pop('busy_id', None)
+                self.store.set_setting(key, json.dumps(state))
+
+    def check(self, url, proof, *, attempt=None, rotation_origin=None):
+        with self.store._lock:
+            try:
+                return self._check(url, proof if type(proof) is dict else {}, attempt, rotation_origin)
+            except Exception:
+                # A guard storage failure must veto sends without breaking inbound polls.
+                return dict(allowed=False, reason='GUARD_ERROR')
+
+    def _check(self, url, proof, attempt, rotation_origin):
+        db = self.store
+        now = self.clock()
+        domain = self.bindings.get(url)
+        key = 'guard_r1:' + (domain or 'unknown')
+        state = json.loads(db.get_setting(key, '{}'))
+        local = key + ':' + digest(url or '')
+        prior = json.loads(db.get_setting(local, '{}'))
+        control = digest(db.get_setting('coordinator_last_receipt', '') or '')
+        paused = coordinator_execution_paused(db)
+        version = proof.get('bridge_version')
+        compatible = (version == VERSION and proof.get('caps') == CAPS
+                      and proof.get('schema') == 'reasoning_guard_v1')
+        model = proof.get('model', '')
+        if not isinstance(model, str) or not re.fullmatch(r'(?:(?:chatgpt|gpt-5(?:\.\d+)?) )?instant', model):
+            model = 'unknown'
+        reason = proof.get('reason')
+        if not isinstance(reason, str) or reason not in REASONS | {'OK'}:
+            reason = 'UNKNOWN'
+        quota = proof.get('quota')
+        if not isinstance(quota, str) or quota not in LIMITS | {'NO_VISIBLE_LIMIT'}:
+            quota = 'UNKNOWN'
+        try:
+            fresh = 0 <= now - int(proof.get('checked', 0))/1000 <= 5
+        except (TypeError, ValueError, OverflowError):
+            fresh = False
+        why = None
+        if not domain or (rotation_origin and self.bindings.get(rotation_origin) != domain):
+            why = 'IDENTITY'
+        elif not compatible:
+            why = 'INCOMPATIBLE'
+        elif not fresh or proof.get('origin') != url:
+            why = 'STALE'
+        elif quota in LIMITS:
+            why = quota
+            state.update(block=quota, since=state.get('since', now), last_limit=now,
+                         retry=now+5, delay=5, revision=state.get('revision', 0)+1)
+        elif paused:
+            why = 'CONTROL'
+        elif reason not in ('OK', 'RECHECK_REQUIRED') or model == 'unknown':
+            why = reason if reason != 'OK' else 'SELECTOR'
+        elif (proof.get('reasoning') != 'instant' or
+              (reason == 'OK' and (proof.get('confidence') != 'UI_ONLY' or proof.get('ui') != 'yes'))):
+            why = 'INVALID_UI'
+        elif now < state.get('retry', 0):
+            why = 'BACKOFF'
+        else:
+            # Observer is a trusted, nonblocking local snapshot reader. No probe.
+            try:
+                obs = self.observer(url, domain) if self.observer else None
+                stamp = obs['at']
+                positive = (obs['url'] == url and obs['domain'] == domain and
+                            obs['available'] is True and type(stamp) in (float, int) and
+                            0 <= self.clock()-stamp <= 10 and stamp > state.get('last_limit', -1))
+            except Exception:
+                positive = False
+            if not positive:
+                why = 'NO_EVIDENCE'
+                delay = min(300, state.get('delay', 2.5)*2)
+                state.update(retry=now+delay, delay=delay, since=state.get('since', now),
+                             block=why, last_limit=now, revision=state.get('revision', 0)+1)
+                db.log(None, 'GUARD_RETRY', f'{domain} wait={delay}')
+            elif state.get('block'):
+                db.log(None, 'GUARD_RECOVER', f'{domain} standby_s={max(0,int(now-state["since"]))}')
+                state = dict(revision=state['revision']+1)
+        if paused:
+            why = 'CONTROL'
+        epoch = digest(str(domain)+':'+str(state.get('revision',0))+':'+control+':'+url+':'+model)
+        if attempt is not None and not why:
+            if (not attempt or proof.get('epoch') != epoch or proof.get('target') != attempt
+                    or proof.get('origin') != url or reason != 'OK'):
+                why = 'STALE_GRANT'
+            elif rotation_origin and state.get('busy_id') == digest(attempt):
+                pass  # same reservation, independent one-shot extension fence
+            elif state.get('busy_until', 0) > now:
+                why = 'BUSY'
+            else:
+                state.update(busy_until=now+5, busy_id=digest(attempt))
+        label = version if isinstance(version, str) and re.fullmatch(r'[0-9]{1,4}(?:[.][0-9]{1,4}){2,3}', version) else 'unknown'
+        event = dict(reason=why or 'READY', model=model, version=label,
+                     paused=paused)
+        if prior.get('event') != event:
+            elapsed = max(0, int(now-prior.get('since',now)))
+            db.log(None, 'GUARD_CHANGE', json.dumps(dict(event, domain=domain, previous_seconds=elapsed)))
+            db.set_setting(local, json.dumps(dict(event=event, since=now)))
+        if domain and db.get_setting(key) != json.dumps(state):
+            db.set_setting(key, json.dumps(state))
+        return dict(allowed=not why, reason=why, epoch=epoch, caps=CAPS, version=VERSION)

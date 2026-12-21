@@ -334,7 +334,8 @@ class F04CodexWindowsSandboxTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td, \
              patch.object(no, "find_codex", return_value="codex.exe"), \
              patch.object(no, "os", SimpleNamespace(name="nt", environ=no.os.environ)):
-            no.run_codex_mission("Check file", workspace=td, sandbox="workspace-write", runner=fake_runner)
+            no.run_codex_mission("Check file", workspace=td, sandbox="workspace-write", runner=fake_runner,
+                                 policy_store=SimpleNamespace(get_setting=lambda *args: "ALLOW"))
 
         args = captured["args"]
         self.assertIn("--ignore-user-config", args)

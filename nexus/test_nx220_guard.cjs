@@ -5,18 +5,18 @@ const test = require("node:test");
 const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const source = fs.readFileSync(path.join(__dirname,"browser_bridge/content.js"),"utf8")
-  .replace("  setTimeout(createBar, 1500);", "  globalThis.guard = {observeGuard, guardClock};");
+  .replace("  setTimeout(createBar, 1500);", "  globalThis.guard = {observeGuard, guardClock, positiveEvidence};");
 const page = "https://chatgpt.com/c/fixture";
 function fixture() {
   const storage = new Map();
-  const state = {now:0, models:["Instant"], levels:[], notices:[], editor:{closest:()=>null}};
+  const state = {now:0, models:["Instant"], levels:["Instant"], notices:[], editor:{closest:()=>null}};
   const ctx = {URL, location:{href:page}, performance:{now:()=>state.now}, Date:{now:()=>state.now},
     sessionStorage:{getItem:k=>storage.get(k), setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
     document:{
       querySelector:s=>s==="#prompt-textarea" ? state.editor : null,
       querySelectorAll:s=>(s.includes("model-switcher") ? state.models :
         s.startsWith('[data-testid="reasoning-effort"]') ? state.levels :
-        s.includes("alertdialog") ? state.notices : []).map(x=>typeof x==="string"?{innerText:x}:x)
+        s.includes("alertdialog") ? state.notices : []).map(x=>typeof x==="string"?{innerText:x,tagName:"BUTTON",getAttribute:k=>({"aria-pressed":"true","aria-controls":"prompt-textarea"})[k]}:x)
     }};
   vm.runInNewContext(source,ctx);
   return Object.assign(state,{ctx, read:(...args)=>ctx.guard.observeGuard(page,...args), clock:ctx.guard.guardClock});
@@ -35,7 +35,7 @@ for (const level of ["Medium","High","Extra High","Pro","Thinking","Auto","Foart
     const f=fixture();
     f.levels=[level];
     assert.equal(f.read().block_reason,"REASONING");
-    f.levels=[];
+    f.levels=["Instant"];
     assert.equal(f.read().admitted,false);
   });
 }
@@ -60,7 +60,8 @@ test("quota signals, ambiguous notice and opaque reset",()=>{
   assert.equal(f.read().admitted,false);
   f.notices=[];
   assert.equal(f.read().block_reason,"RECHECK_REQUIRED");
-  assert.equal(f.read(null,false,true).admitted,true);
+  assert.equal(f.read(null,false,true).admitted,false);
+  assert.equal(f.read(null,false,f.ctx.guard.positiveEvidence).admitted,true);
   assert.equal(f.clock.unobserved_ms,86400000);
 });
 test("message content cannot act as a quota banner",()=>{
@@ -73,7 +74,7 @@ test("six synthetic hours with a 30 minute hold and an explicit recheck",()=>{
   for(let second=0;second<=21600;second+=3){
     f.now=second*1000;
     f.notices=second>=7200 && second<8700?["Quota reached"]:[];
-    const obs=f.read(null,false,second===9000);
+    const obs=f.read(null,false,second===9000 && f.ctx.guard.positiveEvidence);
     assert.equal(obs.admitted,second<7200 || second>=9000);
     if(second<21600 && obs.admitted) ready++;
   }
@@ -81,4 +82,18 @@ test("six synthetic hours with a 30 minute hold and an explicit recheck",()=>{
   assert.equal(f.clock.ready_ms,19800000);
   assert.equal(f.clock.standby_ms,1800000);
   assert.equal(f.clock.unobserved_ms,0);
+});
+test("R1 rejects unbound, contradictory, translated and disabled selector fixtures",()=>{
+  const attrs={"aria-controls":"prompt-textarea","aria-pressed":"true"};
+  for(const change of [{"aria-pressed":"false"},{"aria-controls":"other"},{"aria-label":"Unknown"},
+                       {title:"Raționament mediu"},{"data-model":"other"},{"data-value":"Auto"}]){
+    const f=fixture();
+    f.models=[{innerText:"Instant",tagName:"BUTTON",getAttribute:k=>({...attrs,...change})[k]}];
+    assert.equal(f.read().admitted,false);
+  }
+  for(const setup of [f=>f.levels=[],f=>f.editor.closest=s=>s.includes("inert")?{}:null,
+                      f=>f.editor.getAttribute=k=>k==="contenteditable"?"false":null,
+                      f=>f.models=[{innerText:"Instant"}]]) {
+    const f=fixture();setup(f);assert.equal(f.read().admitted,false);
+  }
 });

@@ -256,6 +256,8 @@ class OrchestratorStore:
             if col not in cols:
                 self.db.execute(f'ALTER TABLE missions ADD COLUMN {col} {col_def}')
         self.artifacts = ArtifactStore(self.db, self.root)
+        if os.environ.get('NEXUS_PRIMARY_CODEX_MANUAL', 'ALLOW').strip().upper() != 'ALLOW':
+            self.set_setting('manual_codex_policy', 'DENY')
 
     def recover_after_restart(self):
         """NX-09: Mark any in-flight missions from a crashed run as BLOCKED/UNCERTAIN (never auto-redispatch)."""
@@ -798,6 +800,9 @@ class OrchestratorStore:
                     seq=old_receipt.get('authority_seq',0)
                     if type(seq) is not int or seq<0:
                         seq=0
+                    if control in ('STOP','PAUSE','CONTINUE','RESUME_EXISTING_WORK'):
+                        self.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
+                                        (time.time(), None, 'GUARD_CONTROL', control))
                     payload=dict(info,receipt_hash=decision_digest,report_id=rid,
                                  control_status=control,roadmap_complete=complete,authority_seq=seq+1)
                     self.db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -1901,9 +1906,10 @@ def _stop_codex_process(child, pid_file=None):
 _AUTOPILOT_CODEX = object()
 
 
-def manual_codex_allowed():
+def manual_codex_allowed(store=None):
     """Operator setting inherited at launch. Unknown values deny manual dispatch."""
-    return os.environ.get('NEXUS_PRIMARY_CODEX_MANUAL', 'ALLOW').strip().upper() == 'ALLOW'
+    return (os.environ.get('NEXUS_PRIMARY_CODEX_MANUAL', 'ALLOW').strip().upper() == 'ALLOW'
+            and store is not None and store.get_setting('manual_codex_policy', 'DENY') == 'ALLOW')
 
 
 def run_codex_mission(
@@ -1922,9 +1928,10 @@ def run_codex_mission(
     profile=None,
     event_callback=None,
     _dispatch=None,
+    policy_store=None,
 ):
     """Execute a mission through Codex CLI, optionally using the configured NVIDIA profile."""
-    if _dispatch is not _AUTOPILOT_CODEX and not manual_codex_allowed():
+    if _dispatch is not _AUTOPILOT_CODEX and not manual_codex_allowed(policy_store):
         raise PermissionError('Manual Codex blocked by operator policy')
     if sandbox not in VALID_SANDBOXES:
         raise ValueError(f'Sandbox invalid: {sandbox}')
@@ -3917,6 +3924,8 @@ class LocalBridgeServer:
         self.autopilot = autopilot
         if autopilot is not None:
             autopilot._bridge = self
+        from nexus_guard_r1 import DomainGuard
+        self.guard = DomainGuard(store)
         self._last_coord_hash = None
         self.dialogue = None
         self.tab_polls = {}
@@ -4128,6 +4137,14 @@ class LocalBridgeServer:
                     )
                     payload['coordinator_quiet'] = quiet_blocked
                     recovery_poll=qs.get('recovery_only')==['1']
+                    gate = {'allowed': False}
+                    if role and (not is_hb or 'caps' in qs):
+                        fields = {k: v[0] for k, v in qs.items() if len(v) == 1}
+                        gate = bridge.guard.check(tab_url, fields)
+                    payload['guard'] = gate
+                    if not gate['allowed']:
+                        qs['observe'] = ['1']
+                        qs['guard_hold'] = ['1']
                     if recovery_poll:
                         if auto_on:
                             payload['action']='recover_original'
@@ -4194,7 +4211,10 @@ class LocalBridgeServer:
                         if (rep and qs.get('guard_hold') == ['1'] and not rep.get('recovery_only')
                                 and not bridge.store.get_setting('delivery_intent:' + rep['id'])
                                 and not bridge.store.get_setting('report_reply:' + rep['id'])):
-                            payload.update(action='guard_standby')
+                            # Older clients have no guard_standby receiver.
+                            from nexus_guard_r1 import CAPS, VERSION as GUARD_VERSION
+                            current = qs.get('caps') == [CAPS] and qs.get('bridge_version') == [GUARD_VERSION]
+                            payload.update(action='guard_standby' if current else 'watch_coordinator')
                         elif rep:
                             payload['recovery_only'] = bool(rep.get('recovery_only'))
                             saved = bool(bridge.store.get_setting('report_reply:' + rep['id']))
@@ -4224,12 +4244,12 @@ class LocalBridgeServer:
                                     nxt = candidate
                                     recovery_only = not proven_not_clicked(candidate)
                                     bridge.delivery_seen[aid] = time.time()
-                        if not active and not observe:
+                        if not active and not observe and gate['allowed']:
                             nxt = bridge.store.next_for_agent(role, claim=True)
                             if nxt and protocol == '0912':
                                 bridge.store.set_setting('delivery_protocol:' + nxt['attempt_id'], tab_url)
                         # A positively unclicked attempt waits for an available composer.
-                        if nxt and observe and proven_not_clicked(nxt):
+                        if nxt and observe and not recovery_only and not bridge.store.get_setting('delivery_intent:' + nxt['attempt_id']):
                             with bridge.store._lock:
                                 stage = 'GENERATION_ACTIVE' if hb_stage == 'GENERATION_ACTIVE' else 'WAITING_UI_READY'
                                 bridge.store._browser_seen[nxt['attempt_id']] = (time.time(), stage)
@@ -4780,9 +4800,13 @@ class LocalBridgeServer:
                                 original_url = bridge.store.get_setting('delivery_protocol:' + did)
                                 if original_url and original_url != url:
                                     raise ValueError('Conversația inițială a livrării nu corespunde.')
+                                gate = bridge.guard.check(url, body.get('guard') or {}, attempt=did)
+                                if not gate['allowed']:
+                                    self._send_json(200, dict(ok=True, granted=False, guard=gate))
+                                    return
                                 granted = bridge.store.claim_send_intent(did,url,
                                     report=ap.pending_report if mid==did and ap.pending_report and ap.pending_report['id']==did else None)
-                        self._send_json(200, {'ok': True, 'granted': granted})
+                        self._send_json(200, {'ok': True, 'granted': granted, 'guard': gate})
                         return
                     if parsed.path == '/api/autopilot/report_defer':
                         rep_id = str(body.get('report_id') or '').strip()

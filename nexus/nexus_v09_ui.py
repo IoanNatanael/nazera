@@ -32,7 +32,7 @@ from nexus_orchestrator import (
     find_codex,
     nemotron_authorization_error,
     persist_nemotron_event,
-    run_codex_mission,
+    run_codex_mission, manual_codex_allowed,
 )
 
 # Graphite & Mint Palette
@@ -923,6 +923,8 @@ def main():
     def manual_run_local():
         mid = selected_mission_id()
         m = store.get(mid)
+        if (m['agent'].startswith('CODEX') or m['agent']=='NEMOTRON') and not manual_codex_allowed(store):
+            raise PermissionError('Codex rezervat înainte de revendicare')
         if autopilot.enabled or m['state'] in ('DISPATCHED','RUNNING','VALIDATING') or m['source'] in ('ui:local_chat','chat_ui'):
             raise ValueError('Execuție manuală indisponibilă: Autopilot activ, misiune activă/incertă sau sesiune Chat.')
         if m['state'] in ('BLOCKED','FAILED') and not messagebox.askyesno('Încercare manuală', 'Ai reconciliat efectele anterioare înaintea unei noi încercări?', parent=app):
@@ -956,7 +958,7 @@ def main():
                     else store.get_setting('nemotron_model', DEFAULT_NEMOTRON_MODEL)
                 )
                 res = run_codex_mission(
-                    m['prompt'], workspace=workspace, sandbox=sandbox,
+                    m['prompt'], policy_store=store, workspace=workspace, sandbox=sandbox,
                     model=nemo_model if m['agent'] == 'NEMOTRON' else (m.get('model') or 'default'),
                     reasoning=m.get('reasoning') or (
                         store.get_setting('nemotron_reasoning', 'default')

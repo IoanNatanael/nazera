@@ -245,7 +245,13 @@ def context(bridge, body, *, claim=False):
         _bind(r, body, url)
         current = bridge.desk.mapping().get(r['role'])
         stage = body.get('stage','context')
+        gate = {'allowed': False}
+        if url == r['project_url']:
+            gate = bridge.guard.check(url, body.get('guard') or {},
+                rotation_origin=r['old_url'])
         allowed = _mutation_allowed(bridge,r['role'])
+        if url == r['project_url'] and not gate['allowed']:
+            allowed = False
         if r.get('done'):
             if claim or url != r['new_url'] or current != url:
                 raise ValueError('Transfer deja finalizat sau asociere schimbată.')
@@ -300,6 +306,9 @@ def context(bridge, body, *, claim=False):
                 raise ValueError('Identificator de acțiune invalid.')
             if r.get('action_id') and r['action_id'] != action:
                 raise ValueError('Altă acțiune de inițializare este deja rezervată.')
+            gate = bridge.guard.check(url, body.get('guard') or {}, attempt=action, rotation_origin=r['old_url'])
+            if not gate['allowed']:
+                raise ValueError('Rotation guard denied')
             if not r.get('intent'):
                 r.update(intent=time.time(),action_id=action)
             # Same grant may be read again; the bound extension holds the
@@ -315,6 +324,7 @@ def context(bridge, body, *, claim=False):
             r['action_fenced'] = r.get('action_fenced') or time.time()
         elif stage == 'submitted':
             _observe(r,body,url)
+            bridge.guard.submitted(r['project_url'], r.get('action_id'))
         elif stage == 'diagnostic':
             code=body.get('code')
             if code not in ('SEND_DRAFT_MISMATCH','SEND_COMPOSER_MISSING','SEND_UI_BUSY',
@@ -330,7 +340,7 @@ def context(bridge, body, *, claim=False):
             raise ValueError('Etapă invalidă.')
         if before != json.dumps(r,sort_keys=True):
             _save(store,r)
-        return dict(ok=True,granted=granted,allowed=allowed,sent=bool(r.get('submitted')),
+        return dict(ok=True,guard=gate,granted=granted,allowed=allowed,sent=bool(r.get('submitted')),
                     intent=bool(r.get('intent')),legacy=legacy,action_id=r.get('action_id'),
                     mapping_committed=registered,
                     prompt=r['prompt'],ack=r['ack'],title=r['role'])

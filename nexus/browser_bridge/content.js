@@ -355,11 +355,11 @@
     return Boolean(assistant && assistant === latestAssistant() && text && ev.ready && !ev.active);
   }
 
-  function completionEvidence(assistant) {
+  function completionEvidence(assistant, reception = false) {
     const generating = isGenerating();
     const reasoning = isReconnectingOrReasoning();
     const dialog = hasBlockingDialog();
-    const active = generating || reasoning || dialog;
+    const active = generating || reasoning || (dialog && !reception);
     const copyCount = turnControls(assistant, COPY_SELECTOR).length;
     const feedbackCount = turnControls(assistant, FEEDBACK_SELECTOR).length;
     const hasCopy = copyCount > 0;
@@ -937,6 +937,24 @@
       (notices.length ? "UNKNOWN" : "NO_VISIBLE_LIMIT"), reset_display:reset?.[1] || null};
   }
 
+  const positiveEvidence = Symbol("local verified observation");
+  const requiredCaps = "r1.atomic.instant.control";
+  let guardEpoch = "";
+  function negotiated(g) {
+    return g?.allowed === true && g.version === BRIDGE_VERSION && g.caps === requiredCaps &&
+      typeof g.epoch === "string" && /^[a-f0-9]{64}$/.test(g.epoch);
+  }
+  function guardPacket(obs, target = "") {
+    return {bridge_version:BRIDGE_VERSION,caps:requiredCaps,epoch:guardEpoch,target,
+      schema:obs.schema, reasoning:obs.reasoning, confidence:obs.confidence,
+      ui:obs.admitted ? "yes" : "no",
+      model:obs.model || "unknown",reason:obs.block_reason || "OK",checked:obs.checked_at,
+      quota:obs.quota_state,origin:obs.conversation};
+  }
+  function guardQuery(obs) {
+    return Object.entries(guardPacket(obs)).map(([k,v])=>k+"="+encodeURIComponent(v)).join("&");
+  }
+
   function observeGuard(expected, previous = null, rotation = false, acknowledge = false) {
     const page = normalizeConversationUrl(location.href || rotationURL());
     const identity = page === expected && (rotation
@@ -949,24 +967,41 @@
     const label = models.length === 1 ? guardText(models[0]) : "";
     const risk = /\b(extra[ -]?high|very high|foarte ridicata|xhigh|high|ridicata|medium|medie|pro|thinking|gandire|auto)\b/.exec(signals);
     const instant = /^(?:(?:chatgpt|gpt-5(?:\.\d+)?) )?instant$/.test(label);
-    const conflicting = labels.slice(1,3).some(value => value && /instant|gpt[- ]?\d/i.test(value) &&
-      ![label, "instant", "model selector, current model is "+label].includes(value.toLowerCase().trim()));
+    const conflicting = [...models,...efforts].some(n => {
+      const attr = key => n.getAttribute?.(key);
+      if (!enabled(n) || n.closest?.('[disabled], [inert], [aria-disabled="true"]') ||
+          attr("aria-controls") !== "prompt-textarea" || attr("aria-pressed") !== "true" ||
+          !(n.tagName === "BUTTON" || attr("role") === "button")) return true;
+      return ["aria-label","title","data-model","data-value","aria-valuetext","data-reasoning"]
+        .some(key => attr(key) != null && attr(key).trim().toLowerCase() !== guardText(n));
+    });
     const quota = quotaSignal(guardNotices());
     const editor = findComposer();
     const reason = !identity ? "IDENTITY" : models.length !== 1 ? "SELECTOR" :
-      risk ? "REASONING" : conflicting || !instant || efforts.length > 1 || efforts.some(n=>guardText(n)!=="instant") ? "UNKNOWN" :
+      risk ? "REASONING" : conflicting || !instant || efforts.length !== 1 || efforts.some(n=>guardText(n)!=="instant") ? "UNKNOWN" :
       previous && label !== previous ? "MODEL_CHANGED" :
       quota.quota_state !== "NO_VISIBLE_LIMIT" ? quota.quota_state :
-      !enabled(models[0]) || !enabled(editor) || editor.readOnly ? "UI_UNAVAILABLE" : null;
+      !enabled(models[0]) || !enabled(editor) || editor.readOnly ||
+      editor.closest?.('[disabled], [inert], [aria-disabled="true"], [contenteditable="false"], [aria-readonly="true"]') ||
+      editor.getAttribute?.("contenteditable")==="false" || document.querySelector("#prompt-textarea") !== editor ? "UI_UNAVAILABLE" : null;
     let block = reason;
     try {
       const limit = quota.quota_state !== "NO_VISIBLE_LIMIT";
       if (limit || reason === "MODEL_CHANGED" || reason === "REASONING" ||
           (previous && ["SELECTOR", "UNKNOWN"].includes(reason))) {
         const hold = limit ? quota.quota_state : reason;
-        if (sessionStorage.getItem(guardHold) !== hold) sessionStorage.setItem(guardHold, hold);
+        if (sessionStorage.getItem(guardHold) !== hold) {
+          sessionStorage.removeItem(guardHold+":review");
+          sessionStorage.setItem(guardHold, hold);
+        }
       }
-      if (acknowledge && !reason && !screenBusy() && !composerText()) sessionStorage.removeItem(guardHold);
+      if (acknowledge === positiveEvidence && !reason && !screenBusy() && !composerText()) {
+        const hold = sessionStorage.getItem(guardHold);
+        if (!["REASONING","MODEL_CHANGED","SELECTOR"].includes(hold) || sessionStorage.getItem(guardHold+":review")==="1") {
+          sessionStorage.removeItem(guardHold);
+          sessionStorage.removeItem(guardHold+":review");
+        }
+      }
       if (!block && sessionStorage.getItem(guardHold)) block = "RECHECK_REQUIRED";
     } catch (_) { block = "STORAGE_UNKNOWN"; }
     const now = performance.now();
@@ -1343,7 +1378,7 @@
   async function sendHeartbeat(stage, missionId, deliveryId = "") {
     try {
       const observation = await apiJson(
-        `/api/autopilot/poll?url=${encodeURIComponent(location.href)}&heartbeat=1&stage=${encodeURIComponent(stage || "")}&mission_id=${encodeURIComponent(missionId || "")}&delivery_id=${encodeURIComponent(deliveryId)}${diagnosticParam()}`
+        `/api/autopilot/poll?url=${encodeURIComponent(location.href)}&heartbeat=1&${guardQuery(observeGuard(normalizeConversationUrl(location.href)))}&stage=${encodeURIComponent(stage || "")}&mission_id=${encodeURIComponent(missionId || "")}&delivery_id=${encodeURIComponent(deliveryId)}${diagnosticParam()}`
       );
       livePreviewEnabled = observation?.live_preview === true;
       return observation;
@@ -1478,21 +1513,23 @@
         // verified, immediately before the single submit action.
         let permitGranted = true;
         let intentClaimed = false;
+        let requestedAt = null;
         let clickAttempted = false;
         let sendDiagnostic = { code: "SEND_UNKNOWN", deliveryState: DELIVERY_STATES.NOT_ATTEMPTED };
         const sendFence = {
           beforeClick: async () => {
             sessionStorage.setItem(intentKey, "permit-requested");
+            requestedAt = performance.now();
             const permit = await apiJson("/api/autopilot/send_intent", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ delivery_id: deliveryId, mission_id: missionId, conversation_url: location.href }),
+              body: JSON.stringify({ delivery_id: deliveryId, mission_id: missionId, conversation_url: location.href, guard:guardPacket(observeGuard(deliveryOrigin,protectedModel),deliveryId) }),
             });
             if (!permit?.ok) {
               sessionStorage.removeItem(intentKey);
               throw new Error(permit?.error || "Permisiunea de trimitere nu a fost confirmată");
             }
-            if (!permit.granted) {
+            if (!permit.granted || !negotiated(permit.guard) || permit.guard.epoch !== guardEpoch) {
               permitGranted = false;
               return false;
             }
@@ -1511,7 +1548,7 @@
           sentOk = await clickSendButton(
             prompt,
             (diagnostic) => { sendDiagnostic = diagnostic; },
-            () => observeGuard(deliveryOrigin, protectedModel).admitted,
+            () => (requestedAt === null || performance.now()-requestedAt < 5000) && observeGuard(deliveryOrigin, protectedModel).admitted,
             sendFence
           );
         } catch (preClickErr) {
@@ -1810,6 +1847,9 @@
   }
 
   async function rotationPost(action, data) {
+    if (data.page_url && data.page_url === data.project_url) {
+      data.guard = guardPacket(observeGuard(data.page_url,null,true),data.action_id);
+    }
     const result = await apiJson("/api/chat/" + action, {
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)
     });
@@ -2105,7 +2145,9 @@
           await diagnostic(state.legacy?"LEGACY_SEND_UNKNOWN":"SEND_ATTEMPT_UNKNOWN");
           return true; // no replay on ambiguous click, even with an intact draft
         }
-        if(!state.allowed) {status("Transfer suspendat prin control operațional.");return true;}
+        guardEpoch = negotiated(state.guard) ? state.guard.epoch : "";
+        if(guardEpoch) observeGuard(page,null,true,positiveEvidence);
+        if(!guardEpoch || !state.allowed) {status("Transfer suspendat prin control operațional.");return true;}
         const guard = observeGuard(r.project_url, null, true);
         if(!guard.admitted) {status("NX220 · "+guard.block_reason);return true;}
         if(Date.now()<sendRetryAt) return true;
@@ -2144,8 +2186,9 @@
               if(current.send_state!=="attempted" || !current.rotation ||
                  ["rotation_id","binding","role","old_url","project_url"].some(k=>current.rotation[k]!==r[k]) ||
                  !rotationBlank(page,state.prompt)) return false;
+              const checkStart=performance.now();
               const final=await post("context");
-              return final.allowed===true && !final.done && !final.sent && !final.legacy &&
+              return performance.now()-checkStart < 5000 && negotiated(final.guard) && final.guard.epoch===guardEpoch && final.allowed===true && !final.done && !final.sent && !final.legacy &&
                 final.action_id===r.binding && final.prompt===state.prompt &&
                 rotationBlank(page,state.prompt);
             },
@@ -2276,6 +2319,8 @@
       if (!event.isTrusted || busy || polling) return;
       const page = normalizeConversationUrl(location.href);
       const result = observeGuard(page, null, page.endsWith("/project"), true);
+      if (result.block_reason === "RECHECK_REQUIRED" && !screenBusy() && !composerText())
+        sessionStorage.setItem(guardHold+":review","1");
       statusLbl.textContent = "NX220 · " + (result.block_reason || "Instant UI");
     });
     bar.appendChild(recheck);
@@ -2494,10 +2539,12 @@
 
     let candidateSince = 0;
     async function watchCoordinator() {
-      if (screenBusy()) { candidateHash = ""; candidateStableTicks = 0; statusLbl.textContent = "Coordonator in asteptare: protectia busy este activa (generare/rationament/dialog); fara citirea raspunsului"; return true; }
+      if ((isGenerating() || isReconnectingOrReasoning())) { candidateHash = ""; candidateStableTicks = 0; statusLbl.textContent = "Coordonator in asteptare: protectia busy este activa (generare/rationament/dialog); fara citirea raspunsului"; return true; }
+      const source = latestUserDelivery();
+      if (source && sessionStorage.getItem("nexus_sent:"+location.pathname+":"+source)) return true;
       const assistant = latestAssistant();
       const cur = lastAssistantText();
-      const ev = completionEvidence(assistant);
+      const ev = completionEvidence(assistant, true);
       // When ChatGPT has moved the action row beyond the turn wrapper, an
       // idle, ready composer plus an unchanged latest reply is a slower,
       // coordinator-only fallback. Workers retain the strict Copy/Feedback gate.
@@ -2514,8 +2561,8 @@
       if (candidate !== candidateHash) { candidateHash = candidate; candidateSince = performance.now(); candidateStableTicks = 1; statusLbl.textContent = stableFallback ? "Verific răspunsul fără Copy timp de 30s" : "Verific stabilitatea deciziei"; return true; }
       candidateStableTicks++;
       if (candidateStableTicks < 2 || performance.now() - candidateSince < stableMs) return true;
-      const finalEvidence = completionEvidence(assistant);
-      if (screenBusy() || assistant !== latestAssistant() || cur !== lastAssistantText() ||
+      const finalEvidence = completionEvidence(assistant, true);
+      if ((isGenerating() || isReconnectingOrReasoning()) || assistant !== latestAssistant() || cur !== lastAssistantText() ||
           !(stableFallback ? manualCoordinatorFallback(finalEvidence, assistant, cur) : finalEvidence.complete)) return true;
       const j = await apiJson("/api/coordinator/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: cur, dedup: true, structured_only: true, conversation_url: location.href, source_delivery: latestUserDelivery(), msg_id: messageId(assistant) }) });
       if (j?.deferred_reply) {
@@ -2670,8 +2717,11 @@
         const delivery = !occupied && latestAssistant() ? latestUserDelivery() : "";
         const target = /^(REP|SYNC)-[A-Za-z0-9_-]{1,64}$/.test(delivery) && !inspected.has(delivery)
           ? delivery : "";
-        const data = await apiJson(`/api/autopilot/poll?scan_reports=${scan ? 1 : 0}&history_target=${encodeURIComponent(target)}&bridge_version=${BRIDGE_VERSION}&guard_hold=${admission.admitted ? 0 : 1}&chat_limit=${limited ? 1 : 0}&report_checks=${encodeURIComponent(checks)}&url=${encodeURIComponent(page)}&resume_attempt=${encodeURIComponent(attempt)}&recover_active=1&protocol=0912&observe=${occupied || !admission.admitted ? 1 : 0}&stage=${stage}${diagnosticParam()}`);
+        const data = await apiJson(`/api/autopilot/poll?scan_reports=${scan ? 1 : 0}&history_target=${encodeURIComponent(target)}&${guardQuery(admission)}&guard_hold=${admission.admitted ? 0 : 1}&chat_limit=${limited ? 1 : 0}&report_checks=${encodeURIComponent(checks)}&url=${encodeURIComponent(page)}&resume_attempt=${encodeURIComponent(attempt)}&recover_active=1&protocol=0912&observe=${occupied || !admission.admitted ? 1 : 0}&stage=${stage}${diagnosticParam()}`);
         if (!data.ok || page !== location.href) return;
+        guardEpoch = negotiated(data.guard) ? data.guard.epoch : "";
+        if (guardEpoch && admission.block_reason === "RECHECK_REQUIRED")
+          observeGuard(normalizeConversationUrl(page), null, false, positiveEvidence);
         reportChecks.clear();
         livePreviewEnabled = data.live_preview === true;
 
@@ -2679,6 +2729,14 @@
         if (!data.autopilot) {
           lateCandidates.clear(); recoveryWait = null; scanUntil = scanAfter = 0;
           statusLbl.textContent = "Autopilot OFF";
+          return;
+        }
+        if (data.role === "COORDONATOR" && (data.action === "guard_standby" ||
+            (data.action === "watch_coordinator" && (!guardEpoch || data.control_paused)) ||
+            (data.action === "send_report" && !data.intent_saved && !data.reply_saved &&
+             !data.recovery_only && (!guardEpoch || data.control_paused || !admission.admitted)))) {
+          await watchCoordinator();
+          if (data.historical_reports?.length) await checkReportHistory(data.historical_reports,scanNow);
           return;
         }
         if (data.recovery_origins?.length && typeof chrome!=="undefined" && chrome.runtime?.sendMessage) {
@@ -2728,7 +2786,7 @@
 
         // Preserve read-only recovery even under a hold. Never promote an
         // observation poll to a fresh send after the async server roundtrip.
-        if ((!admission.admitted || data.control_paused) && data.action === "send_prompt" && !data.recovery_only) {
+        if ((!guardEpoch || !admission.admitted || data.control_paused) && data.action === "send_prompt" && !data.recovery_only) {
           statusLbl.textContent = "NX220 · " + admission.block_reason;
           return;
         }
@@ -2863,7 +2921,7 @@
           // A new Coordinator decision may arrive before the queued report has been sent.
           // Process it first rather than overwrite/ignore it.
           if (!matched && !sessionStorage.getItem(reportIntent) && !data.intent_saved) {
-            if (!admission.admitted || data.control_paused) {
+            if (!guardEpoch || !admission.admitted || data.control_paused) {
               statusLbl.textContent = "NX220 · " + (admission.block_reason || "STOP/PAUSE");
               return;
             }

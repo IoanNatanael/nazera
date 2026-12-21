@@ -90,9 +90,9 @@ class NX212DeliveryReliabilityTests(unittest.TestCase):
     def test_01_bridge_version_is_coherent_0_9_22_7(self):
         manifest = json.loads(MANIFEST_JSON.read_text(encoding='utf-8'))
         content = CONTENT_JS.read_text(encoding='utf-8')
-        self.assertEqual(VERSION, '0.9.22.9')
-        self.assertEqual(manifest['version'], '0.9.22.9')
-        self.assertIn('const BRIDGE_VERSION = "0.9.22.9";', content)
+        self.assertEqual(VERSION, '0.9.23.0')
+        self.assertEqual(manifest['version'], '0.9.23.0')
+        self.assertIn('const BRIDGE_VERSION = "0.9.23.0";', content)
         self.assertNotIn('waitForSubmissionEffect', content)
         self.assertNotIn('fallbackTriggered', content)
 
@@ -110,7 +110,8 @@ const hooks = src.replace(
 );
 assert.notEqual(hooks, src);
 
-async function runLatencyCase(latencyMs, keepDraftUntilTurnMounts) {
+async function runLatencyCase(latencyMs, keepDraftUntilTurnMounts, change = "") {
+  let model = "Instant";
   let now = 1000;
   let clickCount = 0;
   let requestSubmitCount = 0;
@@ -136,6 +137,7 @@ async function runLatencyCase(latencyMs, keepDraftUntilTurnMounts) {
     getClientRects: () => [{}], closest: () => null, focus() {}, dispatchEvent() {},
     click() {
       clickCount++;
+      if (change === "after") model = "Thinking High";
       clickedAt = now;
       if (!keepDraftUntilTurnMounts) composer.value = "";
     },
@@ -169,6 +171,7 @@ async function runLatencyCase(latencyMs, keepDraftUntilTurnMounts) {
   const doc = {
     querySelector: sel => sel === "#prompt-textarea" ? composer : null,
     querySelectorAll: sel => {
+      if (sel.includes("model-switcher-dropdown-button")) return [{innerText:model}];
       maybeMountDelayedTurn();
       if (sel === '[data-message-author-role="user"]') return turns.filter(t => t.getAttribute("data-message-author-role") === "user");
       if (sel.includes("data-message-author-role")) return turns;
@@ -194,6 +197,7 @@ async function runLatencyCase(latencyMs, keepDraftUntilTurnMounts) {
     fetch: async (url, opts) => {
       if (url.endsWith("/api/autopilot/send_intent")) {
         intentCount++;
+        if (change === "before") model = "GPT-5 Instant";
         storage.set("last_did", JSON.parse(opts.body).delivery_id);
         return { json: async () => ({ ok: true, granted: true }) };
       }
@@ -202,11 +206,19 @@ async function runLatencyCase(latencyMs, keepDraftUntilTurnMounts) {
     },
   };
   vm.runInNewContext(hooks, ctx);
+  if (change === "before") {
+    await assert.rejects(ctx.testHooks.sendAndWaitForReply("Latency report", statusLbl, [], "REP-L", "REP-L", false), /RECOVERY_PENDING/);
+    assert.equal(clickCount, 0);
+    assert.equal(intentCount, 1);
+    assert.equal(storage.get("nexus:reasoning_guard_v1:hold"), "MODEL_CHANGED");
+    return;
+  }
   const res = await ctx.testHooks.sendAndWaitForReply("Latency report", statusLbl, [], "REP-L", "REP-L", false);
   assert.equal(clickCount, 1, "latency=" + latencyMs + " must click once");
   assert.equal(requestSubmitCount, 0);
   assert.equal(enterCount, 0);
   assert.equal(intentCount, 1);
+  if (change === "after") assert.equal(storage.get("nexus:reasoning_guard_v1:hold"), "REASONING");
   assert.equal(res.deliveryState, "DELIVERY_CONFIRMED");
   assert.equal(res.text, '{"status":"CONTINUE","missions":[]}');
 }
@@ -217,6 +229,8 @@ async function runLatencyCase(latencyMs, keepDraftUntilTurnMounts) {
   }
   // Delayed DOM where draft lingers visually for 10s before turn mounts
   await runLatencyCase(10000, true);
+  await runLatencyCase(2000, false, "before");
+  await runLatencyCase(2000, false, "after");
 })().catch(e => { console.error(e); process.exitCode = 1; });
 """
         _run_node(script, {}, timeout=45)
@@ -347,6 +361,7 @@ async function runAdverse(scenario) {
   const doc = {
     querySelector: sel => sel === "#prompt-textarea" ? composer : null,
     querySelectorAll: sel => {
+      if (sel.includes("model-switcher-dropdown-button")) return [{innerText:"Instant"}];
       if (sel.includes("reconnect") && reconnecting) return [{ innerText: "Reconnecting", getClientRects: () => [{}], closest: () => null, matches: () => false, querySelector: () => null, querySelectorAll: () => [] }];
       if (sel.includes("data-message-author-role")) return turns;
       return [];
@@ -477,6 +492,7 @@ function runTabSession(phase, initialStorage = {}) {
     getElementById: () => null,
     querySelector: sel => sel === "#prompt-textarea" ? composer : null,
     querySelectorAll: sel => {
+      if (sel.includes("model-switcher-dropdown-button")) return [{innerText:"Instant"}];
       if (sel === '[data-message-author-role="user"]') return turns.filter(t => t.getAttribute("data-message-author-role") === "user");
       if (sel.includes("data-message-author-role")) return turns;
       return [];
@@ -562,6 +578,14 @@ function runTabSession(phase, initialStorage = {}) {
         rep = self.ap.pending_report
         rid = rep['id']
 
+        for status in ("STOP", "PAUSE"):
+            self.store.set_setting("coordinator_last_receipt", json.dumps({"control_status": status}))
+            _, denied = self._http_post("/api/autopilot/send_intent", {
+                "delivery_id": rid, "mission_id": rid, "conversation_url": COORD_URL})
+            self.assertFalse(denied.get("granted"))
+            self.assertEqual(self.ap.pending_report, rep)
+            self.assertFalse(self.store.get_setting("delivery_intent:" + rid))
+        self.store.set_setting("coordinator_last_receipt", json.dumps({"control_status": "CONTINUE"}))
         barrier = threading.Barrier(2)
         def fire():
             barrier.wait(timeout=5)
@@ -694,6 +718,7 @@ for (const [mid, did, rawPrompt] of [
     createTextNode: (t) => ({ nodeType: 3, nodeValue: t }),
     querySelector: sel => sel === "#prompt-textarea" ? composer : null,
     querySelectorAll: sel => {
+      if (sel.includes("model-switcher-dropdown-button")) return [{innerText:"Instant"}];
       if (sel === '[data-message-author-role="user"]') return turns.filter(t => t.getAttribute("data-message-author-role") === "user");
       if (sel.includes("data-message-author-role")) return turns;
       return [];

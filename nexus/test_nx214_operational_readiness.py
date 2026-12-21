@@ -1,4 +1,5 @@
 """NX-214 focused regressions: F01 Browser Bridge 0.9.22.8, F02 Antigravity 1.6.1/1.5.32, F04 Codex Windows sandbox."""
+from types import SimpleNamespace
 import hashlib
 import json
 import os
@@ -129,9 +130,9 @@ process.stdout.write(JSON.stringify(res));
 class F01BrowserBridgeMarkdownTests(unittest.TestCase):
     def test_bridge_version_09228_coherent(self):
         manifest = json.loads(MANIFEST_JSON.read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.9.22.9")
-        self.assertEqual(ROTATION_VERSION, "0.9.22.9")
-        self.assertIn('const BRIDGE_VERSION = "0.9.22.9";', CONTENT_JS.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["version"], "0.9.23.0")
+        self.assertEqual(ROTATION_VERSION, "0.9.23.0")
+        self.assertIn('const BRIDGE_VERSION = "0.9.23.0";', CONTENT_JS.read_text(encoding="utf-8"))
 
     def test_markdown_anchor_rich_pill_multiple_links_and_mixed_text(self):
         res = _run_bridge_node("""
@@ -213,7 +214,7 @@ return {
   badOriginRejected: badOriginVerified === null,
 };
 """)
-        self.assertEqual(res["version"], "0.9.22.9")
+        self.assertEqual(res["version"], "0.9.23.0")
         self.assertTrue(res["verified"])
         self.assertTrue(res["histOk"])
         self.assertTrue(res["sentOk"])
@@ -332,7 +333,7 @@ class F04CodexWindowsSandboxTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td, \
              patch.object(no, "find_codex", return_value="codex.exe"), \
-             patch.object(no.os, "name", "nt"):
+             patch.object(no, "os", SimpleNamespace(name="nt", environ=no.os.environ)):
             no.run_codex_mission("Check file", workspace=td, sandbox="workspace-write", runner=fake_runner)
 
         args = captured["args"]

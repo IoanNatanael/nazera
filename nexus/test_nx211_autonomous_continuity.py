@@ -791,6 +791,7 @@ function runScenario(mode) {
   const doc = {
     querySelector: sel => sel === "#prompt-textarea" ? composer : null,
     querySelectorAll: sel => {
+      if (sel.includes("model-switcher-dropdown-button")) return [{innerText:"Instant"}];
       if (sel === '[data-message-author-role="user"]') return turns.filter(t => t.getAttribute("data-message-author-role") === "user");
       if (sel.includes("data-message-author-role")) return turns;
       return [];

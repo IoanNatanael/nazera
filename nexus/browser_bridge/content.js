@@ -1,6 +1,6 @@
 (() => {
   const BRIDGE = "http://127.0.0.1:8765";
-  const BRIDGE_VERSION = "0.9.22.9";
+  const BRIDGE_VERSION = "0.9.23.0";
   const DELIVERY_STATES = Object.freeze({
     NOT_ATTEMPTED: "NOT_ATTEMPTED",
     SUBMIT_ATTEMPTED: "SUBMIT_ATTEMPTED",
@@ -898,6 +898,91 @@
     return DELIVERY_STATES.SUBMIT_ATTEMPTED;
   }
 
+  // NX-220. Isolated-world UI observations only. Never infer provider routing.
+  const MODEL_SELECTOR = '[data-testid="model-switcher-dropdown-button"], [data-testid="model-selector"]';
+  const EFFORT_SELECTOR = '[data-testid="reasoning-effort"], [data-testid="thinking-level"]';
+  const NOTICE_SELECTOR = '[role="alert"], [role="dialog"], [role="alertdialog"], [role="status"], [data-testid*="limit"], [data-testid*="error"], [data-testid*="quota"]';
+  const guardClock = {ready_ms:0, standby_ms:0, unobserved_ms:0, last:null, ready:false};
+  const guardHold = "nexus:reasoning_guard_v1:hold";
+  let guardLast = null;
+
+  function guardNodes(selector) {
+    return [...document.querySelectorAll(selector)].filter(n => visible(n) &&
+      !n.closest?.(ANY_MSG_CONTAINER_SELECTOR + ', #nexus-v09-bar, [contenteditable="true"], textarea, [role="textbox"], [hidden], [aria-hidden="true"]'));
+  }
+
+  function guardText(node) {
+    return (node.innerText || node.textContent || node.getAttribute?.("aria-label") || "")
+      .normalize("NFKD").replace(/[\u0300-\u036f]/g,"").trim().replace(/\s+/g," ").toLowerCase();
+  }
+
+  function guardNotices() {
+    // Length exhaustion has a separate, authorized project handover. Never
+    // ignore a combined quota/length warning.
+    return guardNodes(NOTICE_SELECTOR).map(guardText).filter(t =>
+      !/^(?:you(?:'ve|’ve| have) reached (?:the )?maximum length for this conversation|maximum length for this conversation|ai atins lungimea maxima permisa pentru aceasta conversatie)[.!]?$/.test(t));
+  }
+
+  function quotaSignal(notices) {
+    const text = notices.join(" ");
+    const reset = text.match(/(?:resets?|try again|se reseteaza|reincearca|incearca din nou)\s+(?:at |in |la |dupa )?(\d{1,2}:\d{2}(?:\s?[ap]m)?|\d+\s?(?:hours?|hrs?|minutes?|mins?|ore|minute|h|m)\b)/i);
+    const patterns = [
+      ["EXHAUSTED", /usage limit|rate limit|reached.{0,30}limit|out of (?:messages|credits)|quota|limita de|atins.{0,24}limita|cota epuizata/],
+      ["CREDITS", /(?:buy|purchase|add|get|cumpara|achizition).{0,30}credit/],
+      ["UPGRADE", /upgrade|treci la|actualizeaza planul/],
+      ["LOCKED", /locked|blocked|disabled|conversation.{0,32}(?:closed|unavailable)|blocata|nu poti trimite/],
+      ["TEMPORARY", /temporar|unavailable|try again|inc[eă]arca din nou|indisponibil|server busy/]
+    ];
+    return {quota_state:patterns.find(([,re])=>re.test(text))?.[0] ||
+      (notices.length ? "UNKNOWN" : "NO_VISIBLE_LIMIT"), reset_display:reset?.[1] || null};
+  }
+
+  function observeGuard(expected, previous = null, rotation = false, acknowledge = false) {
+    const page = normalizeConversationUrl(location.href || rotationURL());
+    const identity = page === expected && (rotation
+      ? /^https:\/\/chatgpt\.com\/g\/[\w-]+\/project$/
+      : /^https:\/\/chatgpt\.com\/(?:g\/[\w-]+\/)?c\/[\w-]+$/).test(page);
+    const models = guardNodes(MODEL_SELECTOR);
+    const efforts = guardNodes(EFFORT_SELECTOR);
+    const labels = [...models,...efforts].flatMap(n => [guardText(n), n.getAttribute?.("aria-label") || "", n.getAttribute?.("title") || ""]);
+    const signals = labels.join(" ").normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+    const label = models.length === 1 ? guardText(models[0]) : "";
+    const risk = /\b(extra[ -]?high|very high|foarte ridicata|xhigh|high|ridicata|medium|medie|pro|thinking|gandire|auto)\b/.exec(signals);
+    const instant = /^(?:(?:chatgpt|gpt-5(?:\.\d+)?) )?instant$/.test(label);
+    const conflicting = labels.slice(1,3).some(value => value && /instant|gpt[- ]?\d/i.test(value) &&
+      ![label, "instant", "model selector, current model is "+label].includes(value.toLowerCase().trim()));
+    const quota = quotaSignal(guardNotices());
+    const editor = findComposer();
+    const reason = !identity ? "IDENTITY" : models.length !== 1 ? "SELECTOR" :
+      risk ? "REASONING" : conflicting || !instant || efforts.length > 1 || efforts.some(n=>guardText(n)!=="instant") ? "UNKNOWN" :
+      previous && label !== previous ? "MODEL_CHANGED" :
+      quota.quota_state !== "NO_VISIBLE_LIMIT" ? quota.quota_state :
+      !enabled(models[0]) || !enabled(editor) || editor.readOnly ? "UI_UNAVAILABLE" : null;
+    let block = reason;
+    try {
+      const limit = quota.quota_state !== "NO_VISIBLE_LIMIT";
+      if (limit || reason === "MODEL_CHANGED" || reason === "REASONING" ||
+          (previous && ["SELECTOR", "UNKNOWN"].includes(reason))) {
+        const hold = limit ? quota.quota_state : reason;
+        if (sessionStorage.getItem(guardHold) !== hold) sessionStorage.setItem(guardHold, hold);
+      }
+      if (acknowledge && !reason && !screenBusy() && !composerText()) sessionStorage.removeItem(guardHold);
+      if (!block && sessionStorage.getItem(guardHold)) block = "RECHECK_REQUIRED";
+    } catch (_) { block = "STORAGE_UNKNOWN"; }
+    const now = performance.now();
+    if (guardClock.last !== null) {
+      const dt = Math.max(0, now - guardClock.last);
+      guardClock[dt > 10000 ? "unobserved_ms" : guardClock.ready ? "ready_ms" : "standby_ms"] += dt;
+    }
+    guardClock.last = now;
+    guardClock.ready = !block;
+    guardLast = {schema:"reasoning_guard_v1", model:instant ? label : (models.length === 1 && /^(?:chatgpt |gpt-5(?:\.\d+)? )?(?:thinking|pro|auto|medium|high|extra high)$/.test(label) ? label : null),
+      reasoning:risk ? risk[1] : instant && !efforts.some(n=>guardText(n)!=="instant") ? "instant" : "unknown",
+      confidence:!block ? "UI_ONLY" : "INSUFFICIENT", conversation:identity ? page : null,
+      ...quota, checked_at:Date.now(), block_reason:block, admitted:!block};
+    return guardLast;
+  }
+
   async function clickSendButton(expectedText, reportDiagnostic = () => {}, stillCurrent = () => true, fence = null) {
     for (let i = 0; i < 32; i++) {
       if (!stillCurrent()) {
@@ -1322,7 +1407,7 @@
     return body ? {text: body, msg_id: turn.msgId} : null;
   }
 
-  async function sendAndWaitForReply(text, statusLbl, attachments, missionId, deliveryId, recoveryOnly = false) {
+  async function sendAndWaitForReply(text, statusLbl, attachments, missionId, deliveryId, recoveryOnly = false, boundPage = location.href, boundModel = null) {
     if (!deliveryId) throw new Error("Identificator de livrare NEXUS absent");
     const deliveryOrigin = normalizeConversationUrl(location.href);
     const prompt = `${text.trim()}\n\n[NEXUS delivery: ${deliveryId}]`;
@@ -1341,6 +1426,7 @@
       }
     };
 
+    let protectedModel = boundModel;
     let recoverOnly = recoveryOnly;
     let submitAttempted = false;
     if (missionId !== deliveryId && deliverySuperseded(deliveryId)) {
@@ -1363,6 +1449,9 @@
         markStage("PROMPT_RECOVERY_PENDING");
       } else {
         await activateTab();
+        const initial = observeGuard(normalizeConversationUrl(boundPage), boundModel);
+        if (!initial.admitted) throw new Error("PRE_SEND_BUSY: NX220 " + initial.block_reason);
+        protectedModel = initial.model;
         if (normalizeConversationUrl(location.href) !== deliveryOrigin) {
           throw new Error("PRE_SEND_BUSY: conversația s-a schimbat înainte de pregătire.");
         }
@@ -1422,7 +1511,7 @@
           sentOk = await clickSendButton(
             prompt,
             (diagnostic) => { sendDiagnostic = diagnostic; },
-            () => normalizeConversationUrl(location.href) === deliveryOrigin,
+            () => observeGuard(deliveryOrigin, protectedModel).admitted,
             sendFence
           );
         } catch (preClickErr) {
@@ -1444,10 +1533,13 @@
             telemetry.deliveryState = DELIVERY_STATES.NOT_ATTEMPTED;
             throw new Error(`PRE_SEND_BUSY: ${sendDiagnostic.code}; niciun click executat; ${JSON.stringify(sendDiagnostic)}`);
           }
+          if (insertedOwnDraft && !clickAttempted) clearComposerIfExact(prompt);
           telemetry.deliveryState = DELIVERY_STATES.DELIVERY_UNCERTAIN;
           throw new Error(`RECOVERY_PENDING: ${sendDiagnostic.code}; stare incertă; fără retransmitere.`);
         } else {
           markStage("SUBMIT_ATTEMPTED");
+          const afterClick = observeGuard(deliveryOrigin, protectedModel);
+          if (!afterClick.admitted) telemetry.guard = afterClick.block_reason;
           statusLbl.textContent = "Trimitere inițiată · aștept confirmarea turei...";
         }
       }
@@ -1479,6 +1571,9 @@
     });
     while (performance.now() < deadline) {
       await sleep(1000);
+      // Readback always continues. Observations cannot acknowledge or replay a turn.
+      const monitored = observeGuard(deliveryOrigin, protectedModel);
+      if (!monitored.admitted && !telemetry.guard) telemetry.guard = monitored.block_reason;
       if (normalizeConversationUrl(location.href) !== deliveryOrigin) {
         telemetry.deliveryState = DELIVERY_STATES.DELIVERY_UNCERTAIN;
         markStage("DELIVERY_UNCERTAIN");
@@ -1961,11 +2056,12 @@
       if(!/^https:\/\/chatgpt\.com\/g\/g-p-[a-f0-9]{32}-nazera\/c\/[A-Za-z0-9_-]+$/.test(old)) {
         status("Limită · fila nu aparține unui proiect NAZERA verificat.");return;
       }
+      if(guardNotices().length || sessionStorage.getItem(guardHold)) return;
       if(screenBusy() || !isConversationLimitReached() || Date.now()<retryAt) return;
       retryAt=Date.now()+15000;
       const result=await rotationPost("limit_reached",{role,conversation_url:old,mission_id:missionId||"",
         bridge_version:BRIDGE_VERSION,limit:"MAX_CONVERSATION_LENGTH"});
-      if(rotationURL()!==old || !isConversationLimitReached()) return;
+      if(rotationURL()!==old || !isConversationLimitReached() || guardNotices().length || sessionStorage.getItem(guardHold)) return;
       // Background reconfirms the exact pending rotation after its own waits,
       // immediately before create/navigation; begin is not an action permit.
       await rotationRPC("NEXUS_ROTATION_OPEN",result.rotation); // idempotent wake of exact binding
@@ -2010,6 +2106,8 @@
           return true; // no replay on ambiguous click, even with an intact draft
         }
         if(!state.allowed) {status("Transfer suspendat prin control operațional.");return true;}
+        const guard = observeGuard(r.project_url, null, true);
+        if(!guard.admitted) {status("NX220 · "+guard.block_reason);return true;}
         if(Date.now()<sendRetryAt) return true;
         sendRetryAt=Date.now()+15000;
         if(tab.arm_count>=4) {await diagnostic("SEND_PRECLICK_LIMIT");return true;}
@@ -2034,7 +2132,7 @@
         await post("prepared");
         let nonce="",attempted=false,code="SEND_NOT_ARMED";
         try {
-          const sent=await clickSendButton(state.prompt,d=>{code=d.code;},()=>rotationBlank(page,state.prompt),{
+          const sent=await clickSendButton(state.prompt,d=>{code=d.code;},()=>rotationBlank(page,state.prompt) && observeGuard(page,guard.model,true).admitted,{
             beforeClick:async()=>{
               const permit=await rotationPost("rotation_intent",{...payload,stage:"arm",action_id:r.binding});
               if(!permit.granted || permit.prompt!==state.prompt || !rotationBlank(page,state.prompt)) return false;
@@ -2053,6 +2151,7 @@
             },
             attempted:()=>{attempted=true;}
           });
+          if(sent) observeGuard(page,guard.model,true);
           if(sent) status("Aștept tura și confirmarea identității "+r.role);
         } finally {
           if(nonce && !attempted) {
@@ -2171,6 +2270,15 @@
       }
     });
     bar.appendChild(statusLbl);
+    const recheck = document.createElement("button");
+    recheck.textContent = "NX220";
+    recheck.addEventListener("click", event => {
+      if (!event.isTrusted || busy || polling) return;
+      const page = normalizeConversationUrl(location.href);
+      const result = observeGuard(page, null, page.endsWith("/project"), true);
+      statusLbl.textContent = "NX220 · " + (result.block_reason || "Instant UI");
+    });
+    bar.appendChild(recheck);
 
     const collapsibleNodes = [statusLbl];
 
@@ -2550,8 +2658,9 @@
         const attemptKey = `nexus_active_worker:${location.pathname}`;
         const attempt = sessionStorage.getItem(attemptKey) || "";
         const limited = isConversationLimitReached();
+        const admission = observeGuard(normalizeConversationUrl(location.href));
         const occupied = limited || screenBusy() || !findComposer() || Boolean(composerText());
-        const stage = isGenerating() || isReconnectingOrReasoning() ? "GENERATION_ACTIVE" : occupied ? "WAITING_UI_READY" : "IDLE";
+        const stage = isGenerating() || isReconnectingOrReasoning() ? "GENERATION_ACTIVE" : (occupied || !admission.admitted) ? "WAITING_UI_READY" : "IDLE";
         const scanNow = performance.now();
         const page = location.href;
         const scan = shouldScan(scanNow, occupied, page);
@@ -2561,7 +2670,7 @@
         const delivery = !occupied && latestAssistant() ? latestUserDelivery() : "";
         const target = /^(REP|SYNC)-[A-Za-z0-9_-]{1,64}$/.test(delivery) && !inspected.has(delivery)
           ? delivery : "";
-        const data = await apiJson(`/api/autopilot/poll?scan_reports=${scan ? 1 : 0}&history_target=${encodeURIComponent(target)}&bridge_version=${BRIDGE_VERSION}&chat_limit=${limited ? 1 : 0}&report_checks=${encodeURIComponent(checks)}&url=${encodeURIComponent(page)}&resume_attempt=${encodeURIComponent(attempt)}&recover_active=1&protocol=0912&observe=${occupied ? 1 : 0}&stage=${stage}${diagnosticParam()}`);
+        const data = await apiJson(`/api/autopilot/poll?scan_reports=${scan ? 1 : 0}&history_target=${encodeURIComponent(target)}&bridge_version=${BRIDGE_VERSION}&guard_hold=${admission.admitted ? 0 : 1}&chat_limit=${limited ? 1 : 0}&report_checks=${encodeURIComponent(checks)}&url=${encodeURIComponent(page)}&resume_attempt=${encodeURIComponent(attempt)}&recover_active=1&protocol=0912&observe=${occupied || !admission.admitted ? 1 : 0}&stage=${stage}${diagnosticParam()}`);
         if (!data.ok || page !== location.href) return;
         reportChecks.clear();
         livePreviewEnabled = data.live_preview === true;
@@ -2617,6 +2726,12 @@
           return;
         }
 
+        // Preserve read-only recovery even under a hold. Never promote an
+        // observation poll to a fresh send after the async server roundtrip.
+        if ((!admission.admitted || data.control_paused) && data.action === "send_prompt" && !data.recovery_only) {
+          statusLbl.textContent = "NX220 · " + admission.block_reason;
+          return;
+        }
         if (data.action === "send_prompt") {
           lateCandidates.clear();
           busy = true;
@@ -2625,7 +2740,7 @@
           if (data.recovery_only) sessionStorage.setItem(`nexus_sent:${location.pathname}:${data.attempt_id}`, "recovery-only");
           statusLbl.textContent = `Trimit ${currentMissionId}...`;
           try {
-            const replyObj = await sendAndWaitForReply(data.prompt, statusLbl, data.attachments || [], currentMissionId, data.attempt_id, Boolean(data.recovery_only));
+            const replyObj = await sendAndWaitForReply(data.prompt, statusLbl, data.attachments || [], currentMissionId, data.attempt_id, Boolean(data.recovery_only), page, admission.model);
             const artRes = replyObj.uncertain ? { failedErrors: [] }
               : await captureAssistantArtifacts(currentMissionId, data.role || "BROWSER", statusLbl, replyObj.msgId, data.attempt_id);
             const wRes = await submitWorkerResult(apiJson, {
@@ -2748,6 +2863,10 @@
           // A new Coordinator decision may arrive before the queued report has been sent.
           // Process it first rather than overwrite/ignore it.
           if (!matched && !sessionStorage.getItem(reportIntent) && !data.intent_saved) {
+            if (!admission.admitted || data.control_paused) {
+              statusLbl.textContent = "NX220 · " + (admission.block_reason || "STOP/PAUSE");
+              return;
+            }
             const cur = lastAssistantText();
             if (cur && simpleHash(cur) !== lastHash) {
               if (!completionEvidence(latestAssistant()).complete) {
@@ -2761,7 +2880,7 @@
           busy = true;
           statusLbl.textContent = "Trimit raport la Coordonator...";
           try {
-            const nextReplyObj = await sendAndWaitForReply(data.text, statusLbl, [], data.report_id, data.report_id, Boolean(data.intent_saved));
+            const nextReplyObj = await sendAndWaitForReply(data.text, statusLbl, [], data.report_id, data.report_id, Boolean(data.intent_saved), page, admission.model);
             if (nextReplyObj.uncertain) {
               throw new Error("RECOVERY_PENDING: răspuns Coordonator incomplet sau incert; nu îl import ca decizie.");
             }
@@ -2804,7 +2923,7 @@
         }
 
         if (await reconcileLateResults(data.recoverable || [])) return;
-        statusLbl.textContent = "Autopilot ON · standby";
+        statusLbl.textContent = admission.admitted ? "Autopilot ON · standby" : "NX220 · "+admission.block_reason;
       } catch (err) {
         const msg = String((err && err.message) || err || "");
         if (/extension context invalidated/i.test(msg)) {
@@ -2816,6 +2935,7 @@
           statusLbl.textContent = `Eroare extensie: ${msg.slice(0, 48)}`;
         }
       } finally {
+        recheck.title = JSON.stringify({observation:guardLast, durations:guardClock});
         polling = false;
       }
     }

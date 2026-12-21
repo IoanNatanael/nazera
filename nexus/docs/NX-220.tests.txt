@@ -1,0 +1,123 @@
+test_contract (test_nx220_policy.Policy.test_contract) ... ok
+test_operator_manual_exclusion (test_nx220_policy.Policy.test_operator_manual_exclusion) ... ok
+test_hold_suppresses_fresh_context_only (test_nx220_policy.ReportHold.test_hold_suppresses_fresh_context_only) ... ok
+test_rejects_query_and_fragment_differences_accepts_exact (test_nx219_security_links.NX219SecurityLinkTests.test_rejects_query_and_fragment_differences_accepts_exact) ... ok
+test_rejects_relative_javascript_and_missing_href_destinations (test_nx219_security_links.NX219SecurityLinkTests.test_rejects_relative_javascript_and_missing_href_destinations) ... ok
+test_rejects_url_path_case_difference_across_draft_delivery_history (test_nx219_security_links.NX219SecurityLinkTests.test_rejects_url_path_case_difference_across_draft_delivery_history) ... ok
+test_zero_retransmit_after_send_intent (test_nx219_security_links.NX219SecurityLinkTests.test_zero_retransmit_after_send_intent) ... ok
+test_no_retransmit_after_send_intent_preserved (test_nx216_prosemirror_bridge.NX216ProseMirrorBridgeTests.test_no_retransmit_after_send_intent_preserved) ... ok
+test_prosemirror_live_format_and_multi_link_mixed (test_nx216_prosemirror_bridge.NX216ProseMirrorBridgeTests.test_prosemirror_live_format_and_multi_link_mixed) ... ok
+test_rejects_modified_url_spoofed_href_wrong_delivery_id_and_backslash_tamper (test_nx216_prosemirror_bridge.NX216ProseMirrorBridgeTests.test_rejects_modified_url_spoofed_href_wrong_delivery_id_and_backslash_tamper) ... ok
+test_version_coherent_0_9_23_0 (test_nx216_prosemirror_bridge.NX216ProseMirrorBridgeTests.test_version_coherent_0_9_23_0) ... ok
+test_bridge_version_09228_coherent (test_nx214_operational_readiness.F01BrowserBridgeMarkdownTests.test_bridge_version_09228_coherent) ... ok
+test_markdown_anchor_rich_pill_multiple_links_and_mixed_text (test_nx214_operational_readiness.F01BrowserBridgeMarkdownTests.test_markdown_anchor_rich_pill_multiple_links_and_mixed_text) ... ok
+test_executor_normalize_accepts_161_blocked_result (test_nx214_operational_readiness.F02Antigravity161Tests.test_executor_normalize_accepts_161_blocked_result) ... ok
+test_incomplete_or_missing_reset_fails_closed (test_nx214_operational_readiness.F02Antigravity161Tests.test_incomplete_or_missing_reset_fails_closed) ... ok
+test_parse_161_valid_usage_and_balances (test_nx214_operational_readiness.F02Antigravity161Tests.test_parse_161_valid_usage_and_balances) ... ok
+test_pin_validation_161_vs_1532_and_cross_mismatch (test_nx214_operational_readiness.F02Antigravity161Tests.test_pin_validation_161_vs_1532_and_cross_mismatch) ... ok
+test_supported_versions_and_unknown_version_fail_closed (test_nx214_operational_readiness.F02Antigravity161Tests.test_supported_versions_and_unknown_version_fail_closed) ... ok
+test_windows_sandbox_elevated_flag_preserves_sandbox_and_ignore_user_config (test_nx214_operational_readiness.F04CodexWindowsSandboxTests.test_windows_sandbox_elevated_flag_preserves_sandbox_and_ignore_user_config) ... ok
+test_01_bridge_version_is_coherent_0_9_22_7 (test_nx212_delivery_reliability.NX212DeliveryReliabilityTests.test_01_bridge_version_is_coherent_0_9_22_7) ... ok
+test_02_latencies_2_5_15_30_60s_and_delayed_dom_single_submit_no_duplicates (test_nx212_delivery_reliability.NX212DeliveryReliabilityTests.test_02_latencies_2_5_15_30_60s_and_delayed_dom_single_submit_no_duplicates) ... ok
+test_03_state_classification_never_false_confirms_without_verified_user_turn (test_nx212_delivery_reliability.NX212DeliveryReliabilityTests.test_03_state_classification_never_false_confirms_without_verified_user_turn) ... ok
+test_04_adverse_dom_navigation_reconnect_draft_stay_or_vanish_and_replaced_button (test_nx212_delivery_reliability.NX212DeliveryReliabilityTests.test_04_adverse_dom_navigation_reconnect_draft_stay_or_vanish_and_replaced_button) ... ok
+test_05_refresh_tab_reopen_late_reply_and_no_premature_operator_prompt (test_nx212_delivery_reliability.NX212DeliveryReliabilityTests.test_05_refresh_tab_reopen_late_reply_and_no_premature_operator_prompt) ... ok
+test_06_two_concurrent_polls_and_restart_after_send_intent (test_nx212_delivery_reliability.NX212DeliveryReliabilityTests.test_06_two_concurrent_polls_and_restart_after_send_intent) ... ok
+test_07_concurrent_worker_polls_and_stop_pause_during_delivery (test_nx212_delivery_reliability.NX212DeliveryReliabilityTests.test_07_concurrent_worker_polls_and_stop_pause_during_delivery) ... ok
+test_08_worker_and_sync_and_dialog_github_rich_url_pills_all_paths (test_nx212_delivery_reliability.NX212DeliveryReliabilityTests.test_08_worker_and_sync_and_dialog_github_rich_url_pills_all_paths) ... ok
+test_bridge_composer_post_click_submission_and_preclick_fence (test_nx211_autonomous_continuity.NX211ContinuityTests.test_bridge_composer_post_click_submission_and_preclick_fence) ... ok
+test_bridge_composer_rich_url_pills_and_toolbar_buttons (test_nx211_autonomous_continuity.NX211ContinuityTests.test_bridge_composer_rich_url_pills_and_toolbar_buttons) ... ok
+test_f01_blocker_recovery_after_prior_standby (test_nx211_autonomous_continuity.NX211ContinuityTests.test_f01_blocker_recovery_after_prior_standby) ... ok
+test_f01_standby_preserved_on_empty_ambiguous_unmapped_and_controls (test_nx211_autonomous_continuity.NX211ContinuityTests.test_f01_standby_preserved_on_empty_ambiguous_unmapped_and_controls) ... ok
+test_f01_standby_released_only_by_explicit_valid_transitions (test_nx211_autonomous_continuity.NX211ContinuityTests.test_f01_standby_released_only_by_explicit_valid_transitions) ... ok
+test_f02_ceiling_suppresses_stale_sync_retry_until_channel_recovers (test_nx211_autonomous_continuity.NX211ContinuityTests.test_f02_ceiling_suppresses_stale_sync_retry_until_channel_recovers) ... ok
+test_f02_progressive_backoff_and_channel_recovery_at_ceiling (test_nx211_autonomous_continuity.NX211ContinuityTests.test_f02_progressive_backoff_and_channel_recovery_at_ceiling) ... ok
+test_f02_proof_blockers_and_invalid_states_never_retry (test_nx211_autonomous_continuity.NX211ContinuityTests.test_f02_proof_blockers_and_invalid_states_never_retry) ... ok
+test_f02_restart_during_backoff_and_concurrent_retry_and_legacy_marker (test_nx211_autonomous_continuity.NX211ContinuityTests.test_f02_restart_during_backoff_and_concurrent_retry_and_legacy_marker) ... ok
+test_f03_bridge_content_js_handles_limit_under_coordinator_quiet (test_nx211_autonomous_continuity.NX211ContinuityTests.test_f03_bridge_content_js_handles_limit_under_coordinator_quiet) ... ok
+test_f03_wait_for_report_allows_rotation_for_eligible_rep_delivers_and_releases (test_nx211_autonomous_continuity.NX211ContinuityTests.test_f03_wait_for_report_allows_rotation_for_eligible_rep_delivers_and_releases) ... ok
+test_f03_wait_for_report_blocks_rotation_without_eligible_rep (test_nx211_autonomous_continuity.NX211ContinuityTests.test_f03_wait_for_report_blocks_rotation_without_eligible_rep) ... ok
+test_nx209_late_reply_and_uncertain_never_redispatched (test_nx211_autonomous_continuity.NX211ContinuityTests.test_nx209_late_reply_and_uncertain_never_redispatched) ... ok
+test_conflict_stop_off_and_unsupported_source (test_chat_rotation.RotationTests.test_conflict_stop_off_and_unsupported_source) ... ok
+test_coordinator_limit_does_not_transfer_an_old_report_or_accept_its_identity_as_an_order (test_chat_rotation.RotationTests.test_coordinator_limit_does_not_transfer_an_old_report_or_accept_its_identity_as_an_order) ... ok
+test_f02_coordinator_directive_rechecks_open_and_send_context (test_chat_rotation.RotationTests.test_f02_coordinator_directive_rechecks_open_and_send_context) ... ok
+test_f02_open_authority_rechecks_current_control_without_binding_or_mutation (test_chat_rotation.RotationTests.test_f02_open_authority_rechecks_current_control_without_binding_or_mutation) ... ok
+test_idle_identity_role_snapshot_ack_dedup_and_restart (test_chat_rotation.RotationTests.test_idle_identity_role_snapshot_ack_dedup_and_restart) ... ok
+test_mapping_recovery_title_independent_and_pause (test_chat_rotation.RotationTests.test_mapping_recovery_title_independent_and_pause) ... ok
+test_unattempted_job_moves_once_and_other_roles_continue (test_chat_rotation.RotationTests.test_unattempted_job_moves_once_and_other_roles_continue) ... ok
+test_uncertain_job_never_replays (test_chat_rotation.RotationTests.test_uncertain_job_never_replays) ... ok
+test_01_codex_profiles_shared_independent_unverified_switch_and_legacy_migration (test_nx218_provider_quotas.NX218ProviderQuotasTests.test_01_codex_profiles_shared_independent_unverified_switch_and_legacy_migration) ... ok
+test_02_codex_windows_single_double_extra_exhausted_expired_and_error (test_nx218_provider_quotas.NX218ProviderQuotasTests.test_02_codex_windows_single_double_extra_exhausted_expired_and_error) ... ok
+test_03_antigravity_families_disabled_full_reset_omitted_credits_and_api_independence (test_nx218_provider_quotas.NX218ProviderQuotasTests.test_03_antigravity_families_disabled_full_reset_omitted_credits_and_api_independence) ... ok
+test_04_opencode_shared_project_concurrent_reservation_dst_429_503_and_tpd (test_nx218_provider_quotas.NX218ProviderQuotasTests.test_04_opencode_shared_project_concurrent_reservation_dst_429_503_and_tpd) ... ok
+test_05_schema_validator_ui_coordinator_parity_no_pii_and_immutable_report_hash (test_nx218_provider_quotas.NX218ProviderQuotasTests.test_05_schema_validator_ui_coordinator_parity_no_pii_and_immutable_report_hash) ... ok
+
+----------------------------------------------------------------------
+Ran 53 tests in 18.340s
+
+OK
+✔ actual shared composer waits for real enabled button, then resumes same draft and maps/title (28.955287ms)
+✔ lost server permit and lost arm receipt before click can safely resume (7.301371ms)
+✔ guard changed after persisted arm releases only proven no-click; preserves operator draft (4.969914ms)
+✔ click invocation with lost acknowledgement is never replayed, mapping response loss reconciles (3.41768ms)
+✔ unassigned tab, unrelated draft, busy UI, wrong ACK, pause and legacy uncertainty are inert (1.933228ms)
+✔ rename failure leaves verified mapping usable and bounded cosmetic retries (3.832443ms)
+✔ F01: delayed positive context cannot overwrite operator draft, changed page, attachments or busy state (12.074169ms)
+✔ F02: STOP/PAUSE or coordinator directive during ARM suppresses click; own no-click may resume (9.367779ms)
+✔ F02: final context unavailable after ARM does not click or replay uncertain effects (3.217379ms)
+✔ M181: duplicate sidebar links for same conversation and depth-4 group menu rename cleanly; ambiguity/draft/auth fail closed (4.715352ms)
+✔ M183-F01: generic depth-4/5 ancestors and stale ownership across 3 async waits must not mutate wrong target; legitimate depth-4/5 duplicates pass (9.170943ms)
+✔ M185-R1: unlabeled generic direct parent depth-1 must not be clicked; legitimate duplicate row succeeds (2.283183ms)
+✔ M185-R2: broad row-testid-only depth-4 container with unlabeled button must not be clicked; legitimate duplicate succeeds (2.19467ms)
+✔ M185-R3: cached menu/option ownership changed during await 2 (aria-controls & option removed) must not mutate wrong target (1.720597ms)
+✔ M185-R4: cached/unlinked or repurposed dialog during await 3 and post-input DOM mutation must not mutate wrong target or cancel unowned UI (2.324225ms)
+✔ M187-B1: unbound visible menu (no aria-controls/owns and not contained in row) must fail closed without clicking Rename (0.924741ms)
+✔ M187-B2: unbound visible menu with denied authority at await 2 must fail closed without dispatching Escape to unrelated menu (0.953514ms)
+✔ M187-B3: unlinked Rename dialog with incidental target URL anchor must not write input or mutate wrong title (1.087275ms)
+✔ M187-B4: synchronous focus handler invalidating input/ownership before setter must abort setter, input, change, Save and Escape (1.168948ms)
+✔ M187-B5: synchronous input handler invalidating ownership before change event must abort change, Save and Escape (1.347887ms)
+✔ Instant, exact origin, visible selector, usable editor (8.950441ms)
+✔ reject Medium on independent effort control (1.40917ms)
+✔ reject High on independent effort control (1.258653ms)
+✔ reject Extra High on independent effort control (1.14334ms)
+✔ reject Pro on independent effort control (1.221547ms)
+✔ reject Thinking on independent effort control (1.52894ms)
+✔ reject Auto on independent effort control (1.121226ms)
+✔ reject Foarte ridicată on independent effort control (1.229189ms)
+✔ unknown, absent, spoofed, disabled and multiple models fail closed (9.232255ms)
+✔ quota signals, ambiguous notice and opaque reset (4.692277ms)
+✔ message content cannot act as a quota banner (0.845542ms)
+✔ six synthetic hours with a 30 minute hold and an explicit recheck (56.335285ms)
+✔ recovery requires the whole prompt and only accepts a following assistant turn (9.203222ms)
+✔ interrupted ingest prevents ack, and retry saves the reply before ack (3.377559ms)
+✔ a negative acknowledgement cannot be treated as delivery (1.605795ms)
+✔ generic new chat action is not a limit (9.381489ms)
+✔ explicit notice on established chat is recognized (1.922832ms)
+✔ Romanian plain banner next to the button works outside chat messages only (4.809924ms)
+✔ project page is not a conversation limit (1.491453ms)
+✔ draft and hidden notices cannot trigger a limit (1.572255ms)
+✔ rotation record remains on hold even after expiry (1.743091ms)
+✔ project landing stays manual; ordinary conversation is unaffected (1.685185ms)
+✔ send diagnostic gives precise flags without prompt contents (7.880853ms)
+✔ manual project pages remain protected and only Autopilot starts a verified rotation (0.543949ms)
+✔ single new background tab, bound before navigation, survives service worker restarts (13.722548ms)
+✔ rejects other projects, stale tabs, frames and invalid role/rotation metadata (2.469814ms)
+✔ no context for a redirected or replaced destination (3.103887ms)
+✔ ambiguous create cannot be replayed and an unrelated tab is never navigated (8.220974ms)
+✔ durable pre-click fence, exact disarm, and restart without replay (7.949546ms)
+✔ browser restart before click restores only unique matching tab token (3.21153ms)
+✔ F02: revocation during open and after durable reservation prevents create and allows exact retry (5.266721ms)
+✔ F02: STOP after create before navigation retains exact bound blank tab (2.861103ms)
+✔ F02: focus rechecks authority after storage and can resume proven no-focus (4.904105ms)
+✔ F02: unavailable authority creates no new tab (1.38938ms)
+✔ F03: source identity after authority gates create and releases only unused reservation (10.357247ms)
+✔ F03: bound target identity after authority gates navigation without overwriting or duplicate create (8.873306ms)
+✔ F03: target identity after authority gates focus and clears only unused focus flag (11.172783ms)
+ℹ tests 57
+ℹ suites 0
+ℹ pass 57
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 245.918891

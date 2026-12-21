@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "reasoning_guard_v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "model",
+    "reasoning",
+    "confidence",
+    "conversation",
+    "quota_state",
+    "reset_display",
+    "checked_at",
+    "block_reason",
+    "admitted"
+  ],
+  "properties": {
+    "schema": {
+      "const": "reasoning_guard_v1"
+    },
+    "model": {
+      "type": [
+        "null",
+        "string"
+      ],
+      "maxLength": 48
+    },
+    "reasoning": {
+      "type": "string",
+      "maxLength": 32
+    },
+    "confidence": {
+      "enum": [
+        "UI_ONLY",
+        "INSUFFICIENT"
+      ]
+    },
+    "conversation": {
+      "type": [
+        "null",
+        "string"
+      ],
+      "pattern": "^https://chatgpt\\.com/(?:c/[A-Za-z0-9_-]+|g/[A-Za-z0-9_-]+/(?:c/[A-Za-z0-9_-]+|project))$"
+    },
+    "quota_state": {
+      "enum": [
+        "NO_VISIBLE_LIMIT",
+        "UNKNOWN",
+        "EXHAUSTED",
+        "LOCKED",
+        "UPGRADE",
+        "CREDITS",
+        "TEMPORARY"
+      ]
+    },
+    "reset_display": {
+      "type": [
+        "null",
+        "string"
+      ],
+      "maxLength": 32
+    },
+    "checked_at": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "block_reason": {
+      "enum": [
+        null,
+        "IDENTITY",
+        "SELECTOR",
+        "REASONING",
+        "UNKNOWN",
+        "MODEL_CHANGED",
+        "EXHAUSTED",
+        "LOCKED",
+        "UPGRADE",
+        "CREDITS",
+        "TEMPORARY",
+        "UI_UNAVAILABLE",
+        "STORAGE_UNKNOWN",
+        "RECHECK_REQUIRED"
+      ]
+    },
+    "admitted": {
+      "type": "boolean"
+    }
+  },
+  "if": {
+    "properties": {
+      "admitted": {
+        "const": true
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "model": {
+        "type": "string",
+        "pattern": "^(?:(?:chatgpt|gpt-5(?:\\.\\d+)?) )?instant$"
+      },
+      "reasoning": {
+        "const": "instant"
+      },
+      "confidence": {
+        "const": "UI_ONLY"
+      },
+      "conversation": {
+        "type": "string"
+      },
+      "quota_state": {
+        "const": "NO_VISIBLE_LIMIT"
+      },
+      "block_reason": {
+        "type": "null"
+      },
+      "reset_display": {
+        "type": "null"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "block_reason": {
+        "type": "string"
+      },
+      "confidence": {
+        "const": "INSUFFICIENT"
+      }
+    }
+  },
+  "examples": [
+    {
+      "schema": "reasoning_guard_v1",
+      "model": "instant",
+      "reasoning": "instant",
+      "confidence": "UI_ONLY",
+      "conversation": "https://chatgpt.com/c/fixture",
+      "quota_state": "NO_VISIBLE_LIMIT",
+      "reset_display": null,
+      "checked_at": 0,
+      "block_reason": null,
+      "admitted": true
+    },
+    {
+      "schema": "reasoning_guard_v1",
+      "model": "instant",
+      "reasoning": "instant",
+      "confidence": "INSUFFICIENT",
+      "conversation": "https://chatgpt.com/c/fixture",
+      "quota_state": "EXHAUSTED",
+      "reset_display": "12:30",
+      "checked_at": 0,
+      "block_reason": "EXHAUSTED",
+      "admitted": false
+    }
+  ]
+}

@@ -1898,6 +1898,14 @@ def _stop_codex_process(child, pid_file=None):
         raise RuntimeError(f'Oprirea arborelui Codex nu a putut fi confirmată: {tree_error}')
 
 
+_AUTOPILOT_CODEX = object()
+
+
+def manual_codex_allowed():
+    """Operator setting inherited at launch. Unknown values deny manual dispatch."""
+    return os.environ.get('NEXUS_PRIMARY_CODEX_MANUAL', 'ALLOW').strip().upper() == 'ALLOW'
+
+
 def run_codex_mission(
     prompt,
     *,
@@ -1913,8 +1921,11 @@ def run_codex_mission(
     cancel_event=None,
     profile=None,
     event_callback=None,
+    _dispatch=None,
 ):
     """Execute a mission through Codex CLI, optionally using the configured NVIDIA profile."""
+    if _dispatch is not _AUTOPILOT_CODEX and not manual_codex_allowed():
+        raise PermissionError('Manual Codex blocked by operator policy')
     if sandbox not in VALID_SANDBOXES:
         raise ValueError(f'Sandbox invalid: {sandbox}')
     if profile not in (None, 'nvidia'):
@@ -3308,6 +3319,7 @@ class AutopilotController:
             try:
                 res = self.codex_runner(
                     execution_prompt,
+                    **({'_dispatch': _AUTOPILOT_CODEX} if self.codex_runner is run_codex_mission else {}),
                     workspace=ws,
                     sandbox=sb,
                     model=m_model,
@@ -4177,7 +4189,13 @@ class LocalBridgeServer:
                                 and explicit_standby(bridge.store))):
                             bridge.autopilot.supervise_pending_report(time.time())
                             rep = None
-                        if rep:
+                        # A guard hold can only reduce dispatch. Keep saved replies,
+                        # original-turn reconciliation and mission evidence available.
+                        if (rep and qs.get('guard_hold') == ['1'] and not rep.get('recovery_only')
+                                and not bridge.store.get_setting('delivery_intent:' + rep['id'])
+                                and not bridge.store.get_setting('report_reply:' + rep['id'])):
+                            payload.update(action='guard_standby')
+                        elif rep:
                             payload['recovery_only'] = bool(rep.get('recovery_only'))
                             saved = bool(bridge.store.get_setting('report_reply:' + rep['id']))
                             payload.update({'action': 'send_report', 'report_id': rep['id'], 'text': rep['text'], 'reply_saved': saved, 'intent_saved': bool(bridge.store.get_setting('delivery_intent:' + rep['id']))})
@@ -4725,8 +4743,8 @@ class LocalBridgeServer:
                             if not ap.enabled:
                                 raise ValueError('Autopilot oprit; nu se trimite.')
                             from nexus_operational_directives import read as _read_dir
-                            if str(_read_dir(bridge.store, 'coordinator_last_receipt').get('control_status') or '').upper() == 'STOP':
-                                raise ValueError('Autopilot oprit (STOP); nu se trimite.')
+                            if coordinator_execution_paused(bridge.store) or str(_read_dir(bridge.store, 'coordinator_last_receipt').get('control_status') or '').upper() in ('STOP', 'PAUSE'):
+                                raise ValueError('Autopilot oprit (STOP/PAUSE); nu se trimite.')
                             for role, mapped in team.items():
                                 if _norm_url(mapped) == url and nexus_rotation.pending(bridge.store, role, url):
                                     raise ValueError('Transferul rolului este în curs. Nu trimit în conversația veche.')

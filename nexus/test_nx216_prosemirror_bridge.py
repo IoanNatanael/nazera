@@ -1,4 +1,4 @@
-"""NX-216 focused regressions: Browser Bridge 0.9.22.9 ProseMirror link canonicalization and href integrity."""
+"""NX-216 focused regressions: Browser Bridge 0.9.23.0 ProseMirror link canonicalization and href integrity."""
 import json
 import subprocess
 import tempfile
@@ -111,11 +111,11 @@ process.stdout.write(JSON.stringify(result));
 
 
 class NX216ProseMirrorBridgeTests(unittest.TestCase):
-    def test_version_coherent_0_9_22_9(self):
+    def test_version_coherent_0_9_23_0(self):
         manifest = json.loads(MANIFEST_JSON.read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.9.22.9")
-        self.assertEqual(ROTATION_VERSION, "0.9.22.9")
-        self.assertIn('const BRIDGE_VERSION = "0.9.22.9";', CONTENT_JS.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["version"], "0.9.23.0")
+        self.assertEqual(ROTATION_VERSION, "0.9.23.0")
+        self.assertIn('const BRIDGE_VERSION = "0.9.23.0";', CONTENT_JS.read_text(encoding="utf-8"))
 
     def test_prosemirror_live_format_and_multi_link_mixed(self):
         res = _run_node_bridge_probe(r"""
@@ -183,7 +183,7 @@ return {
   histMultiOk: Boolean(histMulti && histMulti.msgId === "a2"),
 };
 """)
-        self.assertEqual(res["version"], "0.9.22.9")
+        self.assertEqual(res["version"], "0.9.23.0")
         self.assertTrue(res["singleConfirmed"])
         self.assertTrue(res["sentSingleOk"])
         self.assertTrue(res["histSingleOk"])

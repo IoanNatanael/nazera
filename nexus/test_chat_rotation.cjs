@@ -65,6 +65,7 @@ function fixture(){
     hasFocus:()=>true,
     querySelector:sel=>sel==="#prompt-textarea"&&!s.noComposer?composer:null,
     querySelectorAll(sel){
+      if (sel.includes("model-switcher-dropdown-button")) return [{innerText:"Instant"}];
       if(sel.includes("data-message-author-role=\"user\"")&&sel.includes("data-message-author-role=\"assistant\""))return s.turns;
       if(sel.includes("stop-button"))return s.busy?[stop]:[];
       if(sel.startsWith('[role="alert"]'))return s.limited?[banner]:[];

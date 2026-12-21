@@ -1,6 +1,6 @@
 (() => {
   const BRIDGE = "http://127.0.0.1:8765";
-  const BRIDGE_VERSION = "0.9.22.8";
+  const BRIDGE_VERSION = "0.9.22.9";
   const DELIVERY_STATES = Object.freeze({
     NOT_ATTEMPTED: "NOT_ATTEMPTED",
     SUBMIT_ATTEMPTED: "SUBMIT_ATTEMPTED",
@@ -504,6 +504,22 @@
     return false;
   }
 
+  function hasHttpLinkNode(el) {
+    if (!el || el.tagName === "TEXTAREA") return false;
+    const walk = (node) => {
+      if (!node || node.nodeType === 3) return false;
+      const tag = String(node.tagName || "").toUpperCase();
+      const rawHref = (tag === "A" ? node.getAttribute?.("href") : null) || node.getAttribute?.("data-url") || "";
+      if (/^https?:\/\//i.test(rawHref)) return true;
+      const kids = node.childNodes || node._children || [];
+      for (const child of kids) {
+        if (walk(child)) return true;
+      }
+      return false;
+    };
+    return walk(el);
+  }
+
   function logicalDomTexts(el) {
     if (!el || el.tagName === "TEXTAREA") {
       return [String(el?.value || "")];
@@ -523,36 +539,42 @@
         out.push("\n");
         return;
       }
-      if (mode !== "plain") {
-        const rawHref = (tag === "A" ? node.getAttribute?.("href") : null) || node.getAttribute?.("data-url") || "";
-        if (/^https?:\/\//i.test(rawHref)) {
-          const inner = String(node.innerText || node.textContent || "").trim();
-          if (mode === "href") {
-            if (inner && !inner.includes(rawHref)) {
-              out.push(rawHref);
-              return;
-            }
-          } else if (mode === "markdown") {
-            const prev = out.join("").trimEnd();
-            if (prev.endsWith("](")) {
-              out.push(rawHref);
-              return;
-            }
-            if (inner && !inner.includes(rawHref)) {
-              out.push(`[${inner}](${rawHref})`);
-              return;
-            }
-          } else if (mode === "mixed") {
-            const prev = out.join("").trimEnd();
-            if (prev.endsWith("](") || isShortenedUrlLabel(inner, rawHref)) {
-              out.push(rawHref);
-              return;
-            }
-            if (inner) {
-              out.push(`[${inner}](${rawHref})`);
-              return;
-            }
+      const rawHref = (tag === "A" ? node.getAttribute?.("href") : null) || node.getAttribute?.("data-url") || "";
+      if (/^https?:\/\//i.test(rawHref)) {
+        const inner = String(node.innerText || node.textContent || "").trim();
+        if (mode === "plain") {
+          out.push(rawHref);
+          return;
+        }
+        if (mode === "href") {
+          out.push(rawHref);
+          return;
+        }
+        if (mode === "markdown") {
+          const prev = out.join("").trimEnd();
+          if (prev.endsWith("](") || prev.endsWith("]\\(")) {
+            out.push(rawHref);
+            return;
           }
+          if (inner && !inner.includes(rawHref)) {
+            out.push(`[${inner}](${rawHref})`);
+            return;
+          }
+          out.push(rawHref);
+          return;
+        }
+        if (mode === "mixed") {
+          const prev = out.join("").trimEnd();
+          if (prev.endsWith("](") || prev.endsWith("]\\(") || isShortenedUrlLabel(inner, rawHref)) {
+            out.push(rawHref);
+            return;
+          }
+          if (inner) {
+            out.push(`[${inner}](${rawHref})`);
+            return;
+          }
+          out.push(rawHref);
+          return;
         }
       }
       const isBlock = node !== el && BLOCK_TAGS.has(tag);
@@ -593,17 +615,27 @@
       .replace(/(https?:\/\/\S+?)\s+([)\]>,"'.;:!?»])/giu, "$1$2");
   }
 
+  function canonicalizeProseMirrorLinks(value) {
+    return normalizeDraftUrlSpacing(value).replace(
+      /\]\\\s*\(\s*\[(https?:\/\/[^\s\]]+)\]\s*\(\1\)\s*\)/giu,
+      "]($1)"
+    );
+  }
+
   function composerDraftMatches(actualRaw, expectedRaw, composerEl = null) {
     const expNorm = normalizePrompt(expectedRaw);
     const actNorm = normalizePrompt(actualRaw);
     if (!expNorm) return !actNorm;
-    if (actNorm === expNorm) return true;
-    const expUrl = normalizeDraftUrlSpacing(expNorm);
-    if (normalizeDraftUrlSpacing(actNorm) === expUrl) return true;
+    const expCanon = canonicalizeProseMirrorLinks(expNorm);
+    const hasLinks = composerEl ? hasHttpLinkNode(composerEl) : false;
+    if (!hasLinks) {
+      if (actNorm === expNorm) return true;
+      if (canonicalizeProseMirrorLinks(actNorm) === expCanon) return true;
+    }
     if (composerEl) {
       for (const candidate of logicalDomTexts(composerEl)) {
         const candNorm = normalizePrompt(candidate);
-        if (candNorm === expNorm || normalizeDraftUrlSpacing(candNorm) === expUrl) return true;
+        if (candNorm === expNorm || canonicalizeProseMirrorLinks(candNorm) === expCanon) return true;
       }
     }
     return false;

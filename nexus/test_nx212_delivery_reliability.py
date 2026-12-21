@@ -90,9 +90,9 @@ class NX212DeliveryReliabilityTests(unittest.TestCase):
     def test_01_bridge_version_is_coherent_0_9_22_7(self):
         manifest = json.loads(MANIFEST_JSON.read_text(encoding='utf-8'))
         content = CONTENT_JS.read_text(encoding='utf-8')
-        self.assertEqual(VERSION, '0.9.22.8')
-        self.assertEqual(manifest['version'], '0.9.22.8')
-        self.assertIn('const BRIDGE_VERSION = "0.9.22.8";', content)
+        self.assertEqual(VERSION, '0.9.22.9')
+        self.assertEqual(manifest['version'], '0.9.22.9')
+        self.assertIn('const BRIDGE_VERSION = "0.9.22.9";', content)
         self.assertNotIn('waitForSubmissionEffect', content)
         self.assertNotIn('fallbackTriggered', content)
 

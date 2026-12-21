@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NEXUS v0.9 Local Bridge",
-  "version": "0.9.22.8",
+  "version": "0.9.22.9",
   "description": "Punte locală între taburile ChatGPT și NEXUS (127.0.0.1:8765).",
   "permissions": [
     "tabs",

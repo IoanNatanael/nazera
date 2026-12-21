@@ -454,7 +454,7 @@ const {jsPath, baseUrl, coordUrl, reportId, reportText, replyJson, blocked} = JS
 
 function runTabSession(phase, initialStorage = {}) {
   let now = 10000;
-  let pollFn = null;
+  let pollFn = null, submit;
   const clicks = [];
   const statuses = [];
   const storage = new Map(Object.entries(initialStorage));
@@ -500,7 +500,7 @@ function runTabSession(phase, initialStorage = {}) {
       if (barChildren.length === 0) barChildren.push(n);
       return n;
     },
-    addEventListener() {},
+    addEventListener(name, fn) { if(name==="click" && fn.name==="markControlSubmission") submit=fn; },
     getElementById: () => null,
     querySelector: sel => sel === "#prompt-textarea" ? composer : null,
     querySelectorAll: sel => {
@@ -542,8 +542,13 @@ function runTabSession(phase, initialStorage = {}) {
     poll: async (dt = 0) => { now += dt; await pollFn(); },
     decision: async (status, copy=true) => {
       showCopy = copy;
+      if (status==="PAUSE") {
+        composer.value="Independent control";
+        submit({isTrusted:true,type:"click",target:{closest:()=>true}});
+        composer.value="";
+      }
       turns.push(makeTurn("user","q-"+status+copy,"Independent control"));
-      await pollFn();
+      if(status!=="PAUSE") await pollFn();
       turns.push(makeTurn("assistant","a-"+status+copy, JSON.stringify({status,missions:[]})));
     },
     addTurnsNow: () => {

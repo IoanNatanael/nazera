@@ -132,7 +132,9 @@ class NX221IntegrationTests(unittest.TestCase):
             reg.record_codex_observation('CODEX_2', self._obs(acct='bob@example.com', w5=85), profile_rev=r2)
 
             b1 = guard.bind(u1, 'CODEX_1')
-            b2 = guard.bind(u2, reg.codex_domain_key('CODEX_2'))
+            with self.assertRaises(ValueError):
+                guard.bind(u2, reg.codex_domain_key('CODEX_2'))
+            b2 = guard.bind(u2, 'CODEX_2')
             self.assertTrue(b1['domain'].startswith('codex:acct:codex-'))
             self.assertTrue(b2['domain'].startswith('codex:acct:codex-'))
             self.assertNotEqual(b1['domain'], b2['domain'])
@@ -221,8 +223,9 @@ class NX221IntegrationTests(unittest.TestCase):
             store.set_setting(ex.lower()+'_profile_dir', str(self.root / ex))
             store.set_setting(ex.lower()+'_account_id', account)
             g.registry.sync_codex_profiles_from_store(store)
-            g.bind(urls[i-1], ex)
+            self.assertFalse(g.registry.codex_profile(ex)['identity_verified'])
             g.registry.record_codex_observation(ex, self._obs(acct=account))
+            g.bind(urls[i-1], ex)
         g.bind(urls[2], 'CODEX_1')
         self.assertFalse(g.registry.is_codex_shared_quota())
         g.check(urls[0], self._packet(urls[0], quota='CREDITS'))
@@ -257,6 +260,130 @@ class NX221IntegrationTests(unittest.TestCase):
         self.clock.advance(10)
         g.registry.record_codex_observation('CODEX_1', self._obs())
         self.assertTrue(g.check(url, self._packet(url))['allowed'])
+
+    def test_watermark_topology_restart_and_multiple_instances(self):
+        root = self.root / 'ledger'
+        store = nx.OrchestratorStore(root)
+        self.addCleanup(store.close)
+        reg, other = (ResourceRegistry(store, clock=self.clock) for _ in range(2))
+        one, two = 'CODEX_1', 'CODEX_2'
+        acct = 'acct-name@example.com'
+        reg.configure_codex_profile(one, 'p1', account_id=acct, identity_verified=True)
+        key = reg.codex_domain_key(one)
+        self.assertNotIn('@', key)
+        self.assertTrue(reg.reserve_local_admission(key, 'active')[0])
+        delayed = self._obs(acct=acct)
+        self.clock.advance(2)
+        self.assertTrue(other.record_codex_observation(one, self._obs(acct=acct, w5=0)))
+        self.assertFalse(reg.record_codex_observation(one, self._obs(acct=acct)))
+        other.configure_codex_profile(two, 'p2', account_id=acct, identity_verified=True)
+        self.assertEqual(key, other.codex_domain_key(two))
+        self.assertFalse(other.reserve_local_admission(key, 'other')[0])
+        self.assertGreater(other.codex_blocked_until(two), self.clock())
+        self.clock.advance(1)
+        self.assertFalse(reg.record_codex_observation(two, delayed))
+        before = other.codex_profile(two)['profile_rev']
+        self.assertTrue(reg.record_codex_observation(two, self._obs(acct='acct-other')))
+        self.assertGreater(other.codex_profile(two)['profile_rev'], before)
+        self.assertEqual(other.codex_blocked_until(two), 0)
+        self.assertTrue(reg.has_local_admission(key, 'active'))
+        self.assertNotIn(acct, store.get_setting('executor_resources_registry_v1'))
+        store.close()
+        reopened = nx.OrchestratorStore(root)
+        self.addCleanup(reopened.close)
+        reg = ResourceRegistry(reopened, clock=self.clock)
+        self.assertFalse(reg.record_codex_observation(one, delayed))
+        self.assertGreater(reg.codex_blocked_until(one), self.clock())
+
+    def test_migrate_shared_legacy_guard_without_losing_limit_or_lease(self):
+        store = nx.OrchestratorStore(self.root / 'migrate')
+        self.addCleanup(store.close)
+        old = 'codex:shared:acct-0123456789abcdef'
+        new = old.replace('shared', 'acct')
+        store.set_setting('executor_resources_registry_v1', json.dumps(dict(codex_domains={
+            old: dict(limited=True, source_at=103, blocked_until=500)})))
+        store.set_setting('guard_r1:'+old, json.dumps(dict(last_limit_at=103, busy_until=120, busy_id='attempt')))
+        reg = ResourceRegistry(store)
+        state = json.loads(store.get_setting('guard_r1:'+new))
+        self.assertEqual((state['last_limit_at'], state['busy_id']), (103, 'attempt'))
+        self.assertEqual(reg._state['codex_domains'][new]['blocked_until'], 500)
+        self.assertEqual(reg._state['codex_domains'][new]['last_limit_at'], 103)
+
+    def test_legacy_manual_both_profiles_before_claim(self):
+        import ast
+        from unittest.mock import Mock
+        # Run the actual nested handler without initializing a Tk window.
+        code = Path(__file__).with_name('nexus_v09_ui.py').read_text(encoding='utf-8-sig')
+        fn = next(n for n in ast.walk(ast.parse(code)) if isinstance(n, ast.FunctionDef)
+                  and n.name == 'manual_run_local')
+        store = nx.OrchestratorStore(self.root / 'legacy')
+        self.addCleanup(store.close)
+        reg = ResourceRegistry(store)
+        fake = Mock(return_value=dict(ok=True, response='ok'))
+        ctx = dict(DEFAULT_NEMOTRON_MODEL='unused', store=store, autopilot=Mock(enabled=False, resource_registry=reg),
+                   manual_codex_allowed=nx.manual_codex_allowed, ws_var=Mock(), sb_var=Mock(),
+                   refresh_queue=Mock(), start_manual_worker=lambda f: f(), run_codex_mission=fake,
+                   ui_queue=Mock(), manual_cancel=threading.Event())
+        exec(compile(ast.Module(body=[fn], type_ignores=[]), 'legacy-handler', 'exec'), ctx)
+        for ex in ('CODEX_1', 'CODEX_2'):
+            mid = 'LEGACY-'+ex[-1]
+            ctx['selected_mission_id'] = lambda: mid
+            rev = reg.configure_codex_profile(ex, ex, account_id=ex, identity_verified=True)
+            store.add_missions([dict(id=mid, agent=ex, scope='REVIEW', prompt='synthetic')], auto_approve=True)
+            store.set_setting('manual_codex_policy', 'DENY')
+            with self.assertRaises(PermissionError):
+                ctx['manual_run_local']()
+            self.assertEqual(store.get(mid)['state'], 'APPROVED')
+            store.set_setting('manual_codex_policy', 'ALLOW')
+            ctx['manual_run_local']()
+            kw = fake.call_args.kwargs
+            self.assertEqual((kw['executor'], kw['profile_revision'], kw['codex_home']), (ex, rev, ex))
+
+    def test_redacted_telemetry_errors(self):
+        from unittest.mock import Mock
+        import nexus_antigravity_executor as agy
+        store = nx.OrchestratorStore(self.root / 'diag')
+        self.addCleanup(store.close)
+        reg = ResourceRegistry(store)
+        with patch.object(agy, 'limits_due', return_value=True), patch.object(agy, '_trusted_cli', return_value=None), \
+                patch.object(reg, 'record_agy_observation', side_effect=ValueError('hidden')):
+            agy.refresh_limits(Mock(store=store, resource_registry=reg))
+        with patch('aml.provider_budget.gemini_quota_snapshot', side_effect=RuntimeError('hidden')):
+            reg.sync_opencode_from_store(store)
+        rows = store.db.execute("SELECT detail FROM events WHERE event='TELEMETRY_SYNC_ERROR'").fetchall()
+        self.assertEqual([r[0] for r in rows], ['ValueError', 'RuntimeError'])
+
+    def test_native_launch_fence_both_profiles(self):
+        store = nx.OrchestratorStore(self.root / 'spawn')
+        self.addCleanup(store.close)
+        store.set_setting('manual_codex_policy', 'ALLOW')
+        registry = ResourceRegistry(store)
+        homes = []
+        def runner(args, **kw):
+            homes.append(kw['env']['CODEX_HOME'])
+            Path(args[args.index('--output-last-message')+1]).write_text('OK')
+            return subprocess.CompletedProcess(args, 0, b'', b'')
+        for ex in ('CODEX_1','CODEX_2'):
+            home = self.root / ex
+            home.mkdir()
+            revision = registry.configure_codex_profile(ex, str(home), account_id=ex, identity_verified=True)
+            opts = dict(policy_store=store, executor=ex, profile_revision=revision, codex_home=str(home),
+                        runner=runner, workspace=str(self.root))
+            with patch.object(nx, 'find_codex', return_value='fake'):
+                nx.run_codex_mission('synthetic', **opts)
+            self.assertEqual(homes[-1], str(home.resolve()))
+            def pause(*args):
+                store.set_setting('coordinator_last_receipt', json.dumps(dict(control_status='PAUSE')))
+                return 'fake'
+            with patch.object(nx, 'find_codex', side_effect=pause), self.assertRaises(PermissionError):
+                nx.run_codex_mission('synthetic', **opts)
+            store.set_setting('coordinator_last_receipt', '{}')
+            def swap(*args):
+                registry.configure_codex_profile(ex, str(home), account_id='different', identity_verified=True)
+                return 'fake'
+            with patch.object(nx, 'find_codex', side_effect=swap), self.assertRaises(PermissionError):
+                nx.run_codex_mission('synthetic', **opts)
+        self.assertEqual(len(homes), 2)
 
     def test_manual_deny_wrong_identity_and_expired_autopilot_slot(self):
         store = nx.OrchestratorStore(self.root / 'policy')
@@ -369,6 +496,8 @@ return {{
         backend.store.set_setting('codex_mode', 'primary')
         backend.store.set_setting('codex_2_profile_dir', str(p2))
         backend.store.set_setting('codex_2_account_id', 'acct-ui-2')
+        backend.autopilot.resource_registry.configure_codex_profile('CODEX_2', str(p2),
+            account_id='acct-ui-2', identity_verified=True)
         backend.store.set_setting('manual_codex_policy', 'ALLOW')
         backend.store.add_missions([{'id': 'NX-221-UI', 'agent': 'CODEX_2', 'scope': 'REVIEW', 'prompt': 'test'}], auto_approve=True)
 

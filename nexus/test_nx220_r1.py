@@ -175,10 +175,47 @@ class Control(unittest.TestCase):
         request['user_msg_id'] = 'user2'
         body.update(user_msg_id='user2', witness=self.post(api+'turn', request)[1]['witness'])
         self.assertTrue(self.post(api+'ingest', body)[1]['ok'])
-        self.assertFalse(self.post(api+'ingest', body)[1]['ok'])
+        replay = self.post(api+'ingest', body)[1]
+        self.assertTrue(replay['ok'] and replay['deduplicated'])
+        self.assertFalse(self.post(api+'ingest', dict(body, text='different'))[1]['ok'])
         request['user_msg_id'] = 'user3'
         body.update(user_msg_id='user3', witness=self.post(api+'turn', request)[1]['witness'])
         self.assertFalse(self.post(api+'ingest', body)[1]['ok'])
+
+    def test_atomic_control_race_rollback_and_refresh(self):
+        import threading
+        from unittest.mock import patch
+        api = '/api/coordinator/'
+        def turn(name, status):
+            req = dict(conversation_url=delivery.COORD_URL, user_msg_id=name, phase='pending_user')
+            token = self.post(api+'turn', req)[1]['witness']
+            return dict(req, witness=token, msg_id='a'+name, completion='copy',
+                        text=json.dumps(dict(status=status, missions=[])))
+        old = turn('first', 'CONTINUE')
+        entered, release = threading.Event(), threading.Event()
+        original = self.store.add_missions
+        def delayed(*args, **kwargs):
+            if kwargs.get('reply_text') == old['text']:
+                entered.set()
+                release.wait(4)
+            return original(*args, **kwargs)
+        with patch.object(self.store, 'add_missions', delayed), ThreadPoolExecutor(1) as pool:
+            future = pool.submit(self.post, api+'ingest', old)
+            self.assertTrue(entered.wait(2))
+            stop = turn('second', 'STOP')
+            self.assertTrue(self.post(api+'ingest', stop)[1]['ok'])
+            release.set()
+            self.assertFalse(future.result()[1]['ok'])
+        self.assertEqual(json.loads(self.store.get_setting('coordinator_last_receipt'))['control_status'], 'STOP')
+        fresh = turn('third', 'PAUSE')
+        self.store.db.execute("CREATE TRIGGER fail_commit BEFORE INSERT ON settings WHEN NEW.key LIKE 'control_commit:%' BEGIN SELECT RAISE(ABORT,'crash'); END")
+        self.assertFalse(self.post(api+'ingest', fresh)[1]['ok'])
+        self.store.db.execute('DROP TRIGGER fail_commit')
+        self.assertEqual(json.loads(self.store.get_setting('coordinator_last_receipt'))['control_status'], 'STOP')
+        self.assertTrue(self.post(api+'ingest', fresh)[1]['ok'])
+        self.assertTrue(self.post(api+'ingest', json.loads(json.dumps(fresh)))[1]['deduplicated'])
+        self.assertFalse(self.post(api+'local_hold', dict(status='CONTINUE', confirm='VERIFICAT'))[1]['ok'])
+        self.assertTrue(self.post(api+'local_hold', dict(status='STOP', confirm='VERIFICAT'))[1]['ok'])
 
     def test_http_origin_rejected_before_body(self):
         from urllib.request import Request, urlopen

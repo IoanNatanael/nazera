@@ -946,6 +946,15 @@ def main():
             store.add_chat_msg(mid, 'coord', m['prompt'])
             _run_ollama_bg(mid, m['prompt'])
             return
+        profile_args = {}
+        if m['agent'] != 'NEMOTRON':
+            reg = autopilot.resource_registry
+            reg.sync_codex_profiles_from_store(store)
+            prof = reg.codex_profile(m['agent'])
+            if not (prof['configured'] and prof['identity_verified'] and prof['profile_dir']):
+                raise PermissionError('Unverified Codex profile')
+            profile_args = dict(executor=m['agent'], profile_revision=prof['profile_rev'],
+                                codex_home=prof['profile_dir'])
         if not store.mark_dispatched(mid, f"Manual {m['agent']}"):
             raise ValueError('Misiunea este deja revendicată sau indisponibilă.')
         workspace, sandbox = ws_var.get(), sb_var.get()
@@ -972,7 +981,7 @@ def main():
                     event_callback=(
                         lambda event: persist_nemotron_event(store, mid, event, lambda: ui_queue.put(('refresh', None)))
                     ) if m['agent'] == 'NEMOTRON' else None,
-                    cancel_event=manual_cancel,
+                    cancel_event=manual_cancel, **profile_args,
                 )
             except Exception as exc:
                 res = {'ok': False, 'response': '', 'error': str(exc)}

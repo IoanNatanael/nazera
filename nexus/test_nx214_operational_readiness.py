@@ -339,6 +339,8 @@ class F04CodexWindowsSandboxTests(unittest.TestCase):
             store.set_setting("manual_codex_policy", "ALLOW")
             store.set_setting("codex_1_profile_dir", td)
             store.set_setting("codex_1_account_id", "synthetic-1")
+            from nexus_executor_resources import ResourceRegistry
+            ResourceRegistry(store).configure_codex_profile('CODEX_1', td, account_id='synthetic-1', identity_verified=True)
             no.run_codex_mission("Check file", workspace=td, sandbox="workspace-write", runner=fake_runner,
                                  policy_store=store)
             store.close()

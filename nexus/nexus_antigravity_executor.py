@@ -69,8 +69,8 @@ def refresh_limits(ap):
                 use_g1_credits=False,
                 now=time.time(),
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            ap.store.log(None, 'TELEMETRY_SYNC_ERROR', type(exc).__name__)
     if obs.reason == 'OBSERVED':
         now = time.time()
         resets = [w.reset_at for w in obs.windows if not w.disabled and w.reset_at is not None and w.reset_at > now]

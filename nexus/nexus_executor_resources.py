@@ -288,7 +288,7 @@ def _normalize_codex_account_id(account_id: str) -> str:
     raw = str(account_id or '').strip()
     if not raw:
         return ''
-    if raw.startswith(('acct-', 'codex-')):
+    if re.fullmatch(r'(?:acct|codex)-[0-9a-f]{16}', raw):
         return raw
     return opaque_hash('codex', raw)
 
@@ -303,8 +303,84 @@ class ResourceRegistry:
         self._lock = threading.RLock()
         self._domain_locks: dict[str, threading.RLock] = {}
         self._active_attempts: dict[str, dict[str, float]] = {}  # domain_key -> {attempt_id: ts}
-        self._state = self._load_state()
-        self._migrate_legacy_codex_if_needed()
+        if store is None:
+            self._state = self._load_state()
+            return
+        with store._lock:
+            shared = getattr(store, '_executor_registry_owner', None)
+            if shared is not None:
+                self._state = shared._state
+                self._lock = shared._lock
+                self._domain_locks = shared._domain_locks
+                self._active_attempts = shared._active_attempts
+                return
+            self._state = self._load_state()
+            self._migrate_legacy_codex_if_needed()
+            self._upgrade_accounts()
+            store._executor_registry_owner = self
+
+    def _upgrade_accounts(self):
+        # Canonical per-account keys survive transitions between one and two profiles.
+        def canonical(key):
+            if key in ('codex:acct:local-CODEX_1', 'codex:acct:local-CODEX_2'):
+                return key
+            if key.startswith(('codex:shared:', 'codex:acct:')):
+                return 'codex:acct:' + _normalize_codex_account_id(key.split(':', 2)[2])
+            return key
+
+        if self._state.get('account_schema') == 2:
+            return
+        for prof in self._state['codex_profiles'].values():
+            prof['account_id'] = _normalize_codex_account_id(prof.get('account_id'))
+            prof['identity_verified'] = False  # legacy settings alone could assert verification
+        for entry in self._state['guard_bindings'].values():
+            entry['domain'] = canonical(entry['domain'])
+        for section in ('domain_ids', 'codex_domains'):
+            records = self._state[section]
+            for key in list(records):
+                target = canonical(key)
+                if target == key:
+                    continue
+                old = records.pop(key)
+                if section == 'domain_ids':
+                    records.setdefault(target, old)
+                    continue
+                other = records.get(target, {})
+                merged = dict(max((old, other), key=lambda x: x.get('source_at', 0)))
+                merged['blocked_until'] = max(x.get('blocked_until', 0) for x in (old, other))
+                merged['last_limit_at'] = max(x.get('last_limit_at', 0) or
+                    (x.get('source_at') or x.get('observed_at', 0) if x.get('limited') else 0)
+                    for x in (old, other))
+                records[target] = merged
+        with self.store.db:
+            for key, raw in list(self.store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'guard_r1:codex:%'")):
+                domain = key[len('guard_r1:'):]
+                # Per-URL event caches carry the same account key plus a URL digest.
+                if domain.count(':') == 3:
+                    base, suffix = domain.rsplit(':', 1)
+                    if canonical(base) != base:
+                        event = json.loads(raw)
+                        if 'domain' in event.get('event', {}):
+                            event['event']['domain'] = canonical(base)
+                        self.store.db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)',
+                            ('guard_r1:' + canonical(base) + ':' + suffix, json.dumps(event)))
+                        self.store.db.execute('DELETE FROM settings WHERE key=?', (key,))
+                    continue
+                if domain.count(':') != 2 or canonical(domain) == domain:
+                    continue
+                target = 'guard_r1:' + canonical(domain)
+                old = json.loads(raw)
+                current = json.loads(self.store.get_setting(target, '{}'))
+                if old.get('busy_until', 0) > current.get('busy_until', 0):
+                    current, old = old, current
+                for field in ('last_limit_at', 'retry', 'revision', 'evidence_at'):
+                    current[field] = max(current.get(field, 0), old.get(field, 0))
+                current['revision'] += 1
+                self.store.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)', (target, json.dumps(current)))
+                self.store.db.execute('DELETE FROM settings WHERE key=?', (key,))
+            self._state['account_schema'] = 2
+            self.store.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+                                  (REGISTRY_SETTING_KEY, json.dumps(self._state)))
 
     def _load_state(self) -> dict:
         default = {
@@ -431,12 +507,14 @@ class ResourceRegistry:
             canonical_domain = domain
             if domain in ('CODEX_1', 'CODEX_2'):
                 prof = self._state['codex_profiles'][domain]
-                if not prof.get('configured'):
+                if not prof.get('configured') or not prof.get('identity_verified'):
                     raise ValueError('unverified domain')
                 executor = domain
                 profile_rev = int(prof.get('profile_rev') or 0)
                 canonical_domain = self._codex_domain_key(domain)
-            elif not _GUARD_KEY_RE.fullmatch(domain):
+                if not re.fullmatch(r'codex:acct:(?:acct|codex)-[0-9a-f]{16}', canonical_domain):
+                    raise ValueError('invalid account key')
+            elif domain.startswith('codex:') or not _GUARD_KEY_RE.fullmatch(domain):
                 raise ValueError('unverified domain')
             if canonical_domain.startswith('codex:unconfigured:'):
                 raise ValueError('unverified domain')
@@ -483,18 +561,12 @@ class ResourceRegistry:
             ex = res.get('executor')
             if ex in ('CODEX_1', 'CODEX_2'):
                 prof = self._state['codex_profiles'][ex]
-                if (not prof.get('configured')
+                if (not prof.get('configured') or not prof.get('identity_verified')
                         or int(prof.get('profile_rev') or 0) != res.get('profile_rev')
                         or self._codex_domain_key(ex) != dom):
                     valid = False
             elif dom.startswith('codex:'):
-                active_keys = {
-                    self._codex_domain_key(c)
-                    for c in ('CODEX_1', 'CODEX_2')
-                    if self._state['codex_profiles'][c].get('configured')
-                }
-                if dom not in active_keys:
-                    valid = False
+                valid = False
             res['valid'] = valid
             return res
 
@@ -587,17 +659,12 @@ class ResourceRegistry:
         if executor not in ('CODEX_1', 'CODEX_2'):
             raise ValueError('Invalid Codex executor')
         with self._state_lock():
-            old_key = self._codex_domain_key(executor)
             prof = self._state['codex_profiles'][executor]
             prof['configured'] = bool(configured)
             prof['profile_dir'] = str(profile_dir or '')
             prof['account_id'] = _normalize_codex_account_id(account_id)
             prof['identity_verified'] = bool(identity_verified and prof['account_id'])
             prof['profile_rev'] = int(prof.get('profile_rev', 0)) + 1
-            # Invalidate old cached balance for this executor's old domain if not shared with another active executor
-            other = 'CODEX_2' if executor == 'CODEX_1' else 'CODEX_1'
-            if self._codex_domain_key(other) != old_key:
-                self._state['codex_domains'].pop(old_key, None)
             self._state['revision'] += 1
             self._save_state()
             return prof['profile_rev']
@@ -625,7 +692,7 @@ class ResourceRegistry:
             both_verified = bool(p1.get('identity_verified') and p2.get('identity_verified'))
             if not both_verified or p1.get('account_id') == p2.get('account_id'):
                 acct = p1.get('account_id') or 'unverified-shared'
-                return f'codex:shared:{acct}'
+                return f'codex:acct:{acct}'
         acct = prof.get('account_id') or f'local-{executor}'
         return f'codex:acct:{acct}'
 
@@ -648,23 +715,30 @@ class ResourceRegistry:
                 return False
             if profile_rev is not None and profile_rev != prof.get('profile_rev'):
                 return False  # Reject late response from previous profile
-            other = 'CODEX_2' if executor == 'CODEX_1' else 'CODEX_1'
-            old_self_key = self._codex_domain_key(executor)
-            old_other_key = self._codex_domain_key(other)
-            if obs.identity_verified and obs.account_id:
-                prof['account_id'] = _normalize_codex_account_id(obs.account_id)
-                prof['identity_verified'] = True
-            key = self._codex_domain_key(executor)
-            new_other_key = self._codex_domain_key(other)
-            if new_other_key != old_other_key and not new_other_key.startswith('codex:unconfigured:'):
-                shared_rec = self._state['codex_domains'].get(old_other_key)
-                if shared_rec and shared_rec.get('writer_executor') == other and new_other_key not in self._state['codex_domains']:
-                    self._domain_id(new_other_key)
-                    self._state['codex_domains'][new_other_key] = dict(shared_rec)
+            source = obs.observed_at
+            if type(source) not in (int, float) or not math.isfinite(source) or not 0 < source <= stamp:
+                return False
+            verified = bool(obs.identity_verified and obs.account_id)
+            account = _normalize_codex_account_id(obs.account_id) if verified else prof['account_id']
+            key = 'codex:acct:' + account if account else self._codex_domain_key(executor)
+            prev = self._state['codex_domains'].get(key, {})
+            last = prev.get('last_source_at', prev.get('source_at', 0)) or 0
+            limit = prev.get('last_limit_at', 0)
+            if prev.get('limited'):
+                limit = max(limit, last or prev.get('observed_at', 0))
+            exhausted_now = any(w.state == 'EXHAUSTED' for w in obs.windows)
+            # A limit wins ties. A positive sample never supersedes a tied restriction.
+            if source < last or (source == last and (not exhausted_now or prev.get('limited'))):
+                return False
+            if not exhausted_now and source <= limit:
+                return False
+            if verified:
+                if account != prof['account_id']:
+                    prof['profile_rev'] += 1
+                prof.update(account_id=account, identity_verified=True)
             self._domain_id(key)
-            prev = self._state['codex_domains'].get(key) or (self._state['codex_domains'].get(old_self_key) or {})
             # Never let a failed read erase an active block/cooldown
-            if not obs.ok and prev.get('blocked_until', 0.0) > stamp:
+            if (not obs.ok or not verified) and not exhausted_now and prev.get('blocked_until', 0.0) > stamp:
                 prev['last_error'] = obs.reason
                 prev['last_negative_poll_at'] = stamp
                 self._state['codex_domains'][key] = prev
@@ -699,7 +773,9 @@ class ResourceRegistry:
 
             self._state['codex_domains'][key] = {
                 'observed_at': stamp,
-                'source_at': obs.observed_at,
+                'source_at': source,
+                'last_source_at': source,
+                'last_limit_at': source if exhausted else limit,
                 'source_verified': bool(obs.identity_verified and obs.account_id),
                 'valid_until': valid_until,
                 'limited': exhausted,
@@ -850,7 +926,7 @@ class ResourceRegistry:
                         _normalize_codex_account_id(account) != current.get('account_id') or
                         bool(directory) != current.get('configured')):
                     self.configure_codex_profile(executor, directory, account_id=account,
-                                                 identity_verified=bool(account), configured=bool(directory))
+                                                 identity_verified=False, configured=bool(directory))
 
 
     def sync_opencode_from_store(
@@ -866,7 +942,9 @@ class ResourceRegistry:
         try:
             from aml.provider_budget import default_budget_path, gemini_quota_snapshot
             snap = gemini_quota_snapshot(default_budget_path(), stamp)
-        except Exception:
+        except Exception as exc:
+            if store is not None:
+                store.log(None, 'TELEMETRY_SYNC_ERROR', type(exc).__name__)
             return []
         proj = str(
             project_id

@@ -200,8 +200,8 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
     if reg is not None and not agy:
         try:
             reg.sync_opencode_from_store(store)
-        except Exception:
-            pass
+        except Exception as exc:
+            store.log(None, 'TELEMETRY_SYNC_ERROR', type(exc).__name__)
     if agy:
         try:
             result=agy.normalize_result(result,job)

@@ -108,6 +108,8 @@ class NX219ActivityACompletionTests(unittest.TestCase):
         self.store.set_setting('manual_codex_policy', 'ALLOW')
         self.store.set_setting('codex_2_profile_dir', str(prof_dir))
         self.store.set_setting('codex_2_account_id', 'synthetic-2')
+        ResourceRegistry(self.store).configure_codex_profile('CODEX_2', str(prof_dir),
+            account_id='synthetic-2', identity_verified=True)
         before_env = os.environ.get("CODEX_HOME")
         with patch("nexus_orchestrator.find_codex", return_value="codex.exe"):
             res = run_codex_mission(
@@ -165,6 +167,9 @@ class NX219ActivityACompletionTests(unittest.TestCase):
         self.store.set_setting("codex_2_profile_dir", str(p2))
         self.store.set_setting("codex_2_account_id", "acct-two")
         ap.resource_registry.sync_codex_profiles_from_store(self.store)
+
+        for ex, acct in [('CODEX_1', 'acct-one'), ('CODEX_2', 'acct-two')]:
+            self.assertTrue(ap.resource_registry.record_codex_observation(ex, self._obs(acct=acct)))
 
         # Exhaust CODEX_1 ONLY -> CODEX_2 independent profile remains runnable and gets p2 as codex_home
         now = time.time()

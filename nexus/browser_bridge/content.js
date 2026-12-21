@@ -350,17 +350,51 @@
 
   let pendingControl = null;
 
+  let localSubmission = null;
+  function markControlSubmission(event) {
+    if (!event.isTrusted || event.isComposing || event.shiftKey) return;
+    const composer = findComposer();
+    if (!composer || !composerText()) return;
+    if (event.type === "keydown") {
+      if (event.key !== "Enter" || !composer.contains(event.target)) return;
+    } else if (!event.target?.closest?.('[data-testid="send-button"],#composer-submit-button')) return;
+    const turns = allMessages();
+    localSubmission = {url:location.href, time:Date.now(), prompt:normalizePrompt(composerText()),
+      previous:messageId(turns.at(-1)), ids:new Set(turns.map(messageId))};
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener?.("keydown", markControlSubmission, true);
+    document.addEventListener?.("click", markControlSubmission, true);
+  }
+
   async function observePendingUser() {
     const turns = allMessages();
-    const user = turns.at(-1);
+    const rapid = messageRole(turns.at(-1)) === "assistant";
+    const user = turns.at(rapid ? -2 : -1);
     if (!user || !visible(user) || messageRole(user) !== "user" || latestUserDelivery()) return;
     const id = messageId(user), url = location.href;
     if (!id || turns.filter(t => messageId(t) === id).length !== 1 || (pendingControl?.id === id && pendingControl.url === url)) return;
+    const cached = JSON.parse(sessionStorage.getItem("nx_control:"+url) || "null");
+    if (cached?.id === id && cached.url === url) {
+      pendingControl = cached;
+      return;
+    }
+    if (rapid) {
+      const start = localSubmission;
+      if (!start || start.url !== url || Date.now()-start.time > 30000 ||
+          start.ids.has(id) || start.ids.has(messageId(turns.at(-1))) ||
+          start.previous !== messageId(turns.at(-3)) ||
+          start.prompt !== normalizePrompt(extractMessageText(user))) return;
+    }
     pendingControl = null;
     const result = await apiJson("/api/coordinator/turn", {method:"POST",
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({conversation_url:url, user_msg_id:id, phase:"pending_user"})});
-    if (result?.ok && result.witness) pendingControl = {url, id, witness:result.witness};
+    if (result?.ok && result.witness) {
+      pendingControl = {url, id, witness:result.witness};
+      sessionStorage.setItem("nx_control:"+url, JSON.stringify(pendingControl));
+      localSubmission = null;
+    }
   }
 
   function controlProof(assistant, evidence) {

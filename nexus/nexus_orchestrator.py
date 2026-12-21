@@ -588,7 +588,7 @@ class OrchestratorStore:
                     self.db.execute('UPDATE missions SET title=? WHERE id=?', (str(title)[:120], mission_id))
 
     def add_missions(self, missions, source='coordinator', auto_approve=False, *, report_reply=None,
-                     verified_deferred=False, reply_text=None, decision=None, decision_origin=None, decision_digest=None, live_directives=False, directive_turn=None):
+                     verified_deferred=False, reply_text=None, decision=None, decision_origin=None, decision_digest=None, live_directives=False, directive_turn=None, turn_check=None):
         if not is_coordinator_source(source):
             raise ValueError(
                 f'NX-02: Sursa "{source}" nu este autorizată să emită misiuni. Doar Coordonatorul poate autoriza misiuni.'
@@ -599,6 +599,10 @@ class OrchestratorStore:
         with self._lock:
             with self.db:
                 self.db.execute('BEGIN IMMEDIATE')
+                if turn_check:
+                    prior_result = turn_check(None)
+                    if prior_result is not None:
+                        return dict(prior_result, deduplicated=True)
                 if report_reply:
                     receipt_key, response_hash = report_reply
                     receipt = self.get_setting(receipt_key)
@@ -840,6 +844,8 @@ class OrchestratorStore:
                                'coordinator_operator_reply' if rid.startswith('OPMSG-') else 'coordinator_direct_reply')
                         self.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
                                         (key, json.dumps(dict(id=rid, text=reply_text, at=now, digest=response_hash), ensure_ascii=False)))
+                if turn_check:
+                    turn_check(dict(added=added, skipped=skipped, receipt=payload))
         return {'added': added, 'skipped': skipped}
 
     def update_agent(self, mission_id, agent):
@@ -1982,6 +1988,19 @@ def run_codex_mission(
                                     or not registry.has_local_admission(domain, attempt)))):
             raise PermissionError('Unverified or changed Codex identity')
         codex_home = home
+    def launch(factory, *args, **kwargs):
+        with policy_store._lock:
+            if coordinator_execution_paused(policy_store) or (cancel_event and cancel_event.is_set()):
+                raise PermissionError('Codex paused')
+            if not autonomous and not manual_codex_allowed(policy_store):
+                raise PermissionError('Codex reserved')
+            if profile != 'nvidia':
+                registry.sync_codex_profiles_from_store(policy_store)
+                if registry.codex_profile(executor) != selected or (autonomous and (
+                        registry.codex_domain_key(executor) != domain or not registry.has_local_admission(domain, attempt))):
+                    raise PermissionError('Codex profile changed')
+            return factory(*args, **kwargs)
+
     if sandbox not in VALID_SANDBOXES:
         raise ValueError(f'Sandbox invalid: {sandbox}')
     if profile not in (None, 'nvidia'):
@@ -2036,7 +2055,7 @@ def run_codex_mission(
         args.append('-')
 
         was_cancelled = False
-        if (cancel_event is not None or event_callback is not None) and runner is subprocess.run:
+        if runner is subprocess.run:
             cancelled = {
                 'ok': False, 'cancelled': True, 'response': '', 'session_id': None,
                 'error': 'Execuție Codex oprită de utilizator.',
@@ -2050,7 +2069,7 @@ def run_codex_mission(
                 child_env = _codex_child_env(profile, workdir, codex_home_dir)
                 if profile == 'nvidia':
                     child_env['NEXUS_CODEX_PID_FILE'] = str(pid_path)
-                with subprocess.Popen(
+                with launch(subprocess.Popen,
                     args, cwd=workdir, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     env=child_env, creationflags=flags, start_new_session=os.name != 'nt',
                 ) as child:
@@ -2100,7 +2119,7 @@ def run_codex_mission(
                     if was_timeout:
                         raise subprocess.TimeoutExpired(args, timeout)
         else:
-            proc = runner(
+            proc = launch(runner,
                 args,
                 input=prompt.encode('utf-8'),
                 stdout=subprocess.PIPE,
@@ -2685,8 +2704,8 @@ class AutopilotController:
             reg.sync_codex_profiles_from_store(self.store)
             try:
                 reg.sync_opencode_from_store(self.store)
-            except Exception:
-                pass
+            except Exception as exc:
+                self.store.log(None, "TELEMETRY_SYNC_ERROR", type(exc).__name__)
         c1_blocked = (reg.codex_blocked_until('CODEX_1') if reg is not None else self.codex_blocked_until)
         c1_prof = reg.codex_profile('CODEX_1') if reg is not None else {'configured': True, 'profile_dir': ''}
         c2_prof = reg.codex_profile('CODEX_2') if reg is not None else {'configured': False, 'profile_dir': ''}
@@ -4246,7 +4265,7 @@ class LocalBridgeServer:
                     origins[0] == f'http://127.0.0.1:{bridge.port}' or
                     (re.fullmatch('[a-p]{32}', extension) and origins[0] == 'chrome-extension://' + extension))
 
-            def _turn(self, body, register=False):
+            def _turn(self, body, register=False, result=None):
                 store = bridge.store
                 url = _norm_url(body.get('conversation_url'))
                 user = body.get('user_msg_id')
@@ -4272,8 +4291,13 @@ class LocalBridgeServer:
                             store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
                                                  [(used, '1'), (key, json.dumps(turn))])
                         return turn['witness']
+                    fingerprint = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+                    receipt_key = 'control_commit:' + fingerprint
+                    saved = store.get_setting(receipt_key)
+                    if saved:
+                        return json.loads(saved)
                     if (not valid(assistant) or assistant == user or prior.get('user') != user
-                            or prior.get('url') != url or prior.get('authority') != signature
+                            or prior.get('url') != url or (result is None and prior.get('authority') != signature)
                             or prior.get('witness') != body.get('witness')
                             or not 0 <= now-prior['at'] <= 300
                             or body.get('completion') not in ('copy', 'feedback')):
@@ -4281,9 +4305,10 @@ class LocalBridgeServer:
                     seen = 'control_seen:' + hashlib.sha256((url+'|'+assistant).encode()).hexdigest()
                     if store.get_setting(seen):
                         raise ValueError('Răspuns vechi.')
-                    with store.db:
+                    if result is not None:
+                        # The caller owns BEGIN IMMEDIATE. Never nest a connection context here.
                         store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
-                                             [(seen, '1'), (key, '{}')])
+                                             [(seen, '1'), (key, '{}'), (receipt_key, json.dumps(result))])
 
             def _cors(self):
                 origin = self.headers.get('Origin', '')
@@ -4636,6 +4661,22 @@ class LocalBridgeServer:
                             bridge.on_change()
                         self._send_json(200, {'ok': True, 'reconciled': True, **result})
                         return
+                    if parsed.path == '/api/coordinator/local_hold':
+                        status = body.get('status')
+                        if (self.headers.get('Origin') or body.get('confirm') != 'VERIFICAT'
+                                or status not in ('STOP', 'PAUSE')):
+                            raise ValueError('Local operator confirmation required')
+                        store = bridge.store
+                        with store._lock, store.db:
+                            old = json.loads(store.get_setting('coordinator_last_receipt', '{}'))
+                            if old.get('control_status') == 'STOP':
+                                status = 'STOP'
+                            old.update(control_status=status, authority_seq=old.get('authority_seq', 0)+1)
+                            store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+                                [('coordinator_last_receipt', json.dumps(old)), ('control_turn', '{}')])
+                            store.db.execute('INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
+                                             (time.time(), None, 'GUARD_CONTROL', status))
+                        return self._send_json(200, dict(ok=True, status=status))
                     if parsed.path == '/api/coordinator/turn':
                         return self._send_json(200, {'ok': True, 'witness': self._turn(body, True)})
                     if parsed.path == '/api/coordinator/ingest':
@@ -4757,11 +4798,13 @@ class LocalBridgeServer:
                         if receipt and receipt != h:
                             raise ValueError('Raportul are deja un alt răspuns înregistrat.')
                         if not report_id and origin_url:
-                            self._turn(body)
+                            saved = self._turn(body)
+                            if saved:
+                                return self._send_json(200, dict(ok=True, deduplicated=True,
+                                    added=saved['added'], skipped=saved['skipped'], decision=saved['receipt']))
                         # Unmapped diagnostic traffic must not consume the
                         # deduplication identity of a later authorized turn.
-                        if receipt == h or (not receipt_key and origin_url and body.get('dedup', False)
-                                and h == bridge.store.get_setting('coordinator_last_hash')):
+                        if receipt == h:
                             previous = try_parse_json_missions(text) or {'missions': []}
                             info = coordinator_receipt(bridge.store, previous, {
                                 'added': [], 'skipped': [m['id'] for m in previous['missions']]
@@ -4883,7 +4926,11 @@ class LocalBridgeServer:
                                       origin_url and _norm_url(origin_url)==_norm_url(coord_url)
                                       and not historical else None),
                             decision_origin=_norm_url(origin_url), decision_digest=h, live_directives=directive_live, directive_turn=directive_turn,
+                            turn_check=None if report_id else lambda result: self._turn(body, result=result),
                         )
+                        if res.get('receipt'):
+                            return self._send_json(200, dict(ok=True, deduplicated=True,
+                                added=res['added'], skipped=res['skipped'], decision=res['receipt']))
                         info = coordinator_receipt(bridge.store, extracted, res)
                         if res.get('deduplicated'):
                             self._send_json(200, {'ok': True, 'parsed': len(extracted['missions']),

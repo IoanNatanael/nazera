@@ -2313,31 +2313,54 @@ class BackendAdapter(QObject):
 
         # Presentation cache only: execution always uses the existing real preflight.
         cx_exe = self.display_codex_path()
-        # 5. Codex Workers (only if configured/active/blocked)
+        # 5. Codex Workers (projected strictly from ResourceRegistry snapshot)
         reg = getattr(self.autopilot, "resource_registry", None)
+        snap = reg.build_snapshot(now=now, mode="LIVE") if reg is not None else None
         for cx in ("CODEX_1", "CODEX_2"):
             cx_ms = visible_missions(missions, cx)
             if cx_ms or cx_exe:
                 m0 = cx_ms[0] if cx_ms else None
-                st = map_operational_state(m0["state"]) if m0 else "STANDBY"
-                blocked_until = reg.codex_blocked_until(cx, now) if reg is not None else self.autopilot.codex_blocked_until
-                if cx == "CODEX_1":
-                    blocked_until = max(blocked_until, float(self.autopilot.codex_blocked_until or 0))
+                cx_q = reg.codex_quota_snapshot(cx, now=now) if reg is not None else (
+                    dict(self.autopilot.quota, configured=True, shared=False, state="READY", profile_dir="")
+                    if cx == "CODEX_1" else {"configured": False, "shared": False, "state": "UNCONFIGURED", "windows": {}, "at": 0.0, "until": 0.0, "limited": False}
+                )
+                if reg is not None and cx == "CODEX_1" and not cx_q.get("windows") and self.autopilot.quota.get("at"):
+                    cx_q = dict(self.autopilot.quota, configured=True, shared=cx_q.get("shared", False), state=cx_q.get("state", "UNKNOWN"))
+                if not cx_q.get("configured", False):
+                    st = map_operational_state(m0["state"]) if m0 else "UNCONFIGURED"
+                    blocked_until = 0.0
+                    quota_str = "Profil neconfigurat (AUTH_REQUIRED)"
+                    conn = False
+                    avail = False
+                    act = f"{st} · {m0.get('id')}" if m0 else "NECONFIGURAT"
+                else:
+                    st = map_operational_state(m0["state"]) if m0 else "STANDBY"
+                    blocked_until = reg.codex_blocked_until(cx, now) if reg is not None else float(self.autopilot.codex_blocked_until or 0)
+                    if cx == "CODEX_1" or cx_q.get("shared"):
+                        blocked_until = max(blocked_until, float(self.autopilot.codex_blocked_until or 0))
+                    quota_str = " | ".join(f"{label}: {text}" for label, text, _ in quota_rows(cx_q, now=now))
+                    if cx_q.get("shared"):
+                        quota_str += " · Cotă comună"
+                    conn = bool(cx_exe)
+                    avail = st == "STANDBY" and now >= blocked_until
+                    act = f"{st} · {m0.get('id')}" if m0 else "STANDBY"
                 rows.append({
                     "id": cx,
                     "name": cx.replace("_", " ").title(),
                     "kind": "codex",
                     "state": st,
-                    "connected": bool(cx_exe),
+                    "connected": conn,
                     "url": "",
-                    "model": "Codex CLI · " + " | ".join(f"{label}: {text}" for label, text, _ in quota_rows(self.autopilot.quota, now=now)),
+                    "model": "Codex CLI · " + quota_str,
                     "mission_id": m0.get("id", "") if m0 else "",
-                    "activity": f"{st} · {m0.get('id')}" if m0 else "STANDBY",
+                    "activity": act,
                     "duration_s": 0.0,
                     "reason": m0.get("error", "") if m0 else "",
-                    "last_confirmed": now if m0 else None,
-                    "available": st == "STANDBY" and now >= blocked_until,
-                    "relevant": st not in ("STANDBY", "OFFLINE"),
+                    "last_confirmed": (cx_q.get("at") or now) if m0 or cx_q.get("at") else None,
+                    "available": avail,
+                    "relevant": st not in ("STANDBY", "OFFLINE", "UNCONFIGURED"),
+                    "snapshot_revision": snap["revision"] if snap is not None else 0,
+                    "domain_state": cx_q.get("state", st),
                 })
 
         # Observe OpenCode only from an existing recorded assignment. No new probe.
@@ -2379,6 +2402,17 @@ class BackendAdapter(QObject):
         })
 
         return rows
+
+    def executor_resources_snapshot(self, *, now: float | None = None) -> dict[str, Any]:
+        """Return verified LIVE ResourceRegistry snapshot and matching UI rows at one revision."""
+        stamp = time.time() if now is None else float(now)
+        reg = getattr(self.autopilot, "resource_registry", None)
+        if reg is None:
+            return {"snapshot": None, "ui": {"revision": 0, "rows": [], "opencode_catalog": []}}
+        reg.sync_codex_profiles_from_store(self.store)
+        snap = reg.build_snapshot(now=stamp, mode="LIVE")
+        ui = reg.format_ui_view(snap, now=stamp)
+        return {"snapshot": snap, "ui": ui}
 
     def request_agent_rows(self):
         """One presentation refresh at a time, never probe executors on the Qt thread."""
@@ -2800,14 +2834,18 @@ class BackendAdapter(QObject):
                         )
                     final_status = "STOP_CONFIRMED"
                 elif use_codex:
-                    res = run_codex_mission(
-                        execution_prompt, policy_store=self.store,
-                        workspace=self.workspace(),
-                        sandbox=self.sandbox(),
-                        model=m.get("model"),
-                        reasoning=m.get("reasoning"),
-                        cancel_event=cancel_ev,
-                    )
+                    from nexus_orchestrator import _runner_accepts_kw
+                    codex_kwargs = {
+                        "policy_store": self.store,
+                        "workspace": self.workspace(),
+                        "sandbox": self.sandbox(),
+                        "model": m.get("model"),
+                        "reasoning": m.get("reasoning"),
+                        "cancel_event": cancel_ev,
+                    }
+                    if codex_home_dir or _runner_accepts_kw(run_codex_mission, "codex_home"):
+                        codex_kwargs["codex_home"] = codex_home_dir
+                    res = run_codex_mission(execution_prompt, **codex_kwargs)
                     if res.get("cancelled"):
                         self.store.record_result(mid, res.get("response", ""), state="CANCELLED", error="Oprit de utilizator")
                     elif res.get("ok"):
@@ -2928,6 +2966,17 @@ class BackendAdapter(QObject):
             if (use_codex or use_nemotron) and not manual_codex_allowed(self.store):
                 self.status_message.emit('Codex rezervat înainte de revendicare')
                 return
+            codex_home_dir = None
+            if use_codex:
+                reg = getattr(self.autopilot, "resource_registry", None)
+                if reg is not None:
+                    reg.sync_codex_profiles_from_store(self.store)
+                    target_ex = m.get("agent") if m.get("agent") in ("CODEX_1", "CODEX_2") else "CODEX_1"
+                    prof = reg.codex_profile(target_ex)
+                    if not prof.get("configured"):
+                        self.status_message.emit(f"Profilul {target_ex} este neconfigurat (AUTH_REQUIRED).")
+                        return
+                    codex_home_dir = str(prof.get("profile_dir") or "").strip() or None
             attempt = self.store.mark_dispatched(
                 mid, detail=f"Execuție locală pornită ({chosen_model})",
                 actual_executor="NEMOTRON" if use_nemotron else (m.get("agent") if use_codex else "OLLAMA_LOCAL"),

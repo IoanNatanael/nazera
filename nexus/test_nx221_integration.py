@@ -1,0 +1,289 @@
+"""NX-221 Phase 1 integration tests: NX-219 A + NX-220-R1 + NX-219 B + DomainGuard <-> ResourceRegistry."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from nexus_conversations import Desk
+from nexus_executor_resources import ResourceRegistry
+from nexus_guard_r1 import CAPS, VERSION, DomainGuard
+import nexus_orchestrator as nx
+from nexus_quota import CodexQuotaObservation, CodexWindow
+from nexus_ui.backend import BackendAdapter
+import test_nx219_security_links as nx219b
+
+
+class _FakeClock:
+    def __init__(self, initial: float = 1_798_000_000.0):
+        self.t = float(initial)
+
+    def __call__(self) -> float:
+        return self.t
+
+    def advance(self, seconds: float) -> float:
+        self.t += float(seconds)
+        return self.t
+
+
+class NX221IntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.clock = _FakeClock()
+
+    def _obs(self, *, acct='acct-1', verified=True, w5=80, w7=60):
+        now = self.clock()
+        return CodexQuotaObservation(
+            ok=True,
+            reason='LIMIT_REACHED' if (w5 == 0 or w7 == 0) else 'CHECKED',
+            observed_at=now,
+            account_id=acct,
+            identity_verified=verified,
+            limit_id='codex',
+            windows=(
+                CodexWindow(300, 100 - w5, w5, now + 1800, 'EXHAUSTED' if w5 == 0 else 'OBSERVED'),
+                CodexWindow(10080, 100 - w7, w7, now + 86400, 'EXHAUSTED' if w7 == 0 else 'OBSERVED'),
+            ),
+        )
+
+    def _packet(self, url, **kw):
+        base = {
+            'bridge_version': VERSION,
+            'caps': CAPS,
+            'schema': 'reasoning_guard_v1',
+            'reasoning': 'instant',
+            'confidence': 'UI_ONLY',
+            'ui': 'yes',
+            'checked': int(self.clock() * 1000),
+            'origin': url,
+            'model': 'instant',
+            'reason': 'OK',
+            'quota': 'NO_VISIBLE_LIMIT',
+        }
+        base.update(kw)
+        return base
+
+    def test_01_production_bridge_defaults_fail_closed_with_registry_wired(self):
+        store = nx.OrchestratorStore(self.root / 'orch')
+        self.addCleanup(store.close)
+        desk = Desk(self.root / 'desk')
+        self.addCleanup(desk.close)
+        coord_url = 'https://chatgpt.com/c/nx221-prod-coord'
+        desk.register('COORDONATOR', coord_url)
+
+        ap = nx.AutopilotController(store, background=False)
+        ap.enabled = True
+        p1 = self.root / 'prof1'
+        p1.mkdir()
+        ap.resource_registry.configure_codex_profile(
+            'CODEX_1', str(p1), account_id='prod@example.com', identity_verified=True
+        )
+        ap.resource_registry.record_codex_observation('CODEX_1', self._obs(acct='prod@example.com', w5=90, w7=90), now=self.clock())
+
+        bridge = nx.LocalBridgeServer(store, desk=desk, autopilot=ap, port=0)
+        self.assertIsNone(bridge.guard.observer)
+        self.assertIs(bridge.guard.registry, ap.resource_registry)
+
+        # Unbound URL -> IDENTITY hold
+        now_ms = int(time.time() * 1000)
+        self.assertEqual(bridge.guard.check(coord_url, self._packet(coord_url, checked=now_ms))['reason'], 'IDENTITY')
+
+        # Even if bound, observer=None in production MUST remain fail-closed (NO_EVIDENCE)
+        bridge.guard.bind(coord_url, 'CODEX_1')
+        res = bridge.guard.check(coord_url, self._packet(coord_url, checked=now_ms))
+        self.assertFalse(res['allowed'])
+        self.assertEqual(res['reason'], 'NO_EVIDENCE')
+
+    def test_02_durable_opaque_bindings_survive_restart_and_reject_pii_and_profile_swap(self):
+        u1 = 'https://chatgpt.com/c/nx221-tab-1'
+        u2 = 'https://chatgpt.com/c/nx221-tab-2'
+        p1 = self.root / 'p1'
+        p2 = self.root / 'p2'
+        p1_alt = self.root / 'p1_alt'
+        for p in (p1, p2, p1_alt):
+            p.mkdir()
+
+        store = nx.OrchestratorStore(self.root / 'orch_restart')
+        try:
+            reg = ResourceRegistry(store, clock=self.clock)
+            guard = DomainGuard(store, clock=self.clock, registry=reg)
+
+            # Unconfigured CODEX_2 cannot be bound
+            with self.assertRaises(ValueError):
+                guard.bind(u2, 'CODEX_2')
+            # Raw email / URL cannot be used as domain identifier
+            with self.assertRaises(ValueError):
+                guard.bind(u1, 'user@example.com')
+
+            r1 = reg.configure_codex_profile('CODEX_1', str(p1), account_id='alice@example.com', identity_verified=True)
+            r2 = reg.configure_codex_profile('CODEX_2', str(p2), account_id='bob@example.com', identity_verified=True)
+            reg.record_codex_observation('CODEX_1', self._obs(acct='alice@example.com', w5=70), profile_rev=r1)
+            reg.record_codex_observation('CODEX_2', self._obs(acct='bob@example.com', w5=85), profile_rev=r2)
+
+            b1 = guard.bind(u1, 'CODEX_1')
+            b2 = guard.bind(u2, reg.codex_domain_key('CODEX_2'))
+            self.assertTrue(b1['domain'].startswith('codex:acct:codex-'))
+            self.assertTrue(b2['domain'].startswith('codex:acct:codex-'))
+            self.assertNotEqual(b1['domain'], b2['domain'])
+        finally:
+            store.close()
+        store2 = nx.OrchestratorStore(self.root / 'orch_restart')
+        self.addCleanup(store2.close)
+        reg2 = ResourceRegistry(store2, clock=self.clock)
+        guard2 = DomainGuard(store2, clock=self.clock, registry=reg2)
+        guard2.observer = guard2.read_registry_observer
+
+        # Domain switch remains denied after restart
+        with self.assertRaises(ValueError):
+            guard2.bind(u1, 'CODEX_2')
+
+        # Cross-domain rotation denied; both independent domains allowed via ResourceRegistry
+        self.assertFalse(guard2.check(u2, self._packet(u2), rotation_origin=u1)['allowed'])
+        self.assertTrue(guard2.check(u1, self._packet(u1))['allowed'])
+        self.assertTrue(guard2.check(u2, self._packet(u2))['allowed'])
+
+        # Exhaust CODEX_1 in ResourceRegistry -> u1 blocked (EXHAUSTED), u2 stays allowed
+        reg2.record_codex_observation('CODEX_1', self._obs(acct='alice@example.com', w5=0), profile_rev=r1)
+        c1 = guard2.check(u1, self._packet(u1))
+        self.assertFalse(c1['allowed'])
+        self.assertEqual(c1['reason'], 'EXHAUSTED')
+        self.assertTrue(guard2.check(u2, self._packet(u2))['allowed'])
+
+        # Profile swap on CODEX_1 -> u1 binding immediately invalidates (IDENTITY)
+        reg2.configure_codex_profile('CODEX_1', str(p1_alt), account_id='charlie@example.com', identity_verified=True)
+        c1_swapped = guard2.check(u1, self._packet(u1))
+        self.assertFalse(c1_swapped['allowed'])
+        self.assertEqual(c1_swapped['reason'], 'IDENTITY')
+
+        # Verify zero PII (emails or raw URLs) in persisted registry JSON or guard audit events
+        raw_reg = store2.get_setting('executor_resources_registry_v1', '')
+        self.assertNotIn('alice@example.com', raw_reg)
+        self.assertNotIn('bob@example.com', raw_reg)
+        self.assertNotIn('charlie@example.com', raw_reg)
+        self.assertNotIn('chatgpt.com', raw_reg)
+        events = list(store2.db.execute("SELECT detail FROM events WHERE event LIKE 'GUARD_%'"))
+        details = ' '.join(row[0] or '' for row in events)
+        self.assertNotIn('alice@example.com', details)
+        self.assertNotIn('chatgpt.com', details)
+
+    def test_03_shared_codex_domain_propagates_exhaustion_in_guard(self):
+        u1 = 'https://chatgpt.com/c/nx221-shared-1'
+        u2 = 'https://chatgpt.com/c/nx221-shared-2'
+        p1 = self.root / 'sp1'
+        p2 = self.root / 'sp2'
+        p1.mkdir()
+        p2.mkdir()
+
+        store = nx.OrchestratorStore(self.root / 'orch_shared')
+        self.addCleanup(store.close)
+        reg = ResourceRegistry(store, clock=self.clock)
+        guard = DomainGuard(store, clock=self.clock, registry=reg)
+        guard.observer = guard.read_registry_observer
+
+        r1 = reg.configure_codex_profile('CODEX_1', str(p1), account_id='shared@example.com', identity_verified=True)
+        r2 = reg.configure_codex_profile('CODEX_2', str(p2), account_id='shared@example.com', identity_verified=True)
+        self.assertTrue(reg.is_codex_shared_quota())
+
+        guard.bind(u1, 'CODEX_1')
+        guard.bind(u2, 'CODEX_2')
+        reg.record_codex_observation('CODEX_1', self._obs(acct='shared@example.com', w5=50), profile_rev=r1)
+        self.assertTrue(guard.check(u1, self._packet(u1))['allowed'])
+        self.assertTrue(guard.check(u2, self._packet(u2))['allowed'])
+
+        # Exhaust via CODEX_2 -> u1 (bound to CODEX_1) is immediately EXHAUSTED too
+        reg.record_codex_observation('CODEX_2', self._obs(acct='shared@example.com', w5=0), profile_rev=r2)
+        res1 = guard.check(u1, self._packet(u1))
+        res2 = guard.check(u2, self._packet(u2))
+        self.assertFalse(res1['allowed'])
+        self.assertFalse(res2['allowed'])
+        self.assertEqual(res1['reason'], 'EXHAUSTED')
+        self.assertEqual(res2['reason'], 'BACKOFF')
+
+    def test_04_merged_codex_policy_and_isolated_codex_home_and_nx219b_links(self):
+        ws = self.root / 'ws'
+        p2 = self.root / 'codex2_home'
+        ws.mkdir()
+        p2.mkdir()
+        store = nx.OrchestratorStore(self.root / 'orch_merged')
+        self.addCleanup(store.close)
+
+        # NX-220-R1 manual policy blocks manual Codex by default while NX-219 A passes codex_home for autopilot
+        with patch.dict(os.environ, NEXUS_PRIMARY_CODEX_MANUAL='ALLOW'):
+            with patch('nexus_orchestrator.find_codex', return_value='codex.exe'):
+                with self.assertRaises(PermissionError):
+                    nx.run_codex_mission('Ping', workspace=str(ws), codex_home=str(p2), policy_store=store)
+
+        captured = {}
+
+        def fake_runner(args, *, input=None, env=None, **kwargs):
+            captured['env'] = dict(env or {})
+            out_idx = args.index('--output-last-message')
+            Path(args[out_idx + 1]).write_text('MERGED_OK', encoding='utf-8')
+            return subprocess.CompletedProcess(args, 0, b'', b'')
+
+        with patch('nexus_orchestrator.find_codex', return_value='codex.exe'):
+            res = nx.run_codex_mission(
+                'Ping',
+                workspace=str(ws),
+                sandbox='read-only',
+                runner=fake_runner,
+                _dispatch=nx._AUTOPILOT_CODEX,
+                codex_home=str(p2),
+            )
+        self.assertTrue(res['ok'])
+        self.assertEqual(captured['env'].get('CODEX_HOME'), str(p2.resolve()))
+
+        # BackendAdapter respects BOTH manual_codex_policy and CODEX_2 codex_home
+        backend = BackendAdapter(self.root / 'h_ui', self.root / 'o_ui', start_bridge=False)
+        self.addCleanup(backend.close)
+        backend.store.set_setting('codex_workspace', str(ws))
+        backend.store.set_setting('codex_sandbox', 'read-only')
+        backend.store.set_setting('codex_mode', 'primary')
+        backend.store.set_setting('codex_2_profile_dir', str(p2))
+        backend.store.set_setting('codex_2_account_id', 'acct-ui-2')
+        backend.store.set_setting('manual_codex_policy', 'ALLOW')
+        backend.store.add_missions([{'id': 'NX-221-UI', 'agent': 'CODEX_2', 'scope': 'REVIEW', 'prompt': 'test'}], auto_approve=True)
+
+        seen_kwargs = []
+
+        def fake_manual(prompt, **kw):
+            seen_kwargs.append(kw)
+            return {'ok': True, 'response': 'UI_OK', 'session_id': '11111111-1111-4111-8111-111111111111', 'error': None}
+
+        with patch.dict(os.environ, NEXUS_PRIMARY_CODEX_MANUAL='ALLOW'), \
+             patch('nexus_ui.backend.run_codex_mission', side_effect=fake_manual):
+            backend.run_mission_local('NX-221-UI')
+            for t in list(threading.enumerate()):
+                if t.name.startswith('Thread-') and t is not threading.current_thread():
+                    t.join(timeout=2)
+        self.assertEqual(len(seen_kwargs), 1)
+        self.assertIs(seen_kwargs[0].get('policy_store'), backend.store)
+        self.assertEqual(Path(seen_kwargs[0].get('codex_home')), p2.resolve())
+
+        # NX-219 B strict case-sensitive link extraction conserved alongside NX-220-R1 bridge
+        url_exact = 'https://Example.COM/Path/Case?Key=Val#Frag'
+        url_diff_case = 'https://Example.COM/path/case?Key=Val#Frag'
+        probe = nx219b._run_node_bridge_probe(f"""
+const nExact = elem('div', {{}}, [
+  elem('a', {{ href: {json.dumps(url_exact)} }}, [textNode({json.dumps(url_exact)})])
+]);
+const nDiff = elem('div', {{}}, [
+  elem('a', {{ href: {json.dumps(url_diff_case)} }}, [textNode({json.dumps(url_diff_case)})])
+]);
+return {{
+  exact: ctx.composerDraftMatches(nExact.innerText, {json.dumps(url_exact)}, nExact),
+  diffCase: ctx.composerDraftMatches(nDiff.innerText, {json.dumps(url_exact)}, nDiff),
+}};
+""")
+        self.assertTrue(probe['exact'])
+        self.assertFalse(probe['diffCase'])
+
+
+if __name__ == '__main__':
+    unittest.main()

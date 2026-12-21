@@ -43,6 +43,7 @@ def refresh_limits(ap):
     ap._next_antigravity_limits = time.monotonic() + 300
     path=_trusted_cli()
     obs = Observation(reason='AGY_NATIVE_IDENTITY_UNVERIFIED')
+    ver_ok = False
     if path is not None:
         try:
             from nexus_antigravity_admission import native_environment, profile_settings
@@ -50,11 +51,26 @@ def refresh_limits(ap):
             env=native_environment(os.environ,home)
             profile_settings(home)
             raw_ver=os.environ.get('NEXUS_AGY_QUOTA_VERSION')
+            ver_ok = is_supported_version(raw_ver) if raw_ver else True
             ver=raw_ver if is_supported_version(raw_ver) else VERSION
             obs=read_usage(path,verified_version=ver,env=env,cwd=home)
         except Exception:
             obs=Observation(reason='AGY_QUOTA_READ_FAILED')
     ap._antigravity_quota = obs
+    reg = getattr(ap, 'resource_registry', None)
+    if reg is not None:
+        try:
+            reg.record_agy_observation(
+                obs,
+                version_ok=bool(ver_ok),
+                hash_ok=(path is not None),
+                authority_ok=bool(enabled(ap.store)),
+                free_only=True,
+                use_g1_credits=False,
+                now=time.time(),
+            )
+        except Exception:
+            pass
     if obs.reason == 'OBSERVED':
         now = time.time()
         resets = [w.reset_at for w in obs.windows if not w.disabled and w.reset_at is not None and w.reset_at > now]

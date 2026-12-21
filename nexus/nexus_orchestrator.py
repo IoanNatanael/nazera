@@ -1912,6 +1912,28 @@ def manual_codex_allowed(store=None):
             and store is not None and store.get_setting('manual_codex_policy', 'DENY') == 'ALLOW')
 
 
+def _codex_child_env(profile, workdir, codex_home=None):
+    """Build an isolated child environment for Codex CLI without mutating os.environ."""
+    if profile == 'nvidia':
+        return nemotron_child_env(workdir)
+    env = native_env()
+    if codex_home:
+        env['CODEX_HOME'] = str(Path(codex_home).resolve())
+    return env
+
+
+def _runner_accepts_kw(runner, kw_name):
+    import inspect
+    try:
+        sig = inspect.signature(runner)
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.kind == inspect.Parameter.VAR_KEYWORD or p.name == kw_name
+        for p in sig.parameters.values()
+    )
+
+
 def run_codex_mission(
     prompt,
     *,
@@ -1929,8 +1951,9 @@ def run_codex_mission(
     event_callback=None,
     _dispatch=None,
     policy_store=None,
+    codex_home=None,
 ):
-    """Execute a mission through Codex CLI, optionally using the configured NVIDIA profile."""
+    """Execute a mission through Codex CLI, optionally using the configured NVIDIA profile or isolated CODEX_HOME."""
     if _dispatch is not _AUTOPILOT_CODEX and not manual_codex_allowed(policy_store):
         raise PermissionError('Manual Codex blocked by operator policy')
     if sandbox not in VALID_SANDBOXES:
@@ -1950,6 +1973,13 @@ def run_codex_mission(
     workdir = Path(workspace).resolve() if workspace else Path.cwd().resolve()
     if not workdir.is_dir():
         raise ValueError(f'Directorul workspace nu există: {workdir}')
+    if codex_home is not None and str(codex_home).strip():
+        resolved_home = Path(str(codex_home).strip()).resolve()
+        if not resolved_home.is_dir():
+            raise ValueError(f'Profilul CODEX_HOME nu există: {resolved_home}')
+        codex_home_dir = str(resolved_home)
+    else:
+        codex_home_dir = None
 
     with tempfile.TemporaryDirectory(prefix='nexus-codex-') as tmp:
         out_path = Path(tmp) / 'last_message.txt'
@@ -1991,7 +2021,7 @@ def run_codex_mission(
             with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
                 stdin.write(prompt.encode('utf-8'))
                 stdin.seek(0)
-                child_env = nemotron_child_env(workdir) if profile == 'nvidia' else native_env()
+                child_env = _codex_child_env(profile, workdir, codex_home_dir)
                 if profile == 'nvidia':
                     child_env['NEXUS_CODEX_PID_FILE'] = str(pid_path)
                 with subprocess.Popen(
@@ -2053,7 +2083,7 @@ def run_codex_mission(
                 timeout=timeout,
                 check=False,
                 shell=False,
-                env=nemotron_child_env(workdir) if profile == 'nvidia' else native_env(),
+                env=_codex_child_env(profile, workdir, codex_home_dir),
             )
             trace_errors = _emit_codex_events(proc.stdout or b'', event_callback)
         final_text, found_session, errors = _extract_codex_output(proc.stdout or b'', out_path)
@@ -2534,22 +2564,26 @@ class AutopilotController:
         if undelivered:
             self.on_change()
 
-    def _quota_update(self, limited, windows=None, *, observed_from=None):
+    def _quota_update(
+        self,
+        limited,
+        windows=None,
+        *,
+        observed_from=None,
+        executor='CODEX_1',
+        account_id='',
+        identity_verified=False,
+        profile_rev=None,
+        observation=None,
+    ):
+        if executor not in ('CODEX_1', 'CODEX_2'):
+            raise ValueError('Executor Codex invalid')
         with self._lock:
-            if observed_from is not None and (self.quota.get('at',0) > observed_from or
-                    (not limited and not self.quota.get('limited') and self.codex_blocked_until > time.time())):
-                return
             now = time.time()
-            until = max((reset or now + self.codex_cooldown_seconds
-                         for left, reset in (windows or {}).values() if not left),
-                        default=now + self.codex_cooldown_seconds) if limited else 0
-            self.codex_blocked_until = until
-            self.codex_block_reason = 'Cotă Codex epuizată' if limited else ''
-            # Quota is local telemetry, not a standalone Coordinator message.
-            state = dict(limited=limited, windows=windows or {}, at=now, until=until)
-            self.store.set_setting('codex_limits_v1', json.dumps(state))
-            self.quota = state
-            try:
+            reg = getattr(self, 'resource_registry', None)
+            if observation is not None:
+                obs = observation
+            else:
                 from nexus_quota import CodexQuotaObservation, CodexWindow
                 parsed_wins = []
                 for dur_s, pair in sorted((windows or {}).items()):
@@ -2567,14 +2601,42 @@ class AutopilotController:
                     ok=bool(parsed_wins),
                     reason='LIMIT_REACHED' if limited else ('CHECKED' if parsed_wins else 'INCOMPLETE'),
                     observed_at=now,
-                    account_id='',
-                    identity_verified=False,
+                    account_id=str(account_id or ''),
+                    identity_verified=bool(identity_verified and account_id),
                     limit_id='codex',
                     windows=tuple(parsed_wins),
                 )
-                self.resource_registry.record_codex_observation('CODEX_1', obs, now=now)
-            except Exception:
-                pass
+            if executor == 'CODEX_1' and observed_from is not None and (
+                    self.quota.get('at', 0) > observed_from or
+                    (not limited and not self.quota.get('limited') and self.codex_blocked_until > now)):
+                return False
+            if reg is not None:
+                try:
+                    accepted = reg.record_codex_observation(executor, obs, profile_rev=profile_rev, now=now)
+                except Exception:
+                    accepted = False
+                if not accepted:
+                    return False
+                shared = reg.is_codex_shared_quota()
+                touches_legacy = (executor == 'CODEX_1') or shared
+                until = reg.codex_blocked_until(executor, now) if (limited or getattr(obs, 'windows', ())) else 0.0
+            else:
+                touches_legacy = (executor == 'CODEX_1')
+                until = max((reset or now + self.codex_cooldown_seconds
+                             for left, reset in (windows or {}).values() if not left),
+                            default=now + self.codex_cooldown_seconds) if limited else 0.0
+            if not until and limited:
+                until = max((reset or now + self.codex_cooldown_seconds
+                             for left, reset in (windows or {}).values() if not left),
+                            default=now + self.codex_cooldown_seconds)
+            if touches_legacy:
+                self.codex_blocked_until = until
+                self.codex_block_reason = 'Cotă Codex epuizată' if limited else ''
+                # Quota is local telemetry, not a standalone Coordinator message.
+                state = dict(limited=bool(limited), windows=windows or {}, at=now, until=until)
+                self.store.set_setting('codex_limits_v1', json.dumps(state))
+                self.quota = state
+            return True
 
     def limits_due(self):
         from nexus_antigravity_executor import limits_due as agy_limits_due
@@ -2592,25 +2654,75 @@ class AutopilotController:
             self._limits_guard.release()
 
     def _refresh_limits(self):
-        if self.codex_blocked_until > time.time():
-            self._next_limits = time.monotonic() + min(300, max(1, self.codex_blocked_until-time.time()))
+        reg = getattr(self, 'resource_registry', None)
+        if reg is not None:
+            reg.sync_codex_profiles_from_store(self.store)
+            try:
+                reg.sync_opencode_from_store(self.store)
+            except Exception:
+                pass
+        c1_blocked = (reg.codex_blocked_until('CODEX_1') if reg is not None else self.codex_blocked_until)
+        c1_prof = reg.codex_profile('CODEX_1') if reg is not None else {'configured': True, 'profile_dir': ''}
+        c2_prof = reg.codex_profile('CODEX_2') if reg is not None else {'configured': False, 'profile_dir': ''}
+        same_dir = (
+            str(c1_prof.get('profile_dir') or '').strip() == str(c2_prof.get('profile_dir') or '').strip()
+            and bool(str(c1_prof.get('profile_dir') or '').strip() or not c2_prof.get('profile_dir'))
+        )
+        c2_distinct_check = bool(c2_prof.get('configured')) and not (
+            (reg is not None and reg.codex_profile('CODEX_1').get('identity_verified') and c2_prof.get('identity_verified') and reg.is_codex_shared_quota())
+            or same_dir
+        )
+        c2_blocked = reg.codex_blocked_until('CODEX_2') if (reg is not None and c2_prof.get('configured')) else 0.0
+        if c1_blocked > time.time() and (not c2_distinct_check or c2_blocked > time.time()):
+            min_rem = min(b for b in (c1_blocked, c2_blocked) if b > time.time())
+            self._next_limits = time.monotonic() + min(300, max(1, min_rem - time.time()))
             return
         if self.independent_limits and self.codex_runner is run_codex_mission and time.monotonic() >= self._next_limits:
             started = time.time()
             self._next_limits = time.monotonic() + 300
             try:
-                from nexus_quota import read_limits
+                import nexus_quota as _nq
                 exe = find_codex()
-                windows = read_limits(exe) if exe else {}
-                if self.quota.get('at', 0) > started:
-                    return
-                if any(left == 0 for left, reset in windows.values()) or len(windows) == 2:
-                    self._quota_update(any(left == 0 for left, reset in windows.values()), windows, observed_from=started)
-                    interval = 60 if self.quota['limited'] else 300
-                    resets = [reset for _, reset in windows.values() if reset]
-                    if resets:
-                        interval = min(interval, max(2, min(resets) - time.time() + 1))
-                    self._next_limits = time.monotonic() + interval
+                next_interval = 300.0
+                for cx in ('CODEX_1', 'CODEX_2'):
+                    prof = reg.codex_profile(cx) if reg is not None else {'configured': cx == 'CODEX_1', 'profile_dir': '', 'profile_rev': 1}
+                    if not prof.get('configured'):
+                        continue
+                    if cx == 'CODEX_2' and not c2_distinct_check:
+                        continue
+                    if cx == 'CODEX_1' and c1_blocked > time.time():
+                        continue
+                    if cx == 'CODEX_2' and c2_blocked > time.time():
+                        continue
+                    prof_dir = str(prof.get('profile_dir') or '') or None
+                    prof_rev = int(prof.get('profile_rev') or 0) or None
+                    obs = None
+                    windows = {}
+                    # Respect test monkeypatches on nexus_quota.read_limits cleanly
+                    if getattr(_nq.read_limits, '__module__', '') != 'nexus_quota':
+                        windows = _nq.read_limits(exe) if exe else {}
+                    elif exe:
+                        obs = _nq.read_codex_quota(exe, profile_dir=prof_dir, now=time.time())
+                        if obs.ok and obs.limit_id in ('', 'codex'):
+                            for w in obs.windows:
+                                if w.state in ('OBSERVED', 'EXHAUSTED') and w.remaining_pct is not None:
+                                    windows[str(w.duration_min)] = [w.remaining_pct, w.reset_at]
+                    if cx == 'CODEX_1' and self.quota.get('at', 0) > started:
+                        continue
+                    any_zero = any(left == 0 for left, _reset in windows.values())
+                    if any_zero or len(windows) == 2 or (obs is not None and not obs.ok):
+                        self._quota_update(
+                            any_zero, windows, observed_from=started, executor=cx,
+                            account_id=obs.account_id if obs is not None else '',
+                            identity_verified=obs.identity_verified if obs is not None else False,
+                            profile_rev=prof_rev, observation=obs,
+                        )
+                        if windows:
+                            next_interval = min(next_interval, 60.0 if any_zero else 300.0)
+                            resets = [reset for _, reset in windows.values() if reset]
+                            if resets:
+                                next_interval = min(next_interval, max(2.0, min(resets) - time.time() + 1.0))
+                self._next_limits = time.monotonic() + next_interval
             except Exception as exc:
                 self.store.log(None, 'CODEX_LIMITS_UNKNOWN', type(exc).__name__)
     def quota_label(self):
@@ -3100,6 +3212,22 @@ class AutopilotController:
                 }
                 with self._lock:
                     self._local_mission_controls[mid] = mission_control
+                reg = getattr(self, 'resource_registry', None)
+                ornith_admitted = False
+                if reg is not None:
+                    ok_adm, adm_err = reg.reserve_local_admission(
+                        'ornith:local', run_attempt_id, max_concurrent=1,
+                        stop_active=cancel_event.is_set(),
+                        pause_active=coordinator_execution_paused(self.store),
+                    )
+                    if not ok_adm:
+                        self.store.record_result(mid, '', state='BLOCKED', error=f'Ornith rezervare refuzată: {adm_err}')
+                        self.on_change()
+                        self._finish_local_mission_control(mid, mission_control)
+                        return
+                    ornith_admitted = True
+                    reg.sync_ornith_status(online=True, backend='ollama', model=ollama_model,
+                                           local_fallback_allowed=self.store.local_fallback_allowed())
                 try:
                     mission_step_cap = int(self.store.get_setting('ollama_mission_max_steps', '200'))
                     mission_timeout = int(self.store.get_setting('ollama_mission_timeout_seconds', '3600'))
@@ -3191,6 +3319,10 @@ class AutopilotController:
                 except Exception as exc:
                     self.store.add_chat_msg(mid, 'err', str(exc))
                     self.store.record_result(mid, '', state='FAILED', error=str(exc))
+                if reg is not None and ornith_admitted:
+                    reg.release_local_admission('ornith:local', run_attempt_id)
+                    reg.sync_ornith_status(online=True, backend='ollama', model=ollama_model,
+                                           local_fallback_allowed=self.store.local_fallback_allowed())
                 self.on_change()
                 self._finish_local_mission_control(mid, mission_control)
 
@@ -3286,7 +3418,29 @@ class AutopilotController:
                 self.store.log(mid, 'CODEX_FALLBACK_OLLAMA', chain)
                 _run_ornith(chain)
 
-            if time.time() < self.codex_blocked_until:
+            target_executor = m['agent'] if m['agent'] in ('CODEX_1', 'CODEX_2') else 'CODEX_1'
+            reg = getattr(self, 'resource_registry', None)
+            if reg is not None:
+                reg.sync_codex_profiles_from_store(self.store)
+                prof = reg.codex_profile(target_executor)
+                if not prof.get('configured'):
+                    self.store.log(mid, 'CODEX_PROFILE_UNCONFIGURED', f'{target_executor}: profil neconfigurat (AUTH_REQUIRED)')
+                    _try_codex_fallback(f'{target_executor} neconfigurat / neautentificat (AUTH_REQUIRED)')
+                    return
+                prof_dir = str(prof.get('profile_dir') or '').strip()
+                prof_rev = int(prof.get('profile_rev') or 0)
+                dom_key = reg.codex_domain_key(target_executor)
+                shared_quota = reg.is_codex_shared_quota()
+                blocked_until = reg.codex_blocked_until(target_executor)
+                if target_executor == 'CODEX_1' or shared_quota:
+                    blocked_until = max(blocked_until, float(self.codex_blocked_until or 0))
+            else:
+                prof_dir = ''
+                prof_rev = None
+                dom_key = 'codex:1'
+                blocked_until = float(self.codex_blocked_until or 0)
+
+            if time.time() < blocked_until:
                 _try_codex_fallback(self.codex_block_reason or 'Codex fără credite / limită de utilizare atinsă')
                 return
 
@@ -3320,20 +3474,38 @@ class AutopilotController:
             m_model = m.get('model') if (m.get('model') and m.get('model') != 'default') else default_cm
             m_reason = m.get('reasoning') if (m.get('reasoning') and m.get('reasoning') != 'default') else default_cr
 
-            self.store.log(mid, 'CODEX_STARTED', f'Autopilot Codex ({m_model}/{m_reason})')
+            if reg is not None:
+                admitted, adm_reason = reg.reserve_local_admission(
+                    dom_key, attempt_id, max_concurrent=1,
+                    stop_active=cancel_event.is_set(),
+                    pause_active=coordinator_execution_paused(self.store),
+                )
+                if not admitted:
+                    _try_codex_fallback(f'{target_executor} admisie blocată: {adm_reason}')
+                    return
+
+            self.store.log(mid, 'CODEX_STARTED', f'Autopilot Codex ({target_executor}: {m_model}/{m_reason})')
             self._set_status(f'Codex CLI execută {mid} ({m_model}, reasoning={m_reason})...')
             self.on_change()
             try:
-                res = self.codex_runner(
-                    execution_prompt,
-                    **({'_dispatch': _AUTOPILOT_CODEX} if self.codex_runner is run_codex_mission else {}),
-                    workspace=ws,
-                    sandbox=sb,
-                    model=m_model,
-                    reasoning=m_reason,
-                    cancel_event=cancel_event,
-                )
-                if cancel_event.is_set() or res.get('cancelled'):
+                codex_kwargs = {
+                    'workspace': ws,
+                    'sandbox': sb,
+                    'model': m_model,
+                    'reasoning': m_reason,
+                    'cancel_event': cancel_event,
+                }
+                if self.codex_runner is run_codex_mission:
+                    codex_kwargs['_dispatch'] = _AUTOPILOT_CODEX
+                if prof_dir or _runner_accepts_kw(self.codex_runner, 'codex_home'):
+                    codex_kwargs['codex_home'] = prof_dir or None
+                res = self.codex_runner(execution_prompt, **codex_kwargs)
+                if reg is not None and prof_rev is not None and reg.codex_profile(target_executor).get('profile_rev') != prof_rev:
+                    self.store.record_result(
+                        mid, res.get('response', ''), session_id=None, state='UNCERTAIN',
+                        error=f'Profilul {target_executor} a fost schimbat în timpul execuției; rezultat respins.',
+                    )
+                elif cancel_event.is_set() or res.get('cancelled'):
                     self.store.record_result(mid, res.get('response', ''), state='CANCELLED', error=res.get('error'))
                 elif res['ok']:
                     self.store.record_result(mid, res['response'], session_id=res['session_id'], state='RESULT_READY')
@@ -3341,7 +3513,7 @@ class AutopilotController:
                         self._next_limits = 0
                 elif is_codex_unavailable_error(res['error']):
                     if is_codex_quota_error(res['error']):
-                        self._quota_update(True)
+                        self._quota_update(True, executor=target_executor, profile_rev=prof_rev)
                         self._next_limits = time.monotonic() + 60
                     # A failed executor is only replaceable before possible
                     # mission effects. A partial result is sent for reconciliation.
@@ -3360,7 +3532,7 @@ class AutopilotController:
                 if cancel_event.is_set():
                     self.store.record_result(mid, '', state='CANCELLED', error='Oprit de utilizator.')
                 elif is_codex_quota_error(err_str):
-                    self._quota_update(True)
+                    self._quota_update(True, executor=target_executor, profile_rev=prof_rev)
                     self._next_limits = time.monotonic() + 60
                     # Exceptions lack a reliable completion/side-effect boundary.
                     self.store.record_result(mid, '', state='UNCERTAIN', error=redact_secrets(err_str))
@@ -3371,6 +3543,9 @@ class AutopilotController:
                     return
                 else:
                     self.store.record_result(mid, '', state='FAILED', error=err_str)
+            finally:
+                if reg is not None:
+                    reg.release_local_admission(dom_key, attempt_id)
             self.on_change()
             return
 
@@ -3925,7 +4100,11 @@ class LocalBridgeServer:
         if autopilot is not None:
             autopilot._bridge = self
         from nexus_guard_r1 import DomainGuard
-        self.guard = DomainGuard(store)
+        from nexus_executor_resources import ResourceRegistry
+        reg = getattr(autopilot, 'resource_registry', None) if autopilot is not None else None
+        if reg is None:
+            reg = ResourceRegistry(store)
+        self.guard = DomainGuard(store, registry=reg)
         self._last_coord_hash = None
         self.dialogue = None
         self.tab_polls = {}

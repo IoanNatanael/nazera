@@ -20,22 +20,45 @@ def digest(text):
 
 
 class DomainGuard:
-    def __init__(self, store, clock=time.time):
+    def __init__(self, store, clock=time.time, registry=None):
         self.store, self.clock = store, clock
         self.observer = None
-        self.bindings = {}
+        if registry is None and store is not None:
+            from nexus_executor_resources import ResourceRegistry
+            registry = ResourceRegistry(store, clock=clock)
+        self.registry = registry
 
     def bind(self, url, domain):
-        """Trusted provisioning only. Rebind requires a new service and fresh evidence."""
-        if not re.fullmatch(r'D[1-9][0-9]{0,5}', domain):
+        """Trusted provisioning only. Persists opaque domain binding in ResourceRegistry/SQLite."""
+        if self.registry is None:
             raise ValueError('unverified domain')
         with self.store._lock:
-            if self.bindings.setdefault(url, domain) != domain:
-                raise ValueError('domain switch denied')
+            return self.registry.bind_guard_url(url, domain)
+
+    def _resolve_domain(self, url):
+        if self.registry is None:
+            return None
+        b = self.registry.resolve_guard_binding(url)
+        if not b or not b.get('valid', True):
+            return None
+        return b.get('domain')
+
+    def read_registry_observer(self, url, domain):
+        """Read-only local ResourceRegistry snapshot reader; never auto-installed in production."""
+        if self.registry is None:
+            return None
+        bound = self._resolve_domain(url)
+        if not bound or bound != domain:
+            return None
+        res = self.registry.check_domain_read_only(domain, now=self.clock())
+        if not (res.get('known') and res.get('eligible')):
+            return None
+        return dict(url=url, domain=domain, available=True, at=res.get('observed_at', 0.0))
 
     def submitted(self, url, action):
         with self.store._lock:
-            key = 'guard_r1:' + self.bindings.get(url, 'unknown')
+            domain = self._resolve_domain(url) or 'unknown'
+            key = 'guard_r1:' + domain
             state = json.loads(self.store.get_setting(key, '{}'))
             if action and state.get('busy_id') == digest(action):
                 state.pop('busy_until', None)
@@ -53,7 +76,8 @@ class DomainGuard:
     def _check(self, url, proof, attempt, rotation_origin):
         db = self.store
         now = self.clock()
-        domain = self.bindings.get(url)
+        domain = self._resolve_domain(url)
+        orig_domain = self._resolve_domain(rotation_origin) if rotation_origin else None
         key = 'guard_r1:' + (domain or 'unknown')
         state = json.loads(db.get_setting(key, '{}'))
         local = key + ':' + digest(url or '')
@@ -77,7 +101,7 @@ class DomainGuard:
         except (TypeError, ValueError, OverflowError):
             fresh = False
         why = None
-        if not domain or (rotation_origin and self.bindings.get(rotation_origin) != domain):
+        if not domain or (rotation_origin and orig_domain != domain):
             why = 'IDENTITY'
         elif not compatible:
             why = 'INCOMPATIBLE'
@@ -97,24 +121,41 @@ class DomainGuard:
         elif now < state.get('retry', 0):
             why = 'BACKOFF'
         else:
-            # Observer is a trusted, nonblocking local snapshot reader. No probe.
-            try:
-                obs = self.observer(url, domain) if self.observer else None
-                stamp = obs['at']
-                positive = (obs['url'] == url and obs['domain'] == domain and
-                            obs['available'] is True and type(stamp) in (float, int) and
-                            0 <= self.clock()-stamp <= 10 and stamp > state.get('last_limit', -1))
-            except Exception:
-                positive = False
-            if not positive:
-                why = 'NO_EVIDENCE'
-                delay = min(300, state.get('delay', 2.5)*2)
-                state.update(retry=now+delay, delay=delay, since=state.get('since', now),
-                             block=why, last_limit=now, revision=state.get('revision', 0)+1)
-                db.log(None, 'GUARD_RETRY', f'{domain} wait={delay}')
-            elif state.get('block'):
-                db.log(None, 'GUARD_RECOVER', f'{domain} standby_s={max(0,int(now-state["since"]))}')
-                state = dict(revision=state['revision']+1)
+            reg_check = (self.registry.check_domain_read_only(domain, now=now)
+                         if self.registry is not None else {'known': False, 'eligible': False, 'reason': 'NO_EVIDENCE'})
+            if reg_check.get('known') and not reg_check.get('eligible'):
+                reg_reason = reg_check.get('reason')
+                if reg_reason == 'IDENTITY':
+                    why = 'IDENTITY'
+                elif reg_reason == 'EXHAUSTED':
+                    why = 'EXHAUSTED'
+                    state.update(block='EXHAUSTED', since=state.get('since', now), last_limit=now,
+                                 retry=now+5, delay=5, revision=state.get('revision', 0)+1)
+                else:
+                    why = 'NO_EVIDENCE'
+                    delay = min(300, state.get('delay', 2.5)*2)
+                    state.update(retry=now+delay, delay=delay, since=state.get('since', now),
+                                 block=why, last_limit=now, revision=state.get('revision', 0)+1)
+                    db.log(None, 'GUARD_RETRY', f'{domain} wait={delay}')
+            else:
+                # Observer is a trusted, nonblocking local snapshot reader. No probe.
+                try:
+                    obs = self.observer(url, domain) if self.observer else None
+                    stamp = obs['at']
+                    positive = (obs['url'] == url and obs['domain'] == domain and
+                                obs['available'] is True and type(stamp) in (float, int) and
+                                0 <= self.clock()-stamp <= 10 and stamp > state.get('last_limit', -1))
+                except Exception:
+                    positive = False
+                if not positive:
+                    why = 'NO_EVIDENCE'
+                    delay = min(300, state.get('delay', 2.5)*2)
+                    state.update(retry=now+delay, delay=delay, since=state.get('since', now),
+                                 block=why, last_limit=now, revision=state.get('revision', 0)+1)
+                    db.log(None, 'GUARD_RETRY', f'{domain} wait={delay}')
+                elif state.get('block'):
+                    db.log(None, 'GUARD_RECOVER', f'{domain} standby_s={max(0,int(now-state["since"]))}')
+                    state = dict(revision=state['revision']+1)
         if paused:
             why = 'CONTROL'
         epoch = digest(str(domain)+':'+str(state.get('revision',0))+':'+control+':'+url+':'+model)

@@ -146,6 +146,8 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
     combined=CombinedCancel(cancel.is_set,fenced,attempt_lost,control['cancel_event'].is_set,control['pause_event'].is_set)
     result=blocked('ENGINEERING_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
     job=dict(mission_id=mid,attempt_id=attempt)
+    reg = getattr(ap, 'resource_registry', None)
+    admitted_dom = ''
     try:
         # Dependencies that are not in the authorized source tree cannot be
         # silently copied into a Gemini workspace.
@@ -163,6 +165,16 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
             if combined.is_set():
                 result=blocked('STOP_OR_PAUSE',status='CANCELLED')
             else:
+                if reg is not None:
+                    dom_key = 'agy:local:gemini' if agy else 'opencode:dispatch'
+                    admitted, adm_reason = reg.reserve_local_admission(
+                        dom_key, attempt, max_concurrent=1,
+                        stop_active=cancel.is_set(), pause_active=coordinator_execution_paused(store),
+                        free_only_ok=True,
+                    )
+                    if not admitted:
+                        raise HostBlocked(adm_reason, True)
+                    admitted_dom = dom_key
                 job=dict(mission_id=mid,attempt_id=attempt,scope=m['scope'],prompt=m['prompt'],
                          model=m.get('model','default') if m['agent']=='OPENCODE' else 'default',
                          deadline=time.time()+3600,mode=mode)
@@ -182,6 +194,14 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
         result=blocked(exc.code,exc.fallback)
     except Exception:
         result=blocked('ENGINEERING_EXECUTION_UNKNOWN',effect='UNKNOWN',status='UNCERTAIN')
+    finally:
+        if reg is not None and admitted_dom:
+            reg.release_local_admission(admitted_dom, attempt)
+    if reg is not None and not agy:
+        try:
+            reg.sync_opencode_from_store(store)
+        except Exception:
+            pass
     if agy:
         try:
             result=agy.normalize_result(result,job)

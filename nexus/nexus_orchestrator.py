@@ -2343,6 +2343,8 @@ class AutopilotController:
         self._limits_guard = threading.Lock()
         self._next_limits = 0
         self.codex_block_reason = 'Cotă Codex epuizată' if self.quota.get('limited') else ''
+        from nexus_executor_resources import ResourceRegistry
+        self.resource_registry = ResourceRegistry(self.store)
         self.enabled = False
         self.roadmap_completed = False
         self.status_text = 'Oprit'
@@ -2529,6 +2531,32 @@ class AutopilotController:
             state = dict(limited=limited, windows=windows or {}, at=now, until=until)
             self.store.set_setting('codex_limits_v1', json.dumps(state))
             self.quota = state
+            try:
+                from nexus_quota import CodexQuotaObservation, CodexWindow
+                parsed_wins = []
+                for dur_s, pair in sorted((windows or {}).items()):
+                    dur = int(dur_s)
+                    left, reset = pair[0], pair[1]
+                    st = 'EXHAUSTED' if not left else 'OBSERVED'
+                    parsed_wins.append(CodexWindow(
+                        duration_min=dur,
+                        used_pct=int(100 - left) if type(left) in (int, float) else None,
+                        remaining_pct=left,
+                        reset_at=float(reset) if reset is not None else None,
+                        state=st,
+                    ))
+                obs = CodexQuotaObservation(
+                    ok=bool(parsed_wins),
+                    reason='LIMIT_REACHED' if limited else ('CHECKED' if parsed_wins else 'INCOMPLETE'),
+                    observed_at=now,
+                    account_id='',
+                    identity_verified=False,
+                    limit_id='codex',
+                    windows=tuple(parsed_wins),
+                )
+                self.resource_registry.record_codex_observation('CODEX_1', obs, now=now)
+            except Exception:
+                pass
 
     def limits_due(self):
         from nexus_antigravity_executor import limits_due as agy_limits_due
@@ -2659,6 +2687,8 @@ class AutopilotController:
                 from nexus_antigravity_executor import enabled as agy_enabled, summary as agy_summary
                 if agy_enabled(self.store):
                     text += '\n- ' + agy_summary(self, stamp)
+                if getattr(self, 'resource_registry', None) is not None:
+                    text += '\n\n' + self.resource_registry.format_coordinator_block(now=stamp)
             except Exception:
                 text += '\n\nCote executori: UNKNOWN (telemetrie indisponibilă).'
         report = {'id':report_id,'text':text,'mission_ids':mission_ids,'ts':stamp,

@@ -2314,11 +2314,15 @@ class BackendAdapter(QObject):
         # Presentation cache only: execution always uses the existing real preflight.
         cx_exe = self.display_codex_path()
         # 5. Codex Workers (only if configured/active/blocked)
+        reg = getattr(self.autopilot, "resource_registry", None)
         for cx in ("CODEX_1", "CODEX_2"):
             cx_ms = visible_missions(missions, cx)
             if cx_ms or cx_exe:
                 m0 = cx_ms[0] if cx_ms else None
                 st = map_operational_state(m0["state"]) if m0 else "STANDBY"
+                blocked_until = reg.codex_blocked_until(cx, now) if reg is not None else self.autopilot.codex_blocked_until
+                if cx == "CODEX_1":
+                    blocked_until = max(blocked_until, float(self.autopilot.codex_blocked_until or 0))
                 rows.append({
                     "id": cx,
                     "name": cx.replace("_", " ").title(),
@@ -2332,7 +2336,7 @@ class BackendAdapter(QObject):
                     "duration_s": 0.0,
                     "reason": m0.get("error", "") if m0 else "",
                     "last_confirmed": now if m0 else None,
-                    "available": st == "STANDBY" and now >= self.autopilot.codex_blocked_until,
+                    "available": st == "STANDBY" and now >= blocked_until,
                     "relevant": st not in ("STANDBY", "OFFLINE"),
                 })
 

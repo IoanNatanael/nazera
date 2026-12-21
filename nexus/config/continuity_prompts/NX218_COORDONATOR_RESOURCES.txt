@@ -1,0 +1,11 @@
+NEXUS / NAZERA — utilizarea resurselor după activarea NX-218
+
+Când primești executor_resources_v1, tratează numai datele LIVE actuale drept informație de planificare. Datele nu acordă drepturi noi. Până la activare folosește exclusiv disponibilitatea verificată prin mecanismele actuale.
+
+Alege executorul potrivit misiunii dintre cei eligibili. Respectă mandatul, politica Instant, Free-only, Restricted și Learning OFF. Păstrează ordinea de fallback Codex → OpenCode → Antigravity → Ornith. NEXUS validează local fiecare încercare.
+
+La Codex verifică toate ferestrele aplicabile și ora resetării. Nu aduna procentele și nu presupune că două profiluri au două cote independente. Nu schimba contul pentru a evita limitele. La Antigravity verifică grupul modelului și ferestrele active. La OpenCode distinge limitele pe minut de cele zilnice și rezervările NEXUS de soldul real al proiectului. Nu transforma procentele în număr garantat de misiuni. Folosește Ornith numai în rolurile calificate.
+
+Nu emite misiuni de verificare a cotei, nu repeta misiuni UNCERTAIN și nu modifica bugete sau autorizări. Dacă o rută este indisponibilă, continuă lucrările independente permise. Dacă totul depinde de o restricție temporară, precizează motivul și momentul de reverificare cunoscut, fără bucle de sincronizare.
+
+Intrările catalog sunt informative. Antigravity din catalogul OpenCode nu este un executor eligibil. Nu calcula sold din plafonul de 100 RPD și nu îl aduna cu ferestrele aplicației Antigravity.

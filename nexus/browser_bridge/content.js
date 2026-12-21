@@ -350,7 +350,33 @@
 
   let pendingControl = null;
 
+  const submissionKey = "nx_pending_control_v1";
   let localSubmission = null;
+  function saveSubmission(value) {
+    localSubmission = value;
+    if (value) setTimeout(() => {
+      if (localSubmission === value && !freshSubmission(value)) saveSubmission(null);
+    }, Math.max(1, value.time + 30001 - Date.now()));
+    try {
+      sessionStorage.removeItem(submissionKey);
+      if (value) sessionStorage.setItem(submissionKey, JSON.stringify({...value, ids:[...value.ids]}));
+    } catch { /* Without storage only the current document can prove a rapid turn. */ }
+  }
+  function freshSubmission(value) {
+    return value && value.url === location.href && Number.isFinite(value.time) &&
+      Date.now() >= value.time && Date.now()-value.time <= 30000;
+  }
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(submissionKey) || "null");
+    if (freshSubmission(saved) && typeof saved.prompt === "string" && saved.prompt &&
+        typeof saved.previous === "string" && Array.isArray(saved.ids) &&
+        saved.ids.every(id => typeof id === "string") &&
+        saved.previous === (saved.ids.at(-1) || "") &&
+        (!saved.request || /^[a-f0-9-]{36}$/.test(saved.request))) {
+      saveSubmission({...saved, ids:new Set(saved.ids)});
+    } else if (saved) saveSubmission(null);
+  } catch { saveSubmission(null); }
+
   function markControlSubmission(event) {
     if (!event.isTrusted || event.isComposing || event.shiftKey) return;
     const composer = findComposer();
@@ -359,8 +385,8 @@
       if (event.key !== "Enter" || !composer.contains(event.target)) return;
     } else if (!event.target?.closest?.('[data-testid="send-button"],#composer-submit-button')) return;
     const turns = allMessages();
-    localSubmission = {url:location.href, time:Date.now(), prompt:normalizePrompt(composerText()),
-      previous:messageId(turns.at(-1)), ids:new Set(turns.map(messageId))};
+    saveSubmission({url:location.href, request:globalThis.crypto?.randomUUID?.(), time:Date.now(), prompt:normalizePrompt(composerText()),
+      previous:messageId(turns.at(-1)), ids:new Set(turns.map(messageId))});
   }
   if (typeof document !== "undefined") {
     document.addEventListener?.("keydown", markControlSubmission, true);
@@ -374,14 +400,17 @@
     if (!user || !visible(user) || messageRole(user) !== "user" || latestUserDelivery()) return;
     const id = messageId(user), url = location.href;
     if (!id || turns.filter(t => messageId(t) === id).length !== 1 || (pendingControl?.id === id && pendingControl.url === url)) return;
-    const cached = JSON.parse(sessionStorage.getItem("nx_control:"+url) || "null");
+    let cached;
+    try { cached = JSON.parse(sessionStorage.getItem("nx_control:"+url) || "null"); }
+    catch { /* Missing or malformed storage provides no witness. */ }
     if (cached?.id === id && cached.url === url) {
       pendingControl = cached;
       return;
     }
+    if (localSubmission && !freshSubmission(localSubmission)) saveSubmission(null);
+    const start = localSubmission;
     if (rapid) {
-      const start = localSubmission;
-      if (!start || start.url !== url || Date.now()-start.time > 30000 ||
+      if (!start ||
           start.ids.has(id) || start.ids.has(messageId(turns.at(-1))) ||
           start.previous !== messageId(turns.at(-3)) ||
           start.prompt !== normalizePrompt(extractMessageText(user))) return;
@@ -389,11 +418,12 @@
     pendingControl = null;
     const result = await apiJson("/api/coordinator/turn", {method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({conversation_url:url, user_msg_id:id, phase:"pending_user"})});
+      body:JSON.stringify({conversation_url:url, user_msg_id:id, request_id:start?.request, phase:"pending_user"})});
     if (result?.ok && result.witness) {
       pendingControl = {url, id, witness:result.witness};
-      sessionStorage.setItem("nx_control:"+url, JSON.stringify(pendingControl));
-      localSubmission = null;
+      try { sessionStorage.setItem("nx_control:"+url, JSON.stringify(pendingControl)); }
+      catch { /* Keep the witnessed turn in this document only. */ }
+      if (localSubmission === start) saveSubmission(null);
     }
   }
 

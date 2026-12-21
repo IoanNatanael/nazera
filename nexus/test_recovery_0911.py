@@ -38,6 +38,7 @@ class RecoveryTests(unittest.TestCase):
             return json.load(r)
 
     def post(self, path, body):
+        body = dict(body)  # Do not reuse guard proof after a URL change.
         nx220_fixture.attach(self.bridge, path, body)
         req = Request(f'http://127.0.0.1:{self.bridge.port}{path}', data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
         try:
@@ -46,6 +47,13 @@ class RecoveryTests(unittest.TestCase):
             response = exc
         with response:
             return json.load(response)
+
+    def witnessed(self, body):
+        self.assertFalse(self.post('/api/coordinator/ingest', body)['ok'])
+        req = dict(conversation_url=self.coord, user_msg_id='manual-user', phase='pending_user')
+        witness = self.post('/api/coordinator/turn', req)['witness']
+        return dict(body, user_msg_id='manual-user', msg_id='manual-answer',
+                    witness=witness, completion='copy')
 
     def test_observe_does_not_claim_and_orphan_is_recovery_only(self):
         self.add('M-1'); self.add('M-2')
@@ -122,7 +130,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(self.ap.pending_report['id'],consult['id'])
         body={'text':json.dumps({'missions':[{'id':'M-NEW','agent':'WORKER_GPT_I','scope':'REVIEW','prompt':'New independent mandate'}]}),'conversation_url':self.coord,'dedup':True}
         self.assertFalse(self.post('/api/coordinator/ingest',dict(body,conversation_url=self.worker))['ok'])
-        self.assertTrue(self.post('/api/coordinator/ingest',body)['ok'])
+        self.assertTrue(self.post('/api/coordinator/ingest',self.witnessed(body))['ok'])
         self.assertEqual(self.poll()['mission_id'],'M-NEW')
         self.assertEqual(self.store.get('M-1')['state'],'RESULT_READY')
         self.assertFalse(self.store.get_setting('report_reply:'+rep['id']))
@@ -133,7 +141,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertTrue(rep['id'].startswith('SYNC-'))
         reply=dict(text='{"missions":[],"status":"STANDBY"}',
                    conversation_url=self.coord,structured_only=True)
-        self.assertTrue(self.post('/api/coordinator/ingest',reply)['ok'])
+        self.assertTrue(self.post('/api/coordinator/ingest',self.witnessed(reply))['ok'])
         permit=dict(delivery_id=rep['id'],mission_id=rep['id'],conversation_url=self.coord)
         self.assertFalse(self.post('/api/autopilot/send_intent',permit)['ok'])
         self.assertEqual(self.poll(self.coord)['action'],'watch_coordinator')
@@ -168,7 +176,7 @@ class RecoveryTests(unittest.TestCase):
     def test_unstructured_automatic_reply_is_saved_without_inventing_missions(self):
         from unittest.mock import patch
         with patch('nexus_orchestrator.extract_missions', side_effect=AssertionError('model must not be called')):
-            j = self.post('/api/coordinator/ingest', {'text':'I will review the plan later.', 'conversation_url':self.coord, 'structured_only':True})
+            j = self.post('/api/coordinator/ingest', self.witnessed({'text':'I will review the plan later.', 'conversation_url':self.coord, 'structured_only':True}))
         self.assertTrue(j['ok'])
         self.assertEqual(j['decision']['outcome'],'UNCERTAIN')
         self.assertEqual(self.store.list_missions(),[])

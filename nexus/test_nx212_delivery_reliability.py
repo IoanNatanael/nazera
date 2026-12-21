@@ -542,14 +542,21 @@ function runTabSession(phase, initialStorage = {}) {
     poll: async (dt = 0) => { now += dt; await pollFn(); },
     decision: async (status, copy=true) => {
       showCopy = copy;
-      if (status==="PAUSE") {
+      if (status==="PAUSE" || status==="STOP") {
         composer.value="Independent control";
         submit({isTrusted:true,type:"click",target:{closest:()=>true}});
         composer.value="";
       }
       turns.push(makeTurn("user","q-"+status+copy,"Independent control"));
-      if(status!=="PAUSE") await pollFn();
+      if(status==="CONTINUE") await pollFn();
       turns.push(makeTurn("assistant","a-"+status+copy, JSON.stringify({status,missions:[]})));
+      if (status==="STOP") {
+        // Fresh content script, same session, both nodes already visible before /turn.
+        assert.ok(env.sessionStorage.getItem("nx_pending_control_v1"));
+        vm.runInNewContext(fs.readFileSync(jsPath, "utf8"), {...env,
+          setTimeout(fn, ms) { return fn.name==="pollLoop" ? 1 : env.setTimeout(fn, ms); }
+        });
+      }
     },
     addTurnsNow: () => {
       turns.push(makeTurn("user", "u-orig", reportText.trim() + "\n\n[NEXUS delivery: " + reportId + "]"));

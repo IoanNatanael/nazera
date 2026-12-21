@@ -681,6 +681,26 @@ class ResourceRegistry:
         with self._state_lock():
             return self._codex_domain_key(executor)
 
+    def codex_identity_uncertain(self):
+        with self._state_lock():
+            profiles = self._state['codex_profiles'].values()
+            # The factory CODEX_1 placeholder has no account, directory or lease.
+            return all(p.get('configured') and (p.get('profile_dir') or p.get('account_id')
+                       or p.get('profile_rev', 0) > 1) for p in profiles) and any(
+                not p.get('identity_verified') for p in profiles)
+
+    def _quota_view(self, key):
+        # Never merge account evidence or move leases. During uncertainty all
+        # original buckets remain fenced, with only a conservative deadline visible.
+        domains = self._state['codex_domains']
+        if key != 'codex:identity-hold':
+            return domains.get(key)
+        until = max((d.get('blocked_until', 0) for d in domains.values()), default=0)
+        if until > self.clock():
+            return dict(limited=True, blocked_until=until, windows=[], ok=False,
+                        reason='LIMIT_REACHED', valid_until=until, observed_at=self.clock())
+        return None
+
     def _codex_domain_key(self, executor: str) -> str:
         p1 = self._state['codex_profiles']['CODEX_1']
         p2 = self._state['codex_profiles']['CODEX_2']
@@ -690,7 +710,9 @@ class ResourceRegistry:
         # Shared domain if both configured AND (same verified account_id OR either lacks verified identity)
         if p1.get('configured') and p2.get('configured'):
             both_verified = bool(p1.get('identity_verified') and p2.get('identity_verified'))
-            if not both_verified or p1.get('account_id') == p2.get('account_id'):
+            if not both_verified and self.codex_identity_uncertain():
+                return 'codex:identity-hold'
+            if p1.get('account_id') == p2.get('account_id'):
                 acct = p1.get('account_id') or 'unverified-shared'
                 return f'codex:acct:{acct}'
         acct = prof.get('account_id') or f'local-{executor}'
@@ -724,23 +746,25 @@ class ResourceRegistry:
             prev = self._state['codex_domains'].get(key, {})
             last = prev.get('last_source_at', prev.get('source_at', 0)) or 0
             limit = prev.get('last_limit_at', 0)
-            if prev.get('limited'):
-                limit = max(limit, last or prev.get('observed_at', 0))
+            if prev.get('limited') and not limit:
+                limit = prev.get('source_at') or prev.get('observed_at', 0)
             exhausted_now = any(w.state == 'EXHAUSTED' for w in obs.windows)
             # A limit wins ties. A positive sample never supersedes a tied restriction.
-            if source < last or (source == last and (not exhausted_now or prev.get('limited'))):
+            if source < last or (source == last and (not exhausted_now or source == limit)):
                 return False
             if not exhausted_now and source <= limit:
                 return False
-            if verified:
+            if verified and obs.ok:
                 if account != prof['account_id']:
                     prof['profile_rev'] += 1
                 prof.update(account_id=account, identity_verified=True)
             self._domain_id(key)
             # Never let a failed read erase an active block/cooldown
-            if (not obs.ok or not verified) and not exhausted_now and prev.get('blocked_until', 0.0) > stamp:
+            if (not obs.ok or not verified) and not exhausted_now and (
+                    prev.get('limited') or prev.get('blocked_until', 0) > stamp):
                 prev['last_error'] = obs.reason
                 prev['last_negative_poll_at'] = stamp
+                prev['last_source_at'] = source
                 self._state['codex_domains'][key] = prev
                 self._state['revision'] += 1
                 self._save_state()
@@ -775,14 +799,15 @@ class ResourceRegistry:
                 'observed_at': stamp,
                 'source_at': source,
                 'last_source_at': source,
+                'last_negative_poll_at': stamp if not (verified and obs.ok) else prev.get('last_negative_poll_at', 0),
                 'last_limit_at': source if exhausted else limit,
-                'source_verified': bool(obs.identity_verified and obs.account_id),
+                'source_verified': bool(verified and obs.ok),
                 'valid_until': valid_until,
                 'limited': exhausted,
                 'blocked_until': blocked_until,
                 'windows': wins,
                 'reason': 'LIMIT_REACHED' if exhausted else obs.reason,
-                'ok': bool(obs.ok),
+                'ok': bool(obs.ok and verified),
                 'profile_rev': prof['profile_rev'],
                 'writer_executor': executor,
                 'extra_domains': [
@@ -806,7 +831,7 @@ class ResourceRegistry:
         stamp = float(self.clock() if now is None else now)
         with self._state_lock():
             key = self._codex_domain_key(executor)
-            rec = self._state['codex_domains'].get(key) or {}
+            rec = self._quota_view(key) or {}
             until = float(rec.get('blocked_until') or 0.0)
             return until if until > stamp else 0.0
 
@@ -833,7 +858,7 @@ class ResourceRegistry:
                     'profile_rev': int(prof.get('profile_rev') or 0),
                 }
             key = self._codex_domain_key(executor)
-            rec = self._state['codex_domains'].get(key)
+            rec = self._quota_view(key)
             if not rec:
                 return {
                     'executor': executor,
@@ -1273,7 +1298,10 @@ class ResourceRegistry:
         if not authority_ok or not free_only_ok:
             return False, 'POLICY'
         lk = self._domain_lock(domain_key)
-        with lk:
+        with self._state_lock(), lk:
+            if domain_key.startswith('codex:') and (domain_key == 'codex:identity-hold'
+                    or self.codex_identity_uncertain()):
+                return False, 'IDENTITY'
             active = self._active_attempts.setdefault(domain_key, {})
             if attempt_id in active:
                 return True, 'ALREADY_RESERVED'
@@ -1321,7 +1349,7 @@ class ResourceRegistry:
                         'windows': [],
                     })
                     continue
-                rec = self._state['codex_domains'].get(key)
+                rec = self._quota_view(key)
                 if not rec:
                     domains.append({
                         'domain': dom_id,

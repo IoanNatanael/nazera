@@ -261,6 +261,51 @@ class NX221IntegrationTests(unittest.TestCase):
         g.registry.record_codex_observation('CODEX_1', self._obs())
         self.assertTrue(g.check(url, self._packet(url))['allowed'])
 
+    def test_negative_source_order_not_poll_time(self):
+        from dataclasses import replace
+        reg = ResourceRegistry(clock=self.clock)
+        ex = 'CODEX_1'
+        reg.configure_codex_profile(ex, 'one', account_id='acct-1', identity_verified=True)
+        start = self.clock()
+        self.assertTrue(reg.record_codex_observation(ex, self._obs(w5=0)))
+        self.clock.advance(6)
+        for offset, verified in [(2, True), (3, False)]:
+            negative = replace(self._obs(verified=verified), ok=not verified, observed_at=start+offset)
+            self.assertTrue(reg.record_codex_observation(ex, negative))
+            for delta in (-1, 0):
+                self.assertFalse(reg.record_codex_observation(ex, replace(self._obs(), observed_at=start+offset+delta)))
+            self.assertGreater(reg.codex_blocked_until(ex), self.clock())
+        rec = reg._state['codex_domains'][reg.codex_domain_key(ex)]
+        self.assertEqual((rec['last_limit_at'], rec['last_source_at'], rec['last_negative_poll_at']),
+                         (start, start+3, start+6))
+        self.assertTrue(reg.record_codex_observation(ex, replace(self._obs(), observed_at=start+4)))
+        self.assertEqual(reg.codex_blocked_until(ex), 0)
+
+    def test_independent_to_unknown_preserves_both_buckets(self):
+        reg = ResourceRegistry(clock=self.clock)
+        keys = {}
+        for ex in ('CODEX_1','CODEX_2'):
+            reg.configure_codex_profile(ex, ex, account_id=ex, identity_verified=True)
+            keys[ex] = reg.codex_domain_key(ex)
+            self.assertTrue(reg.reserve_local_admission(keys[ex], ex)[0])
+            self.assertTrue(reg.record_codex_observation(ex, self._obs(acct=ex,
+                w5=0 if ex=='CODEX_1' else 70, w7=0 if ex=='CODEX_2' else 80)))
+        before = json.dumps(reg._state['codex_domains'], sort_keys=True)
+        reg.configure_codex_profile('CODEX_2', 'two', account_id='', identity_verified=False)
+        self.assertTrue(reg.is_codex_shared_quota())
+        for ex, key in keys.items():
+            self.assertEqual(reg.codex_blocked_until(ex), self.clock()+86400)
+            self.assertFalse(reg.codex_quota_snapshot(ex)['windows'])
+            self.assertTrue(reg.has_local_admission(key, ex))
+            for k in (key, reg.codex_domain_key(ex)):
+                self.assertFalse(reg.reserve_local_admission(k, 'new', max_concurrent=3)[0])
+        reg.configure_codex_profile('CODEX_2', 'two', account_id='CODEX_2', identity_verified=True)
+        self.assertEqual(json.dumps(reg._state['codex_domains'], sort_keys=True), before)
+        for ex, key in keys.items():
+            self.assertEqual(reg.codex_domain_key(ex), key)
+            self.assertTrue(reg.has_local_admission(key, ex))
+            reg.release_local_admission(key, ex)
+
     def test_watermark_topology_restart_and_multiple_instances(self):
         root = self.root / 'ledger'
         store = nx.OrchestratorStore(root)
@@ -372,6 +417,12 @@ class NX221IntegrationTests(unittest.TestCase):
             with patch.object(nx, 'find_codex', return_value='fake'):
                 nx.run_codex_mission('synthetic', **opts)
             self.assertEqual(homes[-1], str(home.resolve()))
+            store.set_setting('manual_codex_policy', 'DENY')
+            with self.assertRaises(PermissionError):
+                nx.run_codex_mission('synthetic', **opts)
+            store.set_setting('manual_codex_policy', 'ALLOW')
+            with patch.dict(os.environ, NEXUS_PRIMARY_CODEX_MANUAL='DENY'), self.assertRaises(PermissionError):
+                nx.run_codex_mission('synthetic', **opts)
             def pause(*args):
                 store.set_setting('coordinator_last_receipt', json.dumps(dict(control_status='PAUSE')))
                 return 'fake'
@@ -494,13 +545,6 @@ return {{
         backend.store.set_setting('codex_workspace', str(ws))
         backend.store.set_setting('codex_sandbox', 'read-only')
         backend.store.set_setting('codex_mode', 'primary')
-        backend.store.set_setting('codex_2_profile_dir', str(p2))
-        backend.store.set_setting('codex_2_account_id', 'acct-ui-2')
-        backend.autopilot.resource_registry.configure_codex_profile('CODEX_2', str(p2),
-            account_id='acct-ui-2', identity_verified=True)
-        backend.store.set_setting('manual_codex_policy', 'ALLOW')
-        backend.store.add_missions([{'id': 'NX-221-UI', 'agent': 'CODEX_2', 'scope': 'REVIEW', 'prompt': 'test'}], auto_approve=True)
-
         seen_kwargs = []
 
         def fake_manual(prompt, **kw):
@@ -509,13 +553,28 @@ return {{
 
         with patch.dict(os.environ, NEXUS_PRIMARY_CODEX_MANUAL='ALLOW'), \
              patch('nexus_ui.backend.run_codex_mission', side_effect=fake_manual):
-            backend.run_mission_local('NX-221-UI')
-            for t in list(threading.enumerate()):
-                if t.name.startswith('Thread-') and t is not threading.current_thread():
-                    t.join(timeout=2)
-        self.assertEqual(len(seen_kwargs), 1)
-        self.assertIs(seen_kwargs[0].get('policy_store'), backend.store)
-        self.assertEqual(Path(seen_kwargs[0].get('codex_home')), p2.resolve())
+            for n in (1, 2):
+                ex, mid = f'CODEX_{n}', f'NX-221-UI-{n}'
+                home = self.root / f'home{n}'
+                home.mkdir(exist_ok=True)
+                backend.store.set_setting(f'codex_{n}_profile_dir', str(home))
+                backend.store.set_setting(f'codex_{n}_account_id', ex)
+                rev = backend.autopilot.resource_registry.configure_codex_profile(ex, str(home),
+                    account_id=ex, identity_verified=True)
+                backend.store.add_missions([dict(id=mid, agent=ex, scope='REVIEW', prompt='test')], auto_approve=True)
+                backend.store.set_setting('manual_codex_policy', 'DENY')
+                backend.run_mission_local(mid)
+                self.assertEqual(backend.store.get(mid)['state'], 'APPROVED')
+                backend.store.set_setting('manual_codex_policy', 'ALLOW')
+                backend.run_mission_local(mid)
+                for t in list(threading.enumerate()):
+                    if t.name.startswith('Thread-') and t is not threading.current_thread():
+                        t.join(timeout=2)
+                self.assertEqual(len(seen_kwargs), n)
+                kw = seen_kwargs[-1]
+                self.assertIs(kw['policy_store'], backend.store)
+                self.assertEqual((kw['executor'],kw['profile_revision'],Path(kw['codex_home'])),
+                                 (ex,rev,home.resolve()))
 
 if __name__ == '__main__':
     unittest.main()

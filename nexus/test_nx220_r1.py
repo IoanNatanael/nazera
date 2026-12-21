@@ -191,6 +191,9 @@ class Control(unittest.TestCase):
             token = self.post(api+'turn', req)[1]['witness']
             return dict(req, witness=token, msg_id='a'+name, completion='copy',
                         text=json.dumps(dict(status=status, missions=[])))
+        transactions = []
+        self.store.db.set_trace_callback(transactions.append)
+        self.addCleanup(self.store.db.set_trace_callback, None)
         old = turn('first', 'CONTINUE')
         entered, release = threading.Event(), threading.Event()
         original = self.store.add_missions
@@ -212,10 +215,67 @@ class Control(unittest.TestCase):
         self.assertFalse(self.post(api+'ingest', fresh)[1]['ok'])
         self.store.db.execute('DROP TRIGGER fail_commit')
         self.assertEqual(json.loads(self.store.get_setting('coordinator_last_receipt'))['control_status'], 'STOP')
+        transactions.clear()
         self.assertTrue(self.post(api+'ingest', fresh)[1]['ok'])
+        commit = next(i for i, sql in enumerate(transactions)
+                      if sql.startswith('INSERT') and 'control_commit:' in sql)
+        begin = max(i for i, sql in enumerate(transactions[:commit]) if sql == 'BEGIN IMMEDIATE')
+        batch = transactions[begin:commit]
+        self.assertFalse(any(sql in ('COMMIT','ROLLBACK') for sql in batch))
+        for key in ('control_turn', 'coordinator_last_receipt'):
+            self.assertTrue(any(sql.startswith('SELECT') and key in sql for sql in batch))
+            self.assertTrue(any(sql.startswith('INSERT') and key in sql for sql in batch))
+        self.assertIn('COMMIT', transactions[commit:])
         self.assertTrue(self.post(api+'ingest', json.loads(json.dumps(fresh)))[1]['deduplicated'])
         self.assertFalse(self.post(api+'local_hold', dict(status='CONTINUE', confirm='VERIFICAT'))[1]['ok'])
         self.assertTrue(self.post(api+'local_hold', dict(status='STOP', confirm='VERIFICAT'))[1]['ok'])
+
+    def test_lost_turn_response_and_local_hold_fences(self):
+        api = '/api/coordinator/'
+        req = dict(conversation_url=delivery.COORD_URL, user_msg_id='reload',
+                   request_id='same-request', phase='pending_user')
+        witness = self.post(api+'turn', req)[1]['witness']
+        self.assertEqual(self.post(api+'turn', req)[1]['witness'], witness)
+        self.assertFalse(self.post(api+'turn', dict(req, request_id='other'))[1]['ok'])
+        self.store.add_missions([dict(id=i, agent='WORKER_GPT_I', scope='REVIEW',
+                                      prompt='test '+i) for i in ('NX-A','NX-B')], auto_approve=True)
+        self.assertTrue(self.store.mark_dispatched('NX-A'))
+        self.store.set_setting('delivery_authority:REP-R2', json.dumps(dict(
+            origin=delivery.COORD_URL, seq=0, hash='')))
+        for status in ('STOP','PAUSE'):
+            self.assertTrue(self.post(api+'local_hold', dict(status=status, confirm='VERIFICAT'))[1]['ok'])
+        self.assertEqual(self.store.get('NX-A')['state'], 'DISPATCHED')
+        self.assertFalse(self.store.mark_dispatched('NX-B'))
+        self.assertFalse(self.post(api+'turn', req)[1]['ok'])
+        import hashlib
+        reply = '{"status":"CONTINUE","missions":[]}'
+        digest = hashlib.sha256(reply.encode()).hexdigest()
+        for rid in ('REP-R2','SYNC-MISSING'):
+            with self.assertRaisesRegex(ValueError, 'authority'):
+                self.store.add_missions([], report_reply=('report_reply:'+rid, digest),
+                    decision=dict(structured=True,status='CONTINUE'), decision_digest=digest,
+                    decision_origin=delivery.COORD_URL, reply_text=reply)
+            self.assertFalse(self.store.get_setting('report_reply:'+rid))
+        self.assertEqual(json.loads(self.store.get_setting('coordinator_last_receipt'))['control_status'], 'STOP')
+
+    def test_deferred_resume_cannot_replace_new_hold(self):
+        import hashlib
+        rid = 'SYNC-R2'
+        report = dict(id=rid, mission_ids=[])
+        reply = '{"status":"CONTINUE","missions":[]}'
+        digest = hashlib.sha256(reply.encode()).hexdigest()
+        self.store.set_setting('deferred_report:'+rid, json.dumps(report))
+        self.store.set_setting('deferred_reply:'+rid+':'+digest, reply)
+        self.store.set_setting('delivery_authority:'+rid, json.dumps(dict(
+            origin=delivery.COORD_URL, seq=0, hash='')))
+        self.assertTrue(self.post('/api/coordinator/local_hold',
+                                  dict(status='STOP', confirm='VERIFICAT'))[1]['ok'])
+        with self.assertRaisesRegex(ValueError, 'Autoritatea'):
+            self.store.add_missions([], report_reply=('report_reply:'+rid, digest),
+                verified_deferred=report, decision=dict(structured=True,status='CONTINUE'),
+                decision_digest=digest, decision_origin=delivery.COORD_URL, reply_text=reply)
+        self.assertFalse(self.store.get_setting('report_reply:'+rid))
+        self.assertEqual(json.loads(self.store.get_setting('coordinator_last_receipt'))['control_status'], 'STOP')
 
     def test_http_origin_rejected_before_body(self):
         from urllib.request import Request, urlopen

@@ -611,6 +611,18 @@ class OrchestratorStore:
                             raise ValueError('Raportul are deja un alt răspuns înregistrat.')
                         return {'added': [], 'skipped': [], 'deduplicated': True}
                     rid = receipt_key.removeprefix('report_reply:')
+                    if decision is not None and not verified_deferred:
+                        from nexus_operational_directives import read
+                        permit = read(self, 'delivery_authority:' + rid)
+                        current = read(self, 'coordinator_last_receipt')
+                        if permit:
+                            if (permit.get('origin') != decision_origin
+                                    or permit.get('seq') != current.get('authority_seq', 0)
+                                    or permit.get('hash') != self.get_setting('coordinator_last_hash', '')):
+                                raise ValueError('Stale report authority')
+                        elif current.get('control_status') in ('STOP', 'PAUSE') and str(
+                                decision.get('status', '')).upper() in ('CONTINUE', 'RESUME_EXISTING_WORK'):
+                            raise ValueError('Missing resume authority')
                     if self.get_setting('deferred_report:' + rid) and not verified_deferred:
                         raise ValueError('Raport amânat: răspunsul tardiv necesită verificare, fără import automat.')
                     if verified_deferred:
@@ -1996,7 +2008,7 @@ def run_codex_mission(
                 raise PermissionError('Codex reserved')
             if profile != 'nvidia':
                 registry.sync_codex_profiles_from_store(policy_store)
-                if registry.codex_profile(executor) != selected or (autonomous and (
+                if registry.codex_identity_uncertain() or registry.codex_profile(executor) != selected or (autonomous and (
                         registry.codex_domain_key(executor) != domain or not registry.has_local_admission(domain, attempt))):
                     raise PermissionError('Codex profile changed')
             return factory(*args, **kwargs)
@@ -4284,9 +4296,17 @@ class LocalBridgeServer:
                     authority = store.get_setting('coordinator_last_receipt', '')
                     signature = hashlib.sha256((authority or '').encode()).hexdigest()
                     if register:
+                        request = body.get('request_id')
+                        if request is not None and not valid(request):
+                            raise ValueError('Invalid request ID')
+                        if (request and request == prior.get('request') and not assistant
+                                and body.get('phase') == 'pending_user' and prior.get('user') == user
+                                and prior.get('url') == url and prior.get('authority') == signature
+                                and 0 <= now-prior['at'] <= 30):
+                            return prior['witness']
                         if store.get_setting(used) or assistant or body.get('phase') != 'pending_user':
                             raise ValueError('Tură veche sau deja finalizată.')
-                        turn = dict(user=user, url=url, at=now, witness=uuid.uuid4().hex, authority=signature)
+                        turn = dict(user=user, url=url, request=request, at=now, witness=uuid.uuid4().hex, authority=signature)
                         with store.db:
                             store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
                                                  [(used, '1'), (key, json.dumps(turn))])
@@ -4668,6 +4688,7 @@ class LocalBridgeServer:
                             raise ValueError('Local operator confirmation required')
                         store = bridge.store
                         with store._lock, store.db:
+                            store.db.execute('BEGIN IMMEDIATE')
                             old = json.loads(store.get_setting('coordinator_last_receipt', '{}'))
                             if old.get('control_status') == 'STOP':
                                 status = 'STOP'

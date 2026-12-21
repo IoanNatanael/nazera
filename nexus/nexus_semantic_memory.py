@@ -10,7 +10,8 @@ from pathlib import Path
 import re
 import sqlite3
 from contextlib import closing
-from typing import Protocol
+from typing import Protocol, Literal
+from dataclasses import dataclass
 
 from aml.contracts import canonical_json, canonical_sha256, Provenance
 from aml.input.context import estimate_tokens
@@ -65,8 +66,10 @@ def validate(snapshot):
     require(type(rows) is list and 1 <= len(rows) <= 512)
     identities, versions = {}, set()
     for row in rows:
-        require(type(row) is dict and set(row) == FIELDS)
-        for key in ('id', 'topic', 'claim'):
+        require(type(row) is dict and set(row) in (FIELDS, FIELDS | {'facet'}))
+        for key in ('id', 'topic', 'claim', 'facet'):
+            if key == 'facet' and key not in row:
+                continue
             value = row[key]
             require(type(value) is str and re.fullmatch(ID, value))
             safe_text(value.replace('.', ' ').replace('-', ' '))
@@ -74,7 +77,7 @@ def validate(snapshot):
         require(type(version) is int and 1 <= version <= 2**31 - 1)
         require((rid, version) not in versions)
         versions.add((rid, version))
-        meta = (row['kind'], row['topic'])
+        meta = (row['kind'], proposition(row))
         require(identities.setdefault(rid, meta) == meta)
         require(row['kind'] in KINDS and row['validation'] in STATES)
         require(type(row['confidence']) in (int, float) and 0 <= row['confidence'] <= 1)
@@ -91,8 +94,23 @@ def validate(snapshot):
             require(link['target'] in identities and link['target'] != row['id'])
 
 
+def proposition(row):
+    return row['topic'], row.get('facet', 'default')
+
+
+@dataclass(frozen=True)
+class AdapterSpec:
+    locality: Literal['LOCAL', 'EXTERNAL']
+    model: str
+    version: str
+    dimension: int
+
+
+APPROVED = AdapterSpec('LOCAL', 'nx-synthetic', '1', 512)
+
+
 class Embeddings(Protocol):
-    """Trusted offline adapter. Use one fixed space per search, never a provider fallback."""
+    spec: AdapterSpec
     def encode(self, text: str) -> list[float]: ...
 
 
@@ -117,6 +135,7 @@ class DecisionModel(Protocol):
 
 
 class SyntheticEmbedding:
+    spec = APPROVED
     aliases = {'delay': 'latency', 'latenta': 'latency', 'intarziere': 'latency',
                'quota': 'limit', 'cota': 'limit', 'repair': 'fix', 'remediere': 'fix'}
 
@@ -126,6 +145,33 @@ class SyntheticEmbedding:
             digest = sha256(self.aliases.get(word, word).encode()).digest()
             vector[int.from_bytes(digest[:2], 'big') % len(vector)] += 1
         return vector
+
+
+def admit(backend):
+    # Reject foreign objects before even accessing their properties. Construct
+    # a fresh implementation so caller-supplied instance methods never run.
+    if backend is not None:
+        require(type(backend) is SyntheticEmbedding and not vars(backend))
+    require(SyntheticEmbedding.spec == APPROVED and APPROVED.locality == 'LOCAL')
+    return SyntheticEmbedding()
+
+
+def encode(encoder, text):
+    vector = encoder.encode(text)
+    require(type(vector) is list and len(vector) == APPROVED.dimension)
+    return unit(vector)
+
+
+def cache_key(spec, document):
+    digest = sha256(document.encode('utf-8')).hexdigest()
+    return f'{SCHEMA}:vector:{spec.locality}:{spec.model}:{spec.version}:{spec.dimension}:{digest}'
+
+
+def source_report(row):
+    """Report only the checks actually performed. A locator cannot attest a claim."""
+    require(type(row['source']) is str and re.fullmatch(SOURCE, row['source']))
+    return dict(locator='FORMAT_ONLY', source_status='UNVERIFIED', claim_status='UNVERIFIED',
+                record_digest=canonical_sha256(row))
 
 
 def unit(vector):
@@ -146,9 +192,11 @@ def resource_reference(snapshot):
 
 class MemoryReader:
     """Read-only port for future planning clients. The pin comes from outside SQLite."""
-    def __init__(self, directory, *, approved_digest):
+    def __init__(self, directory, *, approved_digest, cache_manifest=None):
         require(type(approved_digest) is str and re.fullmatch('[a-f0-9]{64}', approved_digest))
         self._pin = approved_digest
+        require(cache_manifest is None or type(cache_manifest) is dict)
+        self._checks = dict(cache_manifest or {})
         self._path = Path(directory).resolve() / SCHEMA / 'nexus_v09.sqlite3'
 
     def _read(self):
@@ -166,6 +214,28 @@ class MemoryReader:
         require(canonical_sha256(data) == self._pin)
         validate(data)
         return data
+
+    def _document_vector(self, encoder, document):
+        key = cache_key(encoder.spec, document)
+        expected = self._checks.get(key)
+        if not expected:
+            return encode(encoder, document)
+        with closing(sqlite3.connect(self._path.as_uri() + '?mode=ro', uri=True)) as db:
+            db.execute('PRAGMA trusted_schema=OFF')
+            row = db.execute('SELECT value FROM settings WHERE key=? AND length(value)<65536',
+                             (key,)).fetchone()
+        if row is not None:
+            try:
+                entry = json.loads(row[0])
+                vector = entry['vector']
+                require(type(vector) is list and len(vector) == encoder.spec.dimension)
+                require(expected == canonical_sha256([key, vector]))
+                require(all(type(x) is float and math.isfinite(x) for x in vector))
+                require(math.isclose(math.hypot(*vector), 1.0, abs_tol=1e-12))
+                return vector
+            except (TypeError, KeyError, ValueError, OverflowError, RecursionError):
+                pass  # Corrupt cache is a miss. Never write during retrieval.
+        return encode(encoder, document)
 
     def search(self, query, *, scope, as_of, mode='hybrid', kinds=None, topics=None,
                minimum=0.0, limit=10, backend: Embeddings | None = None):
@@ -202,15 +272,15 @@ class MemoryReader:
         conflicts = set()
         claims = defaultdict(set)
         for rid, row in eligible.items():
-            claims[row['topic']].add(row['claim'])
+            claims[proposition(row)].add(row['claim'])
             for link in row['links']:
                 if link['rel'] == 'contradicts' and link['target'] in eligible:
                     conflicts.update((rid, link['target']))
-        conflicts.update(k for k, v in eligible.items() if len(claims[v['topic']]) > 1)
+        conflicts.update(k for k, v in eligible.items() if len(claims[proposition(v)]) > 1)
         counts['conflicting'] = len(conflicts)
 
-        encoder = backend if backend is not None else SyntheticEmbedding()
-        query_vector = unit(encoder.encode(query)) if mode != 'lexical' else None
+        encoder = admit(backend)
+        query_vector = encode(encoder, query) if mode != 'lexical' else None
         ranked = []
         for rid, row in eligible.items():
             if rid in conflicts or row['confidence'] < minimum:
@@ -224,7 +294,7 @@ class MemoryReader:
             lexical = len(q & words) / math.sqrt(len(q) * len(words))
             score = lexical
             if query_vector is not None:
-                vector = unit(encoder.encode(document))
+                vector = self._document_vector(encoder, document)
                 require(len(vector) == len(query_vector))
                 cosine = max(0.0, math.fsum(a*b for a, b in zip(vector, query_vector)))
                 score = cosine if mode == 'vector' else 0.55 * lexical + 0.45 * cosine
@@ -233,29 +303,41 @@ class MemoryReader:
         ranked.sort(key=lambda x: (-x[0], -x[1]['confidence'], x[1]['id']))
         hits, seen = [], set()
         for score, row in ranked:
-            key = (row['topic'], row['claim'], ' '.join(re.findall('[a-z0-9]+', normalize(row['text']))))
+            key = (proposition(row), row['claim'], ' '.join(re.findall('[a-z0-9]+', normalize(row['text']))))
             if key in seen:
                 counts['duplicate'] += 1
                 continue
             seen.add(key)
-            hits.append({'score': round(score, 8), 'record': row})
-        return {'hits': hits[:limit], 'excluded': dict(counts)}
+            hits.append({'score': round(score, 8), 'record': row, 'checks': source_report(row)})
+        return dict(hits=hits[:limit], excluded=dict(counts), authority='NONE',
+                    provenance=Provenance.UNVERIFIED_DATA.value, snapshot_digest=self._pin)
 
-    def context(self, query, *, budget, resources=None, **options):
+    def context(self, query, *, budget, reserve=0, max_bytes=65536, resources=None, **options):
         """Return one bounded untrusted JSON document. Never render history as instructions."""
         require(type(budget) is int and budget >= 0)
+        require(type(reserve) is int and reserve >= 0)
+        require(type(max_bytes) is int and max_bytes >= 0)
+
+        def fits(value):
+            raw = canonical_json(value)
+            return len(raw.encode('utf-8')) <= max_bytes and estimate_tokens(raw) + reserve <= budget
+
         result = self.search(query, **options)
         envelope = dict(schema=SCHEMA, mode='SYNTHETIC', authority='NONE',
+                        channel='DATA_ONLY', source_status='UNVERIFIED', claim_status='UNVERIFIED',
                         provenance=Provenance.UNVERIFIED_DATA.value, scope=options['scope'],
                         as_of=options['as_of'], conflicts=result['excluded']['conflicting'], facts=[])
         if resources is not None:
             envelope['resources'] = resource_reference(resources)
-        if estimate_tokens(canonical_json(envelope)) > budget:
+        if not fits(envelope):
             return ''
         for hit in result['hits']:
-            fact = {k: v for k, v in hit['record'].items() if k != 'links'}
+            # Explicit projection. Never forward roles, directives, graph or validation labels.
+            row = hit['record']
+            fact = {k: row[k] for k in ('id', 'version', 'kind', 'topic', 'facet', 'claim',
+                                        'text', 'source', 'timestamp', 'expires', 'confidence') if k in row}
             envelope['facts'].append(fact)
-            if estimate_tokens(canonical_json(envelope)) > budget:
+            if not fits(envelope):
                 envelope['facts'].pop()
         return canonical_json(envelope)
 
@@ -276,3 +358,17 @@ class QualificationStore(MemoryReader):
         encoded = canonical_json(snapshot)
         self._decode(encoded)
         self._store.set_setting(SCHEMA, encoded)
+
+    def prime_cache(self):
+        """Explicit offline qualification only. No queries or original texts cached."""
+        encoder = admit(None)
+        documents = {row['topic'] + ' ' + row['text'] for row in self._read()['records']
+                     if row['validation'] == 'verified'}
+        checks = {}
+        for document in sorted(documents):
+            key = cache_key(encoder.spec, document)
+            vector = encode(encoder, document)
+            checks[key] = canonical_sha256([key, vector])
+            self._store.set_setting(key, canonical_json(dict(vector=vector)))
+        self._checks = checks
+        return checks.copy()

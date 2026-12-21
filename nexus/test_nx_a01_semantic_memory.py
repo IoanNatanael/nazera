@@ -144,11 +144,12 @@ class Foundation(unittest.TestCase):
             def encode(self, text):
                 return [1., 0.] if text == 'unrelated' or 'SQLite' in text else [0., 1.]
         store = self.store()
-        result = store.search('unrelated', backend=Fake(), mode='vector', **OPTIONS)
-        self.assertEqual([h['record']['id'] for h in result['hits']], ['decision'])
-        for bad in ([0.], [float('nan')], [1.], []):
-            with patch.object(Fake, 'encode', side_effect=[[1., 0.], bad]), self.assertRaises(ValueError):
-                store.search('queue', backend=Fake(), **OPTIONS)
+        # R1 removes arbitrary encoder injection, including synthetic impostors.
+        with self.assertRaises(ValueError):
+            store.search('unrelated', backend=Fake(), mode='vector', **OPTIONS)
+        for bad in ([0.] * 512, [float('nan')] * 512, [1.], []):
+            with patch('nexus_semantic_memory.SyntheticEmbedding.encode', return_value=bad), self.assertRaises(ValueError):
+                store.search('queue', **OPTIONS)
 
     def test_nx218_snapshot_reference_only(self):
         snapshot = ResourceRegistry().build_snapshot(now=1797868800, mode='SYNTHETIC')

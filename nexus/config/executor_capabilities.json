@@ -1,0 +1,50 @@
+{
+  "CODEX_1": {
+    "scopes": [
+      "REVIEW",
+      "LOCAL_AND_GIT"
+    ],
+    "sandbox": "workspace-write",
+    "free_only": true,
+    "supports_git": true,
+    "max_concurrent": 1
+  },
+  "CODEX_2": {
+    "scopes": [
+      "REVIEW",
+      "LOCAL_AND_GIT"
+    ],
+    "sandbox": "workspace-write",
+    "free_only": true,
+    "supports_git": true,
+    "max_concurrent": 1
+  },
+  "OPENCODE": {
+    "scopes": [
+      "REVIEW",
+      "LOCAL_AND_GIT"
+    ],
+    "sandbox": "workspace-write",
+    "free_only": true,
+    "supports_git": true,
+    "max_concurrent": 1
+  },
+  "ANTIGRAVITY": {
+    "scopes": [
+      "REVIEW"
+    ],
+    "sandbox": "read-only",
+    "free_only": true,
+    "supports_git": false,
+    "max_concurrent": 1
+  },
+  "ORNITH": {
+    "scopes": [
+      "REVIEW"
+    ],
+    "sandbox": "read-only",
+    "free_only": true,
+    "supports_git": false,
+    "max_concurrent": 1
+  }
+}

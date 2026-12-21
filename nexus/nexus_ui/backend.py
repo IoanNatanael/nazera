@@ -2837,6 +2837,7 @@ class BackendAdapter(QObject):
                     from nexus_orchestrator import _runner_accepts_kw
                     codex_kwargs = {
                         "policy_store": self.store,
+                        "executor": target_ex, "profile_revision": prof["profile_rev"],
                         "workspace": self.workspace(),
                         "sandbox": self.sandbox(),
                         "model": m.get("model"),
@@ -2969,14 +2970,16 @@ class BackendAdapter(QObject):
             codex_home_dir = None
             if use_codex:
                 reg = getattr(self.autopilot, "resource_registry", None)
-                if reg is not None:
-                    reg.sync_codex_profiles_from_store(self.store)
-                    target_ex = m.get("agent") if m.get("agent") in ("CODEX_1", "CODEX_2") else "CODEX_1"
-                    prof = reg.codex_profile(target_ex)
-                    if not prof.get("configured"):
-                        self.status_message.emit(f"Profilul {target_ex} este neconfigurat (AUTH_REQUIRED).")
-                        return
-                    codex_home_dir = str(prof.get("profile_dir") or "").strip() or None
+                if reg is None:
+                    self.status_message.emit("Codex registry unavailable")
+                    return
+                reg.sync_codex_profiles_from_store(self.store)
+                target_ex = m.get("agent") if m.get("agent") in ("CODEX_1", "CODEX_2") else "CODEX_1"
+                prof = reg.codex_profile(target_ex)
+                if not prof.get("configured") or not prof.get("identity_verified") or not prof.get("profile_dir"):
+                    self.status_message.emit(f"Profilul {target_ex} este neconfigurat (AUTH_REQUIRED).")
+                    return
+                codex_home_dir = str(prof.get("profile_dir") or "").strip() or None
             attempt = self.store.mark_dispatched(
                 mid, detail=f"Execuție locală pornită ({chosen_model})",
                 actual_executor="NEMOTRON" if use_nemotron else (m.get("agent") if use_codex else "OLLAMA_LOCAL"),

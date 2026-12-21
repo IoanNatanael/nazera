@@ -306,7 +306,8 @@ def context(bridge, body, *, claim=False):
                 raise ValueError('Identificator de acțiune invalid.')
             if r.get('action_id') and r['action_id'] != action:
                 raise ValueError('Altă acțiune de inițializare este deja rezervată.')
-            gate = bridge.guard.check(url, body.get('guard') or {}, attempt=action, rotation_origin=r['old_url'])
+            gate = bridge.guard.check(url, body.get('guard') or {}, attempt=action, rotation_origin=r['old_url'],
+                                      rotation_role=r['role'])
             if not gate['allowed']:
                 raise ValueError('Rotation guard denied')
             if not r.get('intent'):

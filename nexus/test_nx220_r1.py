@@ -43,6 +43,24 @@ class Domains(unittest.TestCase):
     def read(self, url, **kw):
         return self.g.check(url, self.packet(url, **kw))
 
+    def test_poll_time_does_not_supersede_real_limit(self):
+        start = self.now
+        self.read(A, quota='EXHAUSTED')
+        self.now += 5
+        self.g.observer = None
+        self.assertEqual(self.read(B)['reason'], 'NO_EVIDENCE')
+        state = json.loads(self.store.get_setting('guard_r1:D1'))
+        self.assertEqual((state['last_limit_at'], state['no_evidence_at']), (start, start+5))
+        self.now += 5
+        self.g.observer = lambda u,d: dict(self.positive(u,d), at=start+4)
+        self.assertTrue(self.read(A)['allowed'])
+        after = json.loads(self.store.get_setting('guard_r1:D1'))
+        self.assertGreater(after['revision'], state['revision'])
+        for stamp in (start+3, start, start-1, start+4):
+            self.g.observer = lambda u,d: dict(self.positive(u,d), at=stamp)
+            self.assertFalse(self.read(B)['allowed'])
+            self.now += 310
+
     def test_domain_restart_and_rotation(self):
         self.assertEqual(self.read(A, quota='EXHAUSTED')['reason'], 'EXHAUSTED')
         self.assertFalse(self.read(B)['allowed'])
@@ -138,6 +156,43 @@ class Control(unittest.TestCase):
     post = delivery.NX212DeliveryReliabilityTests._http_post
     poll = delivery.NX212DeliveryReliabilityTests._http_poll
 
+    def test_reject_stale_uncertain_unmapped_and_replayed_turns(self):
+        url = delivery.COORD_URL
+        api = '/api/coordinator/'
+        request = dict(conversation_url=url, user_msg_id='user1', phase='pending_user')
+        body = dict(request, text=json.dumps(dict(status='STOP', missions=[])), msg_id='reply1',
+                    completion='copy', structured_only=True)
+        self.assertFalse(self.post(api+'ingest', body)[1]['ok'])
+        body['witness'] = self.post(api+'turn', request)[1]['witness']
+        for change in (dict(completion='stable30'), dict(source_delivery='UNCERTAIN'),
+                       dict(conversation_url=url+'other'), dict(msg_id=''), dict(user_msg_id='old')):
+            self.assertFalse(self.post(api+'ingest', dict(body, **change))[1]['ok'])
+        prior = json.loads(self.store.get_setting('control_turn'))
+        prior['at'] -= 301
+        self.store.set_setting('control_turn', json.dumps(prior))
+        self.assertFalse(self.post(api+'ingest', body)[1]['ok'])
+        self.assertFalse(self.post(api+'turn', request)[1]['ok'])
+        request['user_msg_id'] = 'user2'
+        body.update(user_msg_id='user2', witness=self.post(api+'turn', request)[1]['witness'])
+        self.assertTrue(self.post(api+'ingest', body)[1]['ok'])
+        self.assertFalse(self.post(api+'ingest', body)[1]['ok'])
+        request['user_msg_id'] = 'user3'
+        body.update(user_msg_id='user3', witness=self.post(api+'turn', request)[1]['witness'])
+        self.assertFalse(self.post(api+'ingest', body)[1]['ok'])
+
+    def test_http_origin_rejected_before_body(self):
+        from urllib.request import Request, urlopen
+        from urllib.error import HTTPError
+        for path in ('coordinator/turn', 'coordinator/ingest', 'coordinator/reconcile_deferred',
+                     'worker/recover_result'):
+            for origin in ('null', 'https://untrusted.invalid', 'chrome-extension://'+'z'*32):
+                req = Request(f'http://127.0.0.1:{self.bridge.port}/api/'+path, data=b'bad',
+                              headers={'Origin': origin})
+                with self.assertRaises(HTTPError) as err:
+                    urlopen(req, timeout=3)
+                self.assertEqual(err.exception.code, 403)
+                err.exception.close()
+
     def test_standby_control_without_intent(self):
         url = delivery.COORD_URL
         self.ap._queue_report('REP-HOLD','synthetic',[])
@@ -147,7 +202,10 @@ class Control(unittest.TestCase):
         self.assertNotIn('text', old)
         for status in ('STOP','PAUSE','CONTINUE'):
             self.assertEqual(self.poll(url,guard_hold=1,observe=1)['action'],'guard_standby')
+            _, turn = self.post('/api/coordinator/turn', dict(conversation_url=url,
+                phase='pending_user', user_msg_id='u'+status))
             _, response = self.post('/api/coordinator/ingest',dict(conversation_url=url,
+                user_msg_id='u'+status, msg_id='a'+status, completion='copy', witness=turn['witness'],
                 structured_only=True,dedup=True,text=json.dumps(dict(status=status,missions=[]))))
             self.assertTrue(response['ok'])
             receipt = json.loads(self.store.get_setting('coordinator_last_receipt'))

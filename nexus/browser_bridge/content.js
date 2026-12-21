@@ -348,11 +348,32 @@
     return { state: "INSUFFICIENT_EVIDENCE", confidence: "LOW", complete: false, stableMs: 0 };
   }
 
-  function manualCoordinatorFallback(ev, assistant, text) {
-    // An explicit operator click may release the current coordinator answer
-    // when ChatGPT exposes no recognizable turn controls. Never use this for
-    // automatic ingest or worker results.
-    return Boolean(assistant && assistant === latestAssistant() && text && ev.ready && !ev.active);
+  let pendingControl = null;
+
+  async function observePendingUser() {
+    const turns = allMessages();
+    const user = turns.at(-1);
+    if (!user || !visible(user) || messageRole(user) !== "user" || latestUserDelivery()) return;
+    const id = messageId(user), url = location.href;
+    if (!id || turns.filter(t => messageId(t) === id).length !== 1 || (pendingControl?.id === id && pendingControl.url === url)) return;
+    pendingControl = null;
+    const result = await apiJson("/api/coordinator/turn", {method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({conversation_url:url, user_msg_id:id, phase:"pending_user"})});
+    if (result?.ok && result.witness) pendingControl = {url, id, witness:result.witness};
+  }
+
+  function controlProof(assistant, evidence) {
+    const turns = allMessages();
+    const user = turns.at(-2);
+    if (!pendingControl || pendingControl.url !== location.href || turns.at(-1) !== assistant ||
+        !user || !visible(user) || messageRole(user) !== "user" || messageId(user) !== pendingControl.id ||
+        !visible(assistant) || !messageId(assistant) ||
+        turns.filter(t => messageId(t) === pendingControl.id).length !== 1 ||
+        turns.filter(t => messageId(t) === messageId(assistant)).length !== 1 ||
+        latestUserDelivery() || !evidence.complete) return {};
+    return {user_msg_id:pendingControl.id, witness:pendingControl.witness,
+            completion:evidence.hasCopy ? "copy" : "feedback"};
   }
 
   function completionEvidence(assistant, reception = false) {
@@ -2359,13 +2380,11 @@
         const poll = await apiJson(`/api/autopilot/poll?observe=1&url=${encodeURIComponent(location.href)}`);
         if (!poll?.ok || !poll.role) throw new Error("Tab neasociat");
         const firstEvidence = completionEvidence(assistant);
-        const manualFallback = poll.role === "COORDONATOR" && !firstEvidence.complete && manualCoordinatorFallback(firstEvidence, assistant, initialText);
-        if (!firstEvidence.complete && !manualFallback) throw new Error("Răspunsul nu este finalizat sau verificabil");
-        if (manualFallback) statusLbl.textContent = "Verific stabilitatea răspunsului timp de 12 secunde";
-        await sleep(manualFallback ? 12000 : firstEvidence.stableMs);
+        if (!firstEvidence.complete) throw new Error("Răspunsul nu este finalizat sau verificabil");
+        await sleep(firstEvidence.stableMs);
         const finalEvidence = completionEvidence(assistant);
         if (screenBusy() || assistant !== latestAssistant() || initialText !== lastAssistantText() ||
-            !(manualFallback ? manualCoordinatorFallback(finalEvidence, assistant, initialText) : finalEvidence.complete))
+            !finalEvidence.complete)
           throw new Error("Răspunsul încă se modifică");
         if (poll.role !== "COORDONATOR") {
           const aid = poll.dispatched_attempt_id;
@@ -2385,7 +2404,7 @@
           receipt = await deliverReportReply(apiJson, poll.report_id, text);
           sessionStorage.removeItem(`nexus_sent:${location.pathname}:${poll.report_id}`);
         } else {
-          receipt = await apiJson("/api/coordinator/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, dedup: true, conversation_url: location.href, source_delivery: latestUserDelivery(), msg_id: messageId(assistant) }) });
+          receipt = await apiJson("/api/coordinator/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, dedup: true, conversation_url: location.href, source_delivery: latestUserDelivery(), msg_id: messageId(assistant), ...controlProof(assistant, finalEvidence) }) });
         }
         if (!receipt?.ok) throw new Error(receipt?.error || "Mesaj respins");
         lastHash = simpleHash(text);
@@ -2545,12 +2564,8 @@
       const assistant = latestAssistant();
       const cur = lastAssistantText();
       const ev = completionEvidence(assistant, true);
-      // When ChatGPT has moved the action row beyond the turn wrapper, an
-      // idle, ready composer plus an unchanged latest reply is a slower,
-      // coordinator-only fallback. Workers retain the strict Copy/Feedback gate.
-      const stableFallback = !ev.complete && manualCoordinatorFallback(ev, assistant, cur);
-      const stableMs = stableFallback ? 30000 : ev.stableMs;
-      if (!assistant || !cur || (!ev.complete && !stableFallback)) {
+      const stableMs = ev.stableMs;
+      if (!assistant || !cur || !ev.complete) {
         candidateHash = ""; candidateStableTicks = 0;
         statusLbl.textContent = `Coordonator in asteptare: ${completionDiagnostic(ev)}`;
         return false;
@@ -2558,13 +2573,13 @@
       const h = simpleHash(cur);
       const candidate = JSON.stringify([lastAssistantMsgId(), cur, stableMs]);
       if (h === lastHash) { statusLbl.textContent = lastReceiptLabel || "Coordonator monitorizat"; return false; }
-      if (candidate !== candidateHash) { candidateHash = candidate; candidateSince = performance.now(); candidateStableTicks = 1; statusLbl.textContent = stableFallback ? "Verific răspunsul fără Copy timp de 30s" : "Verific stabilitatea deciziei"; return true; }
+      if (candidate !== candidateHash) { candidateHash = candidate; candidateSince = performance.now(); candidateStableTicks = 1; statusLbl.textContent = "Verific stabilitatea deciziei"; return true; }
       candidateStableTicks++;
       if (candidateStableTicks < 2 || performance.now() - candidateSince < stableMs) return true;
       const finalEvidence = completionEvidence(assistant, true);
       if ((isGenerating() || isReconnectingOrReasoning()) || assistant !== latestAssistant() || cur !== lastAssistantText() ||
-          !(stableFallback ? manualCoordinatorFallback(finalEvidence, assistant, cur) : finalEvidence.complete)) return true;
-      const j = await apiJson("/api/coordinator/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: cur, dedup: true, structured_only: true, conversation_url: location.href, source_delivery: latestUserDelivery(), msg_id: messageId(assistant) }) });
+          !finalEvidence.complete) return true;
+      const j = await apiJson("/api/coordinator/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: cur, dedup: true, structured_only: true, conversation_url: location.href, source_delivery: latestUserDelivery(), msg_id: messageId(assistant), ...controlProof(assistant, finalEvidence) }) });
       if (j?.deferred_reply) {
         lastHash = h; sessionStorage.setItem(storageKey, h); candidateHash = ""; candidateStableTicks = 0;
         lastReceiptLabel = "Răspuns tardiv păstrat · verificare necesară";
@@ -2731,6 +2746,7 @@
           statusLbl.textContent = "Autopilot OFF";
           return;
         }
+        if (data.role === "COORDONATOR") await observePendingUser();
         if (data.role === "COORDONATOR" && (data.action === "guard_standby" ||
             (data.action === "watch_coordinator" && (!guardEpoch || data.control_paused)) ||
             (data.action === "send_report" && !data.intent_saved && !data.reply_saved &&

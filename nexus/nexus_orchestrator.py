@@ -1950,12 +1950,38 @@ def run_codex_mission(
     profile=None,
     event_callback=None,
     _dispatch=None,
+    _reservation=None,
+    executor="CODEX_1",
+    profile_revision=None,
     policy_store=None,
     codex_home=None,
 ):
     """Execute a mission through Codex CLI, optionally using the configured NVIDIA profile or isolated CODEX_HOME."""
-    if _dispatch is not _AUTOPILOT_CODEX and not manual_codex_allowed(policy_store):
-        raise PermissionError('Manual Codex blocked by operator policy')
+    from nexus_executor_resources import ResourceRegistry
+    autonomous = _dispatch is _AUTOPILOT_CODEX
+    if autonomous:
+        if not _reservation or profile is not None:
+            raise PermissionError('Missing Codex reservation')
+        registry, domain, attempt = _reservation
+        if not isinstance(registry, ResourceRegistry) or registry.store is not policy_store:
+            raise PermissionError('Invalid registry')
+    else:
+        if _dispatch is not None or not manual_codex_allowed(policy_store):
+            raise PermissionError('Manual Codex blocked by operator policy')
+        registry = ResourceRegistry(policy_store)
+    if profile != 'nvidia':
+        if executor not in ('CODEX_1', 'CODEX_2') or policy_store is None:
+            raise PermissionError('Invalid executor')
+        registry.sync_codex_profiles_from_store(policy_store)
+        selected = registry.codex_profile(executor)
+        home = selected.get('profile_dir')
+        if (not selected.get('configured') or not selected.get('identity_verified') or not home
+                or (codex_home and Path(codex_home).resolve() != Path(home).resolve())
+                or (profile_revision is not None and selected['profile_rev'] != profile_revision)
+                or (autonomous and (profile_revision is None or domain != registry.codex_domain_key(executor)
+                                    or not registry.has_local_admission(domain, attempt)))):
+            raise PermissionError('Unverified or changed Codex identity')
+        codex_home = home
     if sandbox not in VALID_SANDBOXES:
         raise ValueError(f'Sandbox invalid: {sandbox}')
     if profile not in (None, 'nvidia'):
@@ -3496,7 +3522,9 @@ class AutopilotController:
                     'cancel_event': cancel_event,
                 }
                 if self.codex_runner is run_codex_mission:
-                    codex_kwargs['_dispatch'] = _AUTOPILOT_CODEX
+                    codex_kwargs.update(_dispatch=_AUTOPILOT_CODEX, policy_store=self.store,
+                                        executor=target_executor, profile_revision=prof_rev,
+                                        _reservation=(reg, dom_key, attempt_id))
                 if prof_dir or _runner_accepts_kw(self.codex_runner, 'codex_home'):
                     codex_kwargs['codex_home'] = prof_dir or None
                 res = self.codex_runner(execution_prompt, **codex_kwargs)
@@ -4205,9 +4233,61 @@ class LocalBridgeServer:
             def log_message(self, format, *args):
                 return
 
+            def _trusted_origin(self):
+                origins = self.headers.get_all('Origin') or []
+                if self.client_address[0] not in ('127.0.0.1', '::1'):
+                    return False
+                if self.headers.get_all('Host') not in ([f'127.0.0.1:{bridge.port}'], [f'localhost:{bridge.port}']):
+                    return False
+                if not origins:
+                    return self.headers.get('Sec-Fetch-Site') not in ('cross-site', 'same-site')
+                extension = os.environ.get('NEXUS_BRIDGE_EXTENSION_ID', '')
+                return len(origins) == 1 and (
+                    origins[0] == f'http://127.0.0.1:{bridge.port}' or
+                    (re.fullmatch('[a-p]{32}', extension) and origins[0] == 'chrome-extension://' + extension))
+
+            def _turn(self, body, register=False):
+                store = bridge.store
+                url = _norm_url(body.get('conversation_url'))
+                user = body.get('user_msg_id')
+                assistant = body.get('msg_id')
+                def valid(value):
+                    return isinstance(value, str) and re.fullmatch('[a-zA-Z0-9._:-]{1,180}', value)
+
+                with store._lock:
+                    if (not url or url != _norm_url(_read_team_mapping(bridge.desk).get('COORDONATOR'))
+                            or not valid(user) or body.get('source_delivery') or body.get('report_id')):
+                        raise ValueError('Tură independentă neidentificată.')
+                    key = 'control_turn'
+                    used = 'control_seen:' + hashlib.sha256((url+'|'+user).encode()).hexdigest()
+                    prior = json.loads(store.get_setting(key, '{}'))
+                    now = time.time()
+                    authority = store.get_setting('coordinator_last_receipt', '')
+                    signature = hashlib.sha256((authority or '').encode()).hexdigest()
+                    if register:
+                        if store.get_setting(used) or assistant or body.get('phase') != 'pending_user':
+                            raise ValueError('Tură veche sau deja finalizată.')
+                        turn = dict(user=user, url=url, at=now, witness=uuid.uuid4().hex, authority=signature)
+                        with store.db:
+                            store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+                                                 [(used, '1'), (key, json.dumps(turn))])
+                        return turn['witness']
+                    if (not valid(assistant) or assistant == user or prior.get('user') != user
+                            or prior.get('url') != url or prior.get('authority') != signature
+                            or prior.get('witness') != body.get('witness')
+                            or not 0 <= now-prior['at'] <= 300
+                            or body.get('completion') not in ('copy', 'feedback')):
+                        raise ValueError('Tură neconfirmată. Verificare operator necesară.')
+                    seen = 'control_seen:' + hashlib.sha256((url+'|'+assistant).encode()).hexdigest()
+                    if store.get_setting(seen):
+                        raise ValueError('Răspuns vechi.')
+                    with store.db:
+                        store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+                                             [(seen, '1'), (key, '{}')])
+
             def _cors(self):
                 origin = self.headers.get('Origin', '')
-                if origin in ('https://chatgpt.com', 'http://127.0.0.1', f'http://127.0.0.1:{bridge.port}'):
+                if origin and self._trusted_origin():
                     self.send_header('Access-Control-Allow-Origin', origin)
                     self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
                     self.send_header('Access-Control-Allow-Headers', 'Content-Type')
@@ -4230,11 +4310,15 @@ class LocalBridgeServer:
                 return json.loads(raw)
 
             def do_OPTIONS(self):
+                if not self._trusted_origin():
+                    return self._send_json(403, {'ok': False, 'error': 'Origin denied'})
                 self.send_response(204)
                 self._cors()
                 self.end_headers()
 
             def do_GET(self):
+                if not self._trusted_origin():
+                    return self._send_json(403, {'ok': False, 'error': 'Origin denied'})
                 parsed = urlsplit(self.path)
                 if parsed.path == '/api/status':
                     missions = bridge.store.list_missions()
@@ -4528,6 +4612,8 @@ class LocalBridgeServer:
                 self._send_json(404, {'ok': False, 'error': 'Not found'})
 
             def do_POST(self):
+                if not self._trusted_origin():
+                    return self._send_json(403, {'ok': False, 'error': 'Origin denied'})
                 parsed = urlsplit(self.path)
                 try:
                     body = self._read_json()
@@ -4550,6 +4636,8 @@ class LocalBridgeServer:
                             bridge.on_change()
                         self._send_json(200, {'ok': True, 'reconciled': True, **result})
                         return
+                    if parsed.path == '/api/coordinator/turn':
+                        return self._send_json(200, {'ok': True, 'witness': self._turn(body, True)})
                     if parsed.path == '/api/coordinator/ingest':
                         text = str(body.get('text', '')).strip()
                         if not text:
@@ -4668,6 +4756,8 @@ class LocalBridgeServer:
                                     raise ValueError('Rezultate modificate. Verificare manuală necesară.')
                         if receipt and receipt != h:
                             raise ValueError('Raportul are deja un alt răspuns înregistrat.')
+                        if not report_id and origin_url:
+                            self._turn(body)
                         # Unmapped diagnostic traffic must not consume the
                         # deduplication identity of a later authorized turn.
                         if receipt == h or (not receipt_key and origin_url and body.get('dedup', False)

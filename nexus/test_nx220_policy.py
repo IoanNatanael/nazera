@@ -17,9 +17,9 @@ class Policy(unittest.TestCase):
                     nx.run_codex_mission('synthetic')
                 lookup.assert_not_called()
                 lookup.return_value = None
-                with self.assertRaisesRegex(RuntimeError, 'CLI'):
+                with self.assertRaises(PermissionError):
                     nx.run_codex_mission('synthetic', _dispatch=nx._AUTOPILOT_CODEX)
-                lookup.assert_called_once()
+                lookup.assert_not_called()
         with patch.dict(os.environ, NEXUS_PRIMARY_CODEX_MANUAL='ALLOW'):
             self.assertFalse(nx.manual_codex_allowed())  # unconfigured profile
 

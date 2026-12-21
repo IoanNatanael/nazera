@@ -516,28 +516,33 @@ class ResourceRegistry:
                     return {'known': True, 'eligible': False, 'reason': 'IDENTITY', 'blocked_until': 0.0}
                 snap = self.codex_quota_snapshot(matching_execs[0], now=stamp)
                 st = snap.get('state')
+                record = self._state['codex_domains'].get(domain, {})
+                observed = record.get('source_at')
+                if (type(observed) not in (int, float) or not math.isfinite(observed)
+                        or not 0 < observed <= stamp or not record.get('source_verified')):
+                    observed = None
                 if st == 'EXHAUSTED':
                     return {
                         'known': True,
                         'eligible': False,
                         'reason': 'EXHAUSTED',
                         'blocked_until': float(snap.get('until') or 0.0),
-                        'observed_at': float(snap.get('at') or 0.0),
+                        'observed_at': observed or 0.0,
                     }
-                if st != 'READY':
+                if st != 'READY' or observed is None:
                     return {
                         'known': True,
                         'eligible': False,
                         'reason': 'NO_EVIDENCE',
                         'blocked_until': 0.0,
-                        'observed_at': float(snap.get('at') or 0.0),
+                        'observed_at': observed or 0.0,
                     }
                 return {
                     'known': True,
                     'eligible': True,
                     'reason': 'READY',
                     'blocked_until': 0.0,
-                    'observed_at': float(snap.get('at') or 0.0),
+                    'observed_at': observed or 0.0,
                 }
             if domain.startswith('agy:local:'):
                 fam = domain.split(':', 2)[2]
@@ -661,7 +666,7 @@ class ResourceRegistry:
             # Never let a failed read erase an active block/cooldown
             if not obs.ok and prev.get('blocked_until', 0.0) > stamp:
                 prev['last_error'] = obs.reason
-                prev['observed_at'] = stamp
+                prev['last_negative_poll_at'] = stamp
                 self._state['codex_domains'][key] = prev
                 self._state['revision'] += 1
                 self._save_state()
@@ -694,6 +699,8 @@ class ResourceRegistry:
 
             self._state['codex_domains'][key] = {
                 'observed_at': stamp,
+                'source_at': obs.observed_at,
+                'source_verified': bool(obs.identity_verified and obs.account_id),
                 'valid_until': valid_until,
                 'limited': exhausted,
                 'blocked_until': blocked_until,
@@ -826,26 +833,25 @@ class ResourceRegistry:
         if store is None:
             return
         with self._state_lock():
-            p1_dir = str(store.get_setting('codex_1_profile_dir', '') or '').strip()
-            p1_acct = str(store.get_setting('codex_1_account_id', '') or '').strip()
-            cur1 = self._state['codex_profiles']['CODEX_1']
-            if p1_dir and p1_dir != str(cur1.get('profile_dir') or ''):
-                self.configure_codex_profile(
-                    'CODEX_1', p1_dir, account_id=p1_acct,
-                    identity_verified=bool(p1_acct), configured=True,
-                )
-            p2_dir = str(store.get_setting('codex_2_profile_dir', '') or '').strip()
-            p2_acct = str(store.get_setting('codex_2_account_id', '') or '').strip()
-            cur2 = self._state['codex_profiles']['CODEX_2']
-            if p2_dir:
-                if (not cur2.get('configured') or p2_dir != str(cur2.get('profile_dir') or '')
-                        or (p2_acct and opaque_hash('codex', p2_acct) != cur2.get('account_id') and p2_acct != cur2.get('account_id'))):
-                    self.configure_codex_profile(
-                        'CODEX_2', p2_dir, account_id=p2_acct,
-                        identity_verified=bool(p2_acct), configured=True,
-                    )
-            elif cur2.get('configured') and store.get_setting('codex_2_profile_dir', None) is not None and not p2_dir:
-                self.configure_codex_profile('CODEX_2', '', account_id='', identity_verified=False, configured=False)
+            for executor in ('CODEX_1', 'CODEX_2'):
+                key = executor.lower()
+                current = self._state['codex_profiles'][executor]
+                directory = store.get_setting(key + '_profile_dir', None)
+                account = store.get_setting(key + '_account_id', None)
+                if directory is None and account is None:
+                    continue
+                if directory is None:
+                    directory = current.get('profile_dir')
+                if account is None and directory == current.get('profile_dir'):
+                    continue  # identity established locally, no explicit override
+                directory = str(directory or '').strip()
+                account = str(account or '').strip() if directory else ''
+                if (directory != current.get('profile_dir') or
+                        _normalize_codex_account_id(account) != current.get('account_id') or
+                        bool(directory) != current.get('configured')):
+                    self.configure_codex_profile(executor, directory, account_id=account,
+                                                 identity_verified=bool(account), configured=bool(directory))
+
 
     def sync_opencode_from_store(
         self,
@@ -1199,6 +1205,10 @@ class ResourceRegistry:
             active[attempt_id] = float(self.clock())
             return True, 'RESERVED'
 
+    def has_local_admission(self, domain_key, attempt_id):
+        with self._domain_lock(domain_key):
+            return attempt_id in self._active_attempts.get(domain_key, {})
+
     def release_local_admission(self, domain_key: str, attempt_id: str) -> None:
         lk = self._domain_lock(domain_key)
         with lk:
@@ -1506,3 +1516,30 @@ class ResourceRegistry:
             'rows': rows,
             'opencode_catalog': catalog_rows,
         }
+
+
+def load_executor_capabilities(path=None):
+    """Read a standalone declaration. No runtime dispatch or implicit defaults."""
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError('Duplicate capability key')
+        return dict(pairs)
+
+    path = Path(path) if path is not None else Path(__file__).with_name('config') / 'executor_capabilities.json'
+    table = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique)
+    if type(table) is not dict or set(table) != {'CODEX_1', 'CODEX_2', 'OPENCODE', 'ANTIGRAVITY', 'ORNITH'}:
+        raise ValueError('Invalid executor set')
+    for row in table.values():
+        if type(row) is not dict or set(row) != {'scopes', 'sandbox', 'free_only', 'supports_git', 'max_concurrent'}:
+            raise ValueError('Invalid fields')
+        scopes = row['scopes']
+        if (type(scopes) is not list or not scopes
+                or any(s not in ('REVIEW', 'LOCAL', 'LOCAL_AND_GIT') for s in scopes)
+                or len(scopes) != len(set(scopes))
+                or row['sandbox'] not in ('read-only', 'workspace-write')
+                or row['free_only'] is not True or type(row['supports_git']) is not bool
+                or ('LOCAL_AND_GIT' in scopes and not row['supports_git'])
+                or (row['sandbox'] == 'read-only' and scopes != ['REVIEW'])
+                or type(row['max_concurrent']) is not int or row['max_concurrent'] < 1):
+            raise ValueError('Invalid capabilities')
+    return table

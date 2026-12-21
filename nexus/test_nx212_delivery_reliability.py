@@ -459,12 +459,13 @@ function runTabSession(phase, initialStorage = {}) {
   const statuses = [];
   const storage = new Map(Object.entries(initialStorage));
   const turns = [];
+  let showCopy = true;
   const copyBtn = { disabled: false, hidden: false, getAttribute: k => k === "data-testid" ? "copy-turn-action-button" : null, getClientRects: () => [{}], closest: () => null };
   const makeTurn = (role, id, txt) => ({
     innerText: txt, textContent: txt, hidden: false,
     getAttribute: k => k === "data-message-author-role" ? role : k === "data-message-id" ? id : null,
     getClientRects: () => [{}], querySelector: () => null, closest: () => null, matches: () => false,
-    querySelectorAll: sel => (role === "assistant" && sel.includes("copy-turn")) ? [copyBtn] : [],
+    querySelectorAll: sel => (showCopy && role === "assistant" && sel.includes("copy-turn")) ? [copyBtn] : [],
   });
   const sendBtn = {
     tagName: "BUTTON", isConnected: true, hidden: false, disabled: false,
@@ -539,9 +540,11 @@ function runTabSession(phase, initialStorage = {}) {
   vm.runInNewContext(fs.readFileSync(jsPath, "utf8"), env);
   return {
     poll: async (dt = 0) => { now += dt; await pollFn(); },
-    decision: status => {
-      turns.push(makeTurn("user","q-"+status,"Independent control"));
-      turns.push(makeTurn("assistant","a-"+status, JSON.stringify({status,missions:[]})));
+    decision: async (status, copy=true) => {
+      showCopy = copy;
+      turns.push(makeTurn("user","q-"+status+copy,"Independent control"));
+      await pollFn();
+      turns.push(makeTurn("assistant","a-"+status+copy, JSON.stringify({status,missions:[]})));
     },
     addTurnsNow: () => {
       turns.push(makeTurn("user", "u-orig", reportText.trim() + "\n\n[NEXUS delivery: " + reportId + "]"));
@@ -556,8 +559,11 @@ function runTabSession(phase, initialStorage = {}) {
   // Tab 1: clicks ONCE, ChatGPT does not reflect turn within idleLimit -> defers cleanly WITHOUT resending or demanding manual UI click
   const tab1 = runTabSession("initial_slow_uncertain");
   if (blocked) {
+    await tab1.decision("CONTINUE",false);
+    await tab1.poll(0);
+    await tab1.poll(31000);
     for(const state of ["STOP","PAUSE","CONTINUE"]){
-      tab1.decision(state);
+      await tab1.decision(state);
       await tab1.poll(0);
       await tab1.poll(9000);
       assert.equal(tab1.clicks(),0);

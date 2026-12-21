@@ -82,6 +82,33 @@ class RotationTests(unittest.TestCase):
         self.assertFalse(fresh['sent'])
         self.assertEqual(self.desk.mapping()['COORDONATOR'],old)
 
+    def test_durable_rotation_timeout_restart_disarm_and_fence(self):
+        from nexus_guard_r1 import DomainGuard
+        r = self.begin()['rotation']
+        self.assertTrue(self.claim(r)['granted'])
+        key = 'chat_handover:'+ROLE
+        saved = json.loads(self.store.get_setting(key))
+        state = json.loads(self.store.get_setting('guard_r1:D1'))
+        state['busy_until'] = 1
+        self.store.set_setting('guard_r1:D1', json.dumps(state))
+        self.bridge.guard = DomainGuard(self.store)
+        self.assertFalse(self.context(r, stage='disarm')['ok'])
+        self.assertTrue(self.claim(r)['granted'])
+        self.assertEqual(json.loads(self.store.get_setting(key))['intent'], saved['intent'])
+        self.assertTrue(self.context(r, stage='action_fenced')['ok'])
+        self.bridge.guard = DomainGuard(self.store)
+        self.assertFalse(self.claim(r)['ok'])
+        self.assertEqual(json.loads(self.store.get_setting(key))['intent'], saved['intent'])
+
+    def test_crash_between_guard_and_intent_is_not_new_authority(self):
+        r = self.begin()['rotation']
+        self.assertTrue(self.context(r, stage='prepared')['ok'])
+        key = 'chat_handover:'+ROLE
+        before = self.store.get_setting(key)
+        self.assertTrue(self.claim(r)['granted'])
+        self.store.set_setting(key, before)  # simulate crash gap
+        self.assertFalse(self.claim(r)['ok'])
+
     def test_idle_identity_role_snapshot_ack_dedup_and_restart(self):
         self.add('M-093')
         self.store.mark_dispatched('M-093')

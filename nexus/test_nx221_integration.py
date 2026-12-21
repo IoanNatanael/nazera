@@ -14,7 +14,12 @@ from nexus_executor_resources import ResourceRegistry
 from nexus_guard_r1 import CAPS, VERSION, DomainGuard
 import nexus_orchestrator as nx
 from nexus_quota import CodexQuotaObservation, CodexWindow
-from nexus_ui.backend import BackendAdapter
+try:
+    from nexus_ui.backend import BackendAdapter
+except ModuleNotFoundError as exc:
+    if exc.name != 'PySide6':
+        raise
+    BackendAdapter = None
 import test_nx219_security_links as nx219b
 
 
@@ -205,6 +210,94 @@ class NX221IntegrationTests(unittest.TestCase):
         self.assertEqual(res1['reason'], 'EXHAUSTED')
         self.assertEqual(res2['reason'], 'BACKOFF')
 
+    def test_independent_domains_restart_revoke_and_switch_account(self):
+        store = nx.OrchestratorStore(self.root / 'mixed')
+        self.addCleanup(store.close)
+        g = DomainGuard(store, self.clock)
+        urls = ['https://chatgpt.com/c/tab'+str(i) for i in range(3)]
+        for i in (1, 2):
+            ex = 'CODEX_'+str(i)
+            account = 'acct-'+str(i)
+            store.set_setting(ex.lower()+'_profile_dir', str(self.root / ex))
+            store.set_setting(ex.lower()+'_account_id', account)
+            g.registry.sync_codex_profiles_from_store(store)
+            g.bind(urls[i-1], ex)
+            g.registry.record_codex_observation(ex, self._obs(acct=account))
+        g.bind(urls[2], 'CODEX_1')
+        self.assertFalse(g.registry.is_codex_shared_quota())
+        g.check(urls[0], self._packet(urls[0], quota='CREDITS'))
+        g = DomainGuard(store, self.clock)
+        self.assertIsNone(g.observer)
+        self.assertEqual(g.check(urls[2], self._packet(urls[2]))['reason'], 'BACKOFF')
+        self.assertEqual(g.check(urls[1], self._packet(urls[1]))['reason'], 'NO_EVIDENCE')
+        g.observer = g.read_registry_observer
+        self.clock.advance(6)
+        self.assertTrue(g.check(urls[1], self._packet(urls[1]))['allowed'])
+        store.set_setting('codex_2_account_id', '')
+        store.set_setting('codex_1_account_id', 'acct-changed')
+        for u in urls:
+            self.assertEqual(g.check(u, self._packet(u))['reason'], 'IDENTITY')
+        self.assertFalse(g.registry.codex_profile('CODEX_2')['identity_verified'])
+
+    def test_registry_does_not_refresh_delayed_or_unverified_evidence(self):
+        store = nx.OrchestratorStore(self.root / 'delayed')
+        self.addCleanup(store.close)
+        g = DomainGuard(store, self.clock)
+        g.observer = g.read_registry_observer
+        g.registry.configure_codex_profile('CODEX_1', str(self.root), account_id='acct-1', identity_verified=True)
+        url = 'https://chatgpt.com/c/delayed'
+        g.bind(url, 'CODEX_1')
+        old = self._obs()
+        self.clock.advance(15)
+        g.registry.record_codex_observation('CODEX_1', old)
+        self.assertEqual(g.check(url, self._packet(url))['reason'], 'NO_EVIDENCE')
+        self.clock.advance(5)
+        g.registry.record_codex_observation('CODEX_1', self._obs(verified=False))
+        self.assertFalse(g.check(url, self._packet(url))['allowed'])
+        self.clock.advance(10)
+        g.registry.record_codex_observation('CODEX_1', self._obs())
+        self.assertTrue(g.check(url, self._packet(url))['allowed'])
+
+    def test_manual_deny_wrong_identity_and_expired_autopilot_slot(self):
+        store = nx.OrchestratorStore(self.root / 'policy')
+        self.addCleanup(store.close)
+        store.set_setting('manual_codex_policy', 'ALLOW')
+        store.set_setting('codex_1_profile_dir', str(self.root))
+        store.set_setting('codex_1_account_id', 'acct-test')
+        reg = ResourceRegistry(store)
+        reg.sync_codex_profiles_from_store(store)
+        rev = reg.codex_profile('CODEX_1')['profile_rev']
+        domain = reg.codex_domain_key('CODEX_1')
+        reg.reserve_local_admission(domain, 'expired')
+        reg.release_local_admission(domain, 'expired')
+        with patch.object(nx, 'find_codex') as lookup:
+            for kw in [dict(executor='CODEX_2'), dict(codex_home=str(self.root/'other')),
+                       dict(_dispatch=nx._AUTOPILOT_CODEX, profile_revision=rev,
+                            _reservation=(reg, domain, 'expired'))]:
+                with self.assertRaises(PermissionError):
+                    nx.run_codex_mission('synthetic', policy_store=store, **kw)
+            store.set_setting('codex_1_account_id', '')
+            with self.assertRaises(PermissionError):
+                nx.run_codex_mission('synthetic', policy_store=store)
+            lookup.assert_not_called()
+
+    def test_capability_table_is_strict_and_read_only(self):
+        from nexus_executor_resources import load_executor_capabilities
+        target = self.root / 'table.json'
+        table = load_executor_capabilities()
+        self.assertEqual(len(table), 5)
+        for change in (dict(free_only=False), dict(max_concurrent=True), dict(max_concurrent=0),
+                       dict(sandbox='all'), dict(scopes=['UNKNOWN']), dict(supports_git=1), dict(extra=1)):
+            data = dict(table, CODEX_1=dict(table['CODEX_1'], **change))
+            target.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):
+                load_executor_capabilities(target)
+        for raw in ('{}', '{"CODEX_1":1,"CODEX_1":2}'):
+            target.write_text(raw)
+            with self.assertRaises(ValueError):
+                load_executor_capabilities(target)
+        self.assertEqual(load_executor_capabilities(), table)
+
     def test_04_merged_codex_policy_and_isolated_codex_home_and_nx219b_links(self):
         ws = self.root / 'ws'
         p2 = self.root / 'codex2_home'
@@ -219,6 +312,10 @@ class NX221IntegrationTests(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     nx.run_codex_mission('Ping', workspace=str(ws), codex_home=str(p2), policy_store=store)
 
+        reg = ResourceRegistry(store)
+        revision = reg.configure_codex_profile('CODEX_2', str(p2), account_id='synthetic', identity_verified=True)
+        domain = reg.codex_domain_key('CODEX_2')
+        self.assertTrue(reg.reserve_local_admission(domain, 'test')[0])
         captured = {}
 
         def fake_runner(args, *, input=None, env=None, **kwargs):
@@ -233,12 +330,37 @@ class NX221IntegrationTests(unittest.TestCase):
                 workspace=str(ws),
                 sandbox='read-only',
                 runner=fake_runner,
-                _dispatch=nx._AUTOPILOT_CODEX,
+                _dispatch=nx._AUTOPILOT_CODEX, policy_store=store, executor='CODEX_2',
+                profile_revision=revision, _reservation=(reg, domain, 'test'),
                 codex_home=str(p2),
             )
         self.assertTrue(res['ok'])
         self.assertEqual(captured['env'].get('CODEX_HOME'), str(p2.resolve()))
 
+        # NX-219 B strict case-sensitive link extraction conserved alongside NX-220-R1 bridge
+        url_exact = 'https://Example.COM/Path/Case?Key=Val#Frag'
+        url_diff_case = 'https://Example.COM/path/case?Key=Val#Frag'
+        probe = nx219b._run_node_bridge_probe(f"""
+const nExact = elem('div', {{}}, [
+  elem('a', {{ href: {json.dumps(url_exact)} }}, [textNode({json.dumps(url_exact)})])
+]);
+const nDiff = elem('div', {{}}, [
+  elem('a', {{ href: {json.dumps(url_diff_case)} }}, [textNode({json.dumps(url_diff_case)})])
+]);
+return {{
+  exact: ctx.composerDraftMatches(nExact.innerText, {json.dumps(url_exact)}, nExact),
+  diffCase: ctx.composerDraftMatches(nDiff.innerText, {json.dumps(url_exact)}, nDiff),
+}};
+""")
+        self.assertTrue(probe['exact'])
+        self.assertFalse(probe['diffCase'])
+
+
+    @unittest.skipIf(BackendAdapter is None, 'PySide6 unavailable')
+    def test_manual_ui_profile(self):
+        ws, p2 = self.root / 'ws', self.root / 'home2'
+        ws.mkdir()
+        p2.mkdir()
         # BackendAdapter respects BOTH manual_codex_policy and CODEX_2 codex_home
         backend = BackendAdapter(self.root / 'h_ui', self.root / 'o_ui', start_bridge=False)
         self.addCleanup(backend.close)
@@ -265,25 +387,6 @@ class NX221IntegrationTests(unittest.TestCase):
         self.assertEqual(len(seen_kwargs), 1)
         self.assertIs(seen_kwargs[0].get('policy_store'), backend.store)
         self.assertEqual(Path(seen_kwargs[0].get('codex_home')), p2.resolve())
-
-        # NX-219 B strict case-sensitive link extraction conserved alongside NX-220-R1 bridge
-        url_exact = 'https://Example.COM/Path/Case?Key=Val#Frag'
-        url_diff_case = 'https://Example.COM/path/case?Key=Val#Frag'
-        probe = nx219b._run_node_bridge_probe(f"""
-const nExact = elem('div', {{}}, [
-  elem('a', {{ href: {json.dumps(url_exact)} }}, [textNode({json.dumps(url_exact)})])
-]);
-const nDiff = elem('div', {{}}, [
-  elem('a', {{ href: {json.dumps(url_diff_case)} }}, [textNode({json.dumps(url_diff_case)})])
-]);
-return {{
-  exact: ctx.composerDraftMatches(nExact.innerText, {json.dumps(url_exact)}, nExact),
-  diffCase: ctx.composerDraftMatches(nDiff.innerText, {json.dumps(url_exact)}, nDiff),
-}};
-""")
-        self.assertTrue(probe['exact'])
-        self.assertFalse(probe['diffCase'])
-
 
 if __name__ == '__main__':
     unittest.main()

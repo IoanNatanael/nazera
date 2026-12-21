@@ -334,8 +334,14 @@ class F04CodexWindowsSandboxTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td, \
              patch.object(no, "find_codex", return_value="codex.exe"), \
              patch.object(no, "os", SimpleNamespace(name="nt", environ=no.os.environ)):
+            store = no.OrchestratorStore(td)
+            self.addCleanup(store.close)
+            store.set_setting("manual_codex_policy", "ALLOW")
+            store.set_setting("codex_1_profile_dir", td)
+            store.set_setting("codex_1_account_id", "synthetic-1")
             no.run_codex_mission("Check file", workspace=td, sandbox="workspace-write", runner=fake_runner,
-                                 policy_store=SimpleNamespace(get_setting=lambda *args: "ALLOW"))
+                                 policy_store=store)
+            store.close()
 
         args = captured["args"]
         self.assertIn("--ignore-user-config", args)

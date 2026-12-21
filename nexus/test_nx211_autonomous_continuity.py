@@ -72,6 +72,12 @@ class NX211ContinuityTests(unittest.TestCase):
             body['conversation_url'] = url
         if report_id is not None:
             body['report_id'] = report_id
+        elif url:
+            import uuid
+            user = uuid.uuid4().hex
+            turn = self.post('/api/coordinator/turn', dict(conversation_url=url, user_msg_id=user,
+                                                          phase='pending_user'))
+            body.update(user_msg_id=user, msg_id='a'+user, completion='copy', witness=turn.get('witness'))
         return self.post('/api/coordinator/ingest', body)
 
     def add_ready_mission(self, mid='NZ-10', agent='WORKER_GPT_I', state='RESULT_READY'):

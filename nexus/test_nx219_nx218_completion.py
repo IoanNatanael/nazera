@@ -16,7 +16,12 @@ from nexus_executor_resources import ResourceRegistry
 from nexus_operational_requests import availability_report
 from nexus_orchestrator import _AUTOPILOT_CODEX, AutopilotController, OrchestratorStore, run_codex_mission
 from nexus_quota import CodexQuotaObservation, CodexWindow
-from nexus_ui.backend import BackendAdapter
+try:
+    from nexus_ui.backend import BackendAdapter
+except ModuleNotFoundError as exc:
+    if exc.name != 'PySide6':
+        raise
+    BackendAdapter = None
 
 
 class _FakeClock:
@@ -100,6 +105,9 @@ class NX219ActivityACompletionTests(unittest.TestCase):
             Path(args[out_idx + 1]).write_text("OK_PROFILE_2", encoding="utf-8")
             return subprocess.CompletedProcess(args, 0, b"", b"")
 
+        self.store.set_setting('manual_codex_policy', 'ALLOW')
+        self.store.set_setting('codex_2_profile_dir', str(prof_dir))
+        self.store.set_setting('codex_2_account_id', 'synthetic-2')
         before_env = os.environ.get("CODEX_HOME")
         with patch("nexus_orchestrator.find_codex", return_value="codex.exe"):
             res = run_codex_mission(
@@ -107,7 +115,7 @@ class NX219ActivityACompletionTests(unittest.TestCase):
                 workspace=str(ws),
                 sandbox="read-only",
                 runner=fake_runner,
-                _dispatch=_AUTOPILOT_CODEX,
+                policy_store=self.store, executor='CODEX_2',
                 codex_home=str(prof_dir),
             )
         after_env = os.environ.get("CODEX_HOME")
@@ -116,11 +124,11 @@ class NX219ActivityACompletionTests(unittest.TestCase):
         self.assertEqual(captured["env"].get("CODEX_HOME"), str(prof_dir.resolve()))
 
         with patch("nexus_orchestrator.find_codex", return_value="codex.exe"):
-            with self.assertRaises(ValueError):
+            with self.assertRaises(PermissionError):
                 run_codex_mission(
                     "Ping",
                     workspace=str(ws),
-                    _dispatch=_AUTOPILOT_CODEX,
+                    policy_store=self.store, executor='CODEX_2',
                     codex_home=str(self.root / "missing_dir"),
                 )
 
@@ -234,6 +242,7 @@ class NX219ActivityACompletionTests(unittest.TestCase):
         self.assertEqual(len(orn), 1)
         self.assertEqual(orn[0]["state"], "READY")
 
+    @unittest.skipIf(BackendAdapter is None, 'PySide6 unavailable')
     def test_05_ui_and_coordinator_report_project_from_exact_same_registry_state(self):
         p1 = str(self.root / "p1")
         p2 = str(self.root / "p2")

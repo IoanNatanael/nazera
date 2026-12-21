@@ -1,0 +1,143 @@
+{
+  "schema": "semantic_memory_v1",
+  "mode": "SYNTHETIC",
+  "scope": "nexus",
+  "records": [
+    {
+      "id": "decision",
+      "version": 1,
+      "kind": "decision",
+      "topic": "storage",
+      "claim": "sqlite",
+      "text": "SQLite stores synthetic snapshots.",
+      "source": "https://github.com/IoanNatanael/nazera/issues/153",
+      "timestamp": "2026-12-01T00:00:00Z",
+      "expires": null,
+      "validation": "verified",
+      "confidence": 0.85,
+      "links": []
+    },
+    {
+      "id": "mandate",
+      "version": 1,
+      "kind": "mandate",
+      "topic": "goal",
+      "claim": "offline",
+      "text": "Check offline latency.",
+      "source": "https://github.com/IoanNatanael/nazera/issues/153",
+      "timestamp": "2026-12-01T00:00:00Z",
+      "expires": null,
+      "validation": "verified",
+      "confidence": 0.85,
+      "links": []
+    },
+    {
+      "id": "outcome",
+      "version": 1,
+      "kind": "outcome",
+      "topic": "result",
+      "claim": "passed",
+      "text": "Synthetic latency check passed.",
+      "source": "https://github.com/IoanNatanael/nazera/issues/153",
+      "timestamp": "2026-12-01T00:00:00Z",
+      "expires": null,
+      "validation": "verified",
+      "confidence": 0.85,
+      "links": []
+    },
+    {
+      "id": "experience",
+      "version": 1,
+      "kind": "experience",
+      "topic": "timing",
+      "claim": "measured",
+      "text": "Latency improved after batching.",
+      "source": "https://github.com/IoanNatanael/nazera/issues/153",
+      "timestamp": "2026-12-01T00:00:00Z",
+      "expires": null,
+      "validation": "verified",
+      "confidence": 0.85,
+      "links": []
+    },
+    {
+      "id": "error",
+      "version": 1,
+      "kind": "error",
+      "topic": "queue",
+      "claim": "blocked",
+      "text": "Latency increased during queue saturation.",
+      "source": "https://github.com/IoanNatanael/nazera/issues/153",
+      "timestamp": "2026-12-01T00:00:00Z",
+      "expires": null,
+      "validation": "verified",
+      "confidence": 0.85,
+      "links": []
+    },
+    {
+      "id": "remedy",
+      "version": 1,
+      "kind": "remedy",
+      "topic": "batch",
+      "claim": "fixed",
+      "text": "Batching fixed queue latency.",
+      "source": "https://github.com/IoanNatanael/nazera/issues/153",
+      "timestamp": "2026-12-01T00:00:00Z",
+      "expires": null,
+      "validation": "verified",
+      "confidence": 0.85,
+      "links": [
+        {
+          "rel": "resolves",
+          "target": "error"
+        }
+      ]
+    },
+    {
+      "id": "capability",
+      "version": 1,
+      "kind": "capability",
+      "topic": "model-a",
+      "claim": "tested",
+      "text": "Model A classified synthetic queue events.",
+      "source": "https://github.com/IoanNatanael/nazera/issues/153",
+      "timestamp": "2026-12-01T00:00:00Z",
+      "expires": null,
+      "validation": "verified",
+      "confidence": 0.85,
+      "links": []
+    },
+    {
+      "id": "limitation",
+      "version": 1,
+      "kind": "limitation",
+      "topic": "bounds",
+      "claim": "bounded",
+      "text": "Model A has a context limit.",
+      "source": "https://github.com/IoanNatanael/nazera/issues/153",
+      "timestamp": "2026-12-01T00:00:00Z",
+      "expires": null,
+      "validation": "verified",
+      "confidence": 0.85,
+      "links": []
+    },
+    {
+      "id": "evidence",
+      "version": 1,
+      "kind": "evidence",
+      "topic": "trace",
+      "claim": "recorded",
+      "text": "Synthetic queue trace recorded.",
+      "source": "https://github.com/IoanNatanael/nazera/issues/153",
+      "timestamp": "2026-12-01T00:00:00Z",
+      "expires": null,
+      "validation": "verified",
+      "confidence": 0.85,
+      "links": [
+        {
+          "rel": "supports",
+          "target": "capability"
+        }
+      ]
+    }
+  ]
+}

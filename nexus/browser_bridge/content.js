@@ -616,10 +616,9 @@
   }
 
   function canonicalizeProseMirrorLinks(value) {
-    return normalizeDraftUrlSpacing(value).replace(
-      /\]\\\s*\(\s*\[(https?:\/\/[^\s\]]+)\]\s*\(\1\)\s*\)/giu,
-      "]($1)"
-    );
+    return normalizeDraftUrlSpacing(value)
+      .replace(/\]\\\s*\(\s*\[(https?:\/\/[^\s\]]+)\]\s*\(\1\)\s*\)/giu, "]($1)")
+      .replace(/\[(https?:\/\/[^\s\]]+)\]\s*\(\1\)/giu, "$1");
   }
 
   function composerDraftMatches(actualRaw, expectedRaw, composerEl = null) {

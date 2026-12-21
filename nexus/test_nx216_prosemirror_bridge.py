@@ -162,9 +162,7 @@ const multiBody = elem("div", { class: "whitespace-pre-wrap" }, [
     textNode("Raport NX-214"),
   ]),
   textNode(" și URL simplu "),
-  elem("a", { href: "https://github.com/IoanNatanael/nazera" }, [
-    textNode("github.com/IoanNatanael/nazera"),
-  ]),
+  textNode("[https://github.com/IoanNatanael/nazera](https://github.com/IoanNatanael/nazera)"),
   textNode(" în text mixt.\n\n[NEXUS delivery: " + repId2 + "]"),
 ]);
 const userMulti = Object.assign(elem("div", {}, [multiBody]), { _role: "user", _msgId: "u2" });

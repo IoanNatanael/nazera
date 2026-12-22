@@ -37,7 +37,8 @@ def _identity(st):
 
 
 def _file_identity(st):
-    return (*_identity(st), st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    return (*_identity(st), st.st_size, st.st_mtime_ns, st.st_ctime_ns,
+            st.st_mode, st.st_uid, st.st_gid, st.st_nlink)
 
 
 def _private(st):
@@ -67,20 +68,31 @@ def _write_exclusive(path, raw):
         os.fsync(stream.fileno())
 
 
-def _read_exact(path):
+def _private_regular(st):
+    return stat.S_ISREG(st.st_mode) and _private(st) and st.st_nlink == 1
+
+
+def _read_exact(path, *, sync=False):
     before = path.lstat()
-    if not stat.S_ISREG(before.st_mode) or not _private(before) or before.st_nlink != 1:
+    if not _private_regular(before):
         raise OSError("not a private regular single-link file")
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                  | getattr(os, "O_NONBLOCK", 0))
     with os.fdopen(fd, "rb") as stream:
         opened = os.fstat(stream.fileno())
-        if _file_identity(opened) != _file_identity(before):
-            raise OSError("file replaced")
+        if not _private_regular(opened) or _file_identity(opened) != _file_identity(before):
+            raise OSError("descriptor type, owner, mode, link count or identity changed")
+        if sync:
+            os.fsync(stream.fileno())
+            synced = os.fstat(stream.fileno())
+            if not _private_regular(synced) or _file_identity(synced) != _file_identity(opened):
+                raise OSError("descriptor changed during sync")
         raw = stream.read(_MAX + 1)
         after = os.fstat(stream.fileno())
-    if (len(raw) > _MAX or _file_identity(after) != _file_identity(opened)
-            or _file_identity(path.lstat()) != _file_identity(after)):
+    latest = path.lstat()
+    if (len(raw) > _MAX or not _private_regular(after) or not _private_regular(latest)
+            or _file_identity(after) != _file_identity(opened)
+            or _file_identity(latest) != _file_identity(after)):
         raise OSError("state changed or oversized")
     return raw, _file_identity(after)
 
@@ -184,10 +196,11 @@ class LocalTrustAnchor:
             _write_exclusive(marker, _HOLD)
         except FileExistsError:
             pass
+        raw, ident = _read_exact(marker, sync=True)
         _sync_directory(self._path)
-        raw, _ = _read_exact(marker)
-        if raw != _HOLD:
-            raise OSError("existing marker untrusted")
+        observed, observed_ident = _read_exact(marker)
+        if raw != _HOLD or observed != raw or observed_ident != ident:
+            raise OSError("existing marker untrusted or changed")
         self._directory()
         self._hold_persisted = True
 
@@ -207,6 +220,9 @@ class LocalTrustAnchor:
         No existing directory is ever made live. The caller must explicitly
         authorize a new session; local files cannot establish operator identity.
         """
+        if os.name == "nt":
+            from tools.wsb_trust_anchor_windows import WindowsTrustAnchor
+            return WindowsTrustAnchor.provision(path)
         self = cls(path)
         with self._lock:
             try:
@@ -251,6 +267,9 @@ class LocalTrustAnchor:
     @classmethod
     def reopen(cls, path):
         """Recovery is HOLD only; do not parse or reconstruct old authority."""
+        if os.name == "nt":
+            from tools.wsb_trust_anchor_windows import WindowsTrustAnchor
+            return WindowsTrustAnchor.reopen(path)
         self = cls(path)
         with self._lock:
             try:

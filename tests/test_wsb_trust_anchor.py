@@ -8,13 +8,14 @@ from pathlib import Path
 import pickle
 import shutil
 import tempfile
+from types import SimpleNamespace
 from threading import Barrier
 import unittest
 from unittest.mock import patch
 
 from tools.wsb_host_authority import Head, Store
 from tools.wsb_host_controller import Operation, Phase, RestrictedConfig
-from tools.wsb_trust_anchor import LocalTrustAnchor
+from tools.wsb_trust_anchor import LocalTrustAnchor, _read_exact, _write_exclusive
 
 STORE = "12345678-1234-4234-8234-1234567890ab"
 INSTANCE = "12345678-1234-4234-8234-1234567890ac"
@@ -302,6 +303,93 @@ class AnchorTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             outcomes = list(pool.map(advance, [H1, Head(1, "3"*64)]))
         self.assertEqual(sorted(outcomes), [False, True])
+        self.held()
+
+    def test_f01_descriptor_rejects_changed_type_owner_mode_links(self):
+        state = self.path / "state.json"
+        real_fstat = os.fstat
+        fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns",
+                  "st_mode", "st_uid", "st_gid", "st_nlink")
+        cases = {"type": ("st_mode", 0o040600),
+                 "owner": ("st_uid", os.geteuid() + 1),
+                 "mode": ("st_mode", 0o100644),
+                 "links": ("st_nlink", 2),
+                 "group": ("st_gid", state.stat().st_gid + 1)}
+        for name, (field, value) in cases.items():
+            def changed(fd):
+                actual = real_fstat(fd)
+                data = {k: getattr(actual, k) for k in fields}
+                data[field] = value
+                return SimpleNamespace(**data)
+            with self.subTest(name=name), patch("tools.wsb_trust_anchor.os.fstat", side_effect=changed):
+                with self.assertRaises(OSError):
+                    _read_exact(state)
+
+    def test_f01_descriptor_rechecked_after_read(self):
+        state = self.path / "state.json"
+        real_fstat = os.fstat
+        count = 0
+        def changed(fd):
+            nonlocal count
+            actual = real_fstat(fd)
+            count += 1
+            if count == 1:
+                return actual
+            fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns",
+                      "st_mode", "st_uid", "st_gid", "st_nlink")
+            data = {k: getattr(actual, k) for k in fields}
+            data["st_nlink"] = 2
+            return SimpleNamespace(**data)
+        with patch("tools.wsb_trust_anchor.os.fstat", side_effect=changed):
+            with self.assertRaises(OSError):
+                _read_exact(state)
+
+    def test_f02_existing_hold_marker_descriptor_synced(self):
+        self.reserved()
+        marker = self.path / "HOLD"
+        _write_exclusive(marker, b"UNCERTAIN/HOLD\n")
+        target = marker.stat().st_ino
+        seen = []
+        real_sync = os.fsync
+        def sync(fd):
+            seen.append(os.fstat(fd).st_ino)
+            return real_sync(fd)
+        with patch("tools.wsb_trust_anchor.os.fsync", side_effect=sync):
+            self.anchor.invalidate(STORE)
+        self.assertIn(target, seen)
+        self.assertTrue(self.anchor.hold_persisted)
+        self.held()
+
+    def test_f02_existing_marker_sync_fault_never_persisted(self):
+        self.reserved()
+        marker = self.path / "HOLD"
+        _write_exclusive(marker, b"UNCERTAIN/HOLD\n")
+        target = marker.stat().st_ino
+        real_sync = os.fsync
+        def sync(fd):
+            if os.fstat(fd).st_ino == target:
+                raise OSError("marker sync failed")
+            return real_sync(fd)
+        with patch("tools.wsb_trust_anchor.os.fsync", side_effect=sync):
+            self.anchor.invalidate(STORE)
+        self.assertFalse(self.anchor.hold_persisted)
+        self.held()
+
+    def test_f02_existing_marker_replacement_during_sync_denied(self):
+        self.reserved()
+        marker = self.path / "HOLD"
+        _write_exclusive(marker, b"UNCERTAIN/HOLD\n")
+        target = marker.stat().st_ino
+        replacement = self.path / "replacement"
+        shutil.copy2(marker, replacement)
+        real_sync = os.fsync
+        def sync(fd):
+            real_sync(fd)
+            if os.fstat(fd).st_ino == target:
+                replacement.replace(marker)
+        with patch("tools.wsb_trust_anchor.os.fsync", side_effect=sync):
+            self.anchor.invalidate(STORE)
+        self.assertFalse(self.anchor.hold_persisted)
         self.held()
 
     def test_existing_sqlite_port_integration(self):

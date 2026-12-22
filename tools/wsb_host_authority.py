@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 from tools.wsb_host_controller import (
     Record, Phase, Fence, RestrictedConfig, CommandEvidence, ListEvidence,
-    Observation, Operation, Completion,
+    Observation, Operation, Completion, FinalizationReceipt,
 )
 
 
@@ -70,8 +70,7 @@ def _record(data):
         fields["confirmation"] = ListEvidence(_command(conf["command"]),
             None if conf["observation"] is None else Observation(**conf["observation"]))
     if fields["completion"] is not None:
-        proof = fields["completion"]
-        fields["completion"] = Completion(**dict(proof, fence=Fence(**proof["fence"])))
+        raise ValueError("volatile proof must not be persisted")
     record = Record(**fields)
     if _json(asdict(record)) != _json(data):
         raise ValueError("noncanonical record")
@@ -95,6 +94,7 @@ class Store:
         self._id, self._anchor, self._clock = store_id, anchor, clock
         self._disabled = True
         self._last = None
+        self._pending_completion = None
         self.reason = "not_provisioned"
 
     @property
@@ -102,6 +102,7 @@ class Store:
         return self._disabled
 
     def _poison(self, reason):
+        self._pending_completion = None
         self._disabled, self.reason = True, reason
         try:
             self._anchor.invalidate(self._id)
@@ -220,7 +221,7 @@ class Store:
             raise RuntimeError("external head or authority untrusted")
         return state, previous, row
 
-    def _apply(self, event, change, limit=None):
+    def _apply(self, event, change, limit=None, *, confirmation=False):
         """Single mutating transaction + independent head CAS + readback.
 
         change returns (new_state, result). Any denial/error latches globally;
@@ -254,11 +255,25 @@ class Store:
             if limit is not None and self._now() >= limit:
                 raise TimeoutError("late commit")
             db.execute("BEGIN")
-            observed, observed_head, _ = self._load(db)
+            observed, observed_head, observed_record = self._load(db)
             if observed != json.loads(payload) or observed_head != new or self._disabled:
                 raise RuntimeError("readback mismatch")
-            if limit is not None and self._now() >= limit:
+            confirmed_ms = self._now() if limit is not None else None
+            if limit is not None and confirmed_ms >= limit:
                 raise TimeoutError("late readback")
+            if confirmation:
+                if (observed_record.phase is not Phase.FINALIZED
+                        or observed_record.completion is not None
+                        or not self._live(observed, observed_record.fence)):
+                    raise RuntimeError("finalized record or live fence mismatch")
+                # Upper bound AFTER COMMIT and full anchored readback, not a
+                # COMMIT timestamp. Never write this witness to SQLite.
+                proof = Completion(observed_record.instance_id, observed_record.fence,
+                                   observed_record.revision, confirmed_ms, limit,
+                                   new.sequence, new.digest)
+                receipt = FinalizationReceipt(observed_record, proof)
+                self._pending_completion = receipt
+                return receipt
             return result
         except BaseException as exc:
             self._poison(event + "_uncertain")
@@ -329,6 +344,7 @@ class Store:
                 if (type(new.config) is not RestrictedConfig or not new.config.approved()
                         or not all(_ms(v) for v in (new.armed_ms, new.work_until_ms,
                                                    new.stop_until_ms, new.deadline_ms))
+                        or new.armed_ms > self._now()
                         or not new.armed_ms < new.work_until_ms < new.stop_until_ms < new.deadline_ms
                         or state["slots"]
                         or new.deadline_ms - new.armed_ms > 86_400_000
@@ -367,12 +383,12 @@ class Store:
             self._poison("global_hold")
         return result is True
 
-    @staticmethod
-    def _command_bound(cmd, op, dispatch, limit, row):
+    def _command_bound(self, cmd, op, dispatch, limit, row):
         return (type(cmd) is CommandEvidence and cmd.operation is op
                 and cmd.instance_id == row.instance_id and cmd.accepted is True
                 and _ms(dispatch) and _ms(cmd.finished_ms) and _ms(limit)
-                and row.armed_ms <= dispatch <= cmd.finished_ms < limit)
+                and row.armed_ms <= dispatch <= cmd.finished_ms < limit
+                and cmd.finished_ms <= self._now())
 
     def reserve_operation(self, fence: Fence, operation: Operation, deadline_ms: int):
         """Durable one-shot slot reservation, NOT an atomic OS effect fence."""
@@ -392,11 +408,9 @@ class Store:
         return self._apply("slot", change, deadline_ms) is True
 
     def finalize_before(self, expected, proposed, deadline_ms):
-        """Persist only an *unqualified* observation; always return None.
-
-        SQLite COMMIT/fsync can block. No timestamp (before or after COMMIT)
-        proves atomic deadline-bounded durable completion. Never create Completion
-        or return a qualifying record to NZ-025.
+        """Persist only FINALIZED_UNQUALIFIED; emit a volatile witness if the
+        successful COMMIT and anchored readback were observed in time.
+        No exact COMMIT timestamp or physical interruption guarantee.
         """
         def change(state, row):
             if (type(expected) is not Record or type(proposed) is not Record or expected != row
@@ -408,16 +422,64 @@ class Store:
                 raise ValueError("untrusted finalization")
             evidence = proposed.confirmation
             obs = evidence.observation
-            if (not self._command_bound(evidence.command, Operation.LIST,
+            if (not self._command_bound(row.start, Operation.START,
+                     row.start_dispatch_ms, row.work_until_ms, row)
+                    or not self._command_bound(row.stop, Operation.STOP,
+                     row.stop_dispatch_ms, row.stop_until_ms, row)
+                    or row.stop_dispatch_ms < row.start.finished_ms
+                    or not self._command_bound(evidence.command, Operation.LIST,
                      row.stop.finished_ms, deadline_ms, row)
                     or type(obs) is not Observation or obs.instance_id != row.instance_id
                     or not _ms(obs.observed_ms)
                     or not row.stop.finished_ms < obs.observed_ms <= evidence.command.finished_ms
+                    or obs.observed_ms > self._now()
                     or obs.complete is not True or obs.independent_host is not True
                     or obs.explicitly_terminated is not True or obs.whole_tree_accounted is not True
                     or type(obs.remaining) is not int or obs.remaining != 0):
                 raise ValueError("unconfirmed observation")
             return dict(state, record=asdict(proposed)), True
-        self._apply("finalize_unqualified", change, deadline_ms)
-        self._poison("completion_proof_unavailable")
-        return None
+        try:
+            receipt = self._apply("finalize_unqualified", change, deadline_ms, confirmation=True)
+            if (type(receipt) is not FinalizationReceipt or self._disabled
+                    or self._pending_completion is not receipt
+                    or self._now() >= deadline_ms):
+                self._poison("completion_proof_unavailable")
+                return None
+            return receipt
+        except BaseException as exc:
+            self._poison("completion_proof_unavailable")
+            if not isinstance(exc, Exception):
+                raise
+            return None
+
+    def verify_completion(self, receipt: FinalizationReceipt):
+        """One-time live witness consumption, with a new anchored readback."""
+        pending = self._pending_completion
+        self._pending_completion = None
+        db = None
+        try:
+            if self._disabled or pending is None or pending is not receipt:
+                raise ValueError("lost, stale or replayed witness")
+            proof = receipt.proof
+            if self._now() >= proof.deadline_ms:
+                raise TimeoutError("late witness verification")
+            db = self._connect("ro")
+            db.execute("BEGIN")
+            state, head, row = self._load(db)
+            if (row != receipt.record or row.completion is not None
+                    or row.phase is not Phase.FINALIZED
+                    or head != Head(proof.head_sequence, proof.head_digest)
+                    or row.instance_id != proof.instance_id or row.revision != proof.revision
+                    or row.deadline_ms != proof.deadline_ms or row.fence != proof.fence
+                    or not self._live(state, proof.fence) or self._disabled
+                    or self._now() >= proof.deadline_ms):
+                raise ValueError("untrusted live completion witness")
+            return True
+        except BaseException as exc:
+            self._poison("live_completion_witness_uncertain")
+            if not isinstance(exc, Exception):
+                raise
+            return False
+        finally:
+            if db is not None:
+                db.close()

@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from tools.external_boundary_contract import BASE_COMMIT, BASE_TREE, SCHEMA
 from tools.wsb_host_controller import (
-    Budget, CommandEvidence, Completion, Controller, Fence, ListEvidence, Observation,
+    Budget, CommandEvidence, Completion, Controller, Fence, FinalizationReceipt, ListEvidence, Observation,
     Operation, Phase, Record, RestrictedConfig,
 )
 
@@ -69,7 +69,10 @@ class Journal:
         self.cost = {}
         self.final_reply_cost = 0
         self.final_crash = False
-        self.final_proof_mutation = lambda row: row
+        self.final_proof_mutation = lambda receipt: receipt
+        self.pending = None
+        self.before_verify = lambda: None
+        self.verify_cost = 0
 
     def read(self):
         return self.row
@@ -90,15 +93,30 @@ class Journal:
                 or not self.authority.available or self.authority.active != expected.fence
                 or Phase.FINALIZED in self.reject):
             return None
-        proof = Completion(expected.instance_id, expected.fence, proposed.revision,
-                           self.clock.now, deadline_ms)
-        final = replace(proposed, completion=proof)
+        final = proposed
         self.row = final
         self.events.append(final)
         self.clock.now += self.final_reply_cost
         if self.final_crash:
             raise KeyboardInterrupt("lost finalization acknowledgement")
-        return self.final_proof_mutation(final)
+        if self.clock.now >= deadline_ms:
+            return None
+        proof = Completion(expected.instance_id, expected.fence, proposed.revision,
+                           self.clock.now, deadline_ms, len(self.events),
+                           hashlib.sha256(repr(final).encode()).hexdigest())
+        receipt = FinalizationReceipt(final, proof)
+        self.pending = receipt
+        return self.final_proof_mutation(receipt)
+
+    def verify_completion(self, receipt):
+        pending, self.pending = self.pending, None
+        self.before_verify()
+        self.clock.now += self.verify_cost
+        return (pending is receipt and self.row == receipt.record
+                and self.authority.available and self.authority.active == receipt.proof.fence
+                and self.clock.now < receipt.proof.deadline_ms
+                and receipt.proof.head_sequence == len(self.events)
+                and receipt.proof.head_digest == hashlib.sha256(repr(self.row).encode()).hexdigest())
 
 
 class Transport:
@@ -420,10 +438,10 @@ class LifecycleTests(unittest.TestCase):
         self.ctrl = Controller(self.clock, self.port, self.journal, self.authority)
         self.held()
 
-    def test_f01_wrong_commit_proof(self):
+    def test_f01_wrong_confirmation_proof(self):
         self.start()
-        self.journal.final_proof_mutation = lambda row: replace(
-            row, completion=replace(row.completion, deadline_ms=999))
+        self.journal.final_proof_mutation = lambda receipt: replace(
+            receipt, proof=replace(receipt.proof, deadline_ms=999))
         self.ctrl.stop()
         self.held()
 
@@ -435,6 +453,37 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse(self.ctrl.hold_persisted)
         self.held()
         self.assertFalse(self.port.calls)
+
+    def test_r1_positive_witness_not_persisted(self):
+        self.start()
+        self.assertIs(self.ctrl.stop(), Phase.TERMINATED)
+        self.assertIs(self.journal.row.phase, Phase.FINALIZED)
+        self.assertIsNone(self.journal.row.completion)
+        self.assertIsNone(self.journal.pending)
+
+    def test_r1_lost_witness_holds(self):
+        self.start()
+        self.journal.final_proof_mutation = lambda _: None
+        self.ctrl.stop()
+        self.held()
+
+    def test_r1_fence_invalidated_before_witness_verification(self):
+        self.start()
+        self.journal.before_verify = self.authority.latch_hold
+        self.ctrl.stop()
+        self.held()
+
+    def test_r1_late_final_verification_holds(self):
+        self.start()
+        self.journal.verify_cost = 100
+        self.ctrl.stop()
+        self.held()
+
+    def test_r1_copied_receipt_refused(self):
+        self.start()
+        self.journal.final_proof_mutation = lambda receipt: replace(receipt)
+        self.ctrl.stop()
+        self.held()
 
     def test_f02_absent_authority_object(self):
         self.ctrl = Controller(self.clock, self.port, self.journal, None)

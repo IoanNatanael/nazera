@@ -8,7 +8,7 @@ from dataclasses import replace
 
 from tools.wsb_host_authority import Store, Head
 from tools.wsb_host_controller import (
-    Budget, CommandEvidence, Controller, Fence, ListEvidence, Observation,
+    Budget, CommandEvidence, Controller, Fence, FinalizationReceipt, ListEvidence, Observation,
     Operation, Phase, Record, RestrictedConfig,
 )
 
@@ -346,13 +346,19 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.events()[-1][1]["admission"], "HOLD")
         self.assertEqual(self.events()[-1][1]["record"]["phase"], "UNCERTAIN/HOLD")
 
-    def test_finalize_never_produces_completion_even_prompt_commit(self):
+    def test_finalize_prompt_commit_produces_volatile_witness_only(self):
         row, final = self.through_list()
-        self.assertIsNone(self.store.finalize_before(row, final, 200))
-        self.hold()
+        receipt = self.store.finalize_before(row, final, 200)
+        self.assertIsInstance(receipt, FinalizationReceipt)
+        self.assertEqual(receipt.record, final)
+        self.assertEqual(receipt.proof.confirmed_ms, 103)
+        self.assertEqual(receipt.proof.head_digest, self.anchor.head.digest)
+        self.assertEqual(receipt.proof.head_sequence, self.anchor.head.sequence)
         persisted = self.events()[-1][1]["record"]
         self.assertEqual(persisted["phase"], "FINALIZED_UNQUALIFIED")
         self.assertIsNone(persisted["completion"])
+        self.assertTrue(self.store.verify_completion(receipt))
+        self.assertFalse(self.store.held)
 
     def test_finalize_late_never_qualified(self):
         row, final = self.through_list()
@@ -385,13 +391,151 @@ class StoreTests(unittest.TestCase):
         self.assertIsNone(self.store.finalize_before(row, final, 200))
         self.hold()
 
-    def test_actual_controller_no_qualified_result(self):
+    def test_actual_controller_live_synthetic_termination_not_admission(self):
         port = FakeSlotPort(self.store, self.clock)
         ctrl = Controller(self.clock, port, self.store, self.store)
         self.assertIs(ctrl.start(CONFIG, Budget(100, 20, 10)), Phase.RUNNING)
-        self.assertIs(ctrl.stop(), Phase.HOLD)
+        self.assertIs(ctrl.stop(), Phase.TERMINATED)
         self.assertEqual(port.calls, [Operation.START, Operation.STOP, Operation.LIST])
-        self.assertEqual(ctrl.synthetic_evidence({}, b"", {})["verdict"], "HOLD")
+        result = ctrl.synthetic_evidence({}, b"", {})
+        self.assertEqual(result["verdict"], "HOLD")
+        self.assertEqual(result["native_admission"], "NO_NATIVE_ADMISSION")
+        self.assertEqual(result["physical_boundary"], "HOLD_EXTERNAL_BOUNDARY")
+        self.assertIsNone(self.events()[-1][1]["record"]["completion"])
+
+    def test_r1_confirmation_upper_bound_sampled_after_readback(self):
+        row, final = self.through_list()
+        def install_readback_delay():
+            def delay():
+                self.clock.ms = 110
+                self.anchor.on_verify = None
+            self.anchor.on_verify = delay
+        self.anchor.on_advance = install_readback_delay
+        receipt = self.store.finalize_before(row, final, 200)
+        self.assertIsInstance(receipt, FinalizationReceipt)
+        self.assertEqual(receipt.proof.confirmed_ms, 110)
+        self.assertTrue(self.store.verify_completion(receipt))
+
+    def test_r1_late_before_commit_no_qualified_snapshot(self):
+        row, final = self.through_list()
+        self.anchor.on_advance = lambda: setattr(self.clock, "ms", 200)
+        self.assertIsNone(self.store.finalize_before(row, final, 200))
+        self.assertEqual(self.events()[-1][1]["record"]["phase"], "CONFIRMING")
+        self.hold()
+
+    def test_r1_witness_replay_latches_hold(self):
+        row, final = self.through_list()
+        receipt = self.store.finalize_before(row, final, 200)
+        self.assertTrue(self.store.verify_completion(receipt))
+        self.assertFalse(self.store.verify_completion(receipt))
+        self.hold()
+
+    def test_r1_copied_receipt_refuses(self):
+        row, final = self.through_list()
+        receipt = self.store.finalize_before(row, final, 200)
+        self.assertFalse(self.store.verify_completion(replace(receipt)))
+        self.hold()
+
+    def test_r1_head_invalidated_after_readback(self):
+        row, final = self.through_list()
+        receipt = self.store.finalize_before(row, final, 200)
+        self.anchor.head = Head(self.anchor.head.sequence, "0"*64)
+        self.assertFalse(self.store.verify_completion(receipt))
+        self.hold()
+
+    def test_r1_fence_revoked_after_readback(self):
+        row, final = self.through_list()
+        receipt = self.store.finalize_before(row, final, 200)
+        self.anchor.invalidate(STORE)
+        self.assertFalse(self.store.verify_completion(receipt))
+        self.hold()
+
+    def test_r1_anchor_unavailable_at_consumption(self):
+        row, final = self.through_list()
+        receipt = self.store.finalize_before(row, final, 200)
+        self.anchor.available = False
+        self.assertFalse(self.store.verify_completion(receipt))
+        self.hold()
+
+    def test_r1_late_consumption(self):
+        row, final = self.through_list()
+        receipt = self.store.finalize_before(row, final, 200)
+        self.clock.ms = 200
+        self.assertFalse(self.store.verify_completion(receipt))
+        self.hold()
+
+    def test_r1_lost_witness_controller_holds(self):
+        port = FakeSlotPort(self.store, self.clock)
+        ctrl = Controller(self.clock, port, self.store, self.store)
+        self.assertIs(ctrl.start(CONFIG, Budget(100, 20, 10)), Phase.RUNNING)
+        finalize = self.store.finalize_before
+        def lose(*args):
+            finalize(*args)
+            return None
+        self.store.finalize_before = lose
+        self.assertIs(ctrl.stop(), Phase.HOLD)
+        self.hold()
+
+    def test_r1_restart_cannot_reconstruct_witness(self):
+        row, final = self.through_list()
+        receipt = self.store.finalize_before(row, final, 200)
+        recovered = Store.reopen(self.path, STORE, self.anchor, self.clock)
+        self.assertFalse(recovered.verify_completion(receipt))
+        self.assertFalse(self.store.verify_completion(receipt))
+        self.hold()
+
+    def test_f01_future_arm_on_direct_port(self):
+        fence = self.store.claim(INSTANCE)
+        row = self.store.read()
+        arm = replace(row, phase=Phase.ARMED, revision=1, fence=fence, config=CONFIG,
+                      armed_ms=101, work_until_ms=170, stop_until_ms=190, deadline_ms=200)
+        self.assertFalse(self.store.compare_and_append(row, arm))
+        self.hold()
+
+    def test_f01_future_start_finish_on_direct_port(self):
+        fence, armed = self.arm()
+        self.assertTrue(self.store.reserve_operation(fence, Operation.START, 170))
+        running = replace(armed, phase=Phase.RUNNING, revision=2, start_dispatch_ms=100,
+                          start=CommandEvidence(Operation.START, INSTANCE, 101, True))
+        self.assertFalse(self.store.compare_and_append(armed, running))
+        self.hold()
+
+    def test_f01_future_start_dispatch_on_direct_port(self):
+        fence, armed = self.arm()
+        self.assertTrue(self.store.reserve_operation(fence, Operation.START, 170))
+        running = replace(armed, phase=Phase.RUNNING, revision=2, start_dispatch_ms=101,
+                          start=CommandEvidence(Operation.START, INSTANCE, 101, True))
+        self.assertFalse(self.store.compare_and_append(armed, running))
+        self.hold()
+
+    def test_f01_future_stop_dispatch_and_finish_on_direct_port(self):
+        fence, armed = self.arm()
+        self.assertTrue(self.store.reserve_operation(fence, Operation.START, 170))
+        self.clock.ms = 101
+        running = replace(armed, phase=Phase.RUNNING, revision=2, start_dispatch_ms=100,
+                          start=CommandEvidence(Operation.START, INSTANCE, 101, True))
+        self.assertTrue(self.store.compare_and_append(armed, running))
+        stopping = replace(running, phase=Phase.STOPPING, revision=3, reason="stop_requested")
+        self.assertTrue(self.store.compare_and_append(running, stopping))
+        self.assertTrue(self.store.reserve_operation(fence, Operation.STOP, 190))
+        confirming = replace(stopping, phase=Phase.CONFIRMING, revision=4, stop_dispatch_ms=102,
+                             stop=CommandEvidence(Operation.STOP, INSTANCE, 102, True))
+        self.assertFalse(self.store.compare_and_append(stopping, confirming))
+        self.hold()
+
+    def test_f01_future_list_finish_at_finalization(self):
+        row, final = self.through_list()
+        final = replace(final, confirmation=replace(final.confirmation,
+                        command=replace(final.confirmation.command, finished_ms=104)))
+        self.assertIsNone(self.store.finalize_before(row, final, 200))
+        self.hold()
+
+    def test_f01_future_observation_at_finalization(self):
+        row, final = self.through_list()
+        final = replace(final, confirmation=replace(final.confirmation,
+                        command=replace(final.confirmation.command, finished_ms=104),
+                        observation=replace(final.confirmation.observation, observed_ms=104)))
+        self.assertIsNone(self.store.finalize_before(row, final, 200))
         self.hold()
 
 

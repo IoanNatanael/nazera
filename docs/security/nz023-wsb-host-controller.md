@@ -1,3 +1,30 @@
+# NZ-031 — controller contract R1
+
+## NZ-031 / NZ-027-R1 — normative correction
+
+Status **SYNTHETIC_ONLY / NO_NATIVE_ADMISSION / HOLD_EXTERNAL_BOUNDARY**. Exact parent `a3b0437d2c70aacac03f5a5a130e951d5d69abe4`, tree `bde0775826b78394ffc7c1cf698c1c680d68493d`. NZ-029 GO_PARTIAL_SQLITE and NZ-031-ATT-1 mandate define this delta. NZ-015 is unchanged.
+
+### Conservative live finalization
+
+The former NZ-027 unconditional None on prompt successful commit is superseded, but the durable record remains FINALIZED_UNQUALIFIED with completion=null. Never persist Completion in SQLite; the decoder rejects a non-null completion. No persisted TERMINATED or restart reconstruction. On successful SQLite COMMIT, exact readback of the new event and record, trusted live anchor head verification and fence check, the host samples monotonic `confirmed_ms` strictly before the fixed deadline. This is the upper bound of observation of completed transaction/readback, **not an exact COMMIT timestamp**, fsync deadline, or OS termination proof.
+
+The live store issues a volatile FinalizationReceipt holding exact record plus Completion (instance ID, fence, record revision, confirmed_ms, deadline, head sequence and digest). Receipt object identity is retained only in the live store; verification consumes it once before a new transaction/readback, requiring the same durable record, head, live anchor, fence and time budget. Any mismatch, unavailable anchor, copy/replay, lost acknowledgment or late result latches HOLD. Controller verifies the receipt shape and bindings, confirmed time in the invocation interval, exact durable readback and calls verify_completion, then checks the final monotonic clock before setting live TERMINATED. The controller does not persist qualification or rearm. This is an instantaneous synthetic lifecycle result, not a continuous liveness guarantee or native admission. New process/open-existing is always non-admissible, even if a FINALIZED_UNQUALIFIED event is present.
+
+F01 temporal: direct journal CAS rejects future armed time and future START/STOP dispatch/finish timestamps relative to its own injected monotonic clock. Finalization revalidates the stored START/STOP chronology and checks LIST finish/observation against the host clock; timestamps are strictly bounded by relevant deadlines, never accepted merely because a theoretical budget remains. Direct port regression cases cover future dispatch/finish and observation without relying on controller validation.
+
+### Remaining limitations
+
+No physical trust anchor exists: tests use a synthetic high-water authority. SQLite can block on COMMIT/fsync, and checking after return cannot interrupt it. Coordinated rollback, real trust-anchor authentication, actual fencing at OS effect, host independence and physical teardown/whole-tree evidence remain HOLD. No real transport, no native/WSB admission. Operator A remains: NAZERA normal on PC; Sandbox only for autonomous isolated code; D2/D3 UNCERTAIN/HOLD require manual positive reconciliation and fresh authorization, no auto-retry.
+
+
+### Validation
+
+The single combined campaign ran 112/112 tests, including 61 controller tests and 51 SQLite authority tests. See [NZ-031 exact log, digests and limits](nz027-wsb-host-authority.md). No additional suite run. The older 56 and 41 test logs below remain historical, not R1 evidence.
+
+---
+
+# Historical NZ-025/NZ-023 evidence (superseded finalization contract)
+
 # NZ-025 / NZ-023-R1 — F01–F04 focused correction
 
 **SYNTHETIC_ONLY / NO_NATIVE_ADMISSION / HOLD_EXTERNAL_BOUNDARY**. Exact parent: `3aa1f812b67b7c02accda892372859044fb6726d`. Tree: `e01c92339dac435bc4320e54836c62fd7ed867ef`. NZ-024 findings F01–F04 addressed at the abstract/fake contract level only. Operator decision A/D1–D3 remains unchanged.

@@ -96,8 +96,10 @@ class Completion:
     instance_id: str
     fence: Fence
     revision: int
-    committed_ms: int
+    confirmed_ms: int
     deadline_ms: int
+    head_sequence: int
+    head_digest: str
 
 
 @dataclass(frozen=True)
@@ -119,6 +121,13 @@ class Record:
     stop: CommandEvidence | None = None
     confirmation: ListEvidence | None = None
     reason: str = ""
+
+
+@dataclass(frozen=True)
+class FinalizationReceipt:
+    """Live-session witness, never embedded in the durable Record."""
+    record: Record
+    proof: Completion
 
 
 class Clock(Protocol):
@@ -168,15 +177,18 @@ class HostJournal(Protocol):
     def read(self) -> Record | None: ...
     def compare_and_append(self, expected: Record, new: Record) -> bool: ...
     def finalize_before(self, expected: Record, proposed: Record,
-                        deadline_ms: int) -> Record | None:
-        """Atomically CAS, append FINALIZED and attached completion proof.
+                        deadline_ms: int) -> FinalizationReceipt | None:
+        """CAS and append FINALIZED_UNQUALIFIED without a durable proof.
 
-        The same live fence must be validated atomically at commit. Completion
-        time is the durable commit, not transaction entry. No
-        successful commit at/after deadline. Failure/uncertainty returns no
-        qualifying proof. FINALIZED by itself never grants qualification,
-        including after restart or late/lost acknowledgement.
+        After successful commit, exact readback and live head/fence verification,
+        return a session-local witness with the monotonic upper bound of that
+        confirmation, strictly before deadline. No exact COMMIT timestamp or
+        interruption guarantee. No proof on uncertainty or after restart.
         """
+        ...
+    def verify_completion(self, receipt: FinalizationReceipt) -> bool:
+        """Consume the exact volatile witness once, verify live head/fence,
+        exact durable record and deadline; refuse replay or uncertainty."""
         ...
 
 
@@ -368,20 +380,26 @@ class Controller:
             proposed = replace(expected, phase=Phase.FINALIZED,
                                revision=expected.revision + 1, confirmation=result)
             verified_after = self._before(row.deadline_ms)
-            final = self._journal.finalize_before(expected, proposed, row.deadline_ms)
+            receipt = self._journal.finalize_before(expected, proposed, row.deadline_ms)
             received = self._now()
-            proof = final.completion if type(final) is Record else None
+            proof = receipt.proof if type(receipt) is FinalizationReceipt else None
             if (type(proof) is not Completion
                     or proof.instance_id != row.instance_id or proof.fence != self._fence
                     or type(proof.revision) is not int or proof.revision != proposed.revision
                     or type(proof.deadline_ms) is not int or proof.deadline_ms != row.deadline_ms
-                    or not _time(proof.committed_ms)
-                    or not verified_after <= proof.committed_ms <= received < row.deadline_ms
-                    or final != replace(proposed, completion=proof)):
-                return self._hold("atomic_finalization_unconfirmed")
-            self._record = final
-            if self._journal.read() != final:
+                    or type(proof.head_sequence) is not int or proof.head_sequence < 0
+                    or type(proof.head_digest) is not str or len(proof.head_digest) != 64
+                    or any(c not in "0123456789abcdef" for c in proof.head_digest)
+                    or not _time(proof.confirmed_ms)
+                    or not verified_after <= proof.confirmed_ms <= received < row.deadline_ms
+                    or receipt.record != proposed):
+                return self._hold("live_finalization_unconfirmed")
+            self._record = receipt.record
+            if self._journal.read() != receipt.record:
                 return self._hold("finalization_readback_mismatch")
+            self._before(row.deadline_ms)
+            if self._journal.verify_completion(receipt) is not True:
+                return self._hold("live_finalization_witness_rejected")
             self._before(row.deadline_ms)
             self._phase = Phase.TERMINATED
             return self._phase

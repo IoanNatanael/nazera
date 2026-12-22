@@ -31,6 +31,8 @@ Only the two new Python sources were staged into a fresh private cloud temporary
 
 Tested SHA-256:
 - `tools/external_boundary_contract.py`: `94d84a456b50332a3ffe988600fbe92aea42abd9395c3ebd50213618a0eb893d`
-- `tests/test_external_boundary_contract.py`: `7cd5f54552a79fd70410d880d240f1094666f241ad2c9e440832e785ee019dd`
+- `tests/test_external_boundary_contract.py`: `7cd5f54552a79fd70410d880d240f10960966f241ad2c9e440832e785ee019dd`
+
+NZ-019 reconciliation: the original test-source hash above contained a transcription error (63 characters). The original execution output and byte correlation were recovered; see [NZ-019 test evidence](nz019-test-evidence.md). This correction is documentary only. No new test execution was performed.
 
 **WORKER DOT — candidate for independent review only.**

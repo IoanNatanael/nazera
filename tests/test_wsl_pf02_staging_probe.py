@@ -45,6 +45,7 @@ class FakeOS:
 
     def __init__(self, g):
         self.g=g
+        self.euid=self.egid=65534
         self.next=100
         self.fds={}
         self.closed=[]
@@ -74,6 +75,12 @@ class FakeOS:
         g["PROFILE"]=tuple(g["ProfileObject"](*row) for row in rows)
         g["EXPECTED_BYTES"]=sum(r[1] for r in rows)
         self.ids={path:i+1000 for i,path in enumerate(sorted(g["_PREFIXES"]))}
+
+    def geteuid(self):
+        return self.euid
+
+    def getegid(self):
+        return self.egid
 
     def alloc(self,path):
         fd=self.next
@@ -237,8 +244,21 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual((report["attempted"],report["created"],report["sealed"]),(13,13,13))
         self.assertEqual(set(f.seals.values()),{15})
         self.assertEqual(report["cleanup"],"CLEAN")
+        self.assertEqual((report["euid"],report["egid"]),(65534,65534))
+        self.assertEqual(len(report["objects"]),13)
+        for row,spec,fd in zip(report["objects"],g["PROFILE"],f.created):
+            data=f.source_bytes[spec.path[1:]]
+            self.assertEqual(row,{"path":spec.path,"size":len(data),
+                "sha256":hashlib.sha256(data).hexdigest(),
+                "source":[1,f.ids[spec.path[1:]]],"source_cleanup":"CLEAN",
+                "memfd":[2,fd],"seals":15,"readback":True,"memfd_cleanup":"CLEAN"})
         self.assertFalse(f.fds)
         self.assertEqual(len(f.closed),len(set(f.closed)))
+        with patch.object(p,"_fixed_rows",return_value=g["PROFILE_ROWS"]), \
+                patch.object(p,"EXPECTED_BYTES",g["EXPECTED_BYTES"]):
+            observed=p.inspect_capture(self.encode(report),b"",rc)
+        self.assertEqual(observed["status"],"DIAGNOSTIC_ONLY")
+        self.assertEqual(observed["objects"],report["objects"])
 
     def test_source_failures_never_begin_staging(self):
         for fault in ("hash","mount","symlink","link","owner","metadata","short"):
@@ -274,13 +294,31 @@ class ProbeTests(unittest.TestCase):
             self.assertFalse(f.fds)
             if fault=="source_close":
                 self.assertFalse(f.created)
+            else:
+                self.assertEqual(report["objects"][0]["memfd_cleanup"],"UNCERTAIN")
+                self.assertTrue(all(row["memfd_cleanup"]=="CLEAN"
+                                    for row in report["objects"][1:]))
 
-    def test_capture_requires_exact_markers_and_data(self):
+    @staticmethod
+    def complete_capture():
         good={"status":"DIAGNOSTIC_ONLY","root_trust":"UNQUALIFIED","native_admission":"HOLD_NATIVE",
               "validated":[r.path for r in d.PROFILE],"bytes":11590679,"created":13,"attempted":13,
-              "sealed":13,"cleanup":"CLEAN","effects":"ALL_STAGED","error":None,"exit":0}
-        def encode(report):
-            return (p.START+"\n"+json.dumps(report)+"\n"+p.END+"\n").encode()
+              "sealed":13,"cleanup":"CLEAN","effects":"ALL_STAGED","error":None,"exit":0,
+              "euid":65534,"egid":65534,
+              "objects":[{"path":r.path,"size":r.size,"sha256":r.sha256,
+                          "source":[2**64-1,2**64-1-i],"source_cleanup":"CLEAN",
+                          "memfd":[2**64-2,2**64-1-i],"seals":15,
+                          "readback":True,"memfd_cleanup":"CLEAN"}
+                         for i,r in enumerate(d.PROFILE)]}
+        return good
+
+    @staticmethod
+    def encode(report):
+        return (p.START+"\n"+json.dumps(report,separators=(",",":"))+"\n"+p.END+"\n").encode()
+
+    def test_capture_requires_exact_markers_and_data(self):
+        good=self.complete_capture()
+        encode=self.encode
         raw=encode(good)
         self.assertEqual(p.classify_capture(raw,b"",0),"DIAGNOSTIC_ONLY")
         for bad in (raw[:-1],raw.replace(p.START.encode(),b""),raw.replace(p.END.encode(),b""),
@@ -291,6 +329,97 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(p.classify_capture(bad,b"",0),"HOLD")
         self.assertEqual(p.classify_capture(raw,b"warning",0),"HOLD")
         self.assertEqual(p.classify_capture(raw,b"",21),"HOLD")
+
+    def test_effective_uid_gid_refused_before_any_open(self):
+        for uid,gid in ((0,65534),(65534,0),(0,0),(65533,65534),
+                        (65534,65533),(True,65534),(65534,False)):
+            with self.subTest(uid=uid,gid=gid):
+                g,f=self.fake()
+                f.euid,f.egid=uid,gid
+                report,rc=g["run_probe"]()
+                self.assertEqual((rc,report["status"],report["effects"]),
+                                 (20,"HOLD","ZERO_STAGING_EFFECTS"))
+                self.assertEqual(report["error"]["stage"],"identity")
+                self.assertEqual(report["error"]["code"],"effective_identity_refused")
+                self.assertEqual(report["objects"],[])
+                self.assertEqual(f.events,[])
+                self.assertEqual(f.fds,{})
+                self.assertEqual(f.created,[])
+
+    def test_capture_object_schema_exact_and_concordance(self):
+        # A complete capture fits even at maximal representable dev/ino lengths.
+        good=self.complete_capture()
+        raw=self.encode(good)
+        self.assertLessEqual(len(raw),p.CAPTURE_LIMIT)
+        self.assertEqual(p.inspect_capture(raw,b"",0),
+            {"status":"DIAGNOSTIC_ONLY","components":"OBSERVED","objects":good["objects"]})
+        for key,value in (("path","/etc/passwd"),("size",True),("size",1),
+                          ("sha256","0"*64),("seals",True),("seals",7),
+                          ("readback",1),("readback",False),
+                          ("source_cleanup","UNCERTAIN"),("memfd_cleanup","UNCERTAIN"),
+                          ("source",[True,1]),("source",[1,0]),("source",[1,2**64]),
+                          ("memfd",[2.0,1]),("memfd",[2,-1]),
+                          ("source",good["objects"][1]["source"]),
+                          ("memfd",good["objects"][1]["memfd"]),
+                          ("memfd",good["objects"][0]["source"])):
+            with self.subTest(key=key,value=value):
+                changed=json.loads(json.dumps(good))
+                changed["objects"][0][key]=value
+                self.assertEqual(p.classify_capture(self.encode(changed),b"",0),"HOLD")
+        for mutation in ("missing","extra","swap","missing_field","unknown_field","wrong_dev"):
+            changed=json.loads(json.dumps(good))
+            rows=changed["objects"]
+            if mutation=="missing":
+                rows.pop()
+            elif mutation=="extra":
+                rows.append(rows[0])
+            elif mutation=="swap":
+                rows[0],rows[1]=rows[1],rows[0]
+            elif mutation=="missing_field":
+                del rows[0]["memfd"]
+            elif mutation=="unknown_field":
+                rows[0]["extra"]=1
+            else:
+                rows[0]["source"][0]=123
+            self.assertEqual(p.classify_capture(self.encode(changed),b"",0),"HOLD")
+        duplicate=raw.replace(b'"readback":true',b'"readback":false,"readback":true',1)
+        self.assertEqual(p.classify_capture(duplicate,b"",0),"HOLD")
+        for key,value in (("euid",0),("egid",0),("euid",True),("egid",65534.0),
+                          ("bytes",11590679.0),("sealed",13.0)):
+            self.assertEqual(p.classify_capture(self.encode(dict(good,**{key:value})),b"",0),"HOLD")
+
+    def test_stderr_components_observed_but_global_hold(self):
+        good=self.complete_capture()
+        raw=self.encode(good)
+        warning=b"synthetic warning"
+        result=p.inspect_capture(raw,warning,0)
+        self.assertEqual(result,{"status":"HOLD","components":"OBSERVED_WITH_STDERR",
+                                 "objects":good["objects"]})
+        for stdout,stderr,rc in ((raw[:-1],warning,0),(raw,warning,21),
+                                 (raw,b"x"*p.CAPTURE_LIMIT,0),
+                                 (self.encode(dict(good,objects=[])),warning,0)):
+            self.assertEqual(p.inspect_capture(stdout,stderr,rc),
+                             {"status":"HOLD","components":"UNCONFIRMED","objects":[]})
+
+    def test_partial_evidence_never_claims_unperformed_readback(self):
+        for fault in ("create","seal","close"):
+            g,f=self.fake()
+            f.fault=fault
+            report,rc=g["run_probe"]()
+            self.assertEqual(report["status"],"HOLD")
+            self.assertEqual(len(report["objects"]),13)
+            if fault=="create":
+                self.assertTrue(report["objects"][0]["readback"])
+                self.assertEqual(report["objects"][1]["memfd_cleanup"],"UNCONFIRMED")
+                self.assertFalse(report["objects"][1]["readback"])
+                self.assertIsNone(report["objects"][1]["memfd"])
+            elif fault=="seal":
+                self.assertEqual(report["objects"][0]["seals"],0)
+                self.assertFalse(report["objects"][0]["readback"])
+            else:
+                self.assertTrue(report["objects"][0]["readback"])
+                self.assertEqual(report["objects"][0]["memfd_cleanup"],"UNCERTAIN")
+            self.assertEqual(p.inspect_capture(self.encode(report),b"",rc)["status"],"HOLD")
 
 
 if __name__=="__main__":

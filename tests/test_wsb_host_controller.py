@@ -6,12 +6,13 @@ from dataclasses import replace
 
 from tools.external_boundary_contract import BASE_COMMIT, BASE_TREE, SCHEMA
 from tools.wsb_host_controller import (
-    Budget, CommandEvidence, Controller, ListEvidence, Observation,
+    Budget, CommandEvidence, Completion, Controller, Fence, ListEvidence, Observation,
     Operation, Phase, Record, RestrictedConfig,
 )
 
 ID = "12345678-1234-4234-8234-1234567890ab"
 OTHER = "12345678-1234-4234-8234-1234567890ac"
+TOKEN = "12345678-1234-4234-8234-1234567890ad"
 CONFIG = RestrictedConfig()
 BUDGET = Budget(100, 20, 10)
 
@@ -24,18 +25,58 @@ class Clock:
         return self.now
 
 
+class Authority:
+    """Atomic synthetic effect boundary: no threading or real persistence."""
+    def __init__(self):
+        self.used = False
+        self.available = True
+        self.active = None
+        self.operations = []
+        self.fail_hold = False
+
+    def claim(self, instance_id):
+        if not self.available or self.used:
+            self.used = True
+            return None
+        self.used = True
+        self.active = Fence(instance_id, TOKEN)
+        return self.active
+
+    def latch_hold(self):
+        if self.fail_hold:
+            self.available = False
+            raise RuntimeError("synthetic authority unavailable")
+        self.used = True
+        self.active = None
+
+    def effect(self, op, instance_id, fence, clock, deadline, execute):
+        order = [Operation.START, Operation.STOP, Operation.LIST]
+        if (not self.available or self.active is None or fence != self.active
+                or fence.instance_id != instance_id or clock.now >= deadline
+                or len(self.operations) >= len(order)
+                or order[len(self.operations)] is not op):
+            raise PermissionError("effect fence rejected")
+        self.operations.append(op)
+        # One atomic fake transition: validation, slot consumption and effect.
+        return execute()
+
+
 class Journal:
     def __init__(self):
         self.row = Record(ID)
         self.events = []
         self.reject = set()
         self.cost = {}
+        self.final_reply_cost = 0
+        self.final_crash = False
+        self.final_proof_mutation = lambda row: row
 
     def read(self):
         return self.row
 
     def compare_and_append(self, expected, new):
-        if self.row != expected or new.phase in self.reject:
+        if (self.row != expected or new.phase in self.reject
+                or new.phase in (Phase.TERMINATED, Phase.FINALIZED)):
             return False
         self.row = new
         self.events.append(new)
@@ -43,15 +84,38 @@ class Journal:
             self.clock.now += self.cost[new.phase]
         return True
 
+    def finalize_before(self, expected, proposed, deadline_ms):
+        self.clock.now += self.cost.get(Phase.FINALIZED, 0)
+        if (self.row != expected or self.clock.now >= deadline_ms
+                or not self.authority.available or self.authority.active != expected.fence
+                or Phase.FINALIZED in self.reject):
+            return None
+        proof = Completion(expected.instance_id, expected.fence, proposed.revision,
+                           self.clock.now, deadline_ms)
+        final = replace(proposed, completion=proof)
+        self.row = final
+        self.events.append(final)
+        self.clock.now += self.final_reply_cost
+        if self.final_crash:
+            raise KeyboardInterrupt("lost finalization acknowledgement")
+        return self.final_proof_mutation(final)
+
 
 class Transport:
-    def __init__(self, clock, journal):
-        self.clock, self.journal = clock, journal
+    def __init__(self, clock, journal, authority):
+        self.clock, self.journal, self.authority = clock, journal, authority
         self.calls = []
         self.mutations = {}
         self.delay = {}
+        self.before_effect = {}
 
-    def _invoke(self, op, instance_id, limit, required):
+    def _invoke(self, op, instance_id, fence, limit, required):
+        if op in self.before_effect:
+            self.before_effect[op]()
+        return self.authority.effect(op, instance_id, fence, self.clock, limit,
+                                     lambda: self._effect(op, instance_id, limit, required))
+
+    def _effect(self, op, instance_id, limit, required):
         assert self.journal.row.phase is required
         assert self.journal.row.instance_id == instance_id
         self.calls.append((op, instance_id, limit))
@@ -62,15 +126,15 @@ class Transport:
                                 True, True, True, True, 0))
         return self.mutations.get(op, lambda x: x)(cmd)
 
-    def start(self, instance_id, config, deadline_ms):
+    def start(self, instance_id, fence, config, deadline_ms):
         assert self.journal.row.config == config == CONFIG
-        return self._invoke(Operation.START, instance_id, deadline_ms, Phase.ARMED)
+        return self._invoke(Operation.START, instance_id, fence, deadline_ms, Phase.ARMED)
 
-    def stop(self, instance_id, deadline_ms):
-        return self._invoke(Operation.STOP, instance_id, deadline_ms, Phase.STOPPING)
+    def stop(self, instance_id, fence, deadline_ms):
+        return self._invoke(Operation.STOP, instance_id, fence, deadline_ms, Phase.STOPPING)
 
-    def list(self, instance_id, deadline_ms):
-        return self._invoke(Operation.LIST, instance_id, deadline_ms, Phase.CONFIRMING)
+    def list(self, instance_id, fence, deadline_ms):
+        return self._invoke(Operation.LIST, instance_id, fence, deadline_ms, Phase.CONFIRMING)
 
 
 def fail(_):
@@ -89,8 +153,10 @@ class LifecycleTests(unittest.TestCase):
     def setUp(self):
         self.clock, self.journal = Clock(), Journal()
         self.journal.clock = self.clock
-        self.port = Transport(self.clock, self.journal)
-        self.ctrl = Controller(self.clock, self.port, self.journal)
+        self.authority = Authority()
+        self.journal.authority = self.authority
+        self.port = Transport(self.clock, self.journal, self.authority)
+        self.ctrl = Controller(self.clock, self.port, self.journal, self.authority)
 
     def start(self):
         self.assertIs(self.ctrl.start(CONFIG, BUDGET), Phase.RUNNING)
@@ -102,7 +168,7 @@ class LifecycleTests(unittest.TestCase):
         self.ctrl.stop()
         self.ctrl.tick()
         self.assertEqual(self.port.calls, calls)
-        recovered = Controller(self.clock, self.port, self.journal)
+        recovered = Controller(self.clock, self.port, self.journal, self.authority)
         self.assertIs(recovered.start(CONFIG, BUDGET), Phase.HOLD)
         self.assertEqual(self.port.calls, calls)
 
@@ -116,7 +182,7 @@ class LifecycleTests(unittest.TestCase):
                          (Operation.STOP, ID, 190), (Operation.LIST, ID, 200)])
         self.assertEqual([x.phase for x in self.journal.events],
                          [Phase.ARMED, Phase.RUNNING, Phase.STOPPING,
-                          Phase.CONFIRMING, Phase.TERMINATED])
+                          Phase.CONFIRMING, Phase.FINALIZED])
         self.ctrl.stop()
         self.ctrl.start(CONFIG, BUDGET)
         self.assertEqual(len(self.port.calls), 3)
@@ -133,12 +199,12 @@ class LifecycleTests(unittest.TestCase):
 
     def test_missing_journal(self):
         self.journal.row = None
-        self.ctrl = Controller(self.clock, self.port, self.journal)
+        self.ctrl = Controller(self.clock, self.port, self.journal, self.authority)
         self.held()
 
     def test_old_ready_record_refused(self):
         self.journal.row = replace(self.journal.row, revision=1)
-        self.ctrl = Controller(self.clock, self.port, self.journal)
+        self.ctrl = Controller(self.clock, self.port, self.journal, self.authority)
         self.held()
 
     def test_restrictive_configuration(self):
@@ -196,7 +262,7 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             self.ctrl.start(CONFIG, BUDGET)
         self.assertIs(self.journal.row.phase, Phase.ARMED)
-        self.ctrl = Controller(self.clock, self.port, self.journal)
+        self.ctrl = Controller(self.clock, self.port, self.journal, self.authority)
         self.held()
         self.assertEqual(len(self.port.calls), 1)
 
@@ -210,7 +276,7 @@ class LifecycleTests(unittest.TestCase):
 
     def test_crash_running_requires_manual_reconciliation(self):
         self.start()
-        self.ctrl = Controller(self.clock, self.port, self.journal)
+        self.ctrl = Controller(self.clock, self.port, self.journal, self.authority)
         self.held()
         self.assertEqual(len(self.port.calls), 1)
 
@@ -241,7 +307,7 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             self.ctrl.stop()
         self.assertIs(self.journal.row.phase, Phase.STOPPING)
-        self.ctrl = Controller(self.clock, self.port, self.journal)
+        self.ctrl = Controller(self.clock, self.port, self.journal, self.authority)
         self.held()
         self.assertEqual(len(self.port.calls), 2)
 
@@ -322,9 +388,120 @@ class LifecycleTests(unittest.TestCase):
 
     def test_confirmation_persistence_consumes_deadline(self):
         self.start()
-        self.journal.cost[Phase.TERMINATED] = 100
+        self.journal.cost[Phase.FINALIZED] = 100
         self.ctrl.stop()
         self.held()
+
+    def test_f01_late_commit_hold_failure_restart(self):
+        self.start()
+        self.journal.cost[Phase.FINALIZED] = 100
+        self.journal.reject.add(Phase.HOLD)
+        self.ctrl.stop()
+        self.assertIs(self.journal.row.phase, Phase.CONFIRMING)
+        self.assertFalse(any(x.phase is Phase.TERMINATED for x in self.journal.events))
+        self.held()
+
+    def test_f01_late_receipt_hold_failure_restart(self):
+        self.start()
+        self.journal.final_reply_cost = 100
+        self.journal.reject.add(Phase.HOLD)
+        self.ctrl.stop()
+        self.assertIs(self.journal.row.phase, Phase.FINALIZED)
+        self.assertEqual(self.ctrl.synthetic_evidence(*self.evidence())["verdict"], "HOLD")
+        self.held()
+
+    def test_f01_finalization_crash_never_recovers_qualified(self):
+        self.start()
+        self.journal.final_crash = True
+        self.journal.reject.add(Phase.HOLD)
+        with self.assertRaises(KeyboardInterrupt):
+            self.ctrl.stop()
+        self.assertIs(self.journal.row.phase, Phase.FINALIZED)
+        self.ctrl = Controller(self.clock, self.port, self.journal, self.authority)
+        self.held()
+
+    def test_f01_wrong_commit_proof(self):
+        self.start()
+        self.journal.final_proof_mutation = lambda row: replace(
+            row, completion=replace(row.completion, deadline_ms=999))
+        self.ctrl.stop()
+        self.held()
+
+    def test_f02_failed_arm_and_hold_old_ready_restart(self):
+        self.journal.reject.update({Phase.ARMED, Phase.HOLD})
+        self.authority.fail_hold = True
+        self.ctrl.start(CONFIG, BUDGET)
+        self.assertEqual(self.journal.row, Record(ID))
+        self.assertFalse(self.ctrl.hold_persisted)
+        self.held()
+        self.assertFalse(self.port.calls)
+
+    def test_f02_absent_authority_object(self):
+        self.ctrl = Controller(self.clock, self.port, self.journal, None)
+        self.ctrl.start(CONFIG, BUDGET)
+        self.assertIs(self.ctrl.phase, Phase.HOLD)
+        self.assertFalse(self.port.calls)
+
+    def test_f02_missing_authority_refuses_even_pristine_ready(self):
+        self.authority.available = False
+        self.journal.reject.add(Phase.HOLD)
+        self.ctrl.start(CONFIG, BUDGET)
+        self.authority.available = True
+        self.held()
+        self.assertFalse(self.port.calls)
+
+    def test_f02_global_latch_rejects_different_ready_id_after_failure(self):
+        self.journal.reject.update({Phase.ARMED, Phase.HOLD})
+        self.ctrl.start(CONFIG, BUDGET)
+        self.journal.row = Record(OTHER)
+        self.ctrl = Controller(self.clock, self.port, self.journal, self.authority)
+        self.ctrl.start(CONFIG, BUDGET)
+        self.held()
+        self.assertFalse(self.port.calls)
+
+    def test_f02_authority_consumed_on_crash_before_arm(self):
+        original = self.journal.compare_and_append
+        def lose(expected, new):
+            if new.phase is Phase.ARMED:
+                raise KeyboardInterrupt("loss before ARMED")
+            return original(expected, new)
+        self.journal.compare_and_append = lose
+        with self.assertRaises(KeyboardInterrupt):
+            self.ctrl.start(CONFIG, BUDGET)
+        self.assertEqual(self.journal.row, Record(ID))
+        self.ctrl = Controller(self.clock, self.port, self.journal, self.authority)
+        self.ctrl.start(CONFIG, BUDGET)
+        self.held()
+        self.assertFalse(self.port.calls)
+
+    def test_f03_revoke_after_armed_before_effect(self):
+        self.port.before_effect[Operation.START] = self.authority.latch_hold
+        self.ctrl.start(CONFIG, BUDGET)
+        self.held()
+        self.assertFalse(self.port.calls)
+        self.assertFalse(self.authority.operations)
+
+    def test_f03_recovery_invalidates_previous_fence_before_effect(self):
+        def recovery():
+            Controller(self.clock, self.port, self.journal, self.authority)
+        self.port.before_effect[Operation.START] = recovery
+        self.ctrl.start(CONFIG, BUDGET)
+        self.held()
+        self.assertFalse(self.port.calls)
+
+    def test_f03_expired_at_effect_boundary(self):
+        def delay():
+            self.clock.now = 170
+        self.port.before_effect[Operation.START] = delay
+        self.ctrl.start(CONFIG, BUDGET)
+        self.held()
+        self.assertFalse(self.port.calls)
+
+    def test_f03_fence_cannot_be_reused_at_transport(self):
+        self.start()
+        with self.assertRaises(PermissionError):
+            self.port.start(ID, self.ctrl.record.fence, CONFIG, 170)
+        self.assertEqual(len(self.port.calls), 1)
 
     def test_clock_regression(self):
         self.start()
@@ -333,7 +510,7 @@ class LifecycleTests(unittest.TestCase):
         self.held()
 
     def test_two_ready_controllers_only_one_start(self):
-        other = Controller(self.clock, self.port, self.journal)
+        other = Controller(self.clock, self.port, self.journal, self.authority)
         self.start()
         self.assertIs(other.start(CONFIG, BUDGET), Phase.HOLD)
         self.assertEqual(len(self.port.calls), 1)
@@ -380,6 +557,42 @@ class LifecycleTests(unittest.TestCase):
 
     def test_nz015_not_enough_without_lifecycle(self):
         self.assertEqual(self.ctrl.synthetic_evidence(*self.evidence())["verdict"], "HOLD")
+
+    def test_f04_launch_before_dispatch_independently_valid_but_hold(self):
+        self.journal.cost[Phase.ARMED] = 2
+        self.start()
+        self.ctrl.stop()
+        expected, raw, artifacts = self.evidence()
+        receipt = json.loads(raw)
+        observed = self.ctrl.record.confirmation.observation.observed_ms
+        accounting = json.loads(artifacts["tree-accounting.json"])
+        accounting["checked_ms"] = observed
+        artifacts["tree-accounting.json"] = encoded(accounting)
+        receipt["manifest"]["tree-accounting.json"] = {
+            "bytes": len(artifacts["tree-accounting.json"]),
+            "sha256": hashlib.sha256(artifacts["tree-accounting.json"]).hexdigest()}
+        receipt["deadline"]["teardown_ms"] = observed
+        result = self.ctrl.synthetic_evidence(expected, encoded(receipt), artifacts)
+        self.assertEqual(result["nz015"]["verdict"], "PASS_SYNTHETIC")
+        self.assertEqual(result["verdict"], "HOLD")
+
+    def test_f04_teardown_before_stop_dispatch_independently_valid_but_hold(self):
+        self.start()
+        self.journal.cost[Phase.STOPPING] = 2
+        self.ctrl.stop()
+        expected, raw, artifacts = self.evidence()
+        receipt = json.loads(raw)
+        observed = self.ctrl.record.confirmation.observation.observed_ms
+        accounting = json.loads(artifacts["tree-accounting.json"])
+        accounting["checked_ms"] = observed
+        artifacts["tree-accounting.json"] = encoded(accounting)
+        receipt["manifest"]["tree-accounting.json"] = {
+            "bytes": len(artifacts["tree-accounting.json"]),
+            "sha256": hashlib.sha256(artifacts["tree-accounting.json"]).hexdigest()}
+        receipt["deadline"]["teardown_ms"] = 102
+        result = self.ctrl.synthetic_evidence(expected, encoded(receipt), artifacts)
+        self.assertEqual(result["nz015"]["verdict"], "PASS_SYNTHETIC")
+        self.assertEqual(result["verdict"], "HOLD")
 
     def test_nz015_wrong_timeline_holds(self):
         self.start()

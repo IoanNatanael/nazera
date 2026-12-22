@@ -1,3 +1,106 @@
+# NZ-025 / NZ-023-R1 — F01–F04 focused correction
+
+**SYNTHETIC_ONLY / NO_NATIVE_ADMISSION / HOLD_EXTERNAL_BOUNDARY**. Exact parent: `3aa1f812b67b7c02accda892372859044fb6726d`. Tree: `e01c92339dac435bc4320e54836c62fd7ed867ef`. NZ-024 findings F01–F04 addressed at the abstract/fake contract level only. Operator decision A/D1–D3 remains unchanged.
+
+## Correction delta (normative for R1)
+
+- **F01 HIGH:** ordinary journal CAS cannot produce FINALIZED or TERMINATED. The new `finalize_before(expected, proposed, absolute_deadline)` port contract atomically checks the expected revision and live fence, commits an unqualified FINALIZED snapshot and matching completion proof at the durable commit instant, strictly before deadline, or returns no qualifying proof. The controller checks identity, fence, revision, exact record, deadline, commit timestamp, response time, readback and final monotonic time. Only then does the live controller expose TERMINATED. Durable FINALIZED is intentionally *not* qualifying, including on restart or late/lost acknowledgement. A failed subsequent HOLD write cannot turn it into qualification. Regression cases cover late commit, late receipt, crash, wrong proof and failed HOLD.
+- **F02 HIGH:** `AdmissionAuthority.claim` is separate from READY/journal; it consumes one global single-use admission before any ARMED write. No reset/resumption API. HOLD requests globally latch/invalidate the admission, but even a failed journal/authority HOLD write after a consumed claim must never re-enable a fresh claim. A stale READY record, even for another ID, is not a launch capability. Authority absence, uncertainty or failure blocks effects. Tests cover failed ARMED + failed HOLD + stale READY restart, changed identity, unavailable/absent authority and crash before ARMED. The fake's single-use latch is not a durable real implementation; the production authority must prevent rollback and treat its own availability loss as non-admissible, even if the journal is readable.
+- **F03 MEDIUM:** unique Fence bound to instance and admission; passed to start/stop/list. The port contract requires a live fence, fixed deadline, and one-time ordered operation-slot consumption checked atomically at the *effect* boundary. Fake performs that transition together with the recorded fake effect; invalidation after ARMED, including recovery invalidating the old owner, prevents START. Tests also cover replay and deadline expiry at the effect boundary. This is not a claim of OS atomicity, parallel-thread correctness, or actual WSB fencing.
+- **F04 MEDIUM:** durable RUNNING and CONFIRMING preserve dispatch and finish intervals for START and STOP. NZ-015 launch must be within START dispatch/finish; teardown must be at/after STOP dispatch and no later than positive accounting observation; accounting checked time must match that observation. Deadline and identity remain bound. An independent NZ-015 PASS with impossible launch or teardown chronology is HOLD in R1. The test cases explicitly assert both verdicts. STOP acknowledgement is not itself physical termination, so teardown may occur before or after its finish but cannot precede dispatch.
+
+The existing 41 named baseline tests remain, adapting the fixtures to the authority port and durable FINALIZED state (not weakening the fail-closed checks). Added 15 focused regressions. The original source and NZ-015 dependency are not reimplemented.
+
+## R1 actual single synthetic cloud run
+
+Reviewed source before execution. Staged only the two R1 Python files plus exact pinned `tools/external_boundary_contract.py` in a fresh cloud temporary directory. Standard library only, fake clock, host journal, admission and transport. Cleared environment, Python `-I -S -B`, unittest discovery of exactly `test_wsb_host_controller.py`. Actual **56 PASS, 0 failures/errors/skips, exit 0**. SHA-256 pre/post unchanged, exact captured output:
+
+```text
+PRE-RUN HASHES
+195adb357be887237627231bd8d9f48a484e1cfce5c81f1c114915f7eb345e00  tools/wsb_host_controller.py
+fd4015779aa084ab5e9c7a74879a92c291554334f16b7dda4bd122dcef71d276  tests/test_wsb_host_controller.py
+94d84a456b50332a3ffe988600fbe92aea42abd9395c3ebd50213618a0eb893d  tools/external_boundary_contract.py
+Python 3.13.5
+test_arm_consumes_start_budget (test_wsb_host_controller.LifecycleTests.test_arm_consumes_start_budget) ... ok
+test_arm_persistence_failure_prevents_start (test_wsb_host_controller.LifecycleTests.test_arm_persistence_failure_prevents_start) ... ok
+test_budget_requires_reserve (test_wsb_host_controller.LifecycleTests.test_budget_requires_reserve) ... ok
+test_clock_regression (test_wsb_host_controller.LifecycleTests.test_clock_regression) ... ok
+test_confirmation_persistence_consumes_deadline (test_wsb_host_controller.LifecycleTests.test_confirmation_persistence_consumes_deadline) ... ok
+test_crash_after_start_intent (test_wsb_host_controller.LifecycleTests.test_crash_after_start_intent) ... ok
+test_crash_after_stop_intent (test_wsb_host_controller.LifecycleTests.test_crash_after_stop_intent) ... ok
+test_crash_running_requires_manual_reconciliation (test_wsb_host_controller.LifecycleTests.test_crash_running_requires_manual_reconciliation) ... ok
+test_explicit_positive_confirmation_and_fixed_deadlines (test_wsb_host_controller.LifecycleTests.test_explicit_positive_confirmation_and_fixed_deadlines) ... ok
+test_f01_finalization_crash_never_recovers_qualified (test_wsb_host_controller.LifecycleTests.test_f01_finalization_crash_never_recovers_qualified) ... ok
+test_f01_late_commit_hold_failure_restart (test_wsb_host_controller.LifecycleTests.test_f01_late_commit_hold_failure_restart) ... ok
+test_f01_late_receipt_hold_failure_restart (test_wsb_host_controller.LifecycleTests.test_f01_late_receipt_hold_failure_restart) ... ok
+test_f01_wrong_commit_proof (test_wsb_host_controller.LifecycleTests.test_f01_wrong_commit_proof) ... ok
+test_f02_absent_authority_object (test_wsb_host_controller.LifecycleTests.test_f02_absent_authority_object) ... ok
+test_f02_authority_consumed_on_crash_before_arm (test_wsb_host_controller.LifecycleTests.test_f02_authority_consumed_on_crash_before_arm) ... ok
+test_f02_failed_arm_and_hold_old_ready_restart (test_wsb_host_controller.LifecycleTests.test_f02_failed_arm_and_hold_old_ready_restart) ... ok
+test_f02_global_latch_rejects_different_ready_id_after_failure (test_wsb_host_controller.LifecycleTests.test_f02_global_latch_rejects_different_ready_id_after_failure) ... ok
+test_f02_missing_authority_refuses_even_pristine_ready (test_wsb_host_controller.LifecycleTests.test_f02_missing_authority_refuses_even_pristine_ready) ... ok
+test_f03_expired_at_effect_boundary (test_wsb_host_controller.LifecycleTests.test_f03_expired_at_effect_boundary) ... ok
+test_f03_fence_cannot_be_reused_at_transport (test_wsb_host_controller.LifecycleTests.test_f03_fence_cannot_be_reused_at_transport) ... ok
+test_f03_recovery_invalidates_previous_fence_before_effect (test_wsb_host_controller.LifecycleTests.test_f03_recovery_invalidates_previous_fence_before_effect) ... ok
+test_f03_revoke_after_armed_before_effect (test_wsb_host_controller.LifecycleTests.test_f03_revoke_after_armed_before_effect) ... ok
+test_f04_launch_before_dispatch_independently_valid_but_hold (test_wsb_host_controller.LifecycleTests.test_f04_launch_before_dispatch_independently_valid_but_hold) ... ok
+test_f04_teardown_before_stop_dispatch_independently_valid_but_hold (test_wsb_host_controller.LifecycleTests.test_f04_teardown_before_stop_dispatch_independently_valid_but_hold) ... ok
+test_failed_hold_write_leaves_armed_marker (test_wsb_host_controller.LifecycleTests.test_failed_hold_write_leaves_armed_marker) ... ok
+test_incomplete_list (test_wsb_host_controller.LifecycleTests.test_incomplete_list) ... ok
+test_incomplete_tree_accounting (test_wsb_host_controller.LifecycleTests.test_incomplete_tree_accounting) ... ok
+test_known_start_uses_reserved_stop_after_journal_delay (test_wsb_host_controller.LifecycleTests.test_known_start_uses_reserved_stop_after_journal_delay) ... ok
+test_list_after_deadline (test_wsb_host_controller.LifecycleTests.test_list_after_deadline) ... ok
+test_list_command_error (test_wsb_host_controller.LifecycleTests.test_list_command_error) ... ok
+test_list_missing (test_wsb_host_controller.LifecycleTests.test_list_missing) ... ok
+test_list_timeout (test_wsb_host_controller.LifecycleTests.test_list_timeout) ... ok
+test_missing_journal (test_wsb_host_controller.LifecycleTests.test_missing_journal) ... ok
+test_no_independent_accounting (test_wsb_host_controller.LifecycleTests.test_no_independent_accounting) ... ok
+test_not_explicitly_terminated (test_wsb_host_controller.LifecycleTests.test_not_explicitly_terminated) ... ok
+test_nz015_integration_pass_is_synthetic_only (test_wsb_host_controller.LifecycleTests.test_nz015_integration_pass_is_synthetic_only) ... ok
+test_nz015_integrity_failure_holds (test_wsb_host_controller.LifecycleTests.test_nz015_integrity_failure_holds) ... ok
+test_nz015_not_enough_without_lifecycle (test_wsb_host_controller.LifecycleTests.test_nz015_not_enough_without_lifecycle) ... ok
+test_nz015_wrong_timeline_holds (test_wsb_host_controller.LifecycleTests.test_nz015_wrong_timeline_holds) ... ok
+test_old_ready_record_refused (test_wsb_host_controller.LifecycleTests.test_old_ready_record_refused) ... ok
+test_other_instance_observation (test_wsb_host_controller.LifecycleTests.test_other_instance_observation) ... ok
+test_remaining_descendants (test_wsb_host_controller.LifecycleTests.test_remaining_descendants) ... ok
+test_restrictive_configuration (test_wsb_host_controller.LifecycleTests.test_restrictive_configuration) ... ok
+test_stale_observation (test_wsb_host_controller.LifecycleTests.test_stale_observation) ... ok
+test_start_late (test_wsb_host_controller.LifecycleTests.test_start_late) ... ok
+test_start_missing (test_wsb_host_controller.LifecycleTests.test_start_missing) ... ok
+test_start_timeout (test_wsb_host_controller.LifecycleTests.test_start_timeout) ... ok
+test_start_wrong_id (test_wsb_host_controller.LifecycleTests.test_start_wrong_id) ... ok
+test_stop_budget_spent (test_wsb_host_controller.LifecycleTests.test_stop_budget_spent) ... ok
+test_stop_exit_or_missing_id_not_termination (test_wsb_host_controller.LifecycleTests.test_stop_exit_or_missing_id_not_termination) ... ok
+test_stop_intent_persistence_failure (test_wsb_host_controller.LifecycleTests.test_stop_intent_persistence_failure) ... ok
+test_stop_late (test_wsb_host_controller.LifecycleTests.test_stop_late) ... ok
+test_stop_rejected_no_list (test_wsb_host_controller.LifecycleTests.test_stop_rejected_no_list) ... ok
+test_stop_timeout_no_retry (test_wsb_host_controller.LifecycleTests.test_stop_timeout_no_retry) ... ok
+test_tick_waits_and_stops_once_at_cutoff (test_wsb_host_controller.LifecycleTests.test_tick_waits_and_stops_once_at_cutoff) ... ok
+test_two_ready_controllers_only_one_start (test_wsb_host_controller.LifecycleTests.test_two_ready_controllers_only_one_start) ... ok
+
+----------------------------------------------------------------------
+Ran 56 tests in 0.008s
+
+OK
+POST-RUN HASHES
+195adb357be887237627231bd8d9f48a484e1cfce5c81f1c114915f7eb345e00  tools/wsb_host_controller.py
+fd4015779aa084ab5e9c7a74879a92c291554334f16b7dda4bd122dcef71d276  tests/test_wsb_host_controller.py
+94d84a456b50332a3ffe988600fbe92aea42abd9395c3ebd50213618a0eb893d  tools/external_boundary_contract.py
+SUITE_RETURN=0
+```
+
+No WSB, native execution, OS APIs in the candidate/tests, product subprocess, network, CI, provider, Windows, simulator or M130. No original NZ-015 suite rerun. No main/NEXUS/Watchdog changes.
+
+## R1 remaining HOLD
+
+D1 assumes a separately functional host control plane. D2/D3: lost host/control-plane authority or journal remains UNCERTAIN/HOLD; positive reconciliation and fresh operator authorization are required before any later admission. The controller does not provide hard physical deadlines or true durable, crash-atomic transactions; all tested effects and proof commits are synthetic. Loss or rollback of the underlying authority cannot be repaired by another write to the same storage. A qualified real implementation needs a trusted independent, non-rollback admission and fencing mechanism integrated with the host transport and deadline-bounded atomic completion transaction, then separately authorized lab qualification. No physical independence, OS atomicity or real global latch has been demonstrated. A blocking call in this synchronous interface cannot be interrupted by this Python component alone.
+
+---
+
+## Historical NZ-023 report (unchanged evidence, superseded design details)
+
+The report below is the original baseline evidence, retained for provenance. Its statements about the former CAS terminal state, READY and ports are historical; the R1 normative delta above supersedes them. Its 41-test run applies to the parent only, not R1.
+
 # NZ-023 — Windows Sandbox host controller, lifecycle stage 1
 
 Status: **SYNTHETIC_ONLY / NO_NATIVE_ADMISSION**. Base: `f84eb68b22f742a400f1277c74d3418d2c91f922`, NZ-019. Operator decision 2026-12-22 13:58:56 EET (D1/D2/D3), as relayed in NZ-023-ATT-1. This is not permission to run a Windows Sandbox instance, a native fixture, or unknown code.

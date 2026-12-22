@@ -14,6 +14,7 @@ class Phase(Enum):
     RUNNING = "RUNNING"
     STOPPING = "STOPPING"
     CONFIRMING = "CONFIRMING"
+    FINALIZED = "FINALIZED_UNQUALIFIED"
     TERMINATED = "TERMINATED"
     HOLD = "UNCERTAIN/HOLD"
 
@@ -85,6 +86,21 @@ class ListEvidence:
 
 
 @dataclass(frozen=True)
+class Fence:
+    instance_id: str
+    token: str
+
+
+@dataclass(frozen=True)
+class Completion:
+    instance_id: str
+    fence: Fence
+    revision: int
+    committed_ms: int
+    deadline_ms: int
+
+
+@dataclass(frozen=True)
 class Record:
     # READY is provisioned explicitly by the operator/journal, never invented.
     instance_id: str
@@ -95,6 +111,10 @@ class Record:
     work_until_ms: int | None = None
     stop_until_ms: int | None = None
     config: RestrictedConfig | None = None
+    fence: Fence | None = None
+    start_dispatch_ms: int | None = None
+    stop_dispatch_ms: int | None = None
+    completion: Completion | None = None
     start: CommandEvidence | None = None
     stop: CommandEvidence | None = None
     confirmation: ListEvidence | None = None
@@ -105,6 +125,20 @@ class Clock(Protocol):
     def __call__(self) -> int: ...
 
 
+class AdmissionAuthority(Protocol):
+    """Independent global, single-use admission authority.
+
+    Claim atomically consumes the only admission before journal ARMED. Lost,
+    unavailable, stale or uncertain authority must refuse all further claims;
+    there is no reset. A crash or journal failure never restores admission.
+    An actual implementation must protect against rollback of both stores.
+    """
+    def claim(self, instance_id: str) -> Fence | None: ...
+    def latch_hold(self) -> None:
+        """Globally invalidate any owner; failure remains non-admissible."""
+        ...
+
+
 class HostTransport(Protocol):
     """Trusted typed port; no raw commands, guest execution or generic effects.
 
@@ -112,22 +146,38 @@ class HostTransport(Protocol):
     must independently enforce this even when its own native calls hang.
     This controller cannot interrupt a blocking implementation of this port.
     """
-    def start(self, instance_id: str, config: RestrictedConfig,
+    # Each operation must atomically validate and consume its operation slot
+    # for the live, unique fence at the effect boundary, not at a prior read.
+    # No effect on missing/revoked/uncertain fence, repeated operation,
+    # or exhausted absolute deadline, even if the caller checked earlier.
+    def start(self, instance_id: str, fence: Fence, config: RestrictedConfig,
               deadline_ms: int) -> CommandEvidence: ...
-    def stop(self, instance_id: str, deadline_ms: int) -> CommandEvidence: ...
-    def list(self, instance_id: str, deadline_ms: int) -> ListEvidence: ...
+    def stop(self, instance_id: str, fence: Fence, deadline_ms: int) -> CommandEvidence: ...
+    def list(self, instance_id: str, fence: Fence, deadline_ms: int) -> ListEvidence: ...
 
 
 class HostJournal(Protocol):
     """Trusted host-side durable latch, including an append-only event history.
 
     CAS must atomically persist the new record AND its event before returning
-    True, reject stale revisions, and reserve the READY identity globally
-    (never reused). read must return the durable latest record, not a cache.
+    True and reject stale revisions. read must return the durable latest record,
+    not a cache. READY identity reservation is enforced independently by the
+    admission authority; the journal alone cannot authorize an effect.
     No automatic reset/reconciliation or READY creation is exposed here.
     """
     def read(self) -> Record | None: ...
     def compare_and_append(self, expected: Record, new: Record) -> bool: ...
+    def finalize_before(self, expected: Record, proposed: Record,
+                        deadline_ms: int) -> Record | None:
+        """Atomically CAS, append FINALIZED and attached completion proof.
+
+        The same live fence must be validated atomically at commit. Completion
+        time is the durable commit, not transaction entry. No
+        successful commit at/after deadline. Failure/uncertainty returns no
+        qualifying proof. FINALIZED by itself never grants qualification,
+        including after restart or late/lost acknowledgement.
+        """
+        ...
 
 
 def _valid_id(value):
@@ -144,12 +194,15 @@ def _time(value):
 class Controller:
     """Single-use, single-owner synthetic controller; calls are serialized.
 
-    A new object accepts only an explicit pristine READY record. An interrupted
+    A new object accepts only an explicit pristine READY record plus a
+    fresh, single-use independent admission claim. An interrupted
     sequence is never resumed automatically. The caller must schedule tick()
     no later than work_until_ms using an independent control plane.
     """
-    def __init__(self, clock: Clock, transport: HostTransport, journal: HostJournal):
+    def __init__(self, clock: Clock, transport: HostTransport, journal: HostJournal,
+                 authority: AdmissionAuthority):
         self._clock, self._port, self._journal = clock, transport, journal
+        self._authority, self._fence = authority, None
         self._last = None
         self._record = None
         self._phase = Phase.HOLD
@@ -168,10 +221,11 @@ class Controller:
                 # A non-READY snapshot is never a launch capability.
                 if row.phase is Phase.HOLD:
                     self.hold_persisted = True
-                elif row.phase is not Phase.TERMINATED:
-                    self._hold("restart_requires_manual_reconciliation")
+                self._hold("restart_requires_manual_reconciliation")
+            else:
+                self._hold("startup_missing_or_uncertain")
         except Exception:
-            pass
+            self._hold("startup_missing_or_uncertain")
 
     @property
     def phase(self):
@@ -190,8 +244,8 @@ class Controller:
 
     def _persist(self, phase, **fields):
         old = self._record
-        if old is None:
-            raise RuntimeError("no durable record")
+        if old is None or phase in (Phase.FINALIZED, Phase.TERMINATED):
+            raise RuntimeError("invalid generic journal transition")
         new = replace(old, phase=phase, revision=old.revision + 1, **fields)
         if self._journal.compare_and_append(old, new) is not True:
             raise RuntimeError("journal CAS rejected")
@@ -202,6 +256,12 @@ class Controller:
 
     def _hold(self, reason):
         self._phase, self.reason = Phase.HOLD, reason
+        try:
+            self._authority.latch_hold()
+        except Exception:
+            # Consumed admission cannot be restored by a latch failure.
+            # An unavailable authority itself must deny any future claim.
+            pass
         try:
             # Even a failed HOLD write leaves the pre-effect ARMED/STOPPING
             # marker non-admissible on restart. Never report a durable write
@@ -243,14 +303,19 @@ class Controller:
                 return self._hold("deadline_overflow")
             stop_until = end - budget.confirm_ms
             work_until = stop_until - budget.stop_ms
-            self._persist(Phase.ARMED, config=config, armed_ms=armed,
+            fence = self._authority.claim(self._record.instance_id)
+            if (type(fence) is not Fence or fence.instance_id != self._record.instance_id
+                    or not _valid_id(fence.token) or fence.token == fence.instance_id):
+                return self._hold("admission_authority_unavailable")
+            self._fence = fence
+            self._persist(Phase.ARMED, config=config, armed_ms=armed, fence=fence,
                           deadline_ms=end, work_until_ms=work_until,
                           stop_until_ms=stop_until)
             sent = self._before(work_until)
-            ev = self._command(self._port.start(self._record.instance_id, config,
+            ev = self._command(self._port.start(self._record.instance_id, fence, config,
                                                  work_until),
                                Operation.START, sent, work_until)
-            self._persist(Phase.RUNNING, start=ev)
+            self._persist(Phase.RUNNING, start=ev, start_dispatch_ms=sent)
             if self._now() >= work_until:
                 # A known start that used the work allowance still gets its
                 # reserved stop/confirmation window; no deadline is extended.
@@ -281,11 +346,11 @@ class Controller:
             self._before(row.stop_until_ms)
             self._persist(Phase.STOPPING, reason=("work_cutoff" if self._last >= row.work_until_ms else "stop_requested"))
             sent = self._before(row.stop_until_ms)
-            ev = self._command(self._port.stop(row.instance_id, row.stop_until_ms),
+            ev = self._command(self._port.stop(row.instance_id, self._fence, row.stop_until_ms),
                                Operation.STOP, sent, row.stop_until_ms)
-            self._persist(Phase.CONFIRMING, stop=ev)
+            self._persist(Phase.CONFIRMING, stop=ev, stop_dispatch_ms=sent)
             sent = self._before(row.deadline_ms)
-            result = self._port.list(row.instance_id, row.deadline_ms)
+            result = self._port.list(row.instance_id, self._fence, row.deadline_ms)
             if type(result) is not ListEvidence:
                 return self._hold("confirmation_missing")
             self._command(result.command, Operation.LIST, sent, row.deadline_ms)
@@ -299,8 +364,26 @@ class Controller:
                     or obs.whole_tree_accounted is not True
                     or type(obs.remaining) is not int or obs.remaining != 0):
                 return self._hold("termination_not_positively_confirmed")
-            self._persist(Phase.TERMINATED, confirmation=result)
+            expected = self._record
+            proposed = replace(expected, phase=Phase.FINALIZED,
+                               revision=expected.revision + 1, confirmation=result)
+            verified_after = self._before(row.deadline_ms)
+            final = self._journal.finalize_before(expected, proposed, row.deadline_ms)
+            received = self._now()
+            proof = final.completion if type(final) is Record else None
+            if (type(proof) is not Completion
+                    or proof.instance_id != row.instance_id or proof.fence != self._fence
+                    or type(proof.revision) is not int or proof.revision != proposed.revision
+                    or type(proof.deadline_ms) is not int or proof.deadline_ms != row.deadline_ms
+                    or not _time(proof.committed_ms)
+                    or not verified_after <= proof.committed_ms <= received < row.deadline_ms
+                    or final != replace(proposed, completion=proof)):
+                return self._hold("atomic_finalization_unconfirmed")
+            self._record = final
+            if self._journal.read() != final:
+                return self._hold("finalization_readback_mismatch")
             self._before(row.deadline_ms)
+            self._phase = Phase.TERMINATED
             return self._phase
         except Exception:
             return self._hold("stop_or_confirmation_uncertain")
@@ -323,8 +406,8 @@ class Controller:
             accounting = json.loads(artifacts["tree-accounting.json"])
             bound = (deadline["armed_ms"] == row.armed_ms
                      and deadline["deadline_ms"] == row.deadline_ms
-                     and deadline["launch_ms"] <= row.start.finished_ms
-                     and deadline["teardown_ms"] <= row.confirmation.observation.observed_ms
+                     and row.start_dispatch_ms <= deadline["launch_ms"] <= row.start.finished_ms
+                     and row.stop_dispatch_ms <= deadline["teardown_ms"] <= row.confirmation.observation.observed_ms
                      and accounting["checked_ms"] == row.confirmation.observation.observed_ms)
         return {
             "verdict": ("PASS_SYNTHETIC" if bound and

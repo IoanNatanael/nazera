@@ -74,6 +74,8 @@ class Tests(unittest.TestCase):
         self.assertEqual((r.status, r.stdout, r.exit_code), ("CAPTURED", b"a\x00\xff", 0))
         self.assertEqual(r.streams()["stdout"], (3, sha256(r.stdout).hexdigest()))
         self.assertTrue(r.drained and r.closed and r.cleanup)
+        self.assertFalse(r.ownership_retained or r.manual_reconciliation)
+        self.assertIsNone(r.retained_owner)
 
     def test_warning_stderr_only_and_nonzero(self):
         for out, err, code in [(b"ok", b"warn", 0), (b"", b"error", 20), (b"x", b"", 22)]:
@@ -110,9 +112,77 @@ class Tests(unittest.TestCase):
             r = p.collect()
             self.assertEqual((r.status, r.cleanup), ("HOLD", False))
             self.assertEqual(p.calls.count(("release", 70)), 1)
+            self.assertTrue(r.ownership_retained and r.manual_reconciliation)
+            self.assertIs(r.retained_owner, p)
 
     def test_no_stop_without_identity(self):
         p = Fake([])
         p.identity = ("", 0)
-        self.assertEqual(p.collect().status, "HOLD")
+        r = p.collect()
+        self.assertEqual(r.status, "HOLD")
         self.assertEqual(p.calls, [("start", 55), ("release", 70)])
+        self.assertEqual(r.cleanup_debt, "identity_unconfirmed")
+        self.assertIs(r.retained_owner, p)
+
+    def test_partial_start_expiry_retains_owner_without_release_or_stop(self):
+        class Partial(Fake):
+            def start(self, argv, until):
+                super().start(argv, until)
+                self.now = 70
+                if self.identity is None:
+                    raise OSError("partial start")
+                return self.identity
+
+        for identity in (None, ("", 0), ("owned", 42)):
+            with self.subTest(identity=identity):
+                p = Partial([])
+                p.identity = identity
+                r = p.collect()
+                self.assertEqual(p.calls, [("start", 55)])
+                self.assertEqual((r.status, r.cleanup, r.ended), ("HOLD", False, 70))
+                self.assertEqual(r.cleanup_debt, "deadline_expired_before_release")
+                self.assertTrue(r.manual_reconciliation and r.ownership_retained)
+                self.assertIs(r.retained_owner, p)
+
+    def test_partial_start_in_budget_one_release_even_without_identity(self):
+        class Partial(Fake):
+            def start(self, argv, until):
+                super().start(argv, until)
+                self.now = 56
+                raise OSError("partial start")
+
+        p = Partial([])
+        r = p.collect()
+        self.assertEqual(p.calls, [("start", 55), ("release", 70)])
+        self.assertEqual((r.status, r.cleanup_debt), ("HOLD", "identity_unconfirmed"))
+        self.assertIs(r.retained_owner, p)
+
+    def test_release_exception_timeout_and_late_debt(self):
+        class Failed(Fake):
+            failure = None
+
+            def release(self, until):
+                self.calls.append(("release", until))
+                if self.failure:
+                    raise self.failure
+                self.now = until + 1
+                return True
+
+        for failure, reason in ((OSError(), "release_error"),
+                                (TimeoutError(), "release_timeout"),
+                                (None, "release_deadline_exceeded")):
+            p = Failed(SEND + [("stdout", b"x")] + DONE)
+            p.failure = failure
+            r = p.collect()
+            self.assertEqual((r.status, r.cleanup_debt), ("HOLD", reason))
+            self.assertFalse(r.cleanup)
+            self.assertIs(r.retained_owner, p)
+            self.assertEqual(p.calls.count(("release", 70)), 1)
+
+    def test_missing_lifecycle_retains_owner_even_if_release_true(self):
+        p = Fake(SEND + EOF)
+        r = p.collect()
+        self.assertEqual((r.status, r.cleanup_debt), ("HOLD", "lifecycle_unconfirmed"))
+        self.assertTrue(r.manual_reconciliation and r.ownership_retained)
+        self.assertIs(r.retained_owner, p)
+        self.assertEqual(p.calls.count(("release", 70)), 1)

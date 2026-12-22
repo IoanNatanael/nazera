@@ -1,5 +1,5 @@
-"""NZ-100. Transport evidence only. No process adapter or execution entry point."""
-from dataclasses import dataclass
+"""NZ-104. Transport evidence only. No process adapter or execution entry point."""
+from dataclasses import dataclass, field
 from hashlib import sha256
 from time import monotonic
 from typing import Protocol
@@ -31,7 +31,12 @@ class OwnedPort(Protocol):
         ...
 
     def release(self, until: float) -> bool:
-        """Close own resources even after partial start. Confirm complete cleanup."""
+        """One bounded attempt to close own resources, even after partial start.
+
+        The port retains authority over unresolved resources (not a numeric PID).
+        No automatic retry: absence of timely positive evidence requires manual
+        reconciliation. A returned False or exception must not discard ownership.
+        """
         ...
 
 
@@ -55,6 +60,16 @@ class Capture:
     stopped: bool | None = None
     cleanup: bool = False
     ended: float | None = None
+    cleanup_debt: str | None = None
+    retained_owner: OwnedPort | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def ownership_retained(self):
+        return self.retained_owner is not None
+
+    @property
+    def manual_reconciliation(self):
+        return self.cleanup_debt is not None
 
     @property
     def drained(self):
@@ -62,7 +77,8 @@ class Capture:
 
     @property
     def status(self):
-        if (self.fault or not self.cleanup or not self.closed or not self.drained
+        if (self.fault or not self.cleanup or self.manual_reconciliation
+                or self.ownership_retained or not self.closed or not self.drained
                 or self.exit_code or self.stderr or not self.stdout or self.overflow):
             return "HOLD"
         return "CAPTURED"
@@ -82,7 +98,10 @@ def _capture(port, stdin, size, digest, clock):
     if (type(stdin) is not bytes or len(stdin) != size or not stdin.isascii()
             or sha256(stdin).hexdigest() != digest):
         raise ValueError("unverified stdin")
-    r = Capture(start, size, digest)
+    # Retain the actual owner before attempting start, including partial start.
+    # This is an in-process handoff, not durable reconciliation or new admission.
+    r = Capture(start, size, digest, cleanup_debt="release_not_confirmed",
+                retained_owner=port)
 
     def pump(until, writing):
         while not (r.drained and (r.closed or not writing)):
@@ -133,13 +152,31 @@ def _capture(port, stdin, size, digest, clock):
             except Exception:
                 r.fault += "/stop-or-drain"
     finally:
-        if clock() < end:
+        # The qualification deadline never resets. Ownership does not disappear
+        # when time expires. No blocking release call after the deadline.
+        attempted = clock() < end
+        if attempted:
             try:
                 released = port.release(end) is True
-                r.cleanup = released and r.stopped is not False and bool(r.session) and r.drained
+                if not released:
+                    r.cleanup_debt = "release_unconfirmed"
+                elif r.session is None or r.pid is None:
+                    r.cleanup_debt = "identity_unconfirmed"
+                elif r.stopped is False or not r.drained:
+                    r.cleanup_debt = "lifecycle_unconfirmed"
+                else:
+                    r.cleanup = True
+            except TimeoutError:
+                r.cleanup_debt = "release_timeout"
             except Exception:
-                r.cleanup = False
+                r.cleanup_debt = "release_error"
+        else:
+            r.cleanup_debt = "deadline_expired_before_release"
         r.ended = clock()
-        if r.ended >= end:
+        if attempted and r.ended >= end:
             r.cleanup = False
+            r.cleanup_debt = "release_deadline_exceeded"
+        if r.cleanup:
+            r.cleanup_debt = None
+            r.retained_owner = None
     return r

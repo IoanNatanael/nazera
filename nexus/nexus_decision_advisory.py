@@ -73,28 +73,48 @@ def summarize_resources(registry) -> list[dict]:
     return rows
 
 
-def query_relevant_memory(snapshot_path: str | Path | None, query_text: str, *, max_items: int = 2) -> list[dict]:
-    """Query nexus_semantic_memory read-only. Never mutates storage or grants authority."""
-    if not snapshot_path or not query_text:
+def query_relevant_memory(
+    memory_dir: str | Path | None,
+    query_text: str,
+    *,
+    approved_digest: str | None = None,
+    scope: str = 'nexus',
+    as_of: str | None = None,
+    max_items: int = 2,
+) -> list[dict]:
+    """Query nexus_semantic_memory.MemoryReader read-only. Never mutates storage or grants authority."""
+    if not memory_dir or not query_text or not approved_digest:
         return []
-    path = Path(snapshot_path)
-    if not path.is_file():
+    if not isinstance(memory_dir, (str, Path)):
         return []
+    path = Path(memory_dir)
+    if not path.is_dir():
+        return []
+    stamp = as_of or time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
     try:
         from nexus_semantic_memory import MemoryReader, SyntheticEmbedding
-        reader = MemoryReader.from_path(path, backend=SyntheticEmbedding(), allow_unverified=False)
-        hits = reader.query(query_text, top_k=max_items)
+        reader = MemoryReader(path, approved_digest=str(approved_digest).strip())
+        res = reader.search(
+            query_text,
+            scope=scope,
+            as_of=stamp,
+            mode='hybrid',
+            limit=max(1, int(max_items)),
+            backend=SyntheticEmbedding(),
+        )
+        hits = res.get('hits', []) if isinstance(res, dict) else []
     except Exception:
         return []
     out = []
     for item in hits[:max_items]:
         if not isinstance(item, dict):
             continue
-        text = redact_secrets(str(item.get('text') or item.get('claim') or '')).strip()
+        rec = item.get('record') if isinstance(item.get('record'), dict) else item
+        text = redact_secrets(str(rec.get('text') or rec.get('claim') or '')).strip()
         if not text:
             continue
         out.append({
-            'id': str(item.get('id') or ''),
+            'id': str(rec.get('id') or ''),
             'text': text[:180],
             'advisory_only': True,
         })
@@ -225,13 +245,24 @@ def build_coordinator_predecision_brief(ap, *, topic: str = '', max_chars: int =
 
     lines = ['[NEXUS Advisory Brief · non-authoritative]', 'Resurse: ' + ', '.join(res_parts)]
 
-    snap_path = store.get_setting('semantic_memory_snapshot', '') if store is not None else ''
-    mem_hits = query_relevant_memory(snap_path, topic or 'continuity')
+    getter = getattr(store, 'get_setting', None)
+    def _setting(key: str, default: str = '') -> str:
+        if not callable(getter):
+            return default
+        try:
+            val = getter(key, default)
+            return str(val) if val is not None else default
+        except Exception:
+            return default
+
+    mem_dir = _setting('semantic_memory_dir', '')
+    mem_digest = _setting('semantic_memory_digest', '')
+    mem_hits = query_relevant_memory(mem_dir, topic or 'continuity', approved_digest=mem_digest)
     if mem_hits:
         lines.append('Memorie: ' + '; '.join(f"{h['id']}: {h['text']}" for h in mem_hits))
 
     enabled = (
-        (store.get_setting('decision2_advisory', '0') == '1' if store is not None else False)
+        _setting('decision2_advisory', '0') == '1'
         or os.environ.get('NEXUS_DECISION2_ADVISORY') == '1'
     )
     adv = GeminiDecision2Adapter(enabled=enabled).advise(topic or 'continuity', resources)

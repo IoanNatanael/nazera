@@ -32,7 +32,20 @@ from zoneinfo import ZoneInfo
 from tempfile import NamedTemporaryFile
 
 PACIFIC = ZoneInfo('America/Los_Angeles')
-PROBE_NAMES = {'gemini-4-hydrogen':'Gemini 4 Hydrogen', 'gemini-3.8-flash':'Gemini 3.8 Flash', 'gemini-3.5-flash-lite':'Gemini 3.5 Flash Lite'}
+PROBE_NAMES = {
+    'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
+    'gemini-3.8-flash': 'Gemini 3.8 Flash',
+    'gemini-3.5-flash-lite': 'Gemini 3.5 Flash Lite',
+    'gemini-3.1-flash-lite': 'Gemini 3.1 Flash Lite',
+}
+
+
+def provider_for_model(model: str) -> str:
+    if model in ('nemotron',) or model.startswith(('nvidia/', 'poolside/')):
+        return 'nvidia'
+    if model in ('openai/gpt-oss-120b', 'qwen/qwen3.8-27b'):
+        return 'groq'
+    return 'gemini'
 
 
 def day_start(now):
@@ -205,14 +218,15 @@ def _claim(conn, now, provider, model='', tokens=0):
 
 
 def agent_call(budget,job,model,tokens,remaining,reserve,cap=20):
+    provider = provider_for_model(model)
     with closing(budget._connect(create=True)) as db, db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('CREATE TABLE IF NOT EXISTS nx_agent_calls(job TEXT,model TEXT,ts REAL)')
         used=db.execute('SELECT count(*) FROM nx_agent_calls WHERE job=?',(job,)).fetchone()[0]
-        if used>=cap or (model!='nemotron' and (remaining-used<=reserve or reserve<0)):
+        if used>=cap or (provider=='gemini' and (remaining-used<=reserve or reserve<0)):
             return 'AGENT_LIMIT'
         now=budget.clock()
-        blocked=_claim(db,now,'nvidia' if model=='nemotron' else 'gemini',model,tokens)
+        blocked=_claim(db,now,provider,model,tokens)
         if blocked: return blocked
         db.execute('INSERT INTO nx_agent_calls VALUES(?,?,?)',(job,model,now))
         return 'ATTEMPT_RESERVED'

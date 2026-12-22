@@ -56,11 +56,32 @@ class NX224AdvisoryTests(unittest.TestCase):
             try:
                 reg = ResourceRegistry(store)
                 reg.configure_codex_profile('CODEX_1', tmp, account_id='acct-1', identity_verified=True)
+                # Minimal store without get_setting must never raise
+                brief_min = adv.build_coordinator_predecision_brief(SimpleNamespace(store=object(), resource_registry=reg))
+                self.assertIn('[NEXUS Advisory Brief · non-authoritative]', brief_min)
+
+                # Real MemoryReader integration (NX-A01-R1)
                 snap = Path(__file__).resolve().parent / 'docs' / 'nx_a01.synthetic.json'
                 if snap.is_file():
-                    store.set_setting('semantic_memory_snapshot', str(snap))
+                    import sqlite3
+                    from contextlib import closing
+                    from aml.contracts import canonical_sha256
+                    data = json.loads(snap.read_text(encoding='utf-8'))
+                    mem_dir = Path(tmp) / 'mem'
+                    db_dir = mem_dir / 'semantic_memory_v1'
+                    db_dir.mkdir(parents=True)
+                    with closing(sqlite3.connect(str(db_dir / 'nexus_v09.sqlite3'))) as mdb, mdb:
+                        mdb.execute('CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)')
+                        mdb.execute('INSERT INTO settings VALUES(?, ?)', ('semantic_memory_v1', json.dumps(data)))
+                    digest = canonical_sha256(data)
+                    store.set_setting('semantic_memory_dir', str(mem_dir))
+                    store.set_setting('semantic_memory_digest', digest)
+                    hits = adv.query_relevant_memory(mem_dir, 'sqlite', approved_digest=digest, scope='nexus', as_of='2026-12-31T00:00:00Z')
+                    self.assertTrue(len(hits) >= 1)
+                    self.assertTrue(all(h['advisory_only'] for h in hits))
+
                 ap = SimpleNamespace(store=store, resource_registry=reg)
-                brief = adv.build_coordinator_predecision_brief(ap, topic='synthetic memory cache')
+                brief = adv.build_coordinator_predecision_brief(ap, topic='sqlite')
                 self.assertIn('[NEXUS Advisory Brief · non-authoritative]', brief)
                 self.assertIn('CODEX_1:READY', brief)
                 self.assertIn('Recomandare (capability_fallback):', brief)
@@ -121,6 +142,31 @@ class NX225CascadeTests(unittest.TestCase):
         self.assertFalse(res_fail['ok'])
         self.assertEqual(res_fail['steps'], 2)
         self.assertTrue(res_fail['escalate_to_next_executor'])
+
+    def test_03_provider_budget_accepts_new_models_and_run_cascade_uses_deterministic_gate(self):
+        from aml.provider_budget import ProbeBudget, agent_call
+        with tempfile.TemporaryDirectory() as tmp:
+            b = ProbeBudget(Path(tmp) / 'aml-data' / 'provider_probe_budget.sqlite3')
+            for idx, m in enumerate((
+                'gemini-3.1-flash-lite',
+                'nvidia/nemotron-3.5-super-vl-120b-a12b',
+                'poolside/laguna-xs-2.1',
+                'openai/gpt-oss-120b',
+            )):
+                self.assertEqual(agent_call(b, f'job-{idx}', m, 1000, 100, 0), 'ATTEMPT_RESERVED')
+
+        import sys
+        seen = []
+        res = oc.run_cascade(
+            10, 0,
+            job={'task': 'fix test', 'folder': Path(__file__).resolve().parent},
+            primary_model='gemini-3.1-flash-lite',
+            gate_cmd=[sys.executable, '-c', 'import sys; sys.exit(0)'],
+            runner_fn=lambda model, *a, **kw: (seen.append(model), True)[1],
+        )
+        self.assertTrue(res['ok'])
+        self.assertEqual(res['steps'], 1)
+        self.assertEqual(seen, ['gemini-3.1-flash-lite'])
 
 
 if __name__ == '__main__':

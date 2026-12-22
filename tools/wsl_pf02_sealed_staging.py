@@ -7,7 +7,9 @@ from dataclasses import dataclass
 import hashlib
 import importlib
 import os
-from threading import Lock
+from threading import RLock as Lock  # reentrant cleanup under the transfer lock
+from abc import ABC, abstractmethod
+from enum import Enum
 
 from tools import wsl_pf02_diagnostic as diagnostic
 
@@ -18,6 +20,7 @@ HOLD = "HOLD"
 MAX_OBJECT_BYTES = diagnostic.MAX_FILE_BYTES
 MAX_TOTAL_BYTES = diagnostic.MAX_TOTAL_BYTES
 CHUNK_BYTES = diagnostic.CHUNK_BYTES
+_FIXED_TARGETS = tuple(item.path for item in diagnostic.PROFILE)
 
 
 @dataclass(frozen=True)
@@ -56,7 +59,7 @@ def _supported(fcntl_module):
             and fcntl_module is not None
             and callable(getattr(fcntl_module, "fcntl", None))
             and all(type(getattr(fcntl_module, name, None)) is int for name in seal_names)
-            and all(callable(getattr(os, name, None)) for name in ("pwrite", "pread", "close")))
+            and all(callable(getattr(os, name, None)) for name in ("pwrite", "pread", "close", "fstat")))
 
 
 def _required_seals(fcntl_module):
@@ -122,12 +125,70 @@ def _readback(fd, expected):
         raise OSError("readback_hash_mismatch")
 
 
-class _SealedMemfdOwner:
-    """Single in-process owner; no descriptor accessor or transferable state."""
-    __slots__ = ("_fds", "_state", "_lock")
+@dataclass(frozen=True)
+class _Binding:
+    fd: int
+    profile: diagnostic.ProfileObject
+    target: str
+    identity: tuple[int, int]
 
-    def __init__(self, fds):
-        self._fds = list(fds)
+
+class TransferStatus(Enum):
+    ACCEPTED_DIAGNOSTIC_ONLY = "ACCEPTED_DIAGNOSTIC_ONLY"
+    HOLD = "HOLD"
+
+
+@dataclass(frozen=True)
+class TransferReport:
+    status: TransferStatus
+    reason: str
+    cleanup: str
+
+
+def _identity(fd, size):
+    st = os.fstat(fd)
+    if st.st_size != size:
+        raise OSError("descriptor_size_mismatch")
+    return st.st_dev, st.st_ino
+
+
+def _verify_bindings(bindings):
+    if (len(bindings) != 13 or tuple(b.target for b in bindings) != _FIXED_TARGETS
+            or tuple(b.profile for b in bindings) != diagnostic.PROFILE
+            or len({b.fd for b in bindings}) != 13
+            or len({b.identity for b in bindings}) != 13):
+        raise OSError("fixed_profile_binding_mismatch")
+    fcntl_module = _fcntl_module()
+    if not _supported(fcntl_module):
+        raise OSError("sealed_memfd_unavailable")
+    required = _required_seals(fcntl_module)
+    for binding in bindings:
+        fd, profile = binding.fd, binding.profile
+        if (_identity(fd, profile.size) != binding.identity
+                or fcntl_module.fcntl(fd, fcntl_module.F_GETFD) & fcntl_module.FD_CLOEXEC == 0
+                or fcntl_module.fcntl(fd, fcntl_module.F_GET_SEALS) != required):
+            raise OSError("descriptor_identity_or_seal_mismatch")
+        digest = hashlib.sha256()
+        offset = 0
+        while offset < profile.size:
+            requested = min(CHUNK_BYTES, profile.size - offset)
+            raw = os.pread(fd, requested, offset)
+            if type(raw) is not bytes or not raw or len(raw) > requested:
+                raise OSError("transfer_readback_uncertain")
+            digest.update(raw)
+            offset += len(raw)
+        if (os.pread(fd, 1, profile.size) != b"" or digest.hexdigest() != profile.sha256
+                or _identity(fd, profile.size) != binding.identity
+                or fcntl_module.fcntl(fd, fcntl_module.F_GET_SEALS) != required):
+            raise OSError("transfer_readback_mismatch")
+
+
+class _DescriptorOwner:
+    """Single in-process owner; no public descriptor accessor."""
+    __slots__ = ("_bindings", "_state", "_lock")
+
+    def __init__(self, bindings):
+        self._bindings = list(bindings)
         self._state = "OPEN"
         self._lock = Lock()
 
@@ -153,16 +214,26 @@ class _SealedMemfdOwner:
         # Serialize transition, OS attempts and terminal result together.
         # Never retry a numeric FD after an uncertain close: it may be reused.
         with self._lock:
+            if self._state == "EMPTY":
+                self._state = "CLOSED_CLEAN"
             if self._state != "OPEN":
                 return self._state == "CLOSED_CLEAN"
             clean = True
             completed = False
             try:
                 self._state = "CLOSING"
-                for fd in self._fds:
-                    if fd is None:
+                attempted = set()
+                for binding in self._bindings:
+                    fd = binding.fd
+                    if fd in attempted:
+                        clean = False
                         continue
+                    attempted.add(fd)
                     try:
+                        st = os.fstat(fd)
+                        if (st.st_dev, st.st_ino) != binding.identity:
+                            clean = False
+                            continue
                         if os.close(fd) is not None:
                             clean = False
                     except Exception:
@@ -170,7 +241,7 @@ class _SealedMemfdOwner:
                 completed = True
             finally:
                 # Also latch uncertainty if interrupted before the loop finishes.
-                self._fds.clear()
+                self._bindings.clear()
                 self._state = "CLOSED_CLEAN" if clean and completed else "CLOSED_UNCERTAIN"
             return self._state == "CLOSED_CLEAN"
 
@@ -185,12 +256,87 @@ class _SealedMemfdOwner:
             raise OSError("staging_cleanup_uncertain")
         return False
 
+class TrustedStagingPort(_DescriptorOwner, ABC):
+    """Single-use recipient for a future trusted materializer, currently synthetic.
+
+    The hook may inspect private bindings but must not close, duplicate, export,
+    materialize or otherwise consume them. The port owns cleanup after adoption.
+    """
+    __slots__ = ()
+
+    def __init__(self):
+        super().__init__(())
+        self._state = "EMPTY"
+
+    @abstractmethod
+    def _accept_profile(self) -> TransferStatus:
+        """Return exact acceptance only when the complete handoff is certain."""
+
+
+class _SealedMemfdOwner(_DescriptorOwner):
+    __slots__ = ()
+
+    def transfer(self, recipient: TrustedStagingPort) -> TransferReport:
+        """One attempt, serialized with close; only the trusted port may receive."""
+        with self._lock:
+            if self._state != "OPEN":
+                return TransferReport(TransferStatus.HOLD, "owner_unavailable", self._state)
+            self._state = "TRANSFERRING"
+            adopted = False
+            try:
+                if not isinstance(recipient, TrustedStagingPort):
+                    raise OSError("trusted_port_required")
+                with recipient._lock:
+                    if recipient._state != "EMPTY":
+                        raise OSError("recipient_unavailable")
+                    _verify_bindings(self._bindings)
+                    # Both locks cover adoption. A single assignment publishes
+                    # the batch to the recipient; no external effect precedes it.
+                    batch = self._bindings
+                    recipient._state = "RECEIVING"
+                    try:
+                        recipient._bindings = batch
+                        adopted = True
+                        self._bindings = []
+                        self._state = "TRANSFERRED"
+                        if recipient._accept_profile() is TransferStatus.ACCEPTED_DIAGNOSTIC_ONLY:
+                            recipient._state = "OPEN"
+                            return TransferReport(TransferStatus.ACCEPTED_DIAGNOSTIC_ONLY,
+                                                  "profile_adopted", "RECIPIENT_OWNS")
+                    finally:
+                        if recipient._bindings is batch:
+                            # Also reconcile an interruption between assignment
+                            # and source invalidation before any cleanup attempt.
+                            adopted = True
+                            if self._state == "TRANSFERRING":
+                                self._bindings = []
+                                self._state = "TRANSFERRED"
+                            if recipient._state == "RECEIVING":
+                                recipient._state = "OPEN"
+                                _DescriptorOwner.close(recipient)
+                        elif recipient._state == "RECEIVING":
+                            recipient._state = "CLOSED_UNCERTAIN"
+                    return TransferReport(TransferStatus.HOLD, "recipient_refused", recipient._state)
+            except Exception:
+                if adopted:
+                    return TransferReport(TransferStatus.HOLD, "recipient_uncertain", recipient._state)
+                return TransferReport(TransferStatus.HOLD, "handoff_refused", self._abort_transfer())
+            finally:
+                if self._state == "TRANSFERRING":
+                    self._abort_transfer()
+
+    def _abort_transfer(self):
+        self._state = "OPEN"
+        self.close()
+        return self._state
+
+
 def stage_authorized_bytes(rows):
     """Seal the exact fixed-profile byte set; never reads source paths.
 
     Returns ``(report, owner)``.  ``owner`` is present only after all checks
-    succeed and owns the descriptors until close/context exit.  No FD number is
-    exposed.  The caller must not interpret this diagnostic result as runtime
+    succeed and owns the descriptors until close/context exit or one-shot
+    trusted transfer. No public FD accessor is exposed.  The caller must not interpret this diagnostic result as runtime
     compatibility, proof authority, fence enforcement, or native acceptance.
     """
     valid, total = _valid_inputs(rows)
@@ -202,6 +348,7 @@ def stage_authorized_bytes(rows):
 
     required = _required_seals(fcntl_module)
     fds = []
+    bindings = []
     try:
         for row in rows:
             fd = os.memfd_create("nz069-pf02-object", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
@@ -217,14 +364,17 @@ def stage_authorized_bytes(rows):
             _readback(fd, row.data)
             if fcntl_module.fcntl(fd, fcntl_module.F_GET_SEALS) != required:
                 raise OSError("seals_changed_after_readback")
-        owner = _SealedMemfdOwner(fds)
+            bindings.append(_Binding(fd, row.profile_object, row.profile_object.path,
+                                     _identity(fd, row.profile_object.size)))
+        owner = _SealedMemfdOwner(bindings)
         return StagingReport(MODE, STAGED, ("sealed_bytes_only",), len(rows), total), owner
     except Exception:
         clean = True
         for fd in reversed(fds):
             try:
-                os.close(fd)
-            except OSError:
+                if os.close(fd) is not None:
+                    clean = False
+            except Exception:
                 clean = False
         reason = "staging_or_cleanup_uncertain" if not clean else "staging_primitive_or_readback_failed"
         return StagingReport(MODE, HOLD, (reason,), 0, 0), None

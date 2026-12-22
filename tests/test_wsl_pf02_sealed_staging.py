@@ -5,6 +5,8 @@ import hashlib
 import os
 import pickle
 import threading
+import struct
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -66,6 +68,9 @@ class MemfdFixture:
         data = bytes(self.memory[fd])
         return data[offset:offset + count]
 
+    def fstat(self, fd):
+        return SimpleNamespace(st_dev=1, st_ino=fd, st_size=len(self.memory[fd]))
+
     def close(self, fd):
         self.closed.append(fd)
 
@@ -79,6 +84,34 @@ def small_fixture():
     return specs, rows
 
 
+def full_fixture():
+    rows = []
+    for index, spec in enumerate(diagnostic.PROFILE):
+        if spec.kind == "PY_SOURCE":
+            data = f"fixture = {index}\n".encode()
+        else:
+            header = bytearray(64)
+            header[:7] = b"\x7fELF\x02\x01\x01"
+            struct.pack_into("<HHI", header, 16, 3, 62, 1)
+            data = bytes(header) + bytes([index])
+        rows.append(staging.AuthorizedBytes(replace(spec, size=len(data),
+                            sha256=hashlib.sha256(data).hexdigest()), data))
+    return tuple(rows)
+
+
+class MockTrustedPort(staging.TrustedStagingPort):
+    def __init__(self, action=None):
+        super().__init__()
+        self.action = action
+        self.calls = 0
+
+    def _accept_profile(self):
+        self.calls += 1
+        if self.action is not None:
+            return self.action()
+        return staging.TransferStatus.ACCEPTED_DIAGNOSTIC_ONLY
+
+
 class SealedStagingTests(unittest.TestCase):
     def run_with_fake(self, rows, fake, expected_profile=None, **patches):
         profile = tuple(row.profile_object for row in rows) if expected_profile is None else expected_profile
@@ -90,6 +123,7 @@ class SealedStagingTests(unittest.TestCase):
                  patch.object(staging.os, "pwrite", fake.pwrite, create=True),
                  patch.object(staging.os, "pread", fake.pread, create=True),
                  patch.object(staging.os, "close", fake.close),
+                 patch.object(staging.os, "fstat", fake.fstat),
                  patch.object(staging, "_fcntl_module", return_value=fake.fcntl)]
         stack.extend(patch.object(staging.os, name, value) for name, value in patches.items())
         for item in stack:
@@ -323,6 +357,218 @@ class SealedStagingTests(unittest.TestCase):
         self.assertEqual(report.status, staging.HOLD)
         self.assertIsNone(owner)
         self.assertEqual(fake.create_count, 0)
+
+    def test_transfer_exact_profile_one_shot(self):
+        rows = full_fixture()
+        fake = MemfdFixture()
+        report, owner = self.run_with_fake(rows, fake)
+        self.assertEqual(report.status, staging.STAGED)
+        port = MockTrustedPort()
+        result = owner.transfer(port)
+        self.assertIs(result.status, staging.TransferStatus.ACCEPTED_DIAGNOSTIC_ONLY)
+        self.assertEqual(result.cleanup, "RECIPIENT_OWNS")
+        self.assertEqual([(b.fd, b.profile, b.target) for b in port._bindings],
+                         [(20+i, row.profile_object, row.profile_object.path) for i, row in enumerate(rows)])
+        self.assertEqual(owner._bindings, [])
+        self.assertFalse(owner.close())
+        self.assertIs(owner.transfer(port).status, staging.TransferStatus.HOLD)
+        self.assertIs(owner.transfer(MockTrustedPort()).status, staging.TransferStatus.HOLD)
+        self.assertEqual(port.calls, 1)
+        self.assertEqual(fake.closed, [])
+        for reproduce in (copy.copy, copy.deepcopy, pickle.dumps):
+            with self.assertRaises(TypeError):
+                reproduce(port)
+        self.assertTrue(port.close())
+        self.assertTrue(port.close())
+        self.assertEqual(fake.closed, list(range(20, 33)))
+
+    def test_transfer_mismatch_never_exposes_batch(self):
+        rows = full_fixture()
+        for fault in ("target", "hash", "seal", "size", "identity", "profile"):
+            with self.subTest(fault=fault):
+                fake = MemfdFixture()
+                report, owner = self.run_with_fake(rows, fake)
+                self.assertEqual(report.status, staging.STAGED)
+                if fault == "target":
+                    owner._bindings[0] = replace(owner._bindings[0], target="/wrong")
+                elif fault == "hash":
+                    fake.memory[20][0] ^= 1
+                elif fault == "seal":
+                    fake.fcntl.seals[20] = 0
+                elif fault == "size":
+                    fake.memory[20].append(0)
+                elif fault == "identity":
+                    owner._bindings[0] = replace(owner._bindings[0], identity=(1, 999))
+                else:
+                    owner._bindings[0] = replace(owner._bindings[0], profile=rows[1].profile_object)
+                port = MockTrustedPort()
+                result = owner.transfer(port)
+                self.assertIs(result.status, staging.TransferStatus.HOLD)
+                self.assertEqual(port.calls, 0)
+                self.assertEqual(port._bindings, [])
+                self.assertEqual(fake.closed, list(range(21 if fault == "identity" else 20, 33)))
+                self.assertEqual(owner.close(), fault != "identity")
+                self.assertIs(owner.transfer(port).status, staging.TransferStatus.HOLD)
+
+    def test_recipient_failure_and_uncertainty_are_terminal(self):
+        rows = full_fixture()
+        def fail():
+            raise OSError("synthetic recipient uncertain")
+        for action in (lambda: staging.TransferStatus.HOLD, lambda: True, fail):
+            with self.subTest(action=action):
+                fake = MemfdFixture()
+                _, owner = self.run_with_fake(rows, fake)
+                port = MockTrustedPort(action)
+                result = owner.transfer(port)
+                self.assertIs(result.status, staging.TransferStatus.HOLD)
+                self.assertEqual(result.cleanup, "CLOSED_CLEAN")
+                self.assertEqual(port.calls, 1)
+                self.assertFalse(owner.close())
+                self.assertTrue(port.close())
+                self.assertEqual(fake.closed, list(range(20, 33)))
+                self.assertIs(owner.transfer(port).status, staging.TransferStatus.HOLD)
+
+    def test_recipient_uncertain_cleanup_sticky(self):
+        rows = full_fixture()
+        fake = MemfdFixture()
+        _, owner = self.run_with_fake(rows, fake)
+        port = MockTrustedPort(lambda: staging.TransferStatus.HOLD)
+        attempts = []
+        def close(fd):
+            attempts.append(fd)
+            if fd == 20:
+                raise OSError("uncertain cleanup")
+        with patch.object(staging.os, "close", side_effect=close):
+            result = owner.transfer(port)
+            self.assertIs(result.status, staging.TransferStatus.HOLD)
+            self.assertEqual(result.cleanup, "CLOSED_UNCERTAIN")
+            self.assertFalse(port.close())
+            self.assertFalse(owner.close())
+            self.assertIs(owner.transfer(port).status, staging.TransferStatus.HOLD)
+            self.assertEqual(attempts, list(range(20, 33)))
+
+    def test_closed_or_untyped_recipient_and_closed_source_refused(self):
+        rows = full_fixture()
+        for target in (object(), MockTrustedPort()):
+            fake = MemfdFixture()
+            _, owner = self.run_with_fake(rows, fake)
+            if isinstance(target, MockTrustedPort):
+                self.assertTrue(target.close())
+            self.assertIs(owner.transfer(target).status, staging.TransferStatus.HOLD)
+            self.assertEqual(fake.closed, list(range(20, 33)))
+            self.assertIs(owner.transfer(MockTrustedPort()).status, staging.TransferStatus.HOLD)
+        fake = MemfdFixture()
+        _, owner = self.run_with_fake(rows, fake)
+        self.assertTrue(owner.close())
+        self.assertIs(owner.transfer(MockTrustedPort()).status, staging.TransferStatus.HOLD)
+        self.assertEqual(fake.closed, list(range(20, 33)))
+
+    def test_close_wins_concurrent_transfer(self):
+        rows = full_fixture()
+        fake = MemfdFixture()
+        entered, release, waiting = threading.Event(), threading.Event(), threading.Event()
+        class ObservedLock:
+            def __init__(self):
+                self.lock = threading.RLock()
+            def __enter__(self):
+                if threading.current_thread().name == "transfer":
+                    waiting.set()
+                self.lock.acquire()
+                return self
+            def __exit__(self, *exc):
+                self.lock.release()
+        with patch.object(staging, "Lock", ObservedLock):
+            _, owner = self.run_with_fake(rows, fake)
+        port = MockTrustedPort()
+        results = {}
+        def close(fd):
+            fake.close(fd)
+            if fd == 20:
+                entered.set()
+                if not release.wait(5):
+                    raise AssertionError("fixture timeout")
+        closer = threading.Thread(target=lambda: results.update(close=owner.close()))
+        transfer = threading.Thread(name="transfer", target=lambda: results.update(transfer=owner.transfer(port)))
+        with patch.object(staging.os, "close", side_effect=close):
+            closer.start()
+            try:
+                self.assertTrue(entered.wait(5))
+                transfer.start()
+                self.assertTrue(waiting.wait(5))
+                self.assertEqual(results, {})
+                self.assertEqual(port.calls, 0)
+            finally:
+                release.set()
+                for thread in (closer, transfer):
+                    if thread.ident is not None:
+                        thread.join(5)
+        self.assertFalse(any(thread.is_alive() for thread in (closer, transfer)))
+        self.assertTrue(results["close"])
+        self.assertIs(results["transfer"].status, staging.TransferStatus.HOLD)
+        self.assertEqual(port.calls, 0)
+        self.assertEqual(fake.closed, list(range(20, 33)))
+
+    def test_recipient_interruption_cleans_without_replay(self):
+        rows = full_fixture()
+        fake = MemfdFixture()
+        _, owner = self.run_with_fake(rows, fake)
+        def interrupt():
+            raise KeyboardInterrupt
+        port = MockTrustedPort(interrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            owner.transfer(port)
+        self.assertFalse(owner.close())
+        self.assertTrue(port.close())
+        self.assertEqual(fake.closed, list(range(20, 33)))
+        self.assertIs(owner.transfer(port).status, staging.TransferStatus.HOLD)
+
+    def test_concurrent_transfer_close_and_replay_serialized(self):
+        rows = full_fixture()
+        fake = MemfdFixture()
+        entered, release = threading.Event(), threading.Event()
+        waiting = {name: threading.Event() for name in ("close", "replay")}
+        class ObservedLock:
+            def __init__(self):
+                self.lock = threading.RLock()
+            def __enter__(self):
+                event = waiting.get(threading.current_thread().name)
+                if event is not None:
+                    event.set()
+                self.lock.acquire()
+                return self
+            def __exit__(self, *exc):
+                self.lock.release()
+        with patch.object(staging, "Lock", ObservedLock):
+            _, owner = self.run_with_fake(rows, fake)
+        def accept():
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError("fixture timeout")
+            return staging.TransferStatus.ACCEPTED_DIAGNOSTIC_ONLY
+        port = MockTrustedPort(accept)
+        results = {}
+        transfer = threading.Thread(target=lambda: results.update(transfer=owner.transfer(port)))
+        closer = threading.Thread(name="close", target=lambda: results.update(close=owner.close()))
+        replay = threading.Thread(name="replay", target=lambda: results.update(replay=owner.transfer(MockTrustedPort())))
+        transfer.start()
+        try:
+            self.assertTrue(entered.wait(5))
+            closer.start()
+            replay.start()
+            self.assertTrue(all(event.wait(5) for event in waiting.values()))
+            self.assertEqual(results, {})
+            self.assertEqual(fake.closed, [])
+        finally:
+            release.set()
+            for thread in (transfer, closer, replay):
+                if thread.ident is not None:
+                    thread.join(5)
+        self.assertFalse(any(thread.is_alive() for thread in (transfer, closer, replay)))
+        self.assertIs(results["transfer"].status, staging.TransferStatus.ACCEPTED_DIAGNOSTIC_ONLY)
+        self.assertFalse(results["close"])
+        self.assertIs(results["replay"].status, staging.TransferStatus.HOLD)
+        self.assertTrue(port.close())
+        self.assertEqual(fake.closed, list(range(20, 33)))
 
 
 if __name__ == "__main__":

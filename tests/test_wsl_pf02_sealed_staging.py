@@ -1,7 +1,10 @@
 """Portable mocked tests for NZ-069; no POSIX runtime is started."""
 from dataclasses import replace
+import copy
 import hashlib
 import os
+import pickle
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -168,6 +171,136 @@ class SealedStagingTests(unittest.TestCase):
         self.assertEqual(report.status, staging.STAGED)
         with patch.object(staging.os, "close", side_effect=OSError("close uncertain")):
             self.assertFalse(owner.close())
+
+    def test_owner_close_uncertain_is_sticky_and_never_retried(self):
+        _, rows = small_fixture()
+        fake = MemfdFixture()
+        report, owner = self.run_with_fake(rows, fake)
+        self.assertEqual(report.status, staging.STAGED)
+        attempts = []
+        def close(fd):
+            attempts.append(fd)
+            if fd == 20:
+                raise OSError("synthetic close uncertain")
+        with patch.object(staging.os, "close", side_effect=close):
+            self.assertFalse(owner.close())
+            self.assertFalse(owner.close())
+            self.assertEqual(attempts, [20, 21])
+            with self.assertRaisesRegex(RuntimeError, "staging_owner_closed"):
+                owner.__enter__()
+            with self.assertRaisesRegex(OSError, "staging_cleanup_uncertain"):
+                owner.__exit__(None, None, None)
+            self.assertEqual(attempts, [20, 21])
+
+    def test_owner_copy_deepcopy_pickle_refused_without_effect(self):
+        _, rows = small_fixture()
+        fake = MemfdFixture()
+        report, owner = self.run_with_fake(rows, fake)
+        self.assertEqual(report.status, staging.STAGED)
+        for reproduce in (copy.copy, copy.deepcopy,
+                          lambda obj: pickle.dumps(obj, protocol=0),
+                          lambda obj: pickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL)):
+            with self.subTest(reproduce=reproduce):
+                with self.assertRaises(TypeError):
+                    reproduce(owner)
+                self.assertEqual(fake.closed, [])
+        self.assertTrue(owner.close())
+        self.assertTrue(owner.close())
+        self.assertEqual(fake.closed, [20, 21])
+
+    def test_context_manager_cleanup_failure_sticky(self):
+        _, rows = small_fixture()
+        fake = MemfdFixture()
+        report, owner = self.run_with_fake(rows, fake)
+        self.assertEqual(report.status, staging.STAGED)
+        with patch.object(staging.os, "close", side_effect=OSError("uncertain")) as close:
+            with self.assertRaisesRegex(OSError, "staging_cleanup_uncertain"):
+                with owner as entered:
+                    self.assertIs(entered, owner)
+            self.assertFalse(owner.close())
+            self.assertEqual([call.args[0] for call in close.call_args_list], [20, 21])
+
+    def test_owner_interrupted_cleanup_latches_uncertainty(self):
+        _, rows = small_fixture()
+        fake = MemfdFixture()
+        report, owner = self.run_with_fake(rows, fake)
+        self.assertEqual(report.status, staging.STAGED)
+        with patch.object(staging.os, "close", side_effect=KeyboardInterrupt) as close:
+            with self.assertRaises(KeyboardInterrupt):
+                owner.close()
+            self.assertFalse(owner.close())
+            close.assert_called_once_with(20)
+
+    def test_owner_concurrent_close_clean_and_uncertain(self):
+        _, rows = small_fixture()
+        for uncertain in (False, True):
+            with self.subTest(uncertain=uncertain):
+                # Observe second entry to the lock while the first caller is
+                # blocked in fake close. No timing/sleep-based race oracle.
+                second_waiting = threading.Event()
+                in_close = threading.Event()
+                release = threading.Event()
+                second_done = threading.Event()
+                results = {}
+                errors = []
+                attempts = []
+
+                class ObservedLock:
+                    def __init__(self):
+                        self.lock = threading.Lock()
+                    def __enter__(self):
+                        if threading.current_thread().name == "nz077-second":
+                            second_waiting.set()
+                        self.lock.acquire()
+                        return self
+                    def __exit__(self, *exc):
+                        self.lock.release()
+
+                fake = MemfdFixture()
+                with patch.object(staging, "Lock", ObservedLock):
+                    report, owner = self.run_with_fake(rows, fake)
+                self.assertEqual(report.status, staging.STAGED)
+
+                def close(fd):
+                    attempts.append(fd)
+                    if fd == 20:
+                        in_close.set()
+                        if not release.wait(5):
+                            raise AssertionError("fixture release timeout")
+                        if uncertain:
+                            raise OSError("synthetic uncertain close")
+
+                def caller(label):
+                    try:
+                        results[label] = owner.close()
+                    except BaseException as exc:
+                        errors.append(exc)
+                    finally:
+                        if label == "second":
+                            second_done.set()
+
+                first = threading.Thread(target=caller, args=("first",), name="nz077-first")
+                second = threading.Thread(target=caller, args=("second",), name="nz077-second")
+                with patch.object(staging.os, "close", side_effect=close):
+                    first.start()
+                    try:
+                        self.assertTrue(in_close.wait(5))
+                        second.start()
+                        self.assertTrue(second_waiting.wait(5))
+                        self.assertFalse(second_done.is_set())
+                        self.assertEqual(attempts, [20])
+                    finally:
+                        release.set()
+                        first.join(5)
+                        if second.ident is not None:
+                            second.join(5)
+                    self.assertFalse(first.is_alive())
+                    self.assertFalse(second.is_alive())
+                    self.assertEqual(errors, [])
+                    self.assertEqual(results, {"first": not uncertain, "second": not uncertain})
+                    self.assertEqual(attempts, [20, 21])
+                    self.assertEqual(owner.close(), not uncertain)
+                    self.assertEqual(attempts, [20, 21])
 
     def test_unsupported_windows_or_missing_api_has_no_positive_path(self):
         _, rows = small_fixture()

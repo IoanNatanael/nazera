@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import hashlib
 import importlib
 import os
+from threading import Lock
 
 from tools import wsl_pf02_diagnostic as diagnostic
 
@@ -122,38 +123,67 @@ def _readback(fd, expected):
 
 
 class _SealedMemfdOwner:
-    """Unique diagnostic owner.  Deliberately offers no descriptor accessor."""
-    __slots__ = ("_fds", "_closed")
+    """Single in-process owner; no descriptor accessor or transferable state."""
+    __slots__ = ("_fds", "_state", "_lock")
 
     def __init__(self, fds):
         self._fds = list(fds)
-        self._closed = False
+        self._state = "OPEN"
+        self._lock = Lock()
+
+    def __copy__(self):
+        raise TypeError("staging_owner_not_copyable")
+
+    def __deepcopy__(self, memo):
+        raise TypeError("staging_owner_not_copyable")
+
+    def __reduce__(self):
+        raise TypeError("staging_owner_not_serializable")
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("staging_owner_not_serializable")
+
+    def __getstate__(self):
+        raise TypeError("staging_owner_not_serializable")
+
+    def __setstate__(self, state):
+        raise TypeError("staging_owner_not_serializable")
 
     def close(self):
-        if self._closed:
-            return True
-        clean = True
-        for fd in self._fds:
-            if fd is None:
-                continue
+        # Serialize transition, OS attempts and terminal result together.
+        # Never retry a numeric FD after an uncertain close: it may be reused.
+        with self._lock:
+            if self._state != "OPEN":
+                return self._state == "CLOSED_CLEAN"
+            clean = True
+            completed = False
             try:
-                os.close(fd)
-            except OSError:
-                clean = False
-        self._fds.clear()
-        self._closed = True
-        return clean
+                self._state = "CLOSING"
+                for fd in self._fds:
+                    if fd is None:
+                        continue
+                    try:
+                        if os.close(fd) is not None:
+                            clean = False
+                    except Exception:
+                        clean = False
+                completed = True
+            finally:
+                # Also latch uncertainty if interrupted before the loop finishes.
+                self._fds.clear()
+                self._state = "CLOSED_CLEAN" if clean and completed else "CLOSED_UNCERTAIN"
+            return self._state == "CLOSED_CLEAN"
 
     def __enter__(self):
-        if self._closed:
-            raise RuntimeError("staging_owner_closed")
-        return self
+        with self._lock:
+            if self._state != "OPEN":
+                raise RuntimeError("staging_owner_closed")
+            return self
 
     def __exit__(self, exc_type, exc, tb):
         if not self.close():
             raise OSError("staging_cleanup_uncertain")
         return False
-
 
 def stage_authorized_bytes(rows):
     """Seal the exact fixed-profile byte set; never reads source paths.
@@ -198,4 +228,3 @@ def stage_authorized_bytes(rows):
                 clean = False
         reason = "staging_or_cleanup_uncertain" if not clean else "staging_primitive_or_readback_failed"
         return StagingReport(MODE, HOLD, (reason,), 0, 0), None
-

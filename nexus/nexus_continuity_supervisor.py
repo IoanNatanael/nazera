@@ -592,6 +592,14 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                                      'Arhivarea nu confirmă primirea. Reemiterea necesită ID nou și supersedes. '
                                      'Directive operaționale disponibile: operational_directives cu WAIT_FOR_REPORT, RESUME_COMMUNICATION, '
                                      'CONTINUE_INDEPENDENT, REFRESH_CODEX. Dacă proiectul este terminat, roadmap_complete: true.')
+                        if store.get_setting('coord_advisory_brief', '1') == '1':
+                            try:
+                                from nexus_decision_advisory import build_coordinator_predecision_brief
+                                brief = build_coordinator_predecision_brief(ap, topic=reason or 'continuity')
+                                if brief:
+                                    lines.append(brief)
+                            except Exception:
+                                pass
                         rid='SYNC-'+uuid.uuid4().hex
                         report=dict(id=rid,text='\n'.join(lines),mission_ids=[],ts=now,
                                     authority_hash=store.get_setting('coordinator_last_hash',''),

@@ -8,10 +8,76 @@ from aml.provider_budget import ProbeBudget, default_budget_path, PROBE_NAMES, m
 ROOT=Path(__file__).resolve().parent
 LAB = ROOT / 'NX_E8_live'
 MODELS={'nemotron':('NVIDIA_API_KEY','https://integrate.api.nvidia.com/v1/chat/completions'),
+        'nvidia/nemotron-3.5-super-vl-120b-a12b':('NVIDIA_API_KEY','https://integrate.api.nvidia.com/v1/chat/completions'),
+        'poolside/laguna-xs-2.1':('NVIDIA_API_KEY','https://integrate.api.nvidia.com/v1/chat/completions'),
+        'nvidia/nemotron-3.5-lightning-30b-a3b':('NVIDIA_API_KEY','https://integrate.api.nvidia.com/v1/chat/completions'),
         'gemini-3.5-flash-lite':('GEMINI_API_KEY','https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'),
-        'gemini-3.8-flash':('GEMINI_API_KEY','https://generativelanguage.googleapis.com/v1beta/openai/chat/completions')}
+        'gemini-3.1-flash-lite':('GEMINI_API_KEY','https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'),
+        'gemini-3.8-flash':('GEMINI_API_KEY','https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'),
+        'openai/gpt-oss-120b':('GROQ_API_KEY','https://api.groq.com/openai/v1/chat/completions'),
+        'qwen/qwen3.8-27b':('GROQ_API_KEY','https://api.groq.com/openai/v1/chat/completions')}
 MODELS['gemini-4-hydrogen'] = MODELS['gemini-3.8-flash']
 MODELS['gemini-auto'] = MODELS['gemini-3.8-flash']
+
+MODEL_FAMILIES={
+    'gemini-3.1-flash-lite':'gemini',
+    'gemini-3.5-flash-lite':'gemini',
+    'gemini-3.8-flash':'gemini',
+    'gemini-4-hydrogen':'gemini',
+    'gemini-auto':'gemini',
+    'nemotron':'nvidia',
+    'nvidia/nemotron-3.5-super-vl-120b-a12b':'nvidia',
+    'nvidia/nemotron-3.5-lightning-30b-a3b':'nvidia',
+    'poolside/laguna-xs-2.1':'poolside',
+    'openai/gpt-oss-120b':'openai_oss',
+    'qwen/qwen3.8-27b':'qwen',
+}
+CASCADE_ORDER=(
+    'gemini-3.1-flash-lite',
+    'gemini-3.5-flash-lite',
+    'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    'poolside/laguna-xs-2.1',
+    'openai/gpt-oss-120b',
+    'nvidia/nemotron-3.5-lightning-30b-a3b',
+)
+MAX_ESCALATION_TOKENS=4500
+
+
+def select_cross_family_pair(primary_model=None, excluded=()):
+    """Select (step1_model, step2_model) from distinct model families for 2-step cascade."""
+    blocked = set(excluded or ())
+    candidates = [m for m in CASCADE_ORDER if m in MODELS and m not in blocked]
+    if primary_model and primary_model in MODELS and primary_model not in blocked:
+        step1 = primary_model
+    elif candidates:
+        step1 = candidates[0]
+    else:
+        return None, None
+    fam1 = MODEL_FAMILIES.get(step1, step1)
+    step2 = next((m for m in candidates if m != step1 and MODEL_FAMILIES.get(m, m) != fam1), None)
+    return step1, step2
+
+
+def run_cross_family_with_gate(primary_fn, escalate_fn, gate_fn, *, primary_model='gemini-3.1-flash-lite',
+                               max_escalation_tokens=MAX_ESCALATION_TOKENS, excluded=()):
+    """Run Step 1 + deterministic test gate; escalate at most once to a different family on failure."""
+    step1, step2 = select_cross_family_pair(primary_model, excluded=excluded)
+    if step1 is None:
+        return {'ok': False, 'steps': 0, 'escalate_to_next_executor': True, 'reason': 'NO_ELIGIBLE_MODEL'}
+    res1 = primary_fn(step1)
+    gate1 = gate_fn(res1) if res1.get('ok') else {'ok': False, 'error': res1.get('error', 'PRIMARY_FAILED')}
+    if res1.get('ok') and gate1.get('ok'):
+        return {'ok': True, 'steps': 1, 'model': step1, 'family': MODEL_FAMILIES.get(step1), 'result': res1, 'gate': gate1}
+    if step2 is None:
+        return {'ok': False, 'steps': 1, 'model': step1, 'escalate_to_next_executor': True,
+                'reason': gate1.get('error', 'NO_CROSS_FAMILY_FALLBACK')}
+    compact_error = str(gate1.get('error') or '')[:max_escalation_tokens * 3]
+    res2 = escalate_fn(step2, compact_error=compact_error, max_tokens=max_escalation_tokens)
+    gate2 = gate_fn(res2) if res2.get('ok') else {'ok': False, 'error': res2.get('error', 'ESCALATION_FAILED')}
+    if res2.get('ok') and gate2.get('ok'):
+        return {'ok': True, 'steps': 2, 'model': step2, 'family': MODEL_FAMILIES.get(step2), 'result': res2, 'gate': gate2}
+    return {'ok': False, 'steps': 2, 'primary_model': step1, 'escalation_model': step2,
+            'escalate_to_next_executor': True, 'reason': gate2.get('error', 'GATE_FAILED')}
 
 
 def reserve_route(budget, job, model, body, remaining, reserve, cap):

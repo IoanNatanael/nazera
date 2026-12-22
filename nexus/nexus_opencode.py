@@ -82,15 +82,22 @@ def run_cross_family_with_gate(primary_fn, escalate_fn, gate_fn, *, primary_mode
             'escalate_to_next_executor': True, 'reason': gate2.get('error', 'GATE_FAILED')}
 
 
-def _run_deterministic_gate(gate_cmd, cwd=None, timeout=120):
-    """Execute a deterministic verification command (no shell, no LLM)."""
+def _run_deterministic_gate(gate_cmd, cwd=None, timeout=120, *, sandboxed=True):
+    """Execute a deterministic verification command inside the bwrap sandbox by default."""
     if not isinstance(gate_cmd, (list, tuple)) or not gate_cmd:
         raise ValueError('gate_cmd must be a non-empty argv sequence')
-    proc = subprocess.run(list(gate_cmd), cwd=cwd, capture_output=True, text=True, timeout=timeout, shell=False)
+    argv = list(gate_cmd)
+    if sandboxed:
+        work = Path(cwd).resolve() if cwd else LAB.resolve()
+        argv = sandbox(int(timeout)) + ['--ro-bind', linux(work), '/work', *argv]
+        run_cwd = None
+    else:
+        run_cwd = cwd
+    proc = subprocess.run(argv, cwd=run_cwd, capture_output=True, text=True, timeout=timeout, shell=False)
     if proc.returncode == 0:
-        return {'ok': True, 'returncode': 0}
+        return {'ok': True, 'returncode': 0, 'sandboxed': bool(sandboxed)}
     err = (proc.stderr or proc.stdout or f'exit {proc.returncode}')[-2000:]
-    return {'ok': False, 'returncode': proc.returncode, 'error': err}
+    return {'ok': False, 'returncode': proc.returncode, 'sandboxed': bool(sandboxed), 'error': err}
 
 
 def run_cascade(remaining, reserve, spent=0, *, job=None, cancel=None,
@@ -98,21 +105,28 @@ def run_cascade(remaining, reserve, spent=0, *, job=None, cancel=None,
                 runner_fn=None, max_escalation_tokens=MAX_ESCALATION_TOKENS, excluded=()):
     """Execute OpenCode 2-step cross-family cascade wired to run() and a deterministic gate."""
     exec_run = runner_fn if callable(runner_fn) else run
+    shared_key = (job.get('key') if job and job.get('key') else uuid.uuid4().hex)
+    base_folder = Path(job['folder']) if job and job.get('folder') else (LAB / ('run-' + shared_key[:10]))
     if gate_fn is None:
         if gate_cmd is None:
             raise ValueError('Either gate_cmd or deterministic gate_fn is required')
-        gate_fn = lambda _res: _run_deterministic_gate(gate_cmd, cwd=job.get('folder') if job else None)
+        gate_fn = lambda _res: _run_deterministic_gate(gate_cmd, cwd=base_folder, sandboxed=True)
+
+    def _step_job(step_suffix: str, extra_error: str = ''):
+        step_job = dict(job) if job else {'task': (ROOT / 'qualification' / 'NX-TEST-001.txt').read_text(encoding='utf8')}
+        step_job['key'] = shared_key
+        step_job['folder'] = base_folder.parent / (base_folder.name + step_suffix)
+        if extra_error:
+            base_task = str(step_job.get('task') or '')
+            step_job['task'] = (base_task + '\n\n[GATE_ERROR]:\n' + extra_error)[:max_escalation_tokens * 4]
+        return step_job
 
     def _primary(model):
-        ok = bool(exec_run(model, remaining, reserve, spent=spent, job=job, cancel=cancel))
+        ok = bool(exec_run(model, remaining, reserve, spent=spent, job=_step_job('-s1'), cancel=cancel))
         return {'ok': ok, 'model': model}
 
     def _escalate(model, *, compact_error='', max_tokens=max_escalation_tokens):
-        esc_job = dict(job) if job else None
-        if esc_job is not None and compact_error:
-            base_task = str(esc_job.get('task') or '')
-            esc_job['task'] = (base_task + '\n\n[GATE_ERROR]:\n' + compact_error)[:max_tokens * 4]
-        ok = bool(exec_run(model, remaining, reserve, spent=spent, job=esc_job, cancel=cancel))
+        ok = bool(exec_run(model, remaining, reserve, spent=spent, job=_step_job('-s2', compact_error), cancel=cancel))
         return {'ok': ok, 'model': model}
 
     return run_cross_family_with_gate(

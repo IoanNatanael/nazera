@@ -155,18 +155,41 @@ class NX225CascadeTests(unittest.TestCase):
             )):
                 self.assertEqual(agent_call(b, f'job-{idx}', m, 1000, 100, 0), 'ATTEMPT_RESERVED')
 
-        import sys
-        seen = []
+        from unittest.mock import patch
+        # 1. Sandboxed deterministic gate wraps command in WSL/bwrap by default
+        with patch('nexus_opencode.subprocess.run') as mock_run:
+            mock_run.return_value = SimpleNamespace(returncode=0, stdout='', stderr='')
+            gres = oc._run_deterministic_gate(['/usr/bin/python3', '-m', 'unittest'], cwd=Path(__file__).resolve().parent)
+            self.assertTrue(gres['ok'])
+            self.assertTrue(gres['sandboxed'])
+            argv = mock_run.call_args[0][0]
+            self.assertEqual(argv[0], 'wsl.exe')
+            self.assertIn('bwrap', argv)
+
+        # 2. run_cascade with job=None shares one budget key and uses distinct step folders (-s1, -s2)
+        seen_jobs = []
+        def fake_runner(model, rem, resv, spent=0, *, job=None, cancel=None):
+            seen_jobs.append((model, job['key'], Path(job['folder'])))
+            return True
+        calls = {'n': 0}
+        def two_step_gate(_res):
+            calls['n'] += 1
+            return {'ok': calls['n'] >= 2, 'error': 'FAIL_STEP_1'}
+
         res = oc.run_cascade(
             10, 0,
-            job={'task': 'fix test', 'folder': Path(__file__).resolve().parent},
+            job=None,
             primary_model='gemini-3.1-flash-lite',
-            gate_cmd=[sys.executable, '-c', 'import sys; sys.exit(0)'],
-            runner_fn=lambda model, *a, **kw: (seen.append(model), True)[1],
+            gate_fn=two_step_gate,
+            runner_fn=fake_runner,
         )
         self.assertTrue(res['ok'])
-        self.assertEqual(res['steps'], 1)
-        self.assertEqual(seen, ['gemini-3.1-flash-lite'])
+        self.assertEqual(res['steps'], 2)
+        self.assertEqual(len(seen_jobs), 2)
+        self.assertEqual(seen_jobs[0][1], seen_jobs[1][1])  # same shared budget key
+        self.assertNotEqual(seen_jobs[0][2], seen_jobs[1][2])  # distinct folders (-s1 vs -s2)
+        self.assertTrue(str(seen_jobs[0][2]).endswith('-s1'))
+        self.assertTrue(str(seen_jobs[1][2]).endswith('-s2'))
 
 
 if __name__ == '__main__':

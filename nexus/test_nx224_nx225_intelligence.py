@@ -166,30 +166,38 @@ class NX225CascadeTests(unittest.TestCase):
             self.assertEqual(argv[0], 'wsl.exe')
             self.assertIn('bwrap', argv)
 
-        # 2. run_cascade with job=None shares one budget key and uses distinct step folders (-s1, -s2)
+        # 2. run_cascade with job=None preserves calls/seconds defaults, shares one budget key,
+        # uses distinct step folders (-s1, -s2), and mounts the actual step folder in default gate_cmd
         seen_jobs = []
         def fake_runner(model, rem, resv, spent=0, *, job=None, cancel=None):
-            seen_jobs.append((model, job['key'], Path(job['folder'])))
+            seen_jobs.append((model, job['key'], Path(job['folder']), job['calls'], job['seconds']))
             return True
-        calls = {'n': 0}
-        def two_step_gate(_res):
-            calls['n'] += 1
-            return {'ok': calls['n'] >= 2, 'error': 'FAIL_STEP_1'}
 
-        res = oc.run_cascade(
-            10, 0,
-            job=None,
-            primary_model='gemini-3.1-flash-lite',
-            gate_fn=two_step_gate,
-            runner_fn=fake_runner,
-        )
-        self.assertTrue(res['ok'])
-        self.assertEqual(res['steps'], 2)
-        self.assertEqual(len(seen_jobs), 2)
-        self.assertEqual(seen_jobs[0][1], seen_jobs[1][1])  # same shared budget key
-        self.assertNotEqual(seen_jobs[0][2], seen_jobs[1][2])  # distinct folders (-s1 vs -s2)
-        self.assertTrue(str(seen_jobs[0][2]).endswith('-s1'))
-        self.assertTrue(str(seen_jobs[1][2]).endswith('-s2'))
+        with patch('nexus_opencode.subprocess.run') as mock_run:
+            mock_run.side_effect = [
+                SimpleNamespace(returncode=1, stdout='', stderr='STEP1_ERR'),
+                SimpleNamespace(returncode=0, stdout='', stderr=''),
+            ]
+            res = oc.run_cascade(
+                10, 0,
+                job=None,
+                primary_model='gemini-3.1-flash-lite',
+                gate_cmd=['/usr/bin/python3', '-m', 'unittest'],
+                runner_fn=fake_runner,
+            )
+            self.assertTrue(res['ok'])
+            self.assertEqual(res['steps'], 2)
+            self.assertEqual(len(seen_jobs), 2)
+            self.assertEqual(seen_jobs[0][1], seen_jobs[1][1])  # same shared budget key
+            self.assertNotEqual(seen_jobs[0][2], seen_jobs[1][2])  # distinct folders (-s1 vs -s2)
+            self.assertEqual((seen_jobs[0][3], seen_jobs[0][4]), (20, 600))
+            self.assertTrue(str(seen_jobs[0][2]).endswith('-s1'))
+            self.assertTrue(str(seen_jobs[1][2]).endswith('-s2'))
+            # Verify default gate_cmd mounted -s1 then -s2 (not base_folder)
+            argv1 = mock_run.call_args_list[0][0][0]
+            argv2 = mock_run.call_args_list[1][0][0]
+            self.assertIn(oc.linux(seen_jobs[0][2]), argv1)
+            self.assertIn(oc.linux(seen_jobs[1][2]), argv2)
 
 
 if __name__ == '__main__':

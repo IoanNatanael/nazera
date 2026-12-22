@@ -110,10 +110,19 @@ def run_cascade(remaining, reserve, spent=0, *, job=None, cancel=None,
     if gate_fn is None:
         if gate_cmd is None:
             raise ValueError('Either gate_cmd or deterministic gate_fn is required')
-        gate_fn = lambda _res: _run_deterministic_gate(gate_cmd, cwd=base_folder, sandboxed=True)
+        gate_fn = lambda res: _run_deterministic_gate(gate_cmd, cwd=(res or {}).get('folder') or base_folder, sandboxed=True)
 
     def _step_job(step_suffix: str, extra_error: str = ''):
-        step_job = dict(job) if job else {'task': (ROOT / 'qualification' / 'NX-TEST-001.txt').read_text(encoding='utf8')}
+        if job:
+            step_job = dict(job)
+            step_job.setdefault('calls', 20)
+            step_job.setdefault('seconds', 600)
+        else:
+            step_job = {
+                'calls': 20,
+                'seconds': 600,
+                'task': (ROOT / 'qualification' / 'NX-TEST-001.txt').read_text(encoding='utf8'),
+            }
         step_job['key'] = shared_key
         step_job['folder'] = base_folder.parent / (base_folder.name + step_suffix)
         if extra_error:
@@ -122,12 +131,14 @@ def run_cascade(remaining, reserve, spent=0, *, job=None, cancel=None,
         return step_job
 
     def _primary(model):
-        ok = bool(exec_run(model, remaining, reserve, spent=spent, job=_step_job('-s1'), cancel=cancel))
-        return {'ok': ok, 'model': model}
+        step_job = _step_job('-s1')
+        ok = bool(exec_run(model, remaining, reserve, spent=spent, job=step_job, cancel=cancel))
+        return {'ok': ok, 'model': model, 'folder': step_job['folder']}
 
     def _escalate(model, *, compact_error='', max_tokens=max_escalation_tokens):
-        ok = bool(exec_run(model, remaining, reserve, spent=spent, job=_step_job('-s2', compact_error), cancel=cancel))
-        return {'ok': ok, 'model': model}
+        step_job = _step_job('-s2', compact_error)
+        ok = bool(exec_run(model, remaining, reserve, spent=spent, job=step_job, cancel=cancel))
+        return {'ok': ok, 'model': model, 'folder': step_job['folder']}
 
     return run_cross_family_with_gate(
         _primary,

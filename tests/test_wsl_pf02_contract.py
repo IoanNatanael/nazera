@@ -3,6 +3,8 @@ from dataclasses import replace
 import unittest
 
 from tools.wsb_host_controller import Budget, Fence
+from tools import wsl_pf02_contract as contract
+from tools import wsl_pf02_diagnostic as diagnostic
 from tools.wsl_pf02_contract import (
     Artifact, CHECKS, IndependentLinuxEvidence, Isolation, LinuxReport, Manifest,
     MAX_IO, Mount, NAMESPACES, Namespace, PinnedObject, Plan, Preflight,
@@ -20,6 +22,23 @@ PLAN = Plan(RUN, "runtime-root", "windows-supervisor", "linux-independent", (
     Artifact("lib/base", "DEPENDENCY", "obj-base", "c"*64, 30, ()),
     Artifact("lib/shared", "DEPENDENCY", "obj-shared", "d"*64, 40, ("lib/base",)),
 ))
+CANONICAL = replace(PLAN, layout=contract.PF02_CANONICAL13, artifacts=tuple(sorted(
+    (Artifact(path, contract.CANONICAL_ROLES[kind], "obj:"+str(i), digest, size, deps, kind)
+     for i,(path,size,digest,kind,deps) in enumerate(contract.CANONICAL_PROFILE)), key=lambda a:a.path)))
+
+
+def canonical_layout(plan):
+    if plan.layout != contract.PF02_CANONICAL13:
+        return None
+    # Independent fake observation of the exact five lexical links.
+    links = (contract.Alias("/lib","usr/lib","/usr/lib"),
+        contract.Alias("/lib64/ld-linux-x86-64.so.2","../usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2","/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"),
+        contract.Alias("/usr/bin/true","gnutrue","/usr/bin/gnutrue"),
+        contract.Alias("/usr/lib/x86_64-linux-gnu/libexpat.so.1","libexpat.so.1.11.2","/usr/lib/x86_64-linux-gnu/libexpat.so.1.11.2"),
+        contract.Alias("/usr/lib/x86_64-linux-gnu/libz.so.1","libz.so.1.3.1","/usr/lib/x86_64-linux-gnu/libz.so.1.3.1"))
+    return contract.CanonicalLayout(contract.PF02_CANONICAL13,"root:"+plan.run_id,True,True,links,True)
+
+
 PIDNS = "sandbox-pid"
 DOMAIN = "own-domain"
 INIT = "init-start-identity"
@@ -31,8 +50,11 @@ def manifest(plan=PLAN):
 
 
 def mounts(plan=PLAN):
-    entries = [Mount("FILE", row.object_id, "/runtime/"+row.path, True, 0)
+    canonical=plan.layout == contract.PF02_CANONICAL13
+    entries = [Mount("FILE", row.object_id, ("/" if canonical else "/runtime/")+row.path, True, 0)
                for row in plan.artifacts]
+    if canonical:
+        entries.append(Mount("ROOT","root:"+plan.run_id,"/",True,0))
     entries.extend([Mount("PROC", PIDNS, "/proc", True, 0),
                     Mount("SCRATCH", "scratch:"+RUN, "/scratch", False, SCRATCH_BYTES)])
     return tuple(sorted(entries, key=lambda x:x.target))
@@ -56,14 +78,19 @@ def tree():
     return Tree(DOMAIN, PIDNS, 4321, INIT, 1, True, True, True, True, True, True, 0)
 
 
-def resources():
+def resources(plan=PLAN):
     identities = ("scratch:"+RUN, "mounts:"+RUN, PIDNS, "namespaces:"+RUN,
                   "objects:"+RUN, DOMAIN, "stdio:"+RUN)
-    members = (("scratch:"+RUN,), tuple(x.target for x in mounts()), (PIDNS,),
+    members = (("scratch:"+RUN,), tuple(x.target for x in mounts(plan)), (PIDNS,),
                tuple(x.sandbox_id for x in isolation().namespaces),
-               tuple(x.object_id for x in PLAN.artifacts), (DOMAIN,), ("fd:0","fd:1","fd:2"))
+               tuple(x.object_id for x in plan.artifacts), (DOMAIN,), ("fd:0","fd:1","fd:2"))
+    kinds=RESOURCE_KINDS
+    if plan.layout == contract.PF02_CANONICAL13:
+        kinds += ("root","aliases")
+        identities += ("root:"+RUN,"aliases:"+RUN)
+        members += (("root:"+RUN,),tuple(a.path for a in canonical_layout(plan).aliases))
     return Resources(tuple(Resource(kind, identity, RUN, member, True, 0)
-                           for kind, identity, member in zip(RESOURCE_KINDS, identities, members)),
+                           for kind, identity, member in zip(kinds, identities, members)),
                      True, True, SCRATCH_BYTES, 1024)
 
 
@@ -106,6 +133,7 @@ class Authority:
 class Supervisor:
     def __init__(self, clock, authority):
         self.clock, self.authority = clock, authority
+        self.plan = PLAN
         self.attempts, self.effects = [], []
         self.before_effect = lambda: None
         self.change = lambda receipt: receipt
@@ -118,11 +146,12 @@ class Supervisor:
         self.before_effect()
         if (self.authorized != (request, preflight)
                 or self.authority.live != request.fence or self.effects
-                or request.plan != PLAN or request.fence != FENCE
+                or request.plan != self.plan or request.fence != FENCE
                 or (request.armed_ms, request.work_until_ms, request.cleanup_until_ms,
                     request.deadline_ms, request.io_limit) != (100,170,190,200,MAX_IO)
                 or self.clock.ms >= request.work_until_ms
-                or preflight.manifest != manifest()):
+                or preflight.manifest != manifest(self.plan)
+                or preflight.layout_evidence != canonical_layout(self.plan)):
             raise PermissionError("fake atomic boundary refused")
         # Single fake transition: consume operation slot and record effect.
         started = self.clock.ms
@@ -130,7 +159,8 @@ class Supervisor:
         self.clock.ms += 6 + self.delay
         receipt = SupervisorReceipt(request, preflight, PLAN.supervisor_id,
             started, started+2, started+3, started+6, 10, 0, True, False, 0,
-            True, True, True, 4321, INIT, DOMAIN, PIDNS, b"supervisor-proof")
+            True, True, True, 4321, INIT, DOMAIN, PIDNS, b"supervisor-proof",
+            request.plan.layout == contract.PF02_CANONICAL13)
         self.last = self.change(receipt)
         return self.last
 
@@ -150,7 +180,7 @@ class Linux:
         self.pre_calls.append(request)
         self.clock.ms += self.pre_delay
         self.last_pre = self.pre_change(Preflight(request, PLAN.linux_source_id, self.clock.ms,
-            manifest(request.plan), "pin-token", b"preflight-proof"))
+            manifest(request.plan), "pin-token", b"preflight-proof", canonical_layout(request.plan)))
         return self.last_pre
 
     def observe(self, request, receipt):
@@ -158,7 +188,8 @@ class Linux:
         self.clock.ms += self.obs_delay
         self.last_obs = self.obs_change(LinuxReport(request, receipt, PLAN.linux_source_id,
             self.clock.ms, manifest(request.plan), "pin-token", True, mounts(request.plan),
-            isolation(), tree(), resources(), b"independent-proof"))
+            isolation(), tree(), resources(request.plan), b"independent-proof",
+            canonical_layout(request.plan), request.plan.layout == contract.PF02_CANONICAL13))
         return self.last_obs
 
 
@@ -483,6 +514,130 @@ class ContractTests(unittest.TestCase):
             self.supervisor.change = lambda r: replace(r,**fields)
             self.assert_hold(self.run_plan())
             self.assertFalse(self.linux.obs_calls)
+
+    def canonical_run(self):
+        self.supervisor.plan=CANONICAL
+        return self.run_plan(CANONICAL)
+
+    def test_canonical_profile_concordance_and_exact_roles(self):
+        expected=tuple((row.path[1:],row.size,row.sha256,row.kind,
+                        tuple(dep[1:] for dep in diagnostic._OBSERVED_EDGES[row.path]))
+                       for row in diagnostic.PROFILE)
+        self.assertEqual(contract.CANONICAL_PROFILE,expected)
+        self.assertEqual(len(expected),13)
+        self.assertEqual(sorted(a.kind for a in CANONICAL.artifacts if a.kind!="DEPENDENCY"),["CLI","PYTHON"])
+        self.assertEqual({(a.path,a.resolved_target) for a in contract.CANONICAL_ALIASES},
+                         set(diagnostic.OBSERVED_ALIASES))
+        import posixpath
+        for a in contract.CANONICAL_ALIASES:
+            self.assertFalse(a.relative_target.startswith("/"))
+            self.assertEqual(posixpath.normpath(posixpath.join(posixpath.dirname(a.path),a.relative_target)),a.resolved_target)
+
+    def test_canonical_full_synthetic_layout(self):
+        result=self.canonical_run()
+        self.assertEqual(result["verdict"],"PASS_SYNTHETIC")
+        self.assertEqual(result["native_admission"],"NO_NATIVE_ADMISSION")
+        self.assertEqual(result["checks"],dict.fromkeys(CHECKS,"PASS"))
+        self.assertEqual(len(self.linux.last_obs.mounts),16)
+        self.assertEqual(self.linux.last_obs.mounts[0],Mount("ROOT","root:"+RUN,"/",True,0))
+        self.assertEqual(len(self.linux.last_obs.resources.rows),9)
+        self.assertEqual(len(self.linux.last_obs.layout_evidence.aliases),5)
+
+    def test_canonical_wrong_manifest_fields_zero_effect(self):
+        rows=CANONICAL.artifacts
+        altered=({"sha256":"0"*64},{"size":rows[0].size+1},{"path":"bin/alternative"},
+                 {"kind":"PYTHON"},{"profile_kind":"ELF_DEP"},{"dependencies":()},
+                 {"object_id":rows[1].object_id},{"object_id":"root:"+RUN})
+        variants=[rows[:-1],rows+(replace(rows[0],path="usr/bin/extra"),),
+                  tuple(reversed(rows))]
+        variants.extend((replace(rows[0],**fields),)+rows[1:] for fields in altered)
+        for value in variants:
+            self.reset()
+            self.assert_hold(self.run_plan(replace(CANONICAL,artifacts=value)),"O2")
+            self.assertFalse(self.supervisor.attempts)
+            self.assertFalse(self.authority.claims)
+
+    def test_canonical_wrong_layout_or_stale_preflight_zero_effect(self):
+        for layout in ("custom",None,contract.LEGACY_LAYOUT):
+            self.reset()
+            self.assert_hold(self.run_plan(replace(CANONICAL,layout=layout)),"O2")
+            self.assertFalse(self.supervisor.attempts)
+        self.reset()
+        self.linux.pre_change=lambda p:replace(p,request=replace(p.request,plan=PLAN))
+        self.assert_hold(self.canonical_run(),"O2")
+        self.assertFalse(self.supervisor.attempts)
+
+    def test_canonical_preflight_alias_root_and_missing_evidence(self):
+        good=canonical_layout(CANONICAL)
+        for evidence in (None,replace(good,minimal_root=False),replace(good,read_only_root=False),
+                         replace(good,root_mount_id="root:stale"),
+                         replace(good,alias_enumeration_complete=False),
+                         replace(good,aliases=good.aliases[:-1]),
+                         replace(good,aliases=good.aliases+(good.aliases[0],)),
+                         replace(good,aliases=(replace(good.aliases[0],relative_target="../../host"),)+good.aliases[1:]),
+                         replace(good,aliases=(replace(good.aliases[0],resolved_target="/wrong"),)+good.aliases[1:])):
+            self.reset()
+            self.linux.pre_change=lambda p:replace(p,layout_evidence=evidence)
+            self.assert_hold(self.canonical_run(),"O2")
+            self.assertFalse(self.supervisor.attempts)
+
+    def test_canonical_observation_stale_mutated_and_incomplete_layout(self):
+        good=canonical_layout(CANONICAL)
+        for fields in ({"layout_evidence":None},{"layout_maintained_through_exit":False},
+                       {"layout_evidence":replace(good,root_mount_id="root:stale")},
+                       {"layout_evidence":replace(good,aliases=good.aliases[:-1])},
+                       {"layout_evidence":replace(good,aliases=(replace(good.aliases[0],relative_target="/usr/lib"),)+good.aliases[1:])},
+                       {"pin_token":"stale"}):
+            self.reset()
+            self.linux.obs_change=lambda o:replace(o,**fields)
+            self.assert_hold(self.canonical_run(),"O2")
+        self.reset()
+        self.linux.obs_change=lambda o:replace(o,request=replace(o.request,plan=PLAN))
+        self.assert_hold(self.canonical_run())
+        self.reset()
+        self.linux.obs_change=lambda o:replace(o,manifest=replace(o.manifest,
+            objects=(replace(o.manifest.objects[0],artifact=replace(o.manifest.objects[0].artifact,sha256="0"*64)),)+o.manifest.objects[1:]))
+        self.assert_hold(self.canonical_run(),"O2")
+
+    def test_canonical_exact_mounts_and_root(self):
+        good=mounts(CANONICAL)
+        for value in (good[1:],(replace(good[0],read_only=False),)+good[1:],
+                      (replace(good[0],source_id="host"),)+good[1:],
+                      good+(Mount("FILE","unexpected","/host",True,0),),
+                      tuple(replace(x,target="/runtime"+x.target) if x.kind=="FILE" else x for x in good)):
+            self.reset()
+            self.linux.obs_change=lambda o:replace(o,mounts=value)
+            self.assert_hold(self.canonical_run(),"O2")
+
+    def test_canonical_root_alias_cleanup_and_o4_dependency(self):
+        good=resources(CANONICAL)
+        for value in (good.rows[:-1],good.rows[:-2]+(replace(good.rows[-2],released=False),good.rows[-1]),
+                      good.rows[:-1]+(replace(good.rows[-1],members=good.rows[-1].members[:-1]),),
+                      good.rows[:-1]+(replace(good.rows[-1],remaining=1),),
+                      good.rows[:1]+(replace(good.rows[1],members=good.rows[1].members[1:]),)+good.rows[2:]):
+            self.reset()
+            self.linux.obs_change=lambda o:replace(o,resources=replace(o.resources,rows=value))
+            self.assert_hold(self.canonical_run(),"O5")
+        self.reset()
+        self.linux.obs_change=lambda o:replace(o,tree=replace(o.tree,remaining=1))
+        self.assert_hold(self.canonical_run(),"O5")
+
+    def test_canonical_missing_pre_runtime_layout_enforcement(self):
+        self.supervisor.change=lambda receipt:replace(receipt,layout_enforced_before_runtime=False)
+        self.assert_hold(self.canonical_run(),"O2")
+        self.assertFalse(self.linux.obs_calls)
+
+    def test_canonical_existing_deadline_fence_and_namespace_still_enforced(self):
+        self.supervisor.before_effect=lambda:setattr(self.authority,"live",None)
+        self.assert_hold(self.canonical_run(),"O6")
+        self.assertFalse(self.supervisor.effects)
+        self.reset()
+        self.supervisor.before_effect=lambda:setattr(self.clock,"ms",170)
+        self.assert_hold(self.canonical_run(),"O6")
+        self.assertFalse(self.supervisor.effects)
+        self.reset()
+        self.linux.obs_change=lambda o:replace(o,isolation=replace(o.isolation,uid=0))
+        self.assert_hold(self.canonical_run(),"O3")
 
 
 if __name__ == "__main__":

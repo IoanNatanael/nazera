@@ -15,7 +15,8 @@ import struct
 import sys
 from contextlib import ExitStack
 
-from tools.wsl_pf02_contract import Artifact, MAX_ENTRIES, SCRATCH_BYTES
+from tools.wsl_pf02_contract import (Artifact, MAX_ENTRIES, SCRATCH_BYTES,
+    PF02_CANONICAL13, CANONICAL_ALIASES, CANONICAL_PROFILE, Alias)
 
 
 MODE = "PF02_DIAGNOSTIC_ONLY"
@@ -101,6 +102,12 @@ class CompatibilityPlan:
     authority: str
     verifier: str
     native_admission: str
+    canonical_layout: str = PF02_CANONICAL13
+    canonical_artifacts: tuple[Artifact, ...] = ()
+    canonical_mount_targets: tuple[tuple[str, str], ...] = ()
+    canonical_alias_candidates: tuple[Alias, ...] = ()
+    canonical_root_read_only_required: bool = True
+    canonical_status: str = "HOLD"
 
 
 @dataclass(frozen=True)
@@ -355,8 +362,21 @@ def _compatibility(specs, observations):
              row.size, tuple(dep[1:] for dep in _OBSERVED_EDGES[row.path]))
              for row, spec in zip(observations, PROFILE)), key=lambda row:row.path))
         targets = tuple((row.path, "/runtime/"+row.path) for row in artifacts)
+    canonical = ()
+    canonical_targets = ()
+    # Compare complete fixed profile/edges before displaying the alternative;
+    # never construct a Plan, authenticate an alias, or infer closure.
+    concordant = tuple((row.path[1:], row.size, row.sha256, row.kind,
+                       tuple(dep[1:] for dep in _OBSERVED_EDGES[row.path]))
+                      for row in PROFILE) == CANONICAL_PROFILE
+    if matched and concordant:
+        kinds = {row.path[1:]: row.kind for row in PROFILE}
+        canonical = tuple(Artifact(row.path, row.kind, row.object_id, row.sha256,
+                         row.size, row.dependencies, kinds[row.path]) for row in artifacts)
+        canonical_targets = tuple((row.path, "/" + row.path) for row in canonical)
     blockers = (
         "UNAUTHENTICATED_OBSERVED_PROFILE",
+        "CANONICAL13_SYNTHETIC_LAYOUT_ONLY_GNUTRUE_DIAGNOSTIC_PYTHON_UNQUALIFIED",
         "PT_INTERP_ABSOLUTE_LIB64_NOT_IN_RUNTIME_LAYOUT",
         "SONAME_AND_TRUE_ALIASES_UNRESOLVED",
         "PYTHON_STDLIB_PREFIX_AND_ABSOLUTE_LAYOUT_UNRESOLVED",
@@ -369,7 +389,9 @@ def _compatibility(specs, observations):
     if not matched:
         blockers = ("PROFILE_INCOMPLETE_OR_MISMATCH",) + blockers
     return CompatibilityPlan("HOLD", artifacts, targets, OBSERVED_ALIASES, blockers, SCRATCH_BYTES,
-                             False, "HOLD", "HOLD", "HOLD", "NO_NATIVE_ADMISSION")
+                             False, "HOLD", "HOLD", "HOLD", "NO_NATIVE_ADMISSION",
+                             PF02_CANONICAL13, canonical, canonical_targets,
+                             CANONICAL_ALIASES if canonical else ())
 
 
 def _inspect_specs(root_fd, specs, expected_root):

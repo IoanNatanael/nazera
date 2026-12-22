@@ -359,6 +359,27 @@ class InspectorTests(unittest.TestCase):
         self.assertEqual((plan.supervisor,plan.authority,plan.verifier),("HOLD","HOLD","HOLD"))
         self.assertTrue(all(target.startswith("/runtime/usr/") for _,target in plan.mount_targets))
 
+    def test_canonical_candidate_not_plan_and_no_closure(self):
+        from tools import wsl_pf02_contract as c
+        obs=tuple(d.ObjectObservation(row.path,"OBSERVED_ONLY","fixture-only",
+                     row.size,row.sha256,"1:"+str(i+1),0o755,1)
+                  for i,row in enumerate(d.PROFILE))
+        plan=d._compatibility(d.PROFILE,obs)
+        self.assertEqual(plan.canonical_layout,c.PF02_CANONICAL13)
+        self.assertEqual(plan.canonical_status,"HOLD")
+        self.assertEqual(len(plan.canonical_artifacts),13)
+        self.assertEqual(plan.canonical_mount_targets,
+                         tuple((row.path,"/"+row.path) for row in plan.canonical_artifacts))
+        self.assertEqual(plan.canonical_alias_candidates,c.CANONICAL_ALIASES)
+        self.assertTrue(plan.canonical_root_read_only_required)
+        self.assertFalse(plan.closure_exhaustive)
+        self.assertEqual(plan.native_admission,"NO_NATIVE_ADMISSION")
+        self.assertNotIsInstance(plan,c.Plan)
+        self.assertTrue(all(target.startswith("/runtime/") for _,target in plan.mount_targets))
+        self.assertEqual(d._compatibility(d.PROFILE,obs[:-1]).canonical_artifacts,())
+        wrong=(replace(obs[0],sha256="0"*64),)+obs[1:]
+        self.assertEqual(d._compatibility(d.PROFILE,wrong).canonical_alias_candidates,())
+
     def test_duplicate_identity_not_a_complete_profile(self):
         obs=tuple(d.ObjectObservation(row.path,"OBSERVED_ONLY","fixture-only",
                     row.size,row.sha256,"1:1",0o755,1) for row in d.PROFILE)

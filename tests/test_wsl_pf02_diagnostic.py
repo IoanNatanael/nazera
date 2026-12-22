@@ -1,6 +1,9 @@
 """Read-only diagnostic regressions on temporary owned fixture trees only."""
 from dataclasses import replace
 import hashlib
+import ctypes
+import errno
+import fcntl
 import os
 from pathlib import Path
 import stat
@@ -35,6 +38,59 @@ class InspectorTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         self.addCleanup(os.close, self.fd)
+        self.original_open = os.open
+        self.original_stat = os.stat
+        self.syscalls = []
+        self.failure = None
+        self.before_open = None
+        self.binding = patch.object(d, "_syscall", return_value=self.fake_syscall)
+        self.binding.start()
+        self.addCleanup(self.binding.stop)
+
+    def fake_syscall(self, number, dirfd, path, how_pointer, size):
+        # Model only Linux UAPI on our private tree. Real openat2 is exercised
+        # exactly once in the separately labelled benign test below.
+        self.assertIs(type(number), ctypes.c_long)
+        self.assertIs(type(dirfd), ctypes.c_int)
+        self.assertIs(type(path), ctypes.c_char_p)
+        self.assertIs(type(size), ctypes.c_size_t)
+        self.assertEqual((number.value,size.value),(437,24))
+        self.assertEqual((d._OpenHow.flags.offset,d._OpenHow.mode.offset,d._OpenHow.resolve.offset),(0,8,16))
+        how = ctypes.cast(how_pointer, ctypes.POINTER(d._OpenHow)).contents
+        self.assertEqual((how.mode,how.resolve),(0,0x0d))
+        relative = path.value.decode("ascii")
+        self.assertIn(relative,d._PREFIXES)
+        self.assertEqual(d._identity(os.fstat(dirfd.value)),d._identity(os.fstat(self.fd)))
+        self.syscalls.append((relative,how.flags,how.resolve))
+        if self.failure:
+            failure = self.failure(relative,how.flags)
+            if failure is not None:
+                ctypes.set_errno(failure)
+                return -1
+        if self.before_open:
+            self.before_open(relative,how.flags)
+        # Test-only mock performs no-follow stat of every prefix before opening
+        # on the private fixture. This is NOT a native mount-crossing proof.
+        parts = relative.split("/")
+        try:
+            for i in range(1,len(parts)+1):
+                info = self.original_stat("/".join(parts[:i]),dir_fd=dirfd.value,follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode):
+                    ctypes.set_errno(errno.ELOOP)
+                    return -1
+            return self.original_open(relative,how.flags,dir_fd=dirfd.value)
+        except OSError as exc:
+            ctypes.set_errno(exc.errno or errno.EIO)
+            return -1
+
+    def expected_root(self):
+        return d._identity(os.fstat(self.fd))
+
+    def inspect(self, spec):
+        return d._inspect_at(self.fd,spec,self.expected_root())
+
+    def specs(self, specs):
+        return d._inspect_specs(self.fd,specs,self.expected_root())
 
     def write(self, entry, raw, executable=False):
         target = self.root / entry.path[1:]
@@ -45,7 +101,7 @@ class InspectorTests(unittest.TestCase):
         return target, spec_for(entry, raw)
 
     def hold(self, spec, reason=None):
-        result = d._inspect_at(self.fd, spec)
+        result = self.inspect(spec)
         self.assertEqual(result.status, "HOLD")
         if reason is not None:
             self.assertEqual(result.reason, reason)
@@ -60,10 +116,10 @@ class InspectorTests(unittest.TestCase):
         self.assertTrue(all(path not in {row.path for row in d.PROFILE}
                             for path,_ in d.OBSERVED_ALIASES))
 
-    def test_real_descriptor_hash_of_private_elf_fixture(self):
+    def test_mock_resolver_real_descriptor_hash_of_private_elf_fixture(self):
         raw = elf()
         path, spec = self.write(PYTHON, raw, executable=True)
-        obs = d._inspect_at(self.fd,spec)
+        obs = self.inspect(spec)
         self.assertEqual(obs.status,"OBSERVED_ONLY")
         self.assertEqual(obs.sha256, hashlib.sha256(raw).hexdigest())
         self.assertEqual(obs.size,len(raw))
@@ -71,10 +127,10 @@ class InspectorTests(unittest.TestCase):
         self.assertEqual(obs.link_count,1)
         self.assertEqual(path.read_bytes(),raw)
 
-    def test_real_descriptor_utf8_source_fixture(self):
+    def test_mock_resolver_real_descriptor_utf8_source_fixture(self):
         raw = "x = 'test \u00e9'\n".encode()
         path,spec = self.write(SOURCE,raw)
-        obs = d._inspect_at(self.fd,spec)
+        obs = self.inspect(spec)
         self.assertEqual(obs.status,"OBSERVED_ONLY")
         self.assertEqual(obs.sha256,spec.sha256)
         self.assertEqual(path.read_bytes(),raw)
@@ -116,7 +172,7 @@ class InspectorTests(unittest.TestCase):
         other.write_bytes(b"x=1\n")
         target.symlink_to(other)
         with patch("tools.wsl_pf02_diagnostic.os.read",side_effect=AssertionError("must not read")):
-            self.hold(spec_for(SOURCE,b"x=1\n"),"file_type_owner_device_link_or_size_mismatch")
+            self.hold(spec_for(SOURCE,b"x=1\n"),"openat2_refused_ELOOP")
 
     def test_ancestor_symlink_refused_no_follow(self):
         parent=self.root/"usr"
@@ -125,7 +181,7 @@ class InspectorTests(unittest.TestCase):
         substitute.mkdir()
         (substitute/"python3.14").write_bytes(elf())
         (parent/"bin").symlink_to(substitute,target_is_directory=True)
-        self.hold(spec_for(PYTHON,elf()),"directory_type_owner_or_device_mismatch")
+        self.hold(spec_for(PYTHON,elf()),"openat2_refused_ELOOP")
 
     def test_hardlink_rejected(self):
         target,spec=self.write(SOURCE,b"x=1\n")
@@ -134,18 +190,18 @@ class InspectorTests(unittest.TestCase):
 
     def test_unknown_alias_and_path_refused_without_fd_access(self):
         for path in ("/usr/bin/true","/home/unnamed","/mnt/c/file","/usr/bin/../bin/python3.14","/etc/passwd"):
-            with self.subTest(path=path), patch("tools.wsl_pf02_diagnostic.os.fstat",side_effect=AssertionError("no fd access")):
+            with self.subTest(path=path), patch("tools.wsl_pf02_diagnostic._check_root",side_effect=AssertionError("no fd access")):
                 self.hold(replace(PYTHON,path=path),"unknown_path_or_invalid_spec")
 
     def test_oversized_spec_refused_before_fd_access(self):
-        with patch("tools.wsl_pf02_diagnostic.os.fstat",side_effect=AssertionError("no fd access")):
+        with patch("tools.wsl_pf02_diagnostic._check_root",side_effect=AssertionError("no fd access")):
             self.hold(replace(PYTHON,size=d.MAX_FILE_BYTES+1),"unknown_path_or_invalid_spec")
 
     def test_aggregate_read_limit_and_duplicate_path_refused(self):
         specs=tuple(replace(row,size=d.MAX_FILE_BYTES) for row in d.PROFILE[:3])
         with patch("tools.wsl_pf02_diagnostic._inspect_at",side_effect=AssertionError("no read")):
-            result=d._inspect_specs(self.fd,specs)
-            duplicate=d._inspect_specs(self.fd,(PYTHON,PYTHON))
+            result=self.specs(specs)
+            duplicate=self.specs((PYTHON,PYTHON))
         for report in (result,duplicate):
             self.assertEqual(report.status,"HOLD")
             self.assertEqual(report.plan.native_admission,"NO_NATIVE_ADMISSION")
@@ -154,13 +210,11 @@ class InspectorTests(unittest.TestCase):
         target,spec=self.write(SOURCE,b"x=1\n")
         replacement=target.with_name("replacement")
         replacement.write_bytes(b"x=1\n")
-        original=os.open
-        def swapped(leaf,flags,*args,**kwargs):
-            if leaf==target.name:
+        def swapped(relative,flags):
+            if relative==spec.path[1:] and not flags & os.O_PATH:
                 replacement.replace(target)
-            return original(leaf,flags,*args,**kwargs)
-        with patch("tools.wsl_pf02_diagnostic.os.open",side_effect=swapped):
-            self.hold(spec,"file_replaced_before_read")
+        self.before_open=swapped
+        self.hold(spec,"file_replaced_before_read")
 
     def test_file_mutated_during_hash_same_size(self):
         target,spec=self.write(SOURCE,b"x=1\n")
@@ -206,7 +260,7 @@ class InspectorTests(unittest.TestCase):
                 parent.mkdir()
             return raw
         with patch("tools.wsl_pf02_diagnostic.os.read",side_effect=read):
-            self.hold(spec,"ancestor_changed_during_read")
+            self.hold(spec,"openat2_refused_ENOENT") # rooted relookup detects missing leaf after ancestor replacement
 
     def test_exact_descriptor_mode_owner_and_link_mismatch(self):
         target,spec=self.write(SOURCE,b"x=1\n")
@@ -217,7 +271,7 @@ class InspectorTests(unittest.TestCase):
                             ("st_gid",target.stat().st_gid+1),("st_nlink",2)):
             def changed(fd):
                 actual=original(fd)
-                if actual.st_ino!=inode:
+                if actual.st_ino!=inode or fcntl.fcntl(fd,fcntl.F_GETFL) & os.O_PATH:
                     return actual
                 values={name:getattr(actual,name) for name in names}
                 values[field]=value
@@ -225,7 +279,7 @@ class InspectorTests(unittest.TestCase):
             with self.subTest(field=field),patch("tools.wsl_pf02_diagnostic.os.fstat",side_effect=changed):
                 self.hold(spec,"file_replaced_before_read")
 
-    def test_device_mismatch_refused_without_open(self):
+    def test_device_mismatch_refused_without_data_open(self):
         _,spec=self.write(SOURCE,b"x=1\n")
         original=d._stat_at
         def other_device(parent,leaf):
@@ -235,6 +289,7 @@ class InspectorTests(unittest.TestCase):
             return actual
         with patch("tools.wsl_pf02_diagnostic._stat_at",side_effect=other_device):
             self.hold(spec,"directory_type_owner_or_device_mismatch")
+        self.assertEqual(self.syscalls,[("usr",os.O_PATH|os.O_CLOEXEC,13)])
 
     def test_file_growth_and_short_read_refused(self):
         target,spec=self.write(SOURCE,b"x=1\n")
@@ -263,21 +318,21 @@ class InspectorTests(unittest.TestCase):
             counts.append(count)
             return original(fd,count)
         with patch("tools.wsl_pf02_diagnostic.os.read",side_effect=read):
-            self.assertEqual(d._inspect_at(self.fd,spec).status,"OBSERVED_ONLY")
+            self.assertEqual(self.inspect(spec).status,"OBSERVED_ONLY")
         self.assertEqual(counts,[d.CHUNK_BYTES,10,1])
 
     def test_abort_profile_after_first_refusal(self):
         _,spec=self.write(PYTHON,elf(),executable=True)
         first=replace(spec,sha256="0"*64)
         with patch("tools.wsl_pf02_diagnostic._inspect_at", wraps=d._inspect_at) as inspect:
-            report=d._inspect_specs(self.fd,(first,SOURCE))
+            report=self.specs((first,SOURCE))
         self.assertEqual(inspect.call_count,1)
         self.assertEqual(report.status,"HOLD")
         self.assertEqual(len(report.objects),1)
 
     def test_partial_profile_not_admissible_even_matching_fixture(self):
         _,spec=self.write(SOURCE,b"x=1\n")
-        report=d._inspect_specs(self.fd,(spec,))
+        report=self.specs((spec,))
         self.assertEqual(report.objects[0].status,"OBSERVED_ONLY")
         self.assertEqual(report.status,"HOLD")
         self.assertEqual(report.plan.status,"HOLD")
@@ -312,10 +367,124 @@ class InspectorTests(unittest.TestCase):
         self.assertIn("PROFILE_INCOMPLETE_OR_MISMATCH",plan.blockers)
         self.assertFalse(plan.observed_artifacts)
 
+    def test_every_prefix_and_leaf_rechecked_with_exact_resolve_and_no_fallback(self):
+        _,spec=self.write(SOURCE,b"x=1\n")
+        with patch.object(d.os,"open",side_effect=AssertionError("no fallback")):
+            self.assertEqual(self.inspect(spec).status,"OBSERVED_ONLY")
+        leaf=spec.path[1:]
+        prefixes=["/".join(leaf.split("/")[:i]) for i in range(1,len(leaf.split("/"))+1)]
+        expected=[]
+        for prefix in prefixes[:-1]:
+            expected.extend([(prefix,os.O_PATH|os.O_CLOEXEC,13),
+                (prefix,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC,13)])
+        expected.extend([(leaf,os.O_PATH|os.O_CLOEXEC,13),
+                         (leaf,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,13)])
+        expected.extend((p,os.O_PATH|os.O_CLOEXEC,13) for p in reversed(prefixes))
+        self.assertEqual(self.syscalls,expected)
+
+    def test_same_device_bind_model_denied_before_data_read(self):
+        target,spec=self.write(SOURCE,b"x=1\n")
+        self.assertEqual(target.stat().st_dev,self.root.stat().st_dev)
+        for prefix in ("usr","usr/lib",spec.path[1:]):
+            with self.subTest(prefix=prefix):
+                self.syscalls.clear()
+                self.failure=lambda path,flags: errno.EXDEV if path==prefix else None
+                with patch.object(d.os,"read",side_effect=AssertionError("no content")), \
+                     patch.object(d.os,"open",side_effect=AssertionError("no fallback")):
+                    self.hold(spec,"openat2_refused_EXDEV")
+                self.assertEqual(self.syscalls[-1][0],prefix)
+
+    def test_mount_crossing_between_metadata_and_data_open_denied(self):
+        _,spec=self.write(SOURCE,b"x=1\n")
+        self.failure=lambda path,flags: errno.EXDEV if path==spec.path[1:] and not flags & os.O_PATH else None
+        with patch.object(d.os,"read",side_effect=AssertionError("no content")), \
+             patch.object(d.os,"open",side_effect=AssertionError("no fallback")):
+            self.hold(spec,"openat2_refused_EXDEV")
+
+    def test_all_kernel_errors_hold_without_retry_or_fallback(self):
+        _,spec=self.write(SOURCE,b"x=1\n")
+        for code in (errno.ENOSYS,errno.EINVAL,errno.EROFS,errno.ELOOP,errno.EAGAIN,
+                     errno.EPERM,errno.EIO,errno.E2BIG,0,9999):
+            with self.subTest(code=code):
+                self.syscalls.clear()
+                self.failure=lambda path,flags: code
+                label=errno.errorcode.get(code,"UNKNOWN")
+                with patch.object(d.os,"read",side_effect=AssertionError("no content")), \
+                     patch.object(d.os,"open",side_effect=AssertionError("no fallback")):
+                    self.hold(spec,"openat2_refused_"+label)
+                self.assertEqual(len(self.syscalls),1)
+
+    def test_abi_incompatibility_and_missing_symbol_hold_before_read(self):
+        _,spec=self.write(SOURCE,b"x=1\n")
+        for context,reason in (
+            (patch.object(d.os,"uname",return_value=SimpleNamespace(machine="aarch64")),"openat2_unsupported_abi"),
+            (patch.object(d.os,"O_NOFOLLOW",0),"openat2_unsupported_abi"),
+            (patch.object(d,"_syscall",side_effect=AttributeError("missing")),"openat2_binding_unavailable")):
+            with context, patch.object(d.os,"read",side_effect=AssertionError("no content")), \
+                 patch.object(d.os,"open",side_effect=AssertionError("no fallback")):
+                self.hold(spec,reason)
+        self.assertEqual(self.syscalls,[])
+
+    def test_unbound_and_stale_root_zero_resolution(self):
+        _,spec=self.write(SOURCE,b"x=1\n")
+        before=self.expected_root()
+        (self.root/"changed").mkdir()
+        with patch.object(d.os,"read",side_effect=AssertionError("no content")), \
+             patch.object(d.os,"open",side_effect=AssertionError("no fallback")):
+            self.assertEqual(d.inspect_profile().status,"HOLD")
+            self.assertEqual(d._inspect_at(self.fd,spec,None).reason,"independent_root_evidence_required")
+            self.assertEqual(d._inspect_at(self.fd,spec,before).reason,"stale_or_untrusted_root")
+            self.assertEqual(d._inspect_specs(self.fd,(spec,),before).status,"HOLD")
+        self.assertEqual(self.syscalls,[])
+
+    def test_root_changes_before_read_hold(self):
+        _,spec=self.write(SOURCE,b"x=1\n")
+        def changed(relative,flags):
+            if relative==spec.path[1:] and not flags & os.O_PATH:
+                (self.root/"unexpected").mkdir()
+        self.before_open=changed
+        with patch.object(d.os,"read",side_effect=AssertionError("no content")):
+            self.hold(spec,"stale_or_untrusted_root")
+
+    def test_root_duplicate_pinned_for_profile(self):
+        _,spec=self.write(SOURCE,b"x=1\n")
+        with patch.object(d,"_inspect_at",wraps=d._inspect_at) as inspect:
+            report=self.specs((spec,))
+        pinned,_,expected=inspect.call_args.args
+        self.assertNotEqual(pinned,self.fd)
+        self.assertEqual(expected,self.expected_root())
+        self.assertEqual(report.objects[0].status,"OBSERVED_ONLY")
+        with self.assertRaises(OSError):
+            os.fstat(pinned)
+        os.fstat(self.fd)
+
+    def test_single_benign_native_openat2_private_fixture(self):
+        target,spec=self.write(SOURCE,b"x=1\n")
+        self.binding.stop()
+        try:
+            if not d._supported():
+                self.skipTest("NOT_RUN: unsupported cloud ABI")
+            try:
+                fd=d._openat2(self.fd,spec.path[1:],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+            except d._Refused as exc:
+                if str(exc) in ("openat2_refused_ENOSYS","openat2_refused_EPERM",
+                                "openat2_refused_EACCES","openat2_refused_EINVAL",
+                                "openat2_binding_unavailable"):
+                    self.skipTest("NOT_RUN: "+str(exc))
+                raise
+            try:
+                self.assertEqual(d._identity(os.fstat(fd)),d._identity(target.stat()))
+                self.assertFalse(os.get_inheritable(fd))
+                self.assertEqual(os.read(fd,5),b"x=1\n")
+            finally:
+                os.close(fd)
+        finally:
+            self.binding.start()
+
     def test_no_launch_port_or_workload_effect(self):
         _,spec=self.write(SOURCE,b"x=1\n")
         with patch("tools.wsl_pf02_diagnostic.os.system",side_effect=AssertionError("forbidden")) as execute:
-            report=d._inspect_specs(self.fd,(spec,))
+            report=self.specs((spec,))
         execute.assert_not_called()
         self.assertEqual(report.mode,"PF02_DIAGNOSTIC_ONLY")
         self.assertEqual(report.physical_boundary,"HOLD_EXTERNAL_BOUNDARY")

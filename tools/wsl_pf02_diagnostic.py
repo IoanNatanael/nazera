@@ -4,12 +4,15 @@ No workload, command, supervisor, authority or native admission path exists.
 The observed profile is operator-supplied evidence, not an authentication root.
 """
 import codecs
+import ctypes
+import errno
 from dataclasses import dataclass
 import hashlib
 import os
 import re
 import stat
 import struct
+import sys
 from contextlib import ExitStack
 
 from tools.wsl_pf02_contract import Artifact, MAX_ENTRIES, SCRATCH_BYTES
@@ -114,11 +117,82 @@ class _Refused(OSError):
     pass
 
 
+# Linux x86-64 LP64 ABI only. Linux UAPI openat2.h and syscall_64.tbl.
+_SYS_OPENAT2 = 437
+_RESOLVE = 0x01 | 0x04 | 0x08  # NO_XDEV | NO_SYMLINKS | BENEATH
+# Exact canonical path prefixes, no arbitrary pathname passed to the syscall.
+_PREFIXES = frozenset("/".join(row.path[1:].split("/")[:i])
+                      for row in PROFILE for i in range(1, len(row.path[1:].split("/")) + 1))
+
+
+class _OpenHow(ctypes.Structure):
+    _fields_ = [("flags", ctypes.c_uint64), ("mode", ctypes.c_uint64),
+                ("resolve", ctypes.c_uint64)]
+
+
 def _supported():
-    return (os.name == "posix"
-            and all(hasattr(os, x) for x in ("O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC", "O_NONBLOCK"))
-            and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
-            and os.stat in os.supports_follow_symlinks)
+    try:
+        return (os.name == "posix" and sys.platform == "linux"
+                and os.uname().machine == "x86_64" and sys.byteorder == "little"
+                and ctypes.sizeof(ctypes.c_void_p) == ctypes.sizeof(ctypes.c_long) == 8
+                and ctypes.sizeof(ctypes.c_int) == 4 and ctypes.sizeof(ctypes.c_size_t) == 8
+                and ctypes.sizeof(_OpenHow) == 24
+                and (_OpenHow.flags.offset, _OpenHow.mode.offset, _OpenHow.resolve.offset) == (0, 8, 16)
+                and all(getattr(os, name, None) == value for name, value in (
+                    ("O_RDONLY", 0), ("O_DIRECTORY", 0o200000), ("O_NOFOLLOW", 0o400000),
+                    ("O_CLOEXEC", 0o2000000), ("O_NONBLOCK", 0o4000), ("O_PATH", 0o10000000))))
+    except (AttributeError, OSError):
+        return False
+
+
+def _syscall():
+    # Resolve only the libc syscall symbol already present in the process.
+    # No library discovery/search or architecture guessing. syscall is variadic;
+    # explicitly type each trailing argument at the call site.
+    call = ctypes.CDLL(None, use_errno=True).syscall
+    call.argtypes = [ctypes.c_long]
+    call.restype = ctypes.c_long
+    return call
+
+
+def _openat2(root_fd, relative, flags):
+    if not _supported():
+        raise _Refused("openat2_unsupported_abi")
+    if (type(root_fd) is not int or not 0 <= root_fd <= 0x7fffffff
+            or type(relative) is not str or relative not in _PREFIXES
+            or type(flags) is not int or flags not in (
+                os.O_PATH | os.O_CLOEXEC,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)):
+        raise _Refused("openat2_invalid_request")
+    how = _OpenHow(flags, 0, _RESOLVE)
+    try:
+        call = _syscall()
+        ctypes.set_errno(0)
+        fd = call(ctypes.c_long(_SYS_OPENAT2), ctypes.c_int(root_fd),
+                  ctypes.c_char_p(relative.encode("ascii")), ctypes.byref(how),
+                  ctypes.c_size_t(ctypes.sizeof(how)))
+        error = ctypes.get_errno()
+    except (AttributeError, OSError, TypeError, ValueError, ctypes.ArgumentError):
+        raise _Refused("openat2_binding_unavailable") from None
+    if fd == -1:
+        label = errno.errorcode.get(error, "UNKNOWN")
+        raise _Refused("openat2_refused_" + label)
+    if type(fd) is not int or not 0 <= fd <= 0x7fffffff:
+        raise _Refused("openat2_uncertain_result")
+    return fd
+
+
+def _check_root(fd, expected):
+    # The independent operator/host must supply the designated root descriptor
+    # and its expected metadata, not derive trust from a path or this check.
+    if (type(expected) is not tuple or len(expected) != 9
+            or any(type(value) is not int for value in expected)):
+        raise _Refused("independent_root_evidence_required")
+    root = os.fstat(fd)
+    if not _directory(root, root) or _identity(root) != expected:
+        raise _Refused("stale_or_untrusted_root")
+    return root
 
 
 def _identity(st):
@@ -144,15 +218,22 @@ def _file(st, root, spec):
 
 def _valid_spec(spec):
     # Private fixture seam may substitute expected bytes/hash, never paths or
-    # kinds. Public inspect_profile() accepts no caller-supplied spec/root.
+    # kinds. Public inspect_profile() accepts only an independently designated
+    # root descriptor and fixed PROFILE, never a path or caller-supplied spec.
     return (type(spec) is ProfileObject and type(spec.path) is str and spec.path in _FIXED
             and spec.kind == _FIXED[spec.path].kind
             and type(spec.size) is int and 1 <= spec.size <= MAX_FILE_BYTES
             and type(spec.sha256) is str and re.fullmatch(r"[a-f0-9]{64}", spec.sha256) is not None)
 
 
-def _stat_at(parent, leaf):
-    return os.stat(leaf, dir_fd=parent, follow_symlinks=False)
+def _stat_at(root_fd, relative):
+    # Even metadata lookup is constrained. Do not combine O_PATH with
+    # O_NOFOLLOW: NO_SYMLINKS must reject a trailing symlink too.
+    fd = _openat2(root_fd, relative, os.O_PATH | os.O_CLOEXEC)
+    try:
+        return os.fstat(fd)
+    finally:
+        os.close(fd)
 
 
 def _validate_type(kind, header):
@@ -192,7 +273,7 @@ def _read_bounded(fd, spec):
     return digest.hexdigest()
 
 
-def _inspect_at(root_fd, spec):
+def _inspect_at(root_fd, spec, expected_root):
     """Private fixture seam: descriptor-relative, fixed public path set only."""
     if not _valid_spec(spec):
         return ObjectObservation("<unapproved>", "HOLD", "unknown_path_or_invalid_spec")
@@ -200,43 +281,44 @@ def _inspect_at(root_fd, spec):
         # Keep every traversed descriptor open through hash and revalidation.
         # No absolute reopen, symlink following, directory enumeration, or
         # reading aliases, home, drvfs, credentials or other distributions.
-        root = os.fstat(root_fd)
-        if not _directory(root, root):
-            raise _Refused("untrusted_root")
+        root = _check_root(root_fd, expected_root)
         with ExitStack() as stack:
-            parent = root_fd
             chain = []
             parts = spec.path[1:].split("/")
-            for leaf in parts[:-1]:
-                before = _stat_at(parent, leaf)
+            # Anchor every complete prefix in the original root, not in an
+            # intermediate fd which might have been moved out of that root.
+            for i in range(1, len(parts)):
+                relative = "/".join(parts[:i])
+                before = _stat_at(root_fd, relative)
                 if not _directory(before, root):
                     raise _Refused("directory_type_owner_or_device_mismatch")
-                fd = os.open(leaf, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
-                             dir_fd=parent)
+                fd = _openat2(root_fd, relative,
+                              os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
                 stack.callback(os.close, fd)
                 actual = os.fstat(fd)
                 if not _directory(actual, root) or _identity(actual) != _identity(before):
                     raise _Refused("directory_replaced")
-                chain.append((parent, leaf, fd, _identity(actual)))
-                parent = fd
-            leaf = parts[-1]
-            before = _stat_at(parent, leaf)
+                chain.append((relative, fd, _identity(actual)))
+            relative = spec.path[1:]
+            before = _stat_at(root_fd, relative)
             if not _file(before, root, spec):
                 raise _Refused("file_type_owner_device_link_or_size_mismatch")
-            fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
-                         dir_fd=parent)
+            fd = _openat2(root_fd, relative,
+                          os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
             stack.callback(os.close, fd)
             opened = os.fstat(fd)
             if not _file(opened, root, spec) or _identity(opened) != _identity(before):
                 raise _Refused("file_replaced_before_read")
+            # Recheck the independently supplied root before reading content.
+            _check_root(root_fd, expected_root)
             digest = _read_bounded(fd, spec)
             final = os.fstat(fd)
-            last = _stat_at(parent, leaf)
+            last = _stat_at(root_fd, relative)
             if (not _file(final, root, spec) or not _file(last, root, spec)
                     or _identity(opened) != _identity(final) or _identity(final) != _identity(last)):
                 raise _Refused("file_changed_during_read")
-            for ancestor, name, child, initial in reversed(chain):
-                current, linked = os.fstat(child), _stat_at(ancestor, name)
+            for name, child, initial in reversed(chain):
+                current, linked = os.fstat(child), _stat_at(root_fd, name)
                 if (not _directory(current, root) or not _directory(linked, root)
                         or _identity(current) != initial or _identity(linked) != initial):
                     raise _Refused("ancestor_changed_during_read")
@@ -290,7 +372,7 @@ def _compatibility(specs, observations):
                              False, "HOLD", "HOLD", "HOLD", "NO_NATIVE_ADMISSION")
 
 
-def _inspect_specs(root_fd, specs):
+def _inspect_specs(root_fd, specs, expected_root):
     """Private seam for tests; reject unknown/duplicate/oversized requests."""
     if (type(specs) is not tuple or not 1 <= len(specs) <= min(MAX_ENTRIES, len(PROFILE))
             or not all(_valid_spec(row) for row in specs)
@@ -300,34 +382,44 @@ def _inspect_specs(root_fd, specs):
             (ObjectObservation("<unapproved>", "HOLD", "invalid_or_oversized_profile"),),
             _compatibility((), ()))
     observations = []
-    for spec in specs:
-        row = _inspect_at(root_fd, spec)
-        observations.append(row)
-        if row.status != "OBSERVED_ONLY":
-            break
+    try:
+        if type(root_fd) is not int or root_fd < 0:
+            raise _Refused("independent_root_evidence_required")
+        # Own a non-inheritable duplicate for the entire profile; never reopen
+        # an absolute root pathname. Caller retains its original descriptor.
+        with ExitStack() as stack:
+            pinned = os.dup(root_fd)
+            stack.callback(os.close, pinned)
+            _check_root(pinned, expected_root)
+            for spec in specs:
+                row = _inspect_at(pinned, spec, expected_root)
+                observations.append(row)
+                if row.status != "OBSERVED_ONLY":
+                    break
+            _check_root(pinned, expected_root)
+    except _Refused as exc:
+        return DiagnosticReport(MODE, "HOLD",
+            (ObjectObservation("<root>", "HOLD", str(exc)),), _compatibility((), ()))
+    except (OSError, ValueError, OverflowError):
+        return DiagnosticReport(MODE, "HOLD", (), _compatibility((), ()))
     rows = tuple(observations)
     plan = _compatibility(specs, rows)
     status = "OBSERVED_ONLY" if plan.observed_artifacts else "HOLD"
     return DiagnosticReport(MODE, status, rows, plan)
 
 
-def inspect_profile():
-    """Only public inspector: fixed current POSIX root and exact 13 objects.
+def inspect_profile(root_fd=None, expected_root=None):
+    """Fixed 13 public objects relative to an independently designated Linux root.
 
-    Intentionally never called on a real runtime by this mission. Requires
-    separate permission to collect a host diagnostic; even a full match is
-    OBSERVED_ONLY and cannot authorize any workload.
+    A trusted D1 operator must independently establish the distribution,
+    root/mount identity and live descriptor provenance before supplying the
+    fd and expected _identity tuple. Metadata alone is not trust or admission.
+    Without this external precondition no public root is opened implicitly.
+    The public host-profile entry remains unqualified and NOT_RUN.
     """
-    if not _supported():
+    if (not _supported() or type(root_fd) is not int or root_fd < 0
+            or type(expected_root) is not tuple or len(expected_root) != 9
+            or any(type(value) is not int for value in expected_root)
+            or expected_root[3] != 0):
         return DiagnosticReport(MODE, "HOLD", (), _compatibility((), ()))
-    try:
-        with ExitStack() as stack:
-            root = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-            stack.callback(os.close, root)
-            info = os.fstat(root)
-            if info.st_uid != 0:
-                raise _Refused("unexpected_public_root_owner")
-            result = _inspect_specs(root, PROFILE)
-        return result
-    except OSError:
-        return DiagnosticReport(MODE, "HOLD", (), _compatibility((), ()))
+    return _inspect_specs(root_fd, PROFILE, expected_root)

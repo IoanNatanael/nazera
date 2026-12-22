@@ -1,3 +1,84 @@
+# NZ-066 — PF02 no mount crossing delta
+
+**DIAGNOSTIC_CANDIDATE / HOLD_NATIVE / HOLD_EXTERNAL_BOUNDARY / NO_NATIVE_ADMISSION**. Base `83e0909698f3d798817d880cb56a59eee6580f87`, tree `b4ffd2d1cdf11c8b36bcd65cd1e79b216ecf885b`. Branch `candidate/nz066-pf02-no-mount-crossing`. NZ-064 showed no static defect conditional on perimeter; NZ-065 reported ext4 /dev/sdd root=/ and UID65534, not a proof against same-device bind mounts. The unchanged historical NZ-063 report follows below; its description of the old root acquisition and absent openat2 is superseded by this delta, not its historical test evidence.
+
+## Implemented delta (Linux x86-64 LP64 only)
+
+* No implicit open of `/`. The sole public entry `inspect_profile(root_fd=None, expected_root=None)` denies missing/malformed inputs. A trusted D1 operator/host must independently establish the designated current distribution, correct mount/root and descriptor provenance before providing the live descriptor and exact expected metadata tuple (device, inode, full mode/type, UID, GID, nlink, size, mtime_ns, ctime_ns). UID0 is required for public root. Profile owns a non-inheritable duplicate, compares exact metadata before use, before content read and after, closes it, never reopens a root path. The identity tuple detects observable mismatch/staleness; it is **not** an authentication proof and cannot distinguish two bind mounts of the same inode. Actual independent designation/verification of that root is an external precondition, not delivered or inferred from path/hash, UID or mountinfo. The input is a trusted host-side interface, not a caller-controlled security API. No change to the fixed 13 paths, object kinds, expected bytes, hashes or read bounds.
+* All metadata lookups, directory opens, file data opens and post-read namespace checks now use Linux openat2, full canonical prefixes relative to the original pinned root. No plain open/openat/stat path fallback; no AT_FDCWD, absolute paths, alias following, or weakening of resolve flags. Metadata uses O_PATH|O_CLOEXEC without O_NOFOLLOW so the no-symlink resolve flag also rejects a final symlink; regular data opens retain O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC; directories retain read-only/directory/no-follow/close-on-exec. Retained descriptors and old type, owner, mode, nlink, exact size, device, inode, hash, mutation, EOF, limits and cleanup checks continue. Kernel refuses any mount traversal including a same-device bind. Full rooted relookup avoids trusting a moved intermediate fd as a new root. A refusal before data open means no content read of that object; late failure on revalidation discards the observation. No retry or fallback on any error, including ENOSYS, EINVAL, EXDEV, EROFS, ELOOP, EAGAIN or unknown errno. Unsupported ABI/binding => HOLD.
+* ABI verification (primary references): [Linux v6.12 x86 syscall table](https://raw.githubusercontent.com/torvalds/linux/v6.12/arch/x86/entry/syscalls/syscall_64.tbl) entry 437 common openat2; [Linux UAPI openat2.h](https://raw.githubusercontent.com/torvalds/linux/master/include/uapi/linux/openat2.h) three u64 fields flags/mode/resolve, 24-byte base layout at offsets 0/8/16, mode=0, NO_XDEV=1, NO_SYMLINKS=4, BENEATH=8, combined 0x0d. [openat2(2)](https://man7.org/linux/man-pages/man2/openat2.2.html) documents lack of libc wrapper, struct size, bind/symlink restrictions and error handling; [syscall(2)](https://man7.org/linux/man-pages/man2/syscall.2.html) declares variadic long syscall(long,...). [Linux v6.12 generic UAPI fcntl.h](https://raw.githubusercontent.com/torvalds/linux/v6.12/include/uapi/asm-generic/fcntl.h) flags cross-checked against os constants. Binding resolves existing process libc syscall via ctypes CDLL(None,use_errno=True); c_long return and number, c_int dirfd, c_char_p encoded ASCII relative path, pointer to struct, c_size_t size; errno captured. Exact Linux x86_64 little-endian LP64 (pointer/long/size_t=8, int=4), struct offsets/size and flags checked; no x32, other architecture or unknown ABI. No library lookup by filesystem path, no new privileges.
+* No mount creation, no workload, no actual WSL or Ubuntu runtime profile read. The kernel guarantee is per resolution under the designated root; not global mount-namespace authenticity, content sealing, atomic multi-object snapshot, kernel I/O deadline, or defense against compromised host. No proof of a bind-mount-free system from a single successful regular lookup. On mount/identity uncertainty, HOLD. Independent host deadline and cleanup, real OuterSupervisor/SessionAuthority/ProofVerifier, runtime closure/layout, immutable staging, namespace/credentials/FD perimeter and native admission remain HOLD; operator A and D2/D3 manual reconciliation unchanged.
+
+## One actual focused cloud campaign
+
+Reviewed source before execution, only the two authorized changed Python files and three pinned unchanged import modules staged in isolated private temp; Python 3.13.5 -I -S -B, standard library, cleared environment, private TMPDIR. 38/38 PASS including all 29 prior behavioral oracles (symlink and ancestor replacement refusal reason now from constrained kernel-style lookup; device mismatch still denies data open; prior descriptor/hash tests now use mock resolver with real fixture FD I/O), 8 new model regressions and **1 actual benign Linux openat2** relative read on a file created in own temp fixture (exact descriptor identity, non-inheritable, content). Mock asserts exact ABI and flags on every call, simulates same-device EXDEV, intervening mount crossing, errno/unknown flags and unsupported machine/symbol, stale/unbound root, root changes and pinned dup lifetime, no fallback or data read after refusal. Actual benign syscall succeeded; no actual bind mount was created or tested. This is not qualification of the target WSL/Linux distro. Full output and pre/post SHA-256:
+
+```text
+PRE-RUN HASHES
+600163362b2c98b4259b0cfc277822191c765a4d70a5d954428b6d7eb9ac21e6  tools/wsl_pf02_diagnostic.py
+d9d65b6226f8fa30732a41158e82d74d005d16431e17fa8f7e552343c5945b38  tests/test_wsl_pf02_diagnostic.py
+5dc5e05511dd6b1624dce18b75edb093a2a2f398ccffe70f3ea0893b1b4ed41a  tools/wsl_pf02_contract.py
+48e8c34be4afd39093b5390637d2efa635e5010ac6718162e48f39fd1439eb5d  tools/wsb_host_controller.py
+94d84a456b50332a3ffe988600fbe92aea42abd9395c3ebd50213618a0eb893d  tools/external_boundary_contract.py
+Python 3.13.5
+test_abi_incompatibility_and_missing_symbol_hold_before_read (test_wsl_pf02_diagnostic.InspectorTests.test_abi_incompatibility_and_missing_symbol_hold_before_read) ... ok
+test_abort_profile_after_first_refusal (test_wsl_pf02_diagnostic.InspectorTests.test_abort_profile_after_first_refusal) ... ok
+test_aggregate_read_limit_and_duplicate_path_refused (test_wsl_pf02_diagnostic.InspectorTests.test_aggregate_read_limit_and_duplicate_path_refused) ... ok
+test_all_kernel_errors_hold_without_retry_or_fallback (test_wsl_pf02_diagnostic.InspectorTests.test_all_kernel_errors_hold_without_retry_or_fallback) ... ok
+test_ancestor_replaced_during_read (test_wsl_pf02_diagnostic.InspectorTests.test_ancestor_replaced_during_read) ... ok
+test_ancestor_symlink_refused_no_follow (test_wsl_pf02_diagnostic.InspectorTests.test_ancestor_symlink_refused_no_follow) ... ok
+test_chunk_reads_bounded_and_exact (test_wsl_pf02_diagnostic.InspectorTests.test_chunk_reads_bounded_and_exact) ... ok
+test_device_mismatch_refused_without_data_open (test_wsl_pf02_diagnostic.InspectorTests.test_device_mismatch_refused_without_data_open) ... ok
+test_directory_in_place_of_file_denied (test_wsl_pf02_diagnostic.InspectorTests.test_directory_in_place_of_file_denied) ... ok
+test_duplicate_identity_not_a_complete_profile (test_wsl_pf02_diagnostic.InspectorTests.test_duplicate_identity_not_a_complete_profile) ... ok
+test_every_prefix_and_leaf_rechecked_with_exact_resolve_and_no_fallback (test_wsl_pf02_diagnostic.InspectorTests.test_every_prefix_and_leaf_rechecked_with_exact_resolve_and_no_fallback) ... ok
+test_exact_descriptor_mode_owner_and_link_mismatch (test_wsl_pf02_diagnostic.InspectorTests.test_exact_descriptor_mode_owner_and_link_mismatch) ... ok
+test_file_growth_and_short_read_refused (test_wsl_pf02_diagnostic.InspectorTests.test_file_growth_and_short_read_refused) ... ok
+test_file_mutated_during_hash_same_size (test_wsl_pf02_diagnostic.InspectorTests.test_file_mutated_during_hash_same_size) ... ok
+test_file_replaced_between_stat_and_open_even_same_bytes (test_wsl_pf02_diagnostic.InspectorTests.test_file_replaced_between_stat_and_open_even_same_bytes) ... ok
+test_file_replaced_during_read_even_same_bytes (test_wsl_pf02_diagnostic.InspectorTests.test_file_replaced_during_read_even_same_bytes) ... ok
+test_file_symlink_refused_no_follow (test_wsl_pf02_diagnostic.InspectorTests.test_file_symlink_refused_no_follow) ... ok
+test_full_reported_matches_still_hold_alias_closure_perimeter (test_wsl_pf02_diagnostic.InspectorTests.test_full_reported_matches_still_hold_alias_closure_perimeter) ... ok
+test_hardlink_rejected (test_wsl_pf02_diagnostic.InspectorTests.test_hardlink_rejected) ... ok
+test_mismatch_hash_same_size_holds (test_wsl_pf02_diagnostic.InspectorTests.test_mismatch_hash_same_size_holds) ... ok
+test_mismatch_size_denied_before_read (test_wsl_pf02_diagnostic.InspectorTests.test_mismatch_size_denied_before_read) ... ok
+test_mock_resolver_real_descriptor_hash_of_private_elf_fixture (test_wsl_pf02_diagnostic.InspectorTests.test_mock_resolver_real_descriptor_hash_of_private_elf_fixture) ... ok
+test_mock_resolver_real_descriptor_utf8_source_fixture (test_wsl_pf02_diagnostic.InspectorTests.test_mock_resolver_real_descriptor_utf8_source_fixture) ... ok
+test_mount_crossing_between_metadata_and_data_open_denied (test_wsl_pf02_diagnostic.InspectorTests.test_mount_crossing_between_metadata_and_data_open_denied) ... ok
+test_no_launch_port_or_workload_effect (test_wsl_pf02_diagnostic.InspectorTests.test_no_launch_port_or_workload_effect) ... ok
+test_nonexecutable_runtime_file_denied (test_wsl_pf02_diagnostic.InspectorTests.test_nonexecutable_runtime_file_denied) ... ok
+test_oversized_spec_refused_before_fd_access (test_wsl_pf02_diagnostic.InspectorTests.test_oversized_spec_refused_before_fd_access) ... ok
+test_partial_profile_not_admissible_even_matching_fixture (test_wsl_pf02_diagnostic.InspectorTests.test_partial_profile_not_admissible_even_matching_fixture) ... ok
+test_profile_exact_observed_13_paths_and_sizes (test_wsl_pf02_diagnostic.InspectorTests.test_profile_exact_observed_13_paths_and_sizes) ... ok
+test_python_source_binary_or_invalid_utf8 (test_wsl_pf02_diagnostic.InspectorTests.test_python_source_binary_or_invalid_utf8) ... ok
+test_python_source_nul_rejected (test_wsl_pf02_diagnostic.InspectorTests.test_python_source_nul_rejected) ... ok
+test_root_changes_before_read_hold (test_wsl_pf02_diagnostic.InspectorTests.test_root_changes_before_read_hold) ... ok
+test_root_duplicate_pinned_for_profile (test_wsl_pf02_diagnostic.InspectorTests.test_root_duplicate_pinned_for_profile) ... ok
+test_same_device_bind_model_denied_before_data_read (test_wsl_pf02_diagnostic.InspectorTests.test_same_device_bind_model_denied_before_data_read) ... ok
+test_single_benign_native_openat2_private_fixture (test_wsl_pf02_diagnostic.InspectorTests.test_single_benign_native_openat2_private_fixture) ... ok
+test_unbound_and_stale_root_zero_resolution (test_wsl_pf02_diagnostic.InspectorTests.test_unbound_and_stale_root_zero_resolution) ... ok
+test_unknown_alias_and_path_refused_without_fd_access (test_wsl_pf02_diagnostic.InspectorTests.test_unknown_alias_and_path_refused_without_fd_access) ... ok
+test_wrong_elf_format_and_machine (test_wsl_pf02_diagnostic.InspectorTests.test_wrong_elf_format_and_machine) ... ok
+
+----------------------------------------------------------------------
+Ran 38 tests in 0.054s
+
+OK
+POST-RUN HASHES
+600163362b2c98b4259b0cfc277822191c765a4d70a5d954428b6d7eb9ac21e6  tools/wsl_pf02_diagnostic.py
+d9d65b6226f8fa30732a41158e82d74d005d16431e17fa8f7e552343c5945b38  tests/test_wsl_pf02_diagnostic.py
+5dc5e05511dd6b1624dce18b75edb093a2a2f398ccffe70f3ea0893b1b4ed41a  tools/wsl_pf02_contract.py
+48e8c34be4afd39093b5390637d2efa635e5010ac6718162e48f39fd1439eb5d  tools/wsb_host_controller.py
+94d84a456b50332a3ffe988600fbe92aea42abd9395c3ebd50213618a0eb893d  tools/external_boundary_contract.py
+SUITE_RETURN=0
+```
+
+**Next step, separate authorization:** independently designate/verify the live intended Ubuntu root and mount identity, provide its descriptor and expected metadata, then perform one read-only host profile diagnostic under the independent time boundary. If the root or openat2 availability/perimeter cannot be established, HOLD before content reads. Physical qualification remains separate. No previous suite rerun, PC, WSL/bwrap, M130, CI, provider, main or NEXUS modification.
+
+---
+
+## Historical NZ-063 report (as delivered, before NZ-066)
+
 # NZ-063 — PF02_DIAGNOSTIC_ONLY, fixed Ubuntu/Python 3.14.4 profile
 
 **DIAGNOSTIC_CANDIDATE / HOLD_NATIVE / HOLD_EXTERNAL_BOUNDARY / NO_NATIVE_ADMISSION**. Exact base `412628c5e79b2eb49aa88cc457262c1c8a9d6157`, tree `57a81897b5da50841e9300c783a71a7bc390d369`. NZ-058 accepted correction retained. All earlier components unchanged. Source data are the operator-supplied NZ-059/NZ-062 observations in NZ-063-ATT-1, not a new inspection or authenticity attestation.

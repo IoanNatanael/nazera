@@ -1,3 +1,79 @@
+# NZ-058 / NZ-055-R1 — NZ-056-F01 consistency correction
+
+**SYNTHETIC_ONLY / HOLD_EXTERNAL_BOUNDARY / NO_NATIVE_ADMISSION**. Exact parent `612cb201e2549ff926647498de161801f0ce5777`, tree `89b4a558abcf9917fffdd006384ad3aee03f7c78`. Scope is only NZ-056-F01 (MEDIUM).
+
+At parent lines 554–556, O4 required positive tree accounting and O3 PASS; O5 independently required O3 PASS and complete resource accounting. Therefore a tree reporting remaining=1 could yield O4 HOLD but O5 PASS when the domain resource claimed released=true/remaining=0. Global HOLD was already enforced, but the per-obligation evidence was inconsistent.
+
+The only source change is the O5 prerequisite: require O4 PASS instead of O3 PASS. O4 already includes O3, preserving its prerequisite. Contradictory resource and tree statements cannot now produce O5 PASS. No schema, port, time/resource bound, other behavior, physical status or native admission change.
+
+New exact regression `test_nz056_f01_remaining_tree_contradicts_cleanup` leaves all apparent resource evidence intact (domain released=true/remaining=0), changes only independent tree remaining to 1, and asserts O3 PASS, O4 HOLD, O5 HOLD and aggregate HOLD/no native admission. All original 33 tests are retained.
+
+## Actual single focalized cloud campaign
+
+Reviewed source change and regression before execution. Staged only changed PF02 implementation/test and the two exact pinned unchanged import modules in isolated cloud temp. Python 3.13.5 `-I -S -B`, cleared environment/private TMPDIR; standard library, unittest discovery of test_wsl_pf02_contract.py only. **34 PASS (33 previous + 1 regression), 0 failures/errors/skips, exit 0**. Four pre/post SHA-256 match. Exact captured output:
+
+```text
+PRE-RUN HASHES
+5dc5e05511dd6b1624dce18b75edb093a2a2f398ccffe70f3ea0893b1b4ed41a  tools/wsl_pf02_contract.py
+284cc28c5b3667dff9533ff04ce070e204b92d91959fb9f42f2a8d5f196311d6  tests/test_wsl_pf02_contract.py
+48e8c34be4afd39093b5390637d2efa635e5010ac6718162e48f39fd1439eb5d  tools/wsb_host_controller.py
+94d84a456b50332a3ffe988600fbe92aea42abd9395c3ebd50213618a0eb893d  tools/external_boundary_contract.py
+Python 3.13.5
+test_complete_synthetic_only (test_wsl_pf02_contract.ContractTests.test_complete_synthetic_only) ... ok
+test_independent_source_or_provenance_missing_holds (test_wsl_pf02_contract.ContractTests.test_independent_source_or_provenance_missing_holds) ... ok
+test_missing_or_unverified_supervisor_receipt_holds (test_wsl_pf02_contract.ContractTests.test_missing_or_unverified_supervisor_receipt_holds) ... ok
+test_missing_supervisor_receipt_no_retry (test_wsl_pf02_contract.ContractTests.test_missing_supervisor_receipt_no_retry) ... ok
+test_nz056_f01_remaining_tree_contradicts_cleanup (test_wsl_pf02_contract.ContractTests.test_nz056_f01_remaining_tree_contradicts_cleanup) ... ok
+test_o1_authorization_late_zero_effect (test_wsl_pf02_contract.ContractTests.test_o1_authorization_late_zero_effect) ... ok
+test_o1_claim_time_consumes_work_budget (test_wsl_pf02_contract.ContractTests.test_o1_claim_time_consumes_work_budget) ... ok
+test_o1_cleanup_reserve_not_extended (test_wsl_pf02_contract.ContractTests.test_o1_cleanup_reserve_not_extended) ... ok
+test_o1_clock_regression_refuses_before_effect (test_wsl_pf02_contract.ContractTests.test_o1_clock_regression_refuses_before_effect) ... ok
+test_o1_independent_observation_at_deadline_holds_no_late_hold_io (test_wsl_pf02_contract.ContractTests.test_o1_independent_observation_at_deadline_holds_no_late_hold_io) ... ok
+test_o1_invalid_budget_no_effect (test_wsl_pf02_contract.ContractTests.test_o1_invalid_budget_no_effect) ... ok
+test_o1_preflight_late_zero_effect (test_wsl_pf02_contract.ContractTests.test_o1_preflight_late_zero_effect) ... ok
+test_o1_supervisor_late_cleanup_no_observation_retry (test_wsl_pf02_contract.ContractTests.test_o1_supervisor_late_cleanup_no_observation_retry) ... ok
+test_o1_timeout_and_io_overflow_incomplete_or_error (test_wsl_pf02_contract.ContractTests.test_o1_timeout_and_io_overflow_incomplete_or_error) ... ok
+test_o1_verification_late (test_wsl_pf02_contract.ContractTests.test_o1_verification_late) ... ok
+test_o2_changed_manifest_hash_type_identity_or_link_refused_prelaunch (test_wsl_pf02_contract.ContractTests.test_o2_changed_manifest_hash_type_identity_or_link_refused_prelaunch) ... ok
+test_o2_manifest_replaced_after_execution (test_wsl_pf02_contract.ContractTests.test_o2_manifest_replaced_after_execution) ... ok
+test_o2_missing_transitive_dependency_unknown_or_path_escape (test_wsl_pf02_contract.ContractTests.test_o2_missing_transitive_dependency_unknown_or_path_escape) ... ok
+test_o2_mount_allowlist_exact_ro_scratch_proc (test_wsl_pf02_contract.ContractTests.test_o2_mount_allowlist_exact_ro_scratch_proc) ... ok
+test_o2_pin_token_or_stabilization_missing (test_wsl_pf02_contract.ContractTests.test_o2_pin_token_or_stabilization_missing) ... ok
+test_o2_unknown_preflight_closure_or_enumeration_refused (test_wsl_pf02_contract.ContractTests.test_o2_unknown_preflight_closure_or_enumeration_refused) ... ok
+test_o3_extra_privilege_socket_fd_credentials_or_interop (test_wsl_pf02_contract.ContractTests.test_o3_extra_privilege_socket_fd_credentials_or_interop) ... ok
+test_o3_namespace_missing_host_alias_wrong_pid_or_unknown (test_wsl_pf02_contract.ContractTests.test_o3_namespace_missing_host_alias_wrong_pid_or_unknown) ... ok
+test_o4_exact_init_and_own_tree_positive_required (test_wsl_pf02_contract.ContractTests.test_o4_exact_init_and_own_tree_positive_required) ... ok
+test_o5_exact_owned_resources_and_scratch_bound (test_wsl_pf02_contract.ContractTests.test_o5_exact_owned_resources_and_scratch_bound) ... ok
+test_o6_consumption_not_proven (test_wsl_pf02_contract.ContractTests.test_o6_consumption_not_proven) ... ok
+test_o6_deadline_at_effect_no_effect (test_wsl_pf02_contract.ContractTests.test_o6_deadline_at_effect_no_effect) ... ok
+test_o6_hold_write_failed_restart_still_refused (test_wsl_pf02_contract.ContractTests.test_o6_hold_write_failed_restart_still_refused) ... ok
+test_o6_missing_ports_no_effect (test_wsl_pf02_contract.ContractTests.test_o6_missing_ports_no_effect) ... ok
+test_o6_restart_single_use_authority_refuses_even_after_success (test_wsl_pf02_contract.ContractTests.test_o6_restart_single_use_authority_refuses_even_after_success) ... ok
+test_o6_revoked_after_authorize_before_effect (test_wsl_pf02_contract.ContractTests.test_o6_revoked_after_authorize_before_effect) ... ok
+test_o6_simulated_crash_after_effect_restart_never_relaunches (test_wsl_pf02_contract.ContractTests.test_o6_simulated_crash_after_effect_restart_never_relaunches) ... ok
+test_o6_verifier_refusal_no_effect (test_wsl_pf02_contract.ContractTests.test_o6_verifier_refusal_no_effect) ... ok
+test_supervisor_does_not_claim_manifest_or_isolation_enforcement (test_wsl_pf02_contract.ContractTests.test_supervisor_does_not_claim_manifest_or_isolation_enforcement) ... ok
+
+----------------------------------------------------------------------
+Ran 34 tests in 0.014s
+
+OK
+POST-RUN HASHES
+5dc5e05511dd6b1624dce18b75edb093a2a2f398ccffe70f3ea0893b1b4ed41a  tools/wsl_pf02_contract.py
+284cc28c5b3667dff9533ff04ce070e204b92d91959fb9f42f2a8d5f196311d6  tests/test_wsl_pf02_contract.py
+48e8c34be4afd39093b5390637d2efa635e5010ac6718162e48f39fd1439eb5d  tools/wsb_host_controller.py
+94d84a456b50332a3ffe988600fbe92aea42abd9395c3ebd50213618a0eb893d  tools/external_boundary_contract.py
+SUITE_RETURN=0
+```
+
+HOLD_EXTERNAL_BOUNDARY / NO_NATIVE_ADMISSION unchanged. Physical gateway, anti-rollback and independent actual Linux evidence remain unqualified. D2/D3 UNCERTAIN/HOLD manual, no auto-retry. No PF01, real WSL/bwrap, subprocess native, PC, CI/provider/M130, main, NEXUS or permission changes.
+
+---
+
+# Historical NZ-055 evidence (unchanged)
+
+The report below is the original baseline evidence. R1 supersedes only the O5 prerequisite and adds its regression; the old 33-test run is not R1 evidence.
+
 # NZ-055 — PF02 Bounded Portable Sandbox contract (NZ-053 design)
 
 **SYNTHETIC_ONLY / HOLD_EXTERNAL_BOUNDARY / NO_NATIVE_ADMISSION**. Exact base `eaf63d7639ba6b130f3816347a87305094b2d661`, tree `547f0b020fb8f8111430422dc2cd1b0b6cda9b9e`. NZ-052 DESIGN_READY scope reproduced in NZ-055-ATT-1; no dependency on historical chat access. NZ-053 terminal blocked delivery not relaunched. No previous component modified.

@@ -376,6 +376,20 @@ class ContractTests(unittest.TestCase):
             self.linux.obs_change = lambda o: replace(o,tree=replace(o.tree,**fields))
             self.assert_hold(self.run_plan(), "O4")
 
+    def test_nz056_f01_remaining_tree_contradicts_cleanup(self):
+        # Resource evidence still claims complete release, including domain
+        # remaining=0, while independent tree accounting reports one process.
+        self.linux.obs_change = lambda o: replace(o,tree=replace(o.tree,remaining=1))
+        result = self.run_plan()
+        self.assertEqual(self.linux.last_obs.tree.remaining, 1)
+        self.assertEqual(self.linux.last_obs.resources, resources())
+        domain = next(row for row in self.linux.last_obs.resources.rows if row.kind == "domain")
+        self.assertIs(domain.released, True)
+        self.assertEqual(domain.remaining, 0)
+        self.assertEqual(result["checks"]["O3"], "PASS")
+        self.assertEqual(result["checks"]["O4"], "HOLD")
+        self.assert_hold(result, "O5")
+
     def test_o5_exact_owned_resources_and_scratch_bound(self):
         base = resources()
         for fields in ({"complete":False},{"only_owned_cleanup":False},

@@ -552,7 +552,7 @@ class Runner:
                 checks["O3"] = "PASS" if (_isolation_ok(obs.isolation, sup.pid_namespace_id)
                     and checks["O2"] == "PASS") else "HOLD"
                 checks["O4"] = "PASS" if _tree_ok(obs.tree, sup) and checks["O3"] == "PASS" else "HOLD"
-                checks["O5"] = "PASS" if (checks["O3"] == "PASS"
+                checks["O5"] = "PASS" if (checks["O4"] == "PASS"
                     and _resources_ok(obs.resources, request, sup, obs.isolation)) else "HOLD"
                 self._before(deadline)
                 checks["O1"] = "PASS"

@@ -111,6 +111,26 @@ class DisclosureTests(unittest.TestCase):
         lease=self.ledger.reserve(req);self.ledger.dispatch(lease,req)
         return lease,auth.scope(req.mission_id,lease.execution_id,"research","crossref",req.seconds,args=json.loads(req.arguments))
 
+    def test_nz112_r01_c1_controls_and_exact_legitimate_unicode(self):
+        for codepoint in (0x80, 0x85, 0x9f):
+            query="legitimate"+chr(codepoint)+"query"
+            with self.subTest(codepoint=codepoint):
+                with self.assertRaises(sc.SecurityDenied):
+                    sc.crossref_wire(query)
+                with self.assertRaises(sc.SecurityDenied):
+                    self.approve(query=query)
+        from urllib.parse import parse_qs
+        from hashlib import sha256
+        query="energie eoliană + Ελληνικά 漢字"
+        url,line,qhash,whash=sc.crossref_wire(query)
+        self.assertEqual(parse_qs(urlsplit(url).query)["query.bibliographic"],[query])
+        self.assertEqual(qhash,sha256(query.encode("utf-8")).hexdigest())
+        self.assertEqual(whash,sha256(line).hexdigest())
+        receipt=self.approve(query=query)
+        self.assertEqual((receipt["query_sha256"],receipt["wire_sha256"]),(qhash,whash))
+        self.assertEqual(self.count(),0)
+        self.opener.open.assert_not_called();self.sock.sendall.assert_not_called()
+
     def test_h04_01_route_and_public_network_alone_zero_reservations(self):
         with self.assertRaises(sc.SecurityDenied):self.ledger.reserve(self.req())
         self.assertEqual(self.count(),0)

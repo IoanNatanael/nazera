@@ -1,6 +1,6 @@
 """Local-first research orchestrator. Python 3.11+, no third-party deps."""
 from contextlib import contextmanager
-import csv, json, os, re, shutil, sqlite3, subprocess, sys, threading, time, uuid
+import csv, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, threading, time, uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.request import Request
@@ -159,6 +159,28 @@ def local_plan_prompt(m,prompt):
     log(m,f'Planificare locală ierarhică: {len(parts)} fragmente; obiectivul original rămâne salvat.')
     return prompt.replace(goal,combined,1)
 
+def _advisor_binding(m):
+    """Internal, mission-scoped planning receipt; not an authority token."""
+    mid=m.get('id');goal=m.get('goal');models=m.get('models')
+    if (m.get('mode')!='live' or m.get('advisor') is not True
+            or type(mid) is not str or not re.fullmatch(r'[0-9a-f]{12}',mid)
+            or type(goal) is not str or not goal.strip()
+            or type(m.get('providers')) is not list or 'gemini' not in m['providers']
+            or type(models) is not list or not models
+            or any(type(model) is not str or not model for model in models)
+            or len(set(models))!=len(models)):
+        return None
+    return {'mission_id':mid,'goal_sha256':hashlib.sha256(goal.encode('utf-8')).hexdigest(),
+            'scope':'planning','destination':'gemini','models':list(models)}
+
+def _advisor_allowed(m,fresh):
+    binding=_advisor_binding(m)
+    return (binding is not None and _advisor_binding(fresh)==binding
+            and m.get('status')=='planning' and fresh.get('status')=='planning'
+            and type(m.get('advisor_consent')) is dict and m['advisor_consent']==binding
+            and type(fresh.get('advisor_consent')) is dict and fresh['advisor_consent']==binding
+            and all(m.get(key)==fresh.get(key) for key in ('providers','profile','budget')))
+
 def make_plan(m):
     fresh=authority.classic_state(m['id'])
     if fresh['status']!='planning':raise SecurityDenied('classic_planning_not_authorized')
@@ -169,19 +191,33 @@ def make_plan(m):
           dict(id='review',title='Verificare independentă',provider='ollama',deps=['model'],prompt='Verifică formulele și limitele.'),
           dict(id='report',title='Sinteză și reproducibilitate',provider='ollama',deps=['review'],prompt='Centralizează rezultatele.') ]}
     else:
-        prompt='Ești manager de proiect. Generează exclusiv JSON cu cheia tasks, 2–24 sarcini în ordine topologică. Fiecare: id (ascii unic), title, prompt, provider, deps (ID-uri anterioare), role (general/engineering/critical/planning/research/review/coding/extraction), kind (work/review). Review verifică dependențele și cere verdict JSON. Include verificare și sinteză. Nu inventa date. ChatGPT este manual și principal pentru raționament dacă autorizat. Provider research caută metadate Crossref; promptul este interogarea bibliografică. Provider python rulează EXCLUSIV ISA pentru altitudine geopotențială 0–20000 m, params={"altitudes_m":[100,1000,20000],"wind_ms":null} pentru densitate fără date vânt; dacă ai scenarii ipotetice explicit solicitate, params={"area_m2":100,"cp":0.4,"altitudes_m":[100,1000],"wind_ms":[7,10]} cu liste de aceeași lungime. Nu folosi python pentru alte probleme. Provider lab (dacă autorizat) generează și execută programe Python generale în Docker, inclusiv SciPy, NumPy, Pandas, Matplotlib, SymPy. Cere rezultate în fișiere și teste numerice; pentru date reale folosește numai fișierele furnizate, nu inventa date. Pentru probleme numerice generale folosește lab, nu doar text. Separă sarcini lab cu scop clar și review independent. Nu inventa vânt măsurat. Separă sarcinile independente, include acoperirea tuturor etapelor, nu le pune inutil într-un lanț. Pentru calcule generale folosește lab dacă disponibil, nu python ISA. Dacă Gemini este autorizat, delegă raționamentul tehnic dificil către gemini (role engineering/critical); Ollama este manager și agent pentru sarcini simple. Codex este read-only: poate propune cod, nu executa simulări arbitrare. Agenți autorizați: ' + ', '.join(['ollama']+m['providers'])+'\nMisiune: '+m['goal']
+        plan_goal=m['goal'];plan_providers=tuple(m['providers'])
+        prompt='Ești manager de proiect. Generează exclusiv JSON cu cheia tasks, 2–24 sarcini în ordine topologică. Fiecare: id (ascii unic), title, prompt, provider, deps (ID-uri anterioare), role (general/engineering/critical/planning/research/review/coding/extraction), kind (work/review). Review verifică dependențele și cere verdict JSON. Include verificare și sinteză. Nu inventa date. ChatGPT este manual și principal pentru raționament dacă autorizat. Provider research caută metadate Crossref; promptul este interogarea bibliografică. Provider python rulează EXCLUSIV ISA pentru altitudine geopotențială 0–20000 m, params={"altitudes_m":[100,1000,20000],"wind_ms":null} pentru densitate fără date vânt; dacă ai scenarii ipotetice explicit solicitate, params={"area_m2":100,"cp":0.4,"altitudes_m":[100,1000],"wind_ms":[7,10]} cu liste de aceeași lungime. Nu folosi python pentru alte probleme. Provider lab (dacă autorizat) generează și execută programe Python generale în Docker, inclusiv SciPy, NumPy, Pandas, Matplotlib, SymPy. Cere rezultate în fișiere și teste numerice; pentru date reale folosește numai fișierele furnizate, nu inventa date. Pentru probleme numerice generale folosește lab, nu doar text. Separă sarcini lab cu scop clar și review independent. Nu inventa vânt măsurat. Separă sarcinile independente, include acoperirea tuturor etapelor, nu le pune inutil într-un lanț. Pentru calcule generale folosește lab dacă disponibil, nu python ISA. Dacă Gemini este autorizat, delegă raționamentul tehnic dificil către gemini (role engineering/critical); Ollama este manager și agent pentru sarcini simple. Codex este read-only: poate propune cod, nu executa simulări arbitrare. Agenți autorizați: ' + ', '.join(('ollama',)+plan_providers)+'\nMisiune: '+plan_goal
         prompt+='\nDacă autorizat, external_ai selectează automat un LLM dintre furnizorii externi aprobați (include Gemini dacă a fost autorizat). Pentru memory: promptul este interogarea pentru memoria locală. Pentru data: exclusiv NASA POWER orar, nivel de suprafață, params={"latitude":45.0,"longitude":25.0,"start":"2025-01-01","end":"2025-01-07","parameters":["WS10M","T2M"]}; alege coordonate și interval conform obiectivului. Nu prezenta NASA POWER drept date ERA5 la mare altitudine.'
         errors=[]
         for attempt in range(3):
             try:
-                if 'gemini' in m['providers'] and m.get('advisor'):
-                    try:
-                        text,model,errs=gemini_api.routed(prompt,'planning',m.get('profile','balanced'),m['id'],m.get('budget',60),m.get('models'))
-                        log(m,'Planificator: '+model+'; '+ '; '.join(errs))
-                    except SecurityDenied:raise
-                    except Exception as exc:
-                        log(m,'Consilier indisponibil; planificare locală: '+str(exc)[:300]);text=classic_model(m,local_plan_prompt(m,prompt),True)
-                else: text=classic_model(m,local_plan_prompt(m,prompt),True)
+                # Only the initial, fixed planning prompt can go to the
+                # consented destination. Validation errors and retries stay local.
+                cloud=False
+                if attempt==0 and _advisor_allowed(m,fresh):
+                    current=authority.classic_state(m['id'])
+                    if (_advisor_allowed(m,current) and current['goal']==plan_goal
+                            and tuple(current['providers'])==plan_providers):
+                        if not authority.control().grant_exists(m['id']):
+                            raise SecurityDenied('classic_mission_not_authorized')
+                        try:
+                            text,model,errs=gemini_api.routed(prompt,'planning',m.get('profile','balanced'),m['id'],m.get('budget',60),list(current['models']))
+                            log(m,'Planificator cloud autorizat.')
+                            cloud=True
+                        except SecurityDenied:raise
+                        except Exception:
+                            log(m,'Consilier indisponibil; planificare locală.')
+                    else:
+                        m.pop('advisor_consent',None);m['advisor']=False
+                elif attempt==0:
+                    m.pop('advisor_consent',None);m['advisor']=False
+                if not cloud: text=classic_model(m,local_plan_prompt(m,prompt),True)
                 raw=parse_json(text);validate_plan(raw,m['providers']);break
             except (ValueError,TypeError) as exc:
                 errors.append(str(exc));prompt+='\nCorectează formatul: '+str(exc)[:250]
@@ -196,17 +232,25 @@ def parse_json(text):
     if text.startswith('```') and text.endswith('```'): text=text.split('\n',1)[1].rsplit('```',1)[0].strip()
     return json.loads(text)
 
-def create(goal,mode,providers,profile='balanced',advisor=False,budget=60):
+def create(goal,mode,providers,profile='balanced',advisor=False,budget=60,*,advisor_confirmed=False):
     if not isinstance(goal,str) or not goal.strip() or len(goal)>200000: raise ValueError('Misiune invalidă (max. 200000 caractere)')
     export_guard.checked_text(goal)
     if mode not in ('demo','live') or not isinstance(providers,list) or any(p not in PROVIDERS for p in providers): raise ValueError('Configurare invalidă')
     if profile not in ('eco','balanced','max') or type(budget) is not int or not 1<=budget<=200 or type(advisor) is not bool: raise ValueError('Configurare router invalidă')
+    if type(advisor_confirmed) is not bool: raise ValueError('Confirmare consilier invalidă')
+    if advisor and (advisor_confirmed is not True or mode!='live' or 'gemini' not in providers):
+        raise ValueError('Consilierul Gemini necesită acord separat pentru planificarea acestei misiuni')
     if mode=='demo': providers=[];advisor=False
     if any(p in ('codex','claude') for p in providers):raise SecurityDenied('native_cli_disabled')
     if 'lab' in providers and not python_lab.status()['ready']: raise ValueError('Python Lab blocat până la calificarea independentă Docker / evaluator')
-    if 'gemini' in providers and not gemini_api.status()['configured']: raise ValueError('Configurează Gemini înainte de misiune')
-    models=gemini_api.status()['enabled'] if 'gemini' in providers else []
+    gs=gemini_api.status() if 'gemini' in providers else None
+    if gs is not None and not gs['configured']: raise ValueError('Configurează Gemini înainte de misiune')
+    models=list(gs['enabled']) if gs is not None else []
     m=dict(id=uuid.uuid4().hex[:12],goal=goal,mode=mode,providers=list(dict.fromkeys(providers)),profile=profile,advisor=advisor,budget=budget,models=models,status='planning',tasks=[],events=[],created=time.strftime('%Y-%m-%d %H:%M'))
+    if advisor:
+        binding=_advisor_binding(m)
+        if binding is None: raise ValueError('Consilierul necesită modele Gemini permise')
+        m['advisor_consent']=binding
     if 'external_ai' in providers:m['external_routes']=[r['provider']+':'+r['model'] for r in te.route_preview(providers=[*xp.PROVIDERS,*(['gemini'] if 'gemini' in providers else [])])]
     m['title']=mission_title(goal);m['mission_digest']=safe.write_text(workspace(m['id']),'mission.md',goal,exclusive=True); save(m,admit=True)
     def plan():

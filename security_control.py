@@ -54,7 +54,7 @@ CROSSREF_MAX_APPROVALS=64
 def crossref_wire(query):
     """One exact query and HTTP request-line constructor; no silent truncation."""
     if (type(query) is not str or not query.strip() or len(query)>500
-            or any(ord(c)<32 or ord(c)==127 for c in query)):
+            or any(ord(c)<32 or 127<=ord(c)<=159 for c in query)):
         raise SecurityDenied("crossref_query_denied")
     try:
         target="/works?"+urlencode({"query.bibliographic":query,"rows":8,

@@ -16,6 +16,7 @@ import sqlite3
 import time
 import threading
 import uuid
+from urllib.parse import urlencode
 import cle_budget
 
 # Serialize admission/actual nonblocking launch and revocation in the trusted
@@ -43,6 +44,37 @@ MAX_OPERATION_TOKENS = 32768
 MAX_ARGUMENT_BYTES = 512 * 1024
 ACTIVE = ("started", "cancel_requested")
 CHARGED = ("reserved", "started", "cancel_requested", "succeeded", "failed", "cancelled", "uncertain")
+
+
+CROSSREF_HOST="api.crossref.org"
+CROSSREF_TTL=300
+CROSSREF_MAX_APPROVALS=64
+
+
+def crossref_wire(query):
+    """One exact query and HTTP request-line constructor; no silent truncation."""
+    if (type(query) is not str or not query.strip() or len(query)>500
+            or any(ord(c)<32 or ord(c)==127 for c in query)):
+        raise SecurityDenied("crossref_query_denied")
+    try:
+        target="/works?"+urlencode({"query.bibliographic":query,"rows":8,
+                                  "select":"DOI,title,author,published,URL,type"})
+        line=("GET "+target+" HTTP/1.1\r\n").encode("ascii")
+        qhash=hashlib.sha256(query.encode("utf-8")).hexdigest()
+        whash=hashlib.sha256(line).hexdigest()
+    except (UnicodeError,ValueError):
+        raise SecurityDenied("crossref_query_denied") from None
+    return "https://"+CROSSREF_HOST+target,line,qhash,whash
+
+
+def _crossref_query(request):
+    if request.action!="research" or request.destination!="crossref":
+        raise SecurityDenied("crossref_route_denied")
+    args=json.loads(request.arguments)
+    args=args.get("args",args)
+    if type(args) is not dict:
+        raise SecurityDenied("crossref_query_denied")
+    return args.get("query")
 
 
 class SecurityDenied(RuntimeError):
@@ -219,7 +251,8 @@ CREATE TABLE grants (
     mission TEXT PRIMARY KEY, policy TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0,
     capabilities TEXT NOT NULL, routes TEXT NOT NULL, cloud_data TEXT NOT NULL,
     actions INTEGER NOT NULL, calls INTEGER NOT NULL, tokens INTEGER NOT NULL,
-    seconds INTEGER NOT NULL, deadline REAL NOT NULL
+    seconds INTEGER NOT NULL, deadline REAL NOT NULL,
+    crossref_approvals TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE executions (
     id TEXT PRIMARY KEY, mission TEXT NOT NULL REFERENCES grants(mission),
@@ -416,11 +449,96 @@ class SecurityControl:
             self._policy(db)
             if db.execute("SELECT 1 FROM grants WHERE mission=?", (grant.mission_id,)).fetchone():
                 raise SecurityDenied("grant_exists")
-            db.execute("INSERT INTO grants VALUES(?,?,0,?,?,?,?,?,?,?,?)", (
+            db.execute("INSERT INTO grants(mission,policy,revoked,capabilities,routes,cloud_data,actions,calls,tokens,seconds,deadline) VALUES(?,?,0,?,?,?,?,?,?,?,?)", (
                 grant.mission_id, POLICY.identity, _json(sorted(grant.capabilities)),
                 _json(sorted(grant.routes)), _json(sorted(grant.cloud_data)),
                 grant.actions, grant.calls, grant.tokens, grant.seconds, grant.deadline,
             ))
+
+    def _crossref_rows(self, db, mission):
+        grant=db.execute("SELECT * FROM grants WHERE mission=?",(mission,)).fetchone()
+        if (grant is None or grant["revoked"] or grant["policy"]!=POLICY.identity
+                or self._now()>=grant["deadline"]):
+            raise SecurityDenied("crossref_grant_denied")
+        try:
+            rows=json.loads(grant["crossref_approvals"])
+            if type(rows) is not list or len(rows)>CROSSREF_MAX_APPROVALS:
+                raise ValueError()
+            seen=set()
+            executions=set()
+            for item in rows:
+                if (type(item) is not dict or set(item)!={"id","mission","action","destination",
+                        "query_sha256","wire_sha256","deadline","execution_id","consumed"}
+                        or item["mission"]!=mission or item["action"]!="research" or item["destination"]!="crossref"
+                        or type(item["id"]) is not str or len(item["id"])!=32 or item["id"] in seen
+                        or any(type(item[k]) is not str or len(item[k])!=64
+                               or any(c not in "0123456789abcdef" for c in item[k])
+                               for k in ("query_sha256","wire_sha256"))
+                        or not _number(item["deadline"]) or item["deadline"]>grant["deadline"]
+                        or type(item["consumed"]) is not bool
+                        or (item["execution_id"] is not None and
+                            (type(item["execution_id"]) is not str or len(item["execution_id"])!=32
+                             or item["execution_id"] in executions))
+                        or (item["consumed"] and item["execution_id"] is None)):
+                    raise ValueError()
+                seen.add(item["id"])
+                if item["execution_id"] is not None:executions.add(item["execution_id"])
+        except (ValueError,TypeError,KeyError,IndexError):
+            raise SecurityDenied("crossref_disclosure_unavailable") from None
+        return grant,rows
+
+    def _write_crossref(self,db,mission,rows):
+        db.execute("UPDATE grants SET crossref_approvals=? WHERE mission=?",(_json(rows),mission))
+
+    def approve_crossref(self, mission, query):
+        """Trusted operator entry only. No agent-supplied receipt or boolean."""
+        url,_,qh,wh=crossref_wire(query)
+        if not isinstance(mission,str) or len(mission) not in (12,32) or any(c not in "0123456789abcdef" for c in mission):
+            raise SecurityDenied("crossref_mission_denied")
+        with self._tx() as db:
+            self._policy(db)
+            grant=db.execute("SELECT * FROM grants WHERE mission=?",(mission,)).fetchone()
+            if (grant is None or grant["revoked"] or grant["policy"]!=POLICY.identity
+                    or self._now()>=grant["deadline"]
+                    or "research" not in json.loads(grant["capabilities"])
+                    or "crossref" not in json.loads(grant["routes"])):
+                raise SecurityDenied("crossref_grant_denied")
+            # Explicit, additive upgrade only at approval. grants is already
+            # included in the existing anchored schema/row digest.
+            if "crossref_approvals" not in grant.keys():
+                db.execute("ALTER TABLE grants ADD COLUMN crossref_approvals TEXT NOT NULL DEFAULT '[]'")
+            grant,rows=self._crossref_rows(db,mission)
+            if len(rows)>=CROSSREF_MAX_APPROVALS or any(r["query_sha256"]==qh for r in rows):
+                raise SecurityDenied("crossref_approval_replay_or_limit")
+            deadline=min(self._now()+CROSSREF_TTL,grant["deadline"])
+            if deadline<=self._now():raise SecurityDenied("crossref_approval_expired")
+            receipt={"id":uuid.uuid4().hex,"mission":mission,"action":"research","destination":"crossref",
+                     "query_sha256":qh,"wire_sha256":wh,"deadline":deadline,
+                     "execution_id":None,"consumed":False}
+            rows.append(receipt);self._write_crossref(db,mission,rows)
+            return dict(receipt,query=query,url=url)
+
+    def _crossref_check(self, db, mission, query, execution_id=None):
+        _,_,qh,wh=crossref_wire(query)
+        _,rows=self._crossref_rows(db,mission)
+        matches=[r for r in rows if r["query_sha256"]==qh and r["wire_sha256"]==wh]
+        if (len(matches)!=1 or matches[0]["execution_id"]!=execution_id
+                or matches[0]["consumed"] or self._now()>=matches[0]["deadline"]):
+            raise SecurityDenied("crossref_disclosure_denied")
+        return rows,matches[0]
+
+    def check_crossref(self, execution_id, mission, query):
+        """Recheck bound approval + exact effect while transport has not begun."""
+        with self._tx() as db:
+            self._policy(db)
+            row=db.execute("SELECT * FROM executions WHERE id=?",(execution_id,)).fetchone()
+            if (row is None or row["mission"]!=mission or row["action"]!="research"
+                    or row["destination"]!="crossref" or row["state"]!="started"
+                    or row["transport_started"] or row["operation_deadline"] is None
+                    or self._now()>=row["operation_deadline"]
+                    or row["effect_binding"]!=hashlib.sha256(_json({"query":query}).encode("ascii")).hexdigest()):
+                raise SecurityDenied("crossref_disclosure_denied")
+            self._crossref_check(db,mission,query,execution_id)
 
     def _check(self, db, request, *, check_budget=True):
         if type(request) is not ExecutionRequest:
@@ -443,6 +561,9 @@ class SecurityControl:
             raise SecurityDenied("secret_denied")
         if request.destination and request.destination != "local" and request.data_class not in json.loads(grant["cloud_data"]):
             raise SecurityDenied("disclosure_denied")
+        if request.destination=="crossref":
+            query=_crossref_query(request)
+            if check_budget:self._crossref_check(db,request.mission_id,query)
         if check_budget:
             # Expired reservations never reached dispatch; safe to revoke.
             db.execute("UPDATE executions SET state='revoked' WHERE state='reserved' AND expiry<=?", (now,))
@@ -485,6 +606,10 @@ class SecurityControl:
             expiry = min(self._now()+ttl, grant["deadline"]-request.seconds)
             if expiry <= self._now():
                 raise SecurityDenied("deadline")
+            if request.destination=="crossref":
+                rows,approval=self._crossref_check(db,request.mission_id,_crossref_query(request))
+                approval["execution_id"]=ident
+                self._write_crossref(db,request.mission_id,rows)
             cle_budget.reserve_execution(db,ident,request,self._now())
             db.execute("INSERT INTO executions(id,mission,policy,fingerprint,binding,action,destination,calls,tokens,seconds,expiry,state) "
                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,'reserved')",
@@ -504,6 +629,8 @@ class SecurityControl:
                     or row["binding"] != request.binding or row["binding"] != lease.binding
                     or row["expiry"] != lease.expires_at or row["expiry"] <= self._now()):
                 raise SecurityDenied("invalid_or_consumed_lease")
+            if request.destination=="crossref":
+                self._crossref_check(db,request.mission_id,_crossref_query(request),lease.execution_id)
             cle_budget.check_execution(db,lease.execution_id,request,self._now())
             db.execute("UPDATE executions SET state='started',operation_deadline=? WHERE id=?",
                        (self._now()+request.seconds,lease.execution_id))
@@ -540,6 +667,10 @@ class SecurityControl:
                     or row["operation_deadline"] is None
                     or self._now()>=min(row["mission_deadline"],row["operation_deadline"])):
                 raise SecurityDenied("effect_not_authorized")
+            if destination=="crossref":
+                if row["action"]!="research" or type(effect) is not dict or set(effect)!={"query"}:
+                    raise SecurityDenied("crossref_disclosure_denied")
+                self._crossref_check(db,mission_id,effect["query"],execution_id)
             # Conservative exact-effect exclusion across missions and restarts.
             if destination and db.execute(
                 "SELECT 1 FROM executions WHERE destination=? AND effect_identity=? AND id!=? "
@@ -575,7 +706,7 @@ class SecurityControl:
             if row is None:raise SecurityDenied('quota_binding_denied')
             return row[0]
 
-    def begin_transport(self, execution_id, mission_id, destination, quota_required):
+    def begin_transport(self, execution_id, mission_id, destination, quota_required, *, crossref_query=None):
         """One irreversible transport claim. Called under LAUNCH_GATE at first send."""
         with self._tx() as db:
             self._policy(db)
@@ -589,6 +720,13 @@ class SecurityControl:
                     or row["operation_deadline"] is None
                     or self._now()>=min(row["mission_deadline"],row["operation_deadline"])):
                 raise SecurityDenied("transport_not_authorized")
+            if destination=="crossref":
+                if (row["action"]!="research" or row["effect_binding"]!=hashlib.sha256(
+                        _json({"query":crossref_query}).encode("ascii")).hexdigest()):
+                    raise SecurityDenied("crossref_disclosure_denied")
+                rows,approval=self._crossref_check(db,mission_id,crossref_query,execution_id)
+                approval["consumed"]=True
+                self._write_crossref(db,mission_id,rows)
             db.execute("UPDATE executions SET transport_started=1 WHERE id=?",(execution_id,))
 
     def interrupt_mission(self, mission_id):

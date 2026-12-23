@@ -15,7 +15,7 @@ _GET={
     '/api/autonomous/options','/api/autonomous','/api/missions',
 }
 _POST={
-    '/api/security/emergency-stop','/api/security/revoke',
+    '/api/security/emergency-stop','/api/security/revoke','/api/security/crossref-approve',
     '/api/ecosystem/register','/api/ecosystem/safety','/api/ecosystem/authorize',
     '/api/ecosystem/call','/api/ecosystem/benchmark','/api/ecosystem/memory/add',
     '/api/ecosystem/memory/search','/api/ecosystem/memory/delete',

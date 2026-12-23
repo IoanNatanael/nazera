@@ -218,6 +218,9 @@ class Handler(BaseHTTPRequestHandler):
             body=json.loads(raw or b'{}',object_pairs_hook=unique,parse_constant=reject_constant)
             if not isinstance(body,dict):raise ValueError('JSON object required')
             path=route.path;parts=list(route.parts)
+            if path=='/api/security/crossref-approve':
+                if set(body)!={'mission','query'}:raise ValueError('Exact mission and query required')
+                return self.respond(201,authority.approve_crossref(body['mission'],body['query']))
             if path=='/api/security/emergency-stop':return self.respond(200,authority.emergency_stop())
             if path=='/api/security/revoke':
                 mid=body.get('mission')

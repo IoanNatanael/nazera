@@ -1,7 +1,7 @@
 """Restricted deterministic tools; never execute model-generated code."""
 import csv,json,math,io
 import safe_artifacts as safe
-from urllib.parse import urlencode
+from security_control import crossref_wire
 from urllib.request import Request
 from secure_http import urlopen
 from identity import USER_AGENT
@@ -12,7 +12,7 @@ def literature(query,folder):
     return _literature_impl(query,folder,timeout=min(30,active.seconds))
 
 def _literature_impl(query,folder,timeout=30):
-    url='https://api.crossref.org/works?'+urlencode({'query.bibliographic':query[:500],'rows':8,'select':'DOI,title,author,published,URL,type'})
+    url,_,_,_=crossref_wire(query)
     with urlopen(Request(url,headers={'User-Agent':f'{USER_AGENT} (local research)'}),timeout=timeout) as r: data=json.loads(r.read(2_000_000))
     items=data['message']['items']; records=[]
     for i in items:

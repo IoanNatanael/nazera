@@ -365,3 +365,16 @@ for(const link of document.querySelectorAll('a[href^="/api/intelligence/export/"
 
 async function securityState(){let s=await api('/api/security/status');$('security-state').textContent=!s.available?'Autoritate indisponibilă':s.stopped?'Execuții blocate':'Execuție autorizabilă';$('emergency-stop').disabled=s.available&&s.stopped}
 $('emergency-stop').onclick=async()=>{if(!confirm('Oprești toate execuțiile și revoci granturile? Oprirea rămâne activă după repornire.'))return;try{await api('/api/security/emergency-stop',{});await securityState()}catch(e){err(e)}};securityState().catch(err);
+
+// Explicit operator approval of the text shown, not execution or a generic grant.
+$('crossref-approve-form').onsubmit=async ev=>{
+    ev.preventDefault();
+    let mission=$('crossref-mission').value,query=$('crossref-query').value;
+    if(!window.confirm('Misiune: '+mission+'\nDestinație: https://api.crossref.org/works (GET)\nInterogare exactă:\n'+query+'\nAprobi o singură divulgare?'))return;
+    let b=ev.submitter;b.disabled=true;
+    try{
+        let r=await api('/api/security/crossref-approve',{mission,query});
+        $('crossref-result').textContent='Aprobare '+r.id+' · misiune '+r.mission+' · expiră '+new Date(r.deadline*1000).toISOString()+' · nu a pornit cererea.';
+        $('crossref-query').value='';
+    }catch(e){err(e)}finally{b.disabled=false}
+};

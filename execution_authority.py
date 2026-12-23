@@ -19,7 +19,7 @@ import restricted_policy
 
 from security_control import (
     ExecutionRequest, MissionGrant, SecurityControl, SecurityDenied,
-    LAUNCH_GATE, MAX_OPERATION_TOKENS, MAX_TOKENS, MAX_SECONDS, ExecutionOutcome,
+    LAUNCH_GATE, MAX_OPERATION_TOKENS, MAX_TOKENS, MAX_SECONDS, ExecutionOutcome, crossref_wire,
 )
 import storage_paths
 import stop_signal
@@ -201,6 +201,9 @@ def tool_sink(kind,route,payload):
         if not isinstance(expected,dict):raise SecurityDenied("tool_arguments_changed")
         if kind=="research" and expected.get("query")!=payload.get("query"):
             raise SecurityDenied("tool_arguments_changed")
+        if route=="crossref":
+            if kind!="research" or set(payload)!={"query"}:raise SecurityDenied("crossref_disclosure_denied")
+            crossref_wire(payload["query"])  # bind_effect checks the reserved approval atomically
         if kind=="data" and expected!=payload:
             raise SecurityDenied("tool_arguments_changed")
         if kind=="memory" and payload.get("texts")!=expected.get("texts",[expected.get("query")]):
@@ -261,8 +264,34 @@ def begin_transport():
     quota_required=quota_required or (active.route.startswith('nvidia:') and active.action!='metadata')
     ledger=control()
     if quota_required:validate_quota(active,ledger.quota_receipt(active.execution_id))
-    ledger.begin_transport(active.execution_id,active.mission_id,active.route,quota_required)
+    if active.route=="crossref":
+        query=effect_payload()["query"]
+        ledger.begin_transport(active.execution_id,active.mission_id,active.route,quota_required,crossref_query=query)
+    else:
+        ledger.begin_transport(active.execution_id,active.mission_id,active.route,quota_required)
     active.transport_claimed=True
+
+def approve_crossref(mission,query):
+    """Only the authenticated operator route calls this trusted entry point."""
+    with LAUNCH_GATE:
+        if current() is not None or is_stopped():raise SecurityDenied("crossref_operator_required")
+        url,_,_,_=crossref_wire(query)
+        import export_guard
+        if not export_guard.permitted(query.encode("utf-8")) or not export_guard.permitted(url.encode("ascii")):
+            raise SecurityDenied("known_secret_or_registry_unavailable")
+        return control().approve_crossref(mission,query)
+
+
+def crossref_transport():
+    """Revalidate the exact bound disclosure immediately before HTTP admission/send."""
+    active=recheck()
+    if active.route!="crossref" or active.action!="research" or active.transport_claimed:
+        raise SecurityDenied("crossref_disclosure_denied")
+    effect=effect_payload()
+    if set(effect)!={"query"}:raise SecurityDenied("crossref_disclosure_denied")
+    control().check_crossref(active.execution_id,active.mission_id,effect["query"])
+    return crossref_wire(effect["query"])
+
 
 def guarded_launch(launch,*args,**kwargs):
     """Fence a nonblocking launch against trusted host revocation.

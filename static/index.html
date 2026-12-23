@@ -34,6 +34,16 @@
       <span>Spațiu de lucru</span>
       <span class="active-agent"><span class="dot" aria-hidden="true"></span> <span id="security-state" role="status">Verificare autoritate</span> <button id="emergency-stop" type="button" class="quiet">Oprire de urgență</button></span>
     </header>
+    <details id="crossref-consent">
+      <summary>Autorizează o singură interogare Crossref</summary>
+      <p class="muted">Destinație fixă: https://api.crossref.org/works (GET). Permisiunea de cercetare singură nu autorizează trimiterea textului. Copiază ID-ul misiunii cu grant existent și interogarea exactă; maximum 500 caractere, fără trunchiere sau linii noi. Aprobarea nu pornește cererea și expiră în cel mult 5 minute. Nu se reutilizează.</p>
+      <form id="crossref-approve-form">
+        <label>ID misiune<input id="crossref-mission" required pattern="[0-9a-f]{12}|[0-9a-f]{32}" autocomplete="off"></label>
+        <label>Interogare exactă către Crossref<textarea id="crossref-query" rows="3" maxlength="500" required autocomplete="off"></textarea></label>
+        <button type="submit">Aprobă această divulgare o singură dată</button>
+      </form>
+      <p class="muted" id="crossref-result" aria-live="polite"></p>
+    </details>
     <section id="autonomous" hidden>
       <div class="eyebrow">AUTONOMOUS ENGINEERING · 0.12</div>
       <div class="sectionhead agent-heading"><h1>NAZENT</h1><button id="agent-new" class="quiet" type="button">＋ Misiune autonomă</button></div>
@@ -51,7 +61,7 @@
           <details id="agent-permissions">
             <summary>Permisiuni și specialiști cloud</summary>
             <div class="agent-permission-list">
-              <label><input id="agent-network" type="checkbox"> Crossref și NASA POWER (cereri publice, fără chei)</label>
+              <label><input id="agent-network" type="checkbox"> Crossref și NASA POWER (Crossref necesită acord separat pentru fiecare interogare)</label>
               <label><input id="agent-lab" type="checkbox" disabled> Laborator Python în Docker — blocat până la calificare</label>
               <label><input id="agent-engineering" type="checkbox"> Simulatoare inginerești locale · șabloane numerice controlate</label>
               <p id="agent-engineering-info" class="muted">Detectarea instalărilor nu reprezintă o probă de solver.</p>

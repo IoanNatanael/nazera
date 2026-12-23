@@ -54,9 +54,11 @@ def _wire_effect(active,request,url,method,path):
     effect=authority.effect_payload()
     if method=='GET':
         if active.route=='crossref':
-            from urllib.parse import urlencode
-            expected=urlencode({'query.bibliographic':effect['query'][:500],'rows':8,'select':'DOI,title,author,published,URL,type'})
-            if url.query!=expected:raise SecurityDenied('transport_effect_denied')
+            from identity import USER_AGENT
+            expected,_,_,_=authority.crossref_transport()
+            if (request.full_url!=expected or request.data is not None
+                    or {k.lower():v for k,v in request.header_items()}!={"user-agent":f"{USER_AGENT} (local research)"}):
+                raise SecurityDenied('transport_effect_denied')
         elif active.route=='nasa_power':
             import data_engine
             if request.full_url!=data_engine.request_url(effect)[0]:raise SecurityDenied('transport_effect_denied')
@@ -192,16 +194,43 @@ def _admit(request):
     _wire_effect(active,request,url,method,path)
     return active,method
 
+def _crossref_first_bytes(data):
+    """Check actual HTTP request line and the fixed adapter header envelope."""
+    import execution_authority as authority
+    from identity import USER_AGENT
+    _,line,_,_=authority.crossref_transport()
+    raw=bytes(data)
+    if not raw.startswith(line) or not raw.endswith(b"\r\n\r\n"):
+        raise SecurityDenied("crossref_wire_denied")
+    headers={}
+    for item in raw[len(line):-4].split(b"\r\n"):
+        key,sep,value=item.partition(b": ")
+        key=key.lower()
+        if not sep or key in headers:raise SecurityDenied("crossref_wire_denied")
+        headers[key]=value
+    if headers!={b"host":b"api.crossref.org",b"accept-encoding":b"identity",
+                 b"user-agent":f"{USER_AGENT} (local research)".encode("ascii"),
+                 b"connection":b"close"}:
+        raise SecurityDenied("crossref_wire_denied")
+
+
 class _FencedSend:
     def send(self,data):
         import execution_authority as authority
-        authority.recheck()
+        active=authority.recheck()
+        if active.route=="crossref":
+            if getattr(self,'_request_started',False):raise SecurityDenied("crossref_wire_denied")
+            if not isinstance(data,(bytes,bytearray,memoryview)):raise SecurityDenied("transport_stream_denied")
+            _crossref_first_bytes(data)
         if self.sock is None:
             self.connect()
         if not isinstance(data,(bytes,bytearray,memoryview)):
             raise SecurityDenied('transport_stream_denied')
         with LAUNCH_GATE:
-            authority.recheck()
+            active=authority.recheck()
+            if active.route=="crossref":
+                if self._metadata or getattr(self,'_request_started',False):raise SecurityDenied("crossref_wire_denied")
+                _crossref_first_bytes(data)
             if not getattr(self,'_request_started',False):
                 if not self._metadata:
                     authority.begin_transport()

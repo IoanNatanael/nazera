@@ -323,6 +323,62 @@ def _validate_result_receipt(r):
         raise SecurityDenied("result_manifest_denied")
 
 
+def classic_task_digest(task):
+    return result_record_digest({k:task.get(k) for k in
+        ("id","classic_attempt","provider","title","prompt","deps","params","kind","role","feedback")})
+
+
+def classic_prefix(task,attempt,execution):
+    import re
+    if (type(task) is not str or not re.fullmatch(r"[a-z0-9_-]{1,24}",task)
+            or not _result_hex(attempt,32) or not _result_hex(execution,32)):
+        raise SecurityDenied("classic_result_identity")
+    return "classic-results/"+task+"/"+attempt+"/"+execution
+
+
+def _validate_classic_receipt(r):
+    if (type(r) is not dict or set(r)!={"version","mission_id","task_id","attempt","execution_id",
+            "kind","route","binding","task_sha256","terminal_state","role","files","folder_dev",
+            "folder_ino","text_sha256","selected","superseded"} or r["version"]!="classic_v1"
+            or not _result_hex(r["mission_id"],12) or not _result_hex(r["binding"],64)
+            or not _result_hex(r["task_sha256"],64) or not _identifier(r["kind"])
+            or type(r["route"]) is not str or (r["route"] and not _identifier(r["route"]))
+            or type(r["selected"]) is not bool or type(r["superseded"]) is not bool):
+        raise SecurityDenied("classic_result_identity")
+    prefix=classic_prefix(r["task_id"],r["attempt"],r["execution_id"])+"/"
+    state=r["terminal_state"];success=state=="succeeded"
+    if state not in ("succeeded","failed","uncertain") or r["role"]!=("output" if success else "diagnostic"):
+        raise SecurityDenied("classic_result_state")
+    if not success and (r["selected"] or r["text_sha256"] is not None):
+        raise SecurityDenied("classic_result_state")
+    if not _integer(r["folder_dev"],0,2**64-1) or not _integer(r["folder_ino"],1,2**64-1):
+        raise SecurityDenied("classic_result_folder")
+    files=r["files"]
+    if type(files) is not list or not 1<=len(files)<=40:
+        raise SecurityDenied("classic_result_manifest")
+    allowed={"local_model":{"result.md"},"delegate":{"result.md"},
+             "calculate":{"result.md"},"research":{"result.md","sources.json"},
+             "isa":{"result.md","wind.csv","parameters.json"}}.get(r["kind"],set())
+    total=0;last="";identities=set();primary=None
+    for entry in files:
+        if (type(entry) is not dict or set(entry)!={"path","size","sha256","role","dev","ino"}
+                or type(entry["path"]) is not str or not entry["path"].startswith(prefix)
+                or entry["path"]<=last or entry["path"][len(prefix):] not in allowed
+                or not _integer(entry["size"],0,16*1024*1024) or not _result_hex(entry["sha256"],64)
+                or not _integer(entry["dev"],0,2**64-1) or not _integer(entry["ino"],1,2**64-1)):
+            raise SecurityDenied("classic_result_manifest")
+        leaf=entry["path"][len(prefix):]
+        if entry["role"]!=("diagnostic" if not success else "primary" if leaf=="result.md" else "artifact"):
+            raise SecurityDenied("classic_result_role")
+        if leaf=="result.md":primary=entry
+        identity=(entry["dev"],entry["ino"])
+        if identity in identities:raise SecurityDenied("classic_result_manifest")
+        identities.add(identity);last=entry["path"];total+=entry["size"]
+    if total>40*1024*1024 or (success and (primary is None or primary["size"]<=0
+            or primary["sha256"]!=r["text_sha256"] or not _result_hex(r["text_sha256"],64))):
+        raise SecurityDenied("classic_result_manifest")
+
+
 class SecurityControl:
     """SQLite ledger. Creation is explicit; opening an absent ledger fails closed.
 
@@ -918,6 +974,104 @@ class SecurityControl:
                 return receipt
             except (ValueError,TypeError,KeyError,RecursionError):
                 raise SecurityDenied("result_unconfirmed") from None
+
+    def bind_classic_leaf(self,execution_id,mission_id,task,request):
+        prefix=classic_prefix(task["id"],task["classic_attempt"],execution_id)
+        if not _result_hex(mission_id,12) or type(request) is not ExecutionRequest:
+            raise SecurityDenied("classic_result_identity")
+        with self._tx() as db:
+            self._result_host_transaction(db)
+            self._policy(db)
+            if self.activity()!=(mission_id,"classic"):
+                raise SecurityDenied("classic_result_identity")
+            if "result_binding" not in {r[1] for r in db.execute("PRAGMA table_info(executions)")}:
+                db.execute("ALTER TABLE executions ADD COLUMN result_binding TEXT")
+            row=db.execute("SELECT * FROM executions WHERE id=?",(execution_id,)).fetchone()
+            if (row is None or row["mission"]!=mission_id or row["state"]!="started"
+                    or row["binding"]!=request.binding or row["action"]!=request.action
+                    or row["destination"]!=request.destination or row["result_binding"] is not None):
+                raise SecurityDenied("classic_result_identity")
+            # Never admit a new leaf after an unresolved effect for this task.
+            previous=[]
+            for old_id,status,raw in db.execute("SELECT id,state,result_binding FROM executions WHERE mission=? AND result_binding IS NOT NULL",(mission_id,)):
+                prior=json.loads(raw)
+                if prior.get("version")=="classic_v1" and prior.get("task_id")==task["id"]:
+                    previous.append((old_id,status,prior))
+            selected_attempts={prior["attempt"] for _,status,prior in previous if status=="succeeded" and prior.get("selected") is True}
+            if (task["classic_attempt"] in selected_attempts or any(prior["attempt"]==task["classic_attempt"] and prior.get("superseded") for _,_,prior in previous) or any(
+                    status in ("started","cancel_requested","uncertain") or
+                    status=="succeeded" and prior["attempt"]!=task["classic_attempt"] and prior["attempt"] not in selected_attempts
+                    for _,status,prior in previous)):
+                raise SecurityDenied("classic_result_reconciliation_required")
+            for old_id,status,prior in previous:
+                if prior["attempt"]!=task["classic_attempt"] and not prior.get("superseded"):
+                    prior["superseded"]=True
+                    db.execute("UPDATE executions SET result_binding=? WHERE id=?",(_json(prior),old_id))
+            pending={"version":"classic_v1","mission_id":mission_id,"task_id":task["id"],
+                     "attempt":task["classic_attempt"],"execution_id":execution_id,"kind":request.action,
+                     "route":request.destination,"binding":request.binding,"task_sha256":classic_task_digest(task),
+                     "terminal_state":"started","superseded":False}
+            db.execute("UPDATE executions SET result_binding=? WHERE id=?",(_json(pending),execution_id))
+            return pending
+
+    def seal_classic_leaf(self,pending,state,entries,folder_identity,text_sha256):
+        with self._tx() as db:
+            self._result_host_transaction(db)
+            self._policy(db,allow_stopped=True)
+            ident=pending["execution_id"]
+            row=db.execute("SELECT * FROM executions WHERE id=?",(ident,)).fetchone()
+            if (row is None or row["result_binding"]!=_json(pending) or row["state"]!=state
+                    or row["mission"]!=pending["mission_id"] or row["action"]!=pending["kind"]
+                    or row["binding"]!=pending["binding"] or row["destination"]!=pending["route"]
+                    or state=="succeeded" and row["cleanup"]!=1):
+                raise SecurityDenied("classic_result_unconfirmed")
+            receipt={**pending,"terminal_state":state,"role":"output" if state=="succeeded" else "diagnostic",
+                     "files":entries,"folder_dev":folder_identity[0],"folder_ino":folder_identity[1],
+                     "text_sha256":text_sha256,"selected":False}
+            _validate_classic_receipt(receipt)
+            db.execute("UPDATE executions SET result_binding=? WHERE id=?",(_json(receipt),ident))
+
+    def classic_result_receipt(self,mission_id,task,execution_id,*,selected=True,diagnostic=False):
+        with self._tx() as db:
+            if self._connection is not None:self._result_host_transaction(db)
+            elif not self.anchored:raise SecurityDenied("result_anchor_required")
+            self._policy(db,allow_stopped=True)
+            if "result_binding" not in {r[1] for r in db.execute("PRAGMA table_info(executions)")}:
+                raise SecurityDenied("classic_result_unconfirmed")
+            row=db.execute("SELECT * FROM executions WHERE id=?",(execution_id,)).fetchone()
+            if row is None or not row["result_binding"]:raise SecurityDenied("classic_result_unconfirmed")
+            try:
+                receipt=json.loads(row["result_binding"])
+                _validate_classic_receipt(receipt)
+                if (row["result_binding"]!=_json(receipt) or row["mission"]!=mission_id
+                        or receipt["mission_id"]!=mission_id or receipt["execution_id"]!=execution_id
+                        or receipt["task_id"]!=task["id"] or receipt["attempt"]!=task["classic_attempt"]
+                        or receipt["task_sha256"]!=classic_task_digest(task)
+                        or receipt["terminal_state"]!=row["state"] or receipt["kind"]!=row["action"]
+                        or receipt["route"]!=row["destination"] or receipt["binding"]!=row["binding"]
+                        or receipt["role"]!=("diagnostic" if diagnostic else "output")
+                        or not diagnostic and (row["cleanup"]!=1 or receipt["superseded"] or receipt["selected"] is not selected)):
+                    raise ValueError()
+                return receipt
+            except (ValueError,TypeError,KeyError,RecursionError):
+                raise SecurityDenied("classic_result_unconfirmed") from None
+
+    def select_classic_leaf(self,mission_id,task,execution_id):
+        """One selected producer per attempt; called only with the task checkpoint write."""
+        with self._tx() as db:
+            self._result_host_transaction(db)
+            self._policy(db)
+            if self.activity()!=(mission_id,"classic"):raise SecurityDenied("classic_result_identity")
+            receipt=self.classic_result_receipt(mission_id,task,execution_id,selected=False)
+            for raw, in db.execute("SELECT result_binding FROM executions WHERE mission=? AND result_binding IS NOT NULL",(mission_id,)):
+                prev=json.loads(raw)
+                if (prev.get("version")=="classic_v1" and prev.get("task_id")==task["id"]
+                        and prev.get("attempt")==task["classic_attempt"] and prev.get("selected") is True):
+                    raise SecurityDenied("classic_result_already_selected")
+            receipt["selected"]=True
+            _validate_classic_receipt(receipt)
+            db.execute("UPDATE executions SET result_binding=? WHERE id=?",(_json(receipt),execution_id))
+            return receipt
 
     def state(self, execution_id):
         with self._tx() as db:

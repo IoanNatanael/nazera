@@ -43,6 +43,62 @@ class ResultCapture:
         if self._identity()!=self.folder_identity:raise ValueError('Result folder changed')
         return rows
 
+class ClassicResultCapture(ResultCapture):
+    """Single classic leaf, unique exclusive directory before callback."""
+    def __init__(self,root,mission,task,attempt,execution):
+        from security_control import classic_prefix
+        self.root=Path(root).absolute()
+        if self.root.name!=mission or len(mission)!=12 or any(c not in '0123456789abcdef' for c in mission):
+            raise ValueError('Classic result identity denied')
+        self.mission=mission;self.action=task;self.execution=execution
+        self.prefix=classic_prefix(task,attempt,execution)
+        self.entries={};self.closed=False;self.invalid=False
+        tokens=parts(self.prefix)
+        with _directory(self.root,tokens[:-1],create=True) as (parent,fd):
+            if fd is None:(parent/tokens[-1]).mkdir()
+            else:os.mkdir(tokens[-1],dir_fd=fd)
+        self.folder_identity=self._identity()
+
+    def rows(self,role):
+        rows=super().rows(role)
+        return [{**row,'role':'diagnostic' if role=='diagnostic' else
+                 'primary' if row['path']==self.prefix+'/result.md' else 'artifact'} for row in rows]
+
+
+@contextmanager
+def capture_classic_result(root,mission,task,attempt,execution):
+    if _RESULT_WRITES.get() is not None:raise ValueError('Nested result capture')
+    capture=ClassicResultCapture(root,mission,task,attempt,execution)
+    token=_RESULT_WRITES.set(capture)
+    try:yield capture
+    finally:
+        capture.closed=True
+        _RESULT_WRITES.reset(token)
+
+
+def classic_output_folder():
+    capture=_RESULT_WRITES.get()
+    if not isinstance(capture,ClassicResultCapture) or capture.closed:
+        raise ValueError('Classic output capture unavailable')
+    return capture.root/capture.prefix
+
+
+def classic_snapshots(root,receipt):
+    from security_control import classic_prefix
+    prefix=classic_prefix(receipt['task_id'],receipt['attempt'],receipt['execution_id'])
+    identity=(receipt['folder_dev'],receipt['folder_ino'])
+    if Path(root).absolute().name!=receipt['mission_id'] or result_folder_identity(root,prefix)!=identity:
+        raise ValueError('Classic result folder mismatch')
+    entries=receipt['files']
+    if set(list_files(root,prefix,maximum=40,strict=True))!={r['path'] for r in entries}:
+        raise ValueError('Unattributed classic file')
+    snapshots={r['path']:read_snapshot(root,r['path'],16*1024*1024,size=r['size'],digest=r['sha256'],
+                                 identity=(r['dev'],r['ino'])) for r in entries}
+    if result_folder_identity(root,prefix)!=identity:
+        raise ValueError('Classic result folder changed')
+    return snapshots
+
+
 def result_folder_identity(root,prefix):
     with _directory(root,parts(prefix)) as (p,fd):
         st=p.stat() if fd is None else os.fstat(fd)
@@ -193,7 +249,13 @@ def write_snapshot(root,name,raw,*,exclusive=False,limit=MAX_TEXT):
             if capture_path in result_capture.entries or len(result_capture.entries)>=40 or len(raw)>16*1024*1024:
                 result_capture.invalid=True
                 raise ValueError('Result write replay or limit')
+            if isinstance(result_capture,ClassicResultCapture) and sum(x['size'] for x in result_capture.entries.values())+len(raw)>40*1024*1024:
+                result_capture.invalid=True
+                raise ValueError('Classic result total size limit')
             exclusive=True
+        elif isinstance(result_capture,ClassicResultCapture):
+            result_capture.invalid=True
+            raise ValueError('Write outside classic leaf capture')
     temp='.stage-'+uuid.uuid4().hex
     try:
         with _directory(root,tokens[:-1],create=True) as (path,fd):

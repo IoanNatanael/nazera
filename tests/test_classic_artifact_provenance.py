@@ -1,0 +1,282 @@
+"""NZ129 classic B01-B16: actual anchored ledger; synthetic effect adapters only."""
+import ast
+from contextlib import closing
+from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import importlib
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import threading
+from types import ModuleType,SimpleNamespace
+import unittest
+from unittest.mock import Mock,patch
+import uuid
+
+import security_control as sc
+import security_state
+import safe_artifacts as safe
+import execution_authority as auth
+import storage_paths
+
+class EngineeringFailure(Exception):pass
+
+class ClassicProvenance(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
+        self.base=Path(tmp.name)
+        self.mid=uuid.uuid4().hex[:12]
+        names=('gemini_api','research_tools','quotas','python_lab','external_providers','tool_ecosystem',
+               'data_engine','semantic_memory','export_guard','engineering_execution','intelligence_lab',
+               'benchmark_policy','capacity')
+        stubs={n:ModuleType(n) for n in names}
+        stubpatch=patch.dict(sys.modules,stubs);stubpatch.start();self.addCleanup(stubpatch.stop)
+        self.stubs=stubs
+        stubs['engineering_execution'].runtime=SimpleNamespace(EngineeringFailure=EngineeringFailure)
+        stubs['python_lab'].status=Mock(return_value={'ready':True})
+        stubs['python_lab'].EXT={'.md','.txt','.csv','.json'}
+        stubs['python_lab'].INPUT_EXT=stubs['python_lab'].EXT
+        stubs['python_lab'].MAX_INPUT=8*1024*1024
+        stubs['python_lab'].NAME=Mock();stubs['python_lab'].NAME.fullmatch.return_value=True
+        stubs['python_lab'].run=Mock(side_effect=AssertionError('native forbidden'))
+        stubs['data_engine'].fetch=Mock(side_effect=AssertionError('dataset fetch forbidden'))
+        stubs['external_providers'].PROVIDERS=['groq']
+        stubs['quotas'].QuotaError=type('QuotaError',(Exception,),{})
+        stubs['benchmark_policy'].delivery=Mock()
+        stubs['capacity'].group=lambda p,m:p+':'+m
+        stubs['intelligence_lab'].parse=json.loads
+        guard=stubs['export_guard']
+        guard.checked_bytes=lambda b:b;guard.checked_text=lambda s:s
+        guard.checked_record=lambda row:json.dumps(row,ensure_ascii=False)
+        guard.diagnostic=str;guard.permitted=lambda b:True
+        p=patch.object(storage_paths,'workspace_data',return_value=self.base);p.start();self.addCleanup(p.stop)
+        p=patch.object(auth,'is_stopped',return_value=False);p.start();self.addCleanup(p.stop)
+        for n in ('engine','autonomous_engine','autonomous_tools','experience_errors'):sys.modules.pop(n,None)
+        self.e=importlib.import_module('engine')
+        for target in ('socket.socket','socket.getaddrinfo','socket.create_connection','subprocess.Popen'):
+            p=patch(target,side_effect=AssertionError('real external effect forbidden'))
+            mock=p.start();self.addCleanup(p.stop);self.addCleanup(mock.assert_not_called)
+        self.m=dict(id=self.mid,goal='synthetic objective',title='fixture',mode='live',status='running',
+            providers=['gemini','external_ai','python','research','lab','memory','data','chatgpt'],
+            models=['gemini-a','gemini-b'],external_routes=['gemini:gemini-b','groq:model'],
+            profile='balanced',budget=20,events=[],tasks=[self.task('a'),self.task('b')])
+        self.e.save(self.m,admit=True);self.root=self.e.workspace(self.mid)
+
+    def task(self,ident,provider='gemini',deps=()):
+        return dict(id=ident,provider=provider,title=ident,prompt='synthetic task '+ident,deps=list(deps),
+                    params=None,kind='work',role='general',status='running',error=None,artifact=None,
+                    classic_attempt=uuid.uuid4().hex)
+
+    def replace_task(self,ident,provider,deps=()):
+        t=self.task(ident,provider,deps);self.m['tasks']=[t if x['id']==ident else x for x in self.m['tasks']]
+        self.e.save(self.m);return t
+
+    def leaf(self,t,text='selected output',route='gemini:gemini-a',callback=None,kind='delegate',args=None):
+        args=args or {'prompt':t['prompt']+' '+route+' '+t['classic_attempt'],'settings':{}}
+        return auth.classic_call(self.mid,kind,args,callback or (lambda:text),route=route,
+                                 task=(t['id'],t['classic_attempt']))
+
+    def select(self,t,leaf):
+        t.update(status='done',artifact=leaf.path,classic_execution=leaf.execution_id)
+        self.e.save(self.m,selected=leaf)
+
+    def deny(self,fn):
+        with self.assertRaises((sc.SecurityDenied,ValueError,KeyError,OSError)):fn()
+
+    def receipt(self,t,leaf,**kw):
+        return auth.control().classic_result_receipt(self.mid,t,leaf.execution_id,**kw)
+
+    def test_b01_two_leaves_explicit_selected_not_last(self):
+        t=self.m['tasks'][0]
+        first=self.leaf(t,'first')
+        second=self.leaf(t,'second',route='gemini:gemini-b')
+        self.assertNotEqual(first.path,second.path)
+        self.assertEqual(self.receipt(t,second,selected=False)['route'],'gemini:gemini-b')
+        self.select(t,first)
+        self.assertEqual(self.e.read_result(self.e.get(self.mid),'a',self.root),'first')
+        self.assertEqual(self.e.artifacts(self.mid),[first.path])
+        self.deny(lambda:self.e.read_artifact(self.mid,second.path))
+        self.deny(lambda:self.e.save(self.m,selected=second))
+
+    def test_b02_unattributed_file_never_output(self):
+        t=self.replace_task('a','python')
+        def effect():
+            safe.write_text(safe.classic_output_folder(),'wind.csv','altitude,density')
+            safe.write_text(safe.classic_output_folder(),'parameters.json','{}')
+            return 'synthetic calculation'
+        leaf=self.leaf(t,callback=effect,route='',kind='isa',args={'params':{},'task':'a'});self.select(t,leaf)
+        side=str((Path(leaf.path).parent/'wind.csv').as_posix())
+        self.assertEqual(self.e.read_artifact(self.mid,side),b'altitude,density')
+        extra=self.root/'unknown.md';extra.write_text(leaf.text)
+        self.deny(lambda:self.e.read_artifact(self.mid,'unknown.md'))
+        (self.root/leaf.path).with_name('unknown.md').write_text('untracked')
+        self.deny(lambda:self.e.read_artifact(self.mid,leaf.path))
+
+    def test_b03_same_text_wrong_path_modified_or_replaced(self):
+        t=self.m['tasks'][0];leaf=self.leaf(t,'exact UTF-8 ă');self.select(t,leaf)
+        self.assertEqual(self.e.read_artifact(self.mid,leaf.path),leaf.text.encode())
+        path=self.root/leaf.path;raw=path.read_bytes()
+        path.write_bytes(b'changed');self.deny(lambda:self.e.read_artifact(self.mid,leaf.path))
+        path.write_bytes(raw);replacement=path.with_name('temp');replacement.write_bytes(raw);replacement.replace(path)
+        self.deny(lambda:self.e.read_artifact(self.mid,leaf.path))
+
+    def test_b04_mission_task_attempt_request_identity_swap(self):
+        t,b=self.m['tasks'];leaf=self.leaf(t);self.select(t,leaf)
+        self.deny(lambda:auth.control().classic_result_receipt('f'*12,t,leaf.execution_id))
+        self.deny(lambda:self.receipt(b,leaf))
+        self.deny(lambda:self.receipt({**t,'classic_attempt':'a'*32},leaf))
+        self.deny(lambda:self.receipt({**t,'prompt':'other'},leaf))
+
+    def test_b05_router_propagates_selected_actual_leaf(self):
+        # Compile exact routed functions, never import effectful provider modules.
+        g=self.stubs['gemini_api'];q=self.stubs['quotas'];te=self.stubs['tool_ecosystem']
+        q.route=Mock(return_value=['gemini-b','gemini-a'])
+        g.generate=Mock(return_value='chosen Gemini')
+        def install(mod,path,ns):
+            tree=ast.parse((Path(__file__).resolve().parents[1]/path).read_bytes())
+            node=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='routed')
+            mod.__dict__.update(ns);exec(compile(ast.Module(body=[node],type_ignores=[]),path,'exec'),mod.__dict__)
+        install(g,'gemini_api.py',dict(LOCK=threading.RLock(),ENABLED={'gemini-a','gemini-b'},quotas=q))
+        t=self.m['tasks'][0];leaf=self.e.execute_task(self.m,t)
+        self.assertIsInstance(leaf,auth.ClassicLeaf);self.select(t,leaf)
+        self.assertEqual(self.receipt(t,leaf)['route'],'gemini:gemini-b')
+        g.generate.assert_called_once()
+        te.route_preview=Mock(return_value=[{'provider':'groq','model':'not-allowed'},{'provider':'gemini','model':'gemini-b'}])
+        install(te,'tool_ecosystem.py',dict(xp=self.stubs['external_providers']))
+        t=self.replace_task('b','external_ai')
+        leaf=self.e.execute_task(self.m,t);self.select(t,leaf)
+        self.assertEqual(self.receipt(t,leaf)['route'],'gemini:gemini-b')
+        self.assertEqual(g.generate.call_count,2)
+
+    def test_b06_failed_and_uncertain_diagnostic_only(self):
+        t=self.replace_task('a','demo')
+        def fail():
+            safe.write_text(safe.classic_output_folder(),'result.md','partial')
+            raise ValueError('synthetic failure')
+        with self.assertRaises(ValueError):self.leaf(t,callback=fail,route='',kind='calculate',args={'task':'a'})
+        with closing(security_state.connect(self.base/'studio.sqlite')) as db:
+            execution=db.execute("SELECT id FROM executions WHERE mission=? AND state='failed'",(self.mid,)).fetchone()[0]
+        rec=auth.control().classic_result_receipt(self.mid,t,execution,diagnostic=True)
+        self.assertEqual(rec['role'],'diagnostic')
+        self.deny(lambda:auth.control().classic_result_receipt(self.mid,t,execution))
+        b=self.m['tasks'][1]
+        with self.assertRaises(auth.UncertainExecution):self.leaf(b,callback=fail)
+        with closing(security_state.connect(self.base/'studio.sqlite')) as db:
+            execution=db.execute("SELECT id FROM executions WHERE mission=? AND state='uncertain'",(self.mid,)).fetchone()[0]
+        self.assertEqual(auth.control().classic_result_receipt(self.mid,b,execution,diagnostic=True)['terminal_state'],'uncertain')
+        self.deny(lambda:self.leaf(b,route='gemini:gemini-b'))
+        self.assertEqual(self.e.artifacts(self.mid),[])
+
+    def test_b07_crash_before_task_selection(self):
+        t=self.m['tasks'][0];leaf=self.leaf(t)
+        self.assertFalse(self.receipt(t,leaf,selected=False)['selected'])
+        self.deny(lambda:self.e.read_artifact(self.mid,leaf.path))
+        self.e.recover()
+        raw=self.e.get(self.mid);self.assertEqual(raw['status'],'interrupted')
+        self.assertTrue(raw['tasks'][0]['classic_uncertain'])
+        self.deny(lambda:self.e.start(self.mid,retry=True))
+
+    def test_b08_selection_rollback_no_positive_checkpoint(self):
+        t=self.m['tasks'][0];leaf=self.leaf(t)
+        with patch.object(self.stubs['export_guard'],'checked_record',side_effect=RuntimeError('synthetic rollback')):
+            with self.assertRaises(RuntimeError):self.select(t,leaf)
+        self.assertFalse(self.receipt(t,leaf,selected=False)['selected'])
+        self.assertEqual(self.e.get(self.mid)['tasks'][0]['status'],'running')
+        self.deny(lambda:self.e.read_artifact(self.mid,leaf.path))
+
+    def test_b09_partial_ledger_restore_anchor_detected(self):
+        t=self.m['tasks'][0];leaf=self.leaf(t);self.select(t,leaf)
+        with closing(sqlite3.connect(self.base/'studio.sqlite')) as db:
+            with db:db.execute('UPDATE executions SET result_binding=NULL WHERE id=?',(leaf.execution_id,))
+        self.deny(lambda:auth.control())
+        self.deny(lambda:self.e.read_artifact(self.mid,leaf.path))
+
+    def test_b10_two_parallel_tasks_callbacks_outside_db_lock(self):
+        a,b=self.m['tasks'];barrier=threading.Barrier(2)
+        def effect(text):
+            barrier.wait(timeout=3)
+            return text
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fa=pool.submit(self.leaf,a,callback=lambda:effect('parallel a'))
+            fb=pool.submit(self.leaf,b,callback=lambda:effect('parallel b'))
+            la,lb=fa.result(timeout=5),fb.result(timeout=5)
+        self.select(a,la);self.select(b,lb)
+        self.assertEqual(self.e.read_result(self.e.get(self.mid),'a',self.root),'parallel a')
+        self.assertEqual(self.e.read_result(self.e.get(self.mid),'b',self.root),'parallel b')
+
+    def test_b11_new_attempt_invalidates_restored_previous_selection(self):
+        t=self.m['tasks'][0];old=self.leaf(t,'old');self.select(t,old)
+        old_m=deepcopy(self.m)
+        t.update(status='running',classic_attempt=uuid.uuid4().hex,artifact=None)
+        t.pop('classic_execution');self.e.save(self.m)
+        new=self.leaf(t,'new');self.select(t,new)
+        self.assertEqual(self.e.read_result(self.e.get(self.mid),'a',self.root),'new')
+        self.deny(lambda:self.e.read_result(old_m,'a',self.root))
+        self.deny(lambda:self.e.read_artifact(self.mid,old.path))
+
+    def test_b12_native_uncaptured_and_untracked_leaf_hold(self):
+        t=self.replace_task('a','lab');cb=Mock()
+        self.deny(lambda:self.leaf(t,callback=cb,route='',kind='lab',args={'task':'a'}))
+        cb.assert_not_called();self.stubs['python_lab'].run.assert_not_called()
+        b=self.m['tasks'][1]
+        def untracked():
+            (safe.classic_output_folder()/'foreign.txt').write_text('untracked')
+            return 'claimed'
+        with self.assertRaises(auth.UncertainExecution):self.leaf(b,callback=untracked)
+        self.assertEqual(self.e.artifacts(self.mid),[])
+
+    def test_b13_legacy_manual_dataset_not_output(self):
+        t=self.m['tasks'][0];raw=b'legacy coherent'
+        digest=safe.write_snapshot(self.root,'a.md',raw)
+        t.update(status='done',artifact='a.md',artifact_digest=digest,artifact_files={'a.md':digest})
+        safe.write_text(self.root,'a/answer.txt','operator input')
+        dd=safe.write_text(self.root,'datasets/user.csv','a,b')
+        self.m['datasets']={'user.csv':dd};self.e.save(self.m)
+        self.assertEqual(self.e.artifacts(self.mid),[])
+        for name in ('a.md','a/answer.txt','datasets/user.csv'):self.deny(lambda:self.e.read_artifact(self.mid,name))
+        self.assertEqual(self.e.lab_inputs(self.m,{'deps':[]}),[('user.csv',b'a,b')])
+        b=self.replace_task('b','data')
+        self.deny(lambda:self.e.execute_task(self.m,b));self.stubs['data_engine'].fetch.assert_not_called()
+        b=self.replace_task('b','chatgpt');b['status']='waiting';self.m['status']='waiting';self.e.save(self.m)
+        manual=self.e.submit_manual(self.mid,'b','manual answer')
+        self.assertIn('manual_input_digest',manual['tasks'][1]);self.assertEqual(self.e.artifacts(self.mid),[])
+
+    def test_b14_qualified_dependencies_download_and_report_hold(self):
+        t=self.m['tasks'][0];leaf=self.leaf(t);self.select(t,leaf)
+        m=self.e.get(self.mid)
+        self.assertEqual(self.e.read_result(m,'a',self.root),leaf.text)
+        self.assertEqual(self.e.lab_inputs(m,{'deps':['a']}),[('a.md',leaf.text.encode())])
+        digest=safe.write_text(self.root,'report.md','unqualified aggregate')
+        self.m.update(status='done',final_artifact={'name':'report.md','digest':digest})
+        self.e.save(self.m)
+        view=self.e.public_mission(self.e.get(self.mid))
+        self.assertEqual(view['status'],'interrupted');self.assertIsNone(view['final_artifact'])
+        self.deny(lambda:self.e.read_artifact(self.mid,'report.md'))
+        self.assertEqual(self.e.read_artifact(self.mid,leaf.path),leaf.text.encode())
+
+    def test_b15_existing_autonomous_receipt_same_ledger_unchanged(self):
+        t=self.m['tasks'][0];leaf=self.leaf(t);self.select(t,leaf)
+        self.deny(lambda:auth.control().result_receipt(self.mid,leaf.execution_id,'f'*32,'evidence'))
+        self.m['status']='interrupted';self.e.save(self.m)
+        from test_artifact_provenance import ProvenanceTests
+        helper=ProvenanceTests()
+        helper.ae=importlib.import_module('autonomous_engine');helper.tools=helper.ae.tools
+        m=helper.ae.create('synthetic autonomous',limits={'tool':24,'steps':40,'local':20,'seconds':3600},public_network=True,lab=True)
+        helper.mid=m['id'];helper.root=helper.ae.workspace(helper.mid);helper.ae.claim(helper.mid)
+        ident,execution,_,_=helper.perform()
+        self.assertEqual(auth.control().result_receipt(helper.mid,execution,ident,'evidence')['terminal_state'],'succeeded')
+        self.deny(lambda:auth.control().classic_result_receipt(helper.mid,t,execution))
+        self.assertEqual(self.receipt(t,leaf)['version'],'classic_v1')
+
+    def test_b16_selection_cannot_be_forged_in_checkpoint(self):
+        t=self.m['tasks'][0];chosen=self.leaf(t,'same')
+        other=self.leaf(t,'same',route='gemini:gemini-b');self.select(t,chosen)
+        self.m['tasks'][0].update(artifact=other.path,classic_execution=other.execution_id)
+        self.e.save(self.m)
+        self.deny(lambda:self.e.read_result(self.e.get(self.mid),'a',self.root))
+        view=self.e.public_mission(self.e.get(self.mid))
+        self.assertEqual(view['tasks'][0]['status'],'interrupted')
+        self.assertIsNone(view['tasks'][0]['artifact'])

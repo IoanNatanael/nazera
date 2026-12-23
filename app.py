@@ -184,11 +184,11 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts)==5 and parts[:2]==['api','autonomous'] and parts[3]=='files':
                 name=route.artifact;raw=ae.download(parts[2],name)
                 return self.download(raw,name)
-            if path=='/api/missions': return self.respond(200,e.all_missions())
+            if path=='/api/missions': return self.respond(200,[e.public_mission(m) for m in e.all_missions()])
             if len(parts)>=3 and parts[:2]==['api','missions']:
                 m=e.get(parts[2]); mid=m['id']
                 if len(parts)==5 and parts[3]=='prompt': return self.respond(200,{'prompt':e.manual_prompt(mid,parts[4])})
-                if len(parts)==3: return self.respond(200,{**m,'artifacts':e.artifacts(mid)})
+                if len(parts)==3: return self.respond(200,{**e.public_mission(m),'artifacts':e.artifacts(mid)})
                 if len(parts)==5 and parts[3]=='files':
                     name=route.artifact;
                     if name not in e.artifacts(mid): raise ValueError('Fișier indisponibil')
@@ -243,9 +243,9 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/ecosystem/data/attach':
                 import base64
                 ident=body.get('id');_,snapshots=de.verified_snapshot(ident)
-                return self.respond(200,e.upload_dataset(body.get('mission'),'nasa-'+ident[:12]+'.csv',base64.b64encode(snapshots['data.csv']).decode()))
-            if len(parts)==4 and parts[:2]==['api','missions'] and parts[3]=='config': return self.respond(200,e.configure_mission(parts[2],body.get('profile'),body.get('budget'),body.get('use_current_models',False)))
-            if len(parts)==4 and parts[:2]==['api','missions'] and parts[3]=='dataset': return self.respond(200,e.upload_dataset(parts[2],body.get('name'),body.get('content')))
+                return self.respond(200,e.public_mission(e.upload_dataset(body.get('mission'),'nasa-'+ident[:12]+'.csv',base64.b64encode(snapshots['data.csv']).decode())))
+            if len(parts)==4 and parts[:2]==['api','missions'] and parts[3]=='config': return self.respond(200,e.public_mission(e.configure_mission(parts[2],body.get('profile'),body.get('budget'),body.get('use_current_models',False))))
+            if len(parts)==4 and parts[:2]==['api','missions'] and parts[3]=='dataset': return self.respond(200,e.public_mission(e.upload_dataset(parts[2],body.get('name'),body.get('content'))))
             if len(parts)==4 and parts[:2]==['api','external']:
                 p,action=parts[2:]
                 if action=='config':return self.respond(200,authority.operator_configuration(lambda:xp.configure(p,body.get('key',''),body.get('account',''),body.get('confirmed'),body.get('shared'),body.get('safety_calls'))))
@@ -270,7 +270,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/intelligence/revoke':return self.respond(200,authority.operator_configuration(lambda:il.revoke(body.get('key'))))
             if path=='/api/lab/test': return self.respond(200,e.python_lab.diagnostic())
             if path=='/api/quotas/config': return self.respond(200,authority.operator_configuration(lambda:e.quotas.configure_limits(body.get('rows'))))
-            if len(parts)==5 and parts[:2]==['api','missions'] and parts[3]=='params': return self.respond(200,e.edit_task(parts[2],parts[4],body.get('params')))
+            if len(parts)==5 and parts[:2]==['api','missions'] and parts[3]=='params': return self.respond(200,e.public_mission(e.edit_task(parts[2],parts[4],body.get('params'))))
             if path=='/api/gemini/config': return self.respond(200,authority.operator_configuration(lambda:e.gemini_api.configure(body.get('key',''),body.get('model',''),body.get('enabled'),body.get('free'))))
             if path=='/api/gemini/forget': return self.respond(200,authority.operator_configuration(lambda:e.gemini_api.forget()))
             if path=='/api/gemini/discover': return self.respond(200,authority.operator_call('metadata',{'provider':'gemini'},e.gemini_api.discover,route='metadata:gemini'))
@@ -288,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
                     lambda:e.gemini_api.probe(model),route='gemini:'+model))
             if len(parts)==5 and parts[:2]==['api','missions'] and parts[3]=='answer':
                 with MISSION_GATE:
-                    check_agent_idle();return self.respond(200,e.submit_manual(parts[2],parts[4],body.get('answer')))
+                    check_agent_idle();return self.respond(200,e.public_mission(e.submit_manual(parts[2],parts[4],body.get('answer'))))
             if path=='/api/autonomous':
                 if not isinstance(body,dict) or set(body)-{'goal','mode','limits','routes','director','cloud_confirmed','public_network','lab','require_review','engineering'}:raise ValueError('Configurare autonomă invalidă')
                 return self.respond(201,ae.create(**body))
@@ -302,10 +302,10 @@ class Handler(BaseHTTPRequestHandler):
                     advisor=body.get('advisor',False);confirmed=body.get('advisor_confirmed',False)
                     if type(advisor) is not bool or type(confirmed) is not bool or (advisor and confirmed is not True):
                         raise ValueError('Consilierul Gemini necesită acord explicit separat')
-                    check_agent_idle();return self.respond(201,e.create(body.get('goal'),body.get('mode'),body.get('providers',[]),body.get('profile','balanced'),advisor,body.get('budget',60),advisor_confirmed=confirmed))
+                    check_agent_idle();return self.respond(201,e.public_mission(e.create(body.get('goal'),body.get('mode'),body.get('providers',[]),body.get('profile','balanced'),advisor,body.get('budget',60),advisor_confirmed=confirmed)))
             if len(parts)==4 and parts[:2]==['api','missions'] and parts[3] in ('start','retry'):
                 with MISSION_GATE:
-                    check_agent_idle();return self.respond(200,e.start(parts[2],parts[3]=='retry'))
+                    check_agent_idle();return self.respond(200,e.public_mission(e.start(parts[2],parts[3]=='retry')))
             self.respond(404,{'error':'Rută necunoscută'})
         except Exception as x:
             self.respond(400,{'error':export_guard.diagnostic(x)[:500],'version':VERSION})

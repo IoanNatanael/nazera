@@ -495,3 +495,61 @@ class ClassicProvenance(unittest.TestCase):
         for tid in ('c','d','e'):
             self.deny(lambda:self.e.read_result(self.e.get(self.mid),tid,self.root))
         self.assertEqual(self.e.artifacts(self.mid),[lb.path])
+
+    def test_d01_persisted_uncertain_blocks_transitive_consumption(self):
+        a,b=self.m['tasks']
+        la=self.leaf(a);self.select(a,la)
+        b['deps']=['a'];self.e.save(self.m)
+        lb=self._nz132_invoke(b,*self._nz132_prepare(b),lambda:'child')
+        self.select(b,lb)
+        c=self.task('c',deps=['b']);self.m['tasks'].append(c);self.e.save(self.m)
+        old=self.e.get(self.mid)
+        self.assertEqual(self.e.read_result(old,'b',self.root),'child')
+        self.assertEqual(self.e.read_artifact(self.mid,la.path),la.text.encode())
+        a['classic_uncertain']=True;self.e.save(self.m)
+        before=self._nz130_execution_rows()
+        for task,leaf in ((a,la),(b,lb)):
+            self.deny(lambda:self.e.read_result(old,task['id'],self.root))
+            self.deny(lambda:self.e.read_artifact(self.mid,leaf.path))
+        self.assertEqual(self.e.artifacts(self.mid),[])
+        for view in (old,self.e.get(self.mid)):
+            for task in self.e.public_mission(view)['tasks'][:2]:
+                self.assertFalse(task.get('artifact'))
+            self.deny(lambda:self.e.lab_inputs(view,{'deps':['b']}))
+        self.deny(lambda:self._nz132_prepare(c))
+        self.deny(lambda:self.e.execute_task(old,old['tasks'][2]))
+        self.assertEqual(before,self._nz130_execution_rows())
+
+    def test_d02_callback_uncertain_never_qualifies(self):
+        a=self.m['tasks'][0]
+        def change():
+            fresh=self.e.get(self.mid)
+            fresh['tasks'][0]['classic_uncertain']=True
+            self.e.save(fresh)
+            return 'unconfirmed'
+        with self.assertRaises(auth.UncertainExecution):
+            self.leaf(a,callback=change)
+        rows=self._nz130_execution_rows()
+        self.assertEqual([r[1] for r in rows.values()],['uncertain'])
+        self.deny(lambda:auth.control().classic_result_receipt(self.mid,a,next(iter(rows))))
+        self.assertFalse(self.e.get(self.mid)['tasks'][0].get('classic_execution'))
+        self.assertEqual(self.e.artifacts(self.mid),[])
+
+    def test_d03_selection_checks_both_checkpoints_without_reexecution(self):
+        a,b=self.m['tasks']
+        self.select(a,self.leaf(a))
+        b['deps']=['a'];self.e.save(self.m)
+        leaf=self._nz132_invoke(b,*self._nz132_prepare(b),lambda:'pending selection')
+        before=self._nz130_execution_rows()
+        proposed=deepcopy(self.m)
+        proposed['tasks'][1].update(status='done',artifact=leaf.path,classic_execution=leaf.execution_id)
+        for index in (0,1):
+            invalid=deepcopy(proposed)
+            invalid['tasks'][index]['classic_uncertain']=True
+            self.deny(lambda:self.e.save(invalid,selected=leaf))
+            self.assertEqual(self.e.get(self.mid)['tasks'][1]['status'],'running')
+        b['classic_uncertain']=True;self.e.save(self.m)
+        self.deny(lambda:self.e.save(proposed,selected=leaf))
+        self.assertTrue(self.e.get(self.mid)['tasks'][1]['classic_uncertain'])
+        self.deny(lambda:self.receipt(proposed['tasks'][1],leaf))
+        self.assertEqual(before,self._nz130_execution_rows())

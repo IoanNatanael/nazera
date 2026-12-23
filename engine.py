@@ -391,7 +391,8 @@ def _classic_task(m,tid):
 
 def _same_classic_task(left,right):
     from security_control import classic_task_digest
-    if (classic_task_digest(left)!=classic_task_digest(right)
+    if (left.get('classic_uncertain') or right.get('classic_uncertain')
+            or classic_task_digest(left)!=classic_task_digest(right)
             or any(left.get(k)!=right.get(k) for k in ('status','classic_execution','artifact'))):
         raise SecurityDenied('classic_source_not_current')
 
@@ -403,6 +404,7 @@ def _source_hash(value):
 def _classic_context(m,t,ledger,base,*,cache=None,active=None,budget=None):
     """Resolve the bounded selected DAG using one anchored host transaction."""
     from security_control import result_record_digest
+    if t.get('classic_uncertain'):raise SecurityDenied('classic_source_not_current')
     if cache is None:cache={}
     if active is None:active={t['id']}
     if budget is None:budget=[40*1024*1024]
@@ -458,6 +460,7 @@ def check_classic_sources(m,t,ledger,binding,*,cache=None,active=None,budget=Non
     from security_control import validate_classic_sources
     validate_classic_sources(binding)
     if t.get('feedback'):raise SecurityDenied('classic_review_feedback_hold')
+    if t.get('classic_uncertain'):raise SecurityDenied('classic_source_not_current')
     if t.get('deps')==[]:
         if binding['sources']!=[]:raise SecurityDenied('classic_source_binding')
         return

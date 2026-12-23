@@ -584,6 +584,7 @@ def classic_call(mid,kind,args,callback,route="",*,task=None,source_binding=None
             latest=[t for t in fresh["tasks"] if t["id"]==task_id]
             from security_control import classic_task_digest
             if (fresh["status"]!="running" or len(latest)!=1 or latest[0]["status"]!="running"
+                    or latest[0].get("classic_uncertain")
                     or classic_task_digest(latest[0])!=pending["task_sha256"]
                     or ledger.activity()!=(mid,"classic")):
                 outcome=ExecutionOutcome("uncertain",False,True)

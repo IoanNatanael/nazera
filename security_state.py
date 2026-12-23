@@ -5,6 +5,7 @@ between them deliberately requires reconciliation, never automatic reset. The
 anchor detects missing/older/incompletely restored security tables, including
 operator-only history. It is not a trusted external backup or anti-malware seal.
 """
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -169,3 +170,47 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False):
     except BaseException:
         db.close()
         raise
+
+@contextmanager
+def read_transaction(path,*,timeout=0.1):
+    """Existing host store only; coherent, anchored DELETE-journal read.
+
+    No writer reservation, creation, DDL or anchor publication. The actual
+    shared reader can still delay a rollback-journal writer's COMMIT. A lock
+    timeout is not a wall-clock bound on SQL, hashing or filesystem I/O.
+    """
+    path=Path(path).absolute()
+    marker=anchor_path(path)
+    if path.is_symlink() or marker.is_symlink() or not path.is_file():
+        raise deny()
+    db=None
+    try:
+        # Keep the existing HostConnection anchor contract for receipt checks.
+        # SQLite mode=ro enforces read-only even for an accidental DML call.
+        db=sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=timeout,
+                           isolation_level=None,factory=HostConnection)
+        db.host_path=path
+        db.execute('PRAGMA query_only=ON')
+        if db.execute('PRAGMA query_only').fetchone()!=(1,):
+            raise deny()
+        db.execute('BEGIN')
+        # DELETE rollback-journal semantics keep the DB checkpoint and ledger
+        # snapshot stable until the read exits. Do not silently use WAL or
+        # change the journal policy; its concurrency contract is not qualified.
+        if db.execute('PRAGMA journal_mode').fetchone()!=('delete',):
+            raise deny()
+        before=validate(db,path)
+        db._before=before
+        db._checked=True
+        yield db
+        # A writer may have published its precommit anchor while this reader
+        # still holds the old DB snapshot. Refuse that ambiguous result rather
+        # than accepting an old anchor or waiting for the writer.
+        if not db.in_transaction or validate(db,path)!=before:
+            raise deny()
+    except sqlite3.Error:
+        raise deny() from None
+    finally:
+        if db is not None:
+            try:db.rollback()
+            finally:db.close()

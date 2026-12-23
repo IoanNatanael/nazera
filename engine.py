@@ -77,13 +77,26 @@ def save(m,*,admit=False,selected=None):
         c.execute('INSERT OR REPLACE INTO missions VALUES (?,?)',(m['id'],export_guard.checked_record(m)))
 
 def get(mid):
-    with conn() as c: r=c.execute('SELECT payload FROM missions WHERE id=?',(mid,)).fetchone()
+    from security_state import read_transaction
+    with read_transaction(workspace_data()/'studio.sqlite') as c:
+        r=c.execute('SELECT payload FROM missions WHERE id=?',(mid,)).fetchone()
     if not r: raise ValueError('Misiune inexistentă')
     return json.loads(r[0])
 
 def all_missions():
-    with conn() as c: rows=c.execute('SELECT payload FROM missions ORDER BY rowid DESC').fetchall()
+    from security_state import read_transaction, anchor_path
+    path=workspace_data()/'studio.sqlite'
+    marker=anchor_path(path)
+    # First startup has no inventory. This negative result never creates a
+    # store; a missing DB with an existing anchor must instead fail closed.
+    if not path.exists() and not path.is_symlink() and not marker.exists() and not marker.is_symlink():
+        return []
+    with read_transaction(path) as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='missions'").fetchone():
+            return []
+        rows=c.execute('SELECT payload FROM missions ORDER BY rowid DESC').fetchall()
     return [json.loads(r[0]) for r in rows]
+
 
 def workspace(mid):
     if not re.fullmatch(r'[0-9a-f]{12}',mid): raise ValueError('ID invalid')
@@ -1004,17 +1017,16 @@ def _public_report_handle(mid,meta,raw):
 def _public_artifact_snapshot(mid,expected=None):
     """Capture current selected bytes and labels under one host transaction.
 
-    BEGIN IMMEDIATE serializes checkpoint/ledger writers, not the filesystem.
-    classic_snapshots verifies identity and bytes on the actual read handles;
-    never reopen for download. This is not a compromised-host guarantee.
+    The anchored read transaction shares the rollback-journal snapshot; it
+    does not reserve a writer or create tables. classic_snapshots verifies
+    identity and bytes on actual read handles, never reopened for download.
+    A shared reader can delay commit; not a hard STOP persistence guarantee.
     """
-    base=workspace(mid)
-    with conn() as db:
-        db.execute('BEGIN IMMEDIATE')
+    from security_state import read_transaction
+    with read_transaction(workspace_data()/'studio.sqlite') as db:
         fresh=_classic_checkpoint(db,mid)
         if expected is not None and fresh!=expected:
             raise SecurityDenied('classic_public_checkpoint_stale')
-        ledger=SecurityControl.in_transaction(db)
         tasks=fresh.get('tasks')
         if type(tasks) is not list or len(tasks)>24:
             raise SecurityDenied('classic_public_task_limit')
@@ -1022,6 +1034,10 @@ def _public_artifact_snapshot(mid,expected=None):
         if any(type(tid) is not str for tid in ids) or len(set(ids))!=len(ids):
             raise SecurityDenied('classic_public_task_identity')
         cache={};budget=[40*1024*1024];verified={};inputs=set();entries={};primary={}
+        if not any(t.get('status') in ('done','input_only') for t in tasks):
+            return verified,inputs,entries,primary,None
+        ledger=SecurityControl.in_transaction(db)
+        base=workspace(mid)
         # No duplicate handle is tolerated, including a hash collision.
         def add(handle,name,raw):
             if not _PUBLIC_ARTIFACT.fullmatch(handle) or handle in entries:

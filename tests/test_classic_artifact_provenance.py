@@ -280,3 +280,93 @@ class ClassicProvenance(unittest.TestCase):
         view=self.e.public_mission(self.e.get(self.mid))
         self.assertEqual(view['tasks'][0]['status'],'interrupted')
         self.assertIsNone(view['tasks'][0]['artifact'])
+
+    def _nz130_router(self,answer):
+        # Same actual routed AST and inert adapter boundary as B05.
+        g=self.stubs['gemini_api'];q=self.stubs['quotas']
+        q.route=Mock(return_value=['gemini-b'])
+        g.generate=Mock(return_value=answer)
+        path=Path(__file__).resolve().parents[1]/'gemini_api.py'
+        node=next(n for n in ast.parse(path.read_bytes()).body
+                  if isinstance(n,ast.FunctionDef) and n.name=='routed')
+        g.__dict__.update(LOCK=threading.RLock(),ENABLED={'gemini-a','gemini-b'},quotas=q)
+        exec(compile(ast.Module(body=[node],type_ignores=[]),str(path),'exec'),g.__dict__)
+        return g
+
+    def _nz130_execution_rows(self):
+        with closing(security_state.connect(self.base/'studio.sqlite')) as db:
+            return dict((row[0],tuple(row)) for row in db.execute(
+                'SELECT id,state,result_binding FROM executions WHERE mission=? ORDER BY id',(self.mid,)))
+
+    def test_b17_revise_without_selection_no_dependency_reopen_or_dispatch(self):
+        a,b=self.m['tasks']
+        prior=self.leaf(a,'qualified dependency');self.select(a,prior)
+        b.update(kind='review',role='review',deps=['a'],status='pending')
+        c=self.task('c',deps=['b']);c['status']='pending'
+        self.m['tasks'].append(c)
+        self.m['status']='interrupted';self.e.save(self.m)
+        before=self._nz130_execution_rows()
+        response=json.dumps({'verdict':'revise','findings':'synthetic review finding'})
+        g=self._nz130_router(response)
+        # Capture only the outer thread scheduling. Real runner, pool, ledger,
+        # check_review, selected receipt and adapter are exercised, once.
+        with patch.object(self.e.threading,'Thread') as outer:
+            self.e.start(self.mid,retry=True)
+            outer.assert_called_once()
+            outer.return_value.start.assert_called_once()
+            run=outer.call_args.kwargs['target']
+        run()
+        raw=self.e.get(self.mid);a_after,b_after,c_after=raw['tasks']
+        self.assertEqual(raw['status'],'failed')
+        self.assertEqual(a_after,a)
+        self.assertEqual(c_after,c)
+        self.assertEqual(b_after['status'],'failed')
+        self.assertEqual(b_after['review'],json.loads(response))
+        self.assertFalse(b_after.get('classic_execution'))
+        self.assertFalse(b_after.get('artifact'))
+        self.assertTrue(any('Revizuire automată HOLD' in ev['text'] for ev in raw['events']))
+        g.generate.assert_called_once()
+        after=self._nz130_execution_rows()
+        self.assertEqual({k:after[k] for k in before},before)
+        new=set(after)-set(before);self.assertEqual(len(new),1)
+        ident=new.pop()
+        self.assertEqual(after[ident][1],'succeeded')
+        receipt=auth.control().classic_result_receipt(self.mid,b_after,ident,selected=False)
+        self.assertFalse(receipt['selected'])
+        self.assertEqual(self.e.artifacts(self.mid),[prior.path])
+        view=self.e.public_mission(raw)
+        self.assertNotIn('review',view['tasks'][1])
+        self.assertIsNone(view['tasks'][1]['artifact'])
+        self.assertEqual(self.e.read_result(raw,'a',self.root),prior.text)
+        self.assertNotIn(self.mid,self.e.ACTIVE)
+        self.assertIsNone(auth.control().activity())
+
+    def test_b18_raw_feedback_denied_before_reserve_then_distinct_qualified_text(self):
+        a,b=self.m['tasks']
+        prior=self.leaf(a,'qualified dependency');self.select(a,prior)
+        b.update(deps=['a'],feedback='legacy unconfirmed review: revise dependency')
+        self.e.save(self.m)
+        g=self._nz130_router('normal qualified text ă')
+        before=self._nz130_execution_rows()
+        raw=self.e.get(self.mid)
+        # Explicitly guard the boundary in addition to checking real ledger rows.
+        with patch.object(sc.SecurityControl,'reserve',side_effect=AssertionError('unexpected reservation')) as reserve, \
+             patch.object(auth,'classic_call',side_effect=AssertionError('unexpected leaf invocation')) as call:
+            with self.assertRaisesRegex(sc.SecurityDenied,'classic_review_feedback_hold'):
+                self.e.execute_task(raw,raw['tasks'][1])
+            reserve.assert_not_called();call.assert_not_called()
+        g.generate.assert_not_called();self.stubs['quotas'].route.assert_not_called()
+        self.assertEqual(self._nz130_execution_rows(),before)
+        self.assertEqual(self.e.get(self.mid),raw)
+        self.assertFalse((self.root/'b'/'prompt.txt').exists())
+        self.assertEqual(self.e.artifacts(self.mid),[prior.path])
+        # A separate, explicitly persisted clean task; not a retry of b.
+        c=self.task('c',deps=['a']);self.m['tasks'].append(c);self.e.save(self.m)
+        leaf=self.e.execute_task(self.m,c);self.select(c,leaf)
+        g.generate.assert_called_once()
+        self.assertIn('qualified dependency',g.generate.call_args.args[0])
+        self.assertNotIn(b['feedback'],g.generate.call_args.args[0])
+        self.assertEqual(self.e.read_result(self.e.get(self.mid),'c',self.root),'normal qualified text ă')
+        self.assertEqual(self.e.read_artifact(self.mid,leaf.path),leaf.text.encode('utf-8'))
+        self.assertEqual(self.e.get(self.mid)['tasks'][1]['feedback'],b['feedback'])
+        self.assertEqual(len(self._nz130_execution_rows()),len(before)+1)

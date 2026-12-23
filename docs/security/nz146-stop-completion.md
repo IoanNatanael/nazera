@@ -33,7 +33,7 @@ app.py                  7dcaecc80bf2f3a991d929d19328958318d9825a13913cc252ef15f3
 tests/test_stop_admission.py 700aa41064c523ae62c5296a456d71c127f63c49001b8a645f46c8a77e3b6b22 → 7435657ca09010d0e6966901cead88e96d8906f428eae8d2309047e01f70807b
 ```
 
-Final commit/readback SHA and published branch URL are recorded after commit and remote verification.
+Implementation commit: `60ae59e2fe1cb124a74f085be6c1438ad2381769`. Published branch: [candidate/nz146-stop-completion](https://github.com/IoanNatanael/nazera/tree/candidate/nz146-stop-completion). Remote readback is verified against the final documentation commit recorded in the handoff; no merge or PR was created.
 
 ## Recommendation
 

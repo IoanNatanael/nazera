@@ -43,6 +43,62 @@ class ResultCapture:
         if self._identity()!=self.folder_identity:raise ValueError('Result folder changed')
         return rows
 
+class ClassicResultCapture(ResultCapture):
+    """Single classic leaf, unique exclusive directory before callback."""
+    def __init__(self,root,mission,task,attempt,execution):
+        from security_control import classic_prefix
+        self.root=Path(root).absolute()
+        if self.root.name!=mission or len(mission)!=12 or any(c not in '0123456789abcdef' for c in mission):
+            raise ValueError('Classic result identity denied')
+        self.mission=mission;self.action=task;self.execution=execution
+        self.prefix=classic_prefix(task,attempt,execution)
+        self.entries={};self.closed=False;self.invalid=False
+        tokens=parts(self.prefix)
+        with _directory(self.root,tokens[:-1],create=True) as (parent,fd):
+            if fd is None:(parent/tokens[-1]).mkdir()
+            else:os.mkdir(tokens[-1],dir_fd=fd)
+        self.folder_identity=self._identity()
+
+    def rows(self,role):
+        rows=super().rows(role)
+        return [{**row,'role':'diagnostic' if role=='diagnostic' else
+                 'primary' if row['path']==self.prefix+'/result.md' else 'artifact'} for row in rows]
+
+
+@contextmanager
+def capture_classic_result(root,mission,task,attempt,execution):
+    if _RESULT_WRITES.get() is not None:raise ValueError('Nested result capture')
+    capture=ClassicResultCapture(root,mission,task,attempt,execution)
+    token=_RESULT_WRITES.set(capture)
+    try:yield capture
+    finally:
+        capture.closed=True
+        _RESULT_WRITES.reset(token)
+
+
+def classic_output_folder():
+    capture=_RESULT_WRITES.get()
+    if not isinstance(capture,ClassicResultCapture) or capture.closed:
+        raise ValueError('Classic output capture unavailable')
+    return capture.root/capture.prefix
+
+
+def classic_snapshots(root,receipt):
+    from security_control import classic_prefix
+    prefix=classic_prefix(receipt['task_id'],receipt['attempt'],receipt['execution_id'])
+    identity=(receipt['folder_dev'],receipt['folder_ino'])
+    if Path(root).absolute().name!=receipt['mission_id'] or result_folder_identity(root,prefix)!=identity:
+        raise ValueError('Classic result folder mismatch')
+    entries=receipt['files']
+    if set(list_files(root,prefix,maximum=40,strict=True))!={r['path'] for r in entries}:
+        raise ValueError('Unattributed classic file')
+    snapshots={r['path']:read_snapshot(root,r['path'],16*1024*1024,size=r['size'],digest=r['sha256'],
+                                 identity=(r['dev'],r['ino'])) for r in entries}
+    if result_folder_identity(root,prefix)!=identity:
+        raise ValueError('Classic result folder changed')
+    return snapshots
+
+
 def result_folder_identity(root,prefix):
     with _directory(root,parts(prefix)) as (p,fd):
         st=p.stat() if fd is None else os.fstat(fd)
@@ -150,21 +206,33 @@ def ensure_directory(root,name=None):
             return p
     except OSError as exc:raise ValueError('Unsafe artifact directory') from exc
 
-def read_snapshot(root,name,limit,*,digest=None,size=None,identity=None):
+@contextmanager
+def open_source(root,name):
+    """Hold verified parent directories open while reading the source."""
     tokens=parts(name)
+    import engineering_execution as ex
+    with _directory(root,tokens[:-1]) as (path,dirfd):
+        fd=(ex.open_windows_artifact(path/tokens[-1]) if dirfd is None else
+            os.open(tokens[-1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=dirfd))
+        # The outer scope owns the descriptor even if stream construction
+        # fails. closefd=False prevents the stream from also closing it.
+        try:
+            with os.fdopen(fd,'rb',closefd=False) as source:
+                yield source
+        finally:
+            os.close(fd)
+
+def read_snapshot(root,name,limit,*,digest=None,size=None,identity=None):
     if type(limit) is not int or limit<0:raise ValueError('Invalid artifact limit')
     import engineering_execution as ex
     try:
-        with _directory(root,tokens[:-1]) as (path,dirfd):
-            fd=(ex.open_windows_artifact(path/tokens[-1]) if dirfd is None else
-                os.open(tokens[-1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=dirfd))
-            with os.fdopen(fd,'rb') as source:
-                before=os.fstat(source.fileno())
-                if (not stat.S_ISREG(before.st_mode) or before.st_nlink!=1 or before.st_size>limit
-                        or identity is not None and (before.st_dev,before.st_ino)!=identity):
-                    raise ValueError('Artifact type or size rejected')
-                raw=source.read(limit+1)
-                after=os.fstat(source.fileno())
+        with open_source(root,name) as source:
+            before=os.fstat(source.fileno())
+            if (not stat.S_ISREG(before.st_mode) or before.st_nlink!=1 or before.st_size>limit
+                    or identity is not None and (before.st_dev,before.st_ino)!=identity):
+                raise ValueError('Artifact type or size rejected')
+            raw=source.read(limit+1)
+            after=os.fstat(source.fileno())
             if (len(raw)>limit or len(raw)!=before.st_size or before.st_size!=after.st_size
                     or before.st_mtime_ns!=after.st_mtime_ns or before.st_ino!=after.st_ino or after.st_nlink!=1
                     or identity is not None and (before.st_dev!=after.st_dev or before.st_ctime_ns!=after.st_ctime_ns)):
@@ -193,7 +261,13 @@ def write_snapshot(root,name,raw,*,exclusive=False,limit=MAX_TEXT):
             if capture_path in result_capture.entries or len(result_capture.entries)>=40 or len(raw)>16*1024*1024:
                 result_capture.invalid=True
                 raise ValueError('Result write replay or limit')
+            if isinstance(result_capture,ClassicResultCapture) and sum(x['size'] for x in result_capture.entries.values())+len(raw)>40*1024*1024:
+                result_capture.invalid=True
+                raise ValueError('Classic result total size limit')
             exclusive=True
+        elif isinstance(result_capture,ClassicResultCapture):
+            result_capture.invalid=True
+            raise ValueError('Write outside classic leaf capture')
     temp='.stage-'+uuid.uuid4().hex
     try:
         with _directory(root,tokens[:-1],create=True) as (path,fd):

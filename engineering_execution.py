@@ -5,7 +5,6 @@ import os
 import stat
 import tempfile
 import time
-from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import engineering_runtime as runtime
@@ -85,26 +84,10 @@ def open_windows_artifact(path):
         raise
     return fd
 
-@contextmanager
 def open_artifact(scratch,relative):
-    with ExitStack() as stack:
-        if os.name=='nt':
-            path=scratch
-            for part in ('',*relative.parts):
-                path=path/part
-                if path.lstat().st_file_attributes&stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                    raise runtime.EngineeringFailure('output')
-            fd=open_windows_artifact(path)
-        else:
-            flags=os.O_RDONLY|os.O_NOFOLLOW
-            directory=os.open(scratch,flags|os.O_DIRECTORY)
-            stack.callback(os.close,directory)
-            for part in relative.parts[:-1]:
-                directory=os.open(part,flags|os.O_DIRECTORY,dir_fd=directory)
-                stack.callback(os.close,directory)
-            fd=os.open(relative.name,flags|os.O_NONBLOCK,dir_fd=directory)
-        with os.fdopen(fd,'rb') as source:
-            yield source
+    from safe_artifacts import open_source
+    return open_source(scratch,relative.as_posix())
+
 
 def publish(files,scratch,folder):
     published=folder/'artifacts'
@@ -131,8 +114,9 @@ def publish(files,scratch,folder):
                     raw=source.read(limit+1)
                     after=os.fstat(source.fileno())
                 if len(raw)>limit:raise runtime.EngineeringFailure('resource')
-                if (len(raw),after.st_size,after.st_mtime_ns,after.st_nlink)!=(
-                        before.st_size,before.st_size,before.st_mtime_ns,before.st_nlink):
+                if (not stat.S_ISREG(after.st_mode) or
+                        (len(raw),after.st_size,after.st_mtime_ns,after.st_nlink,after.st_dev,after.st_ino,after.st_ctime_ns)!=(
+                         before.st_size,before.st_size,before.st_mtime_ns,before.st_nlink,before.st_dev,before.st_ino,before.st_ctime_ns)):
                     raise runtime.EngineeringFailure('output')
                 write_snapshot(stage,relative.as_posix(),raw,exclusive=True,limit=limit)
                 manifest.append({'path':(published/relative).relative_to(folder).as_posix(),

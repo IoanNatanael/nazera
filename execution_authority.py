@@ -507,7 +507,7 @@ def classic_state(mid):
     return m
 
 
-def classic_call(mid,kind,args,callback,route=""):
+def _classic_call_legacy(mid,kind,args,callback,route=""):
     """Reserve/consume one exact leaf operation, never authorize a router loop."""
     import engine
     with LAUNCH_GATE,engine.conn() as db:
@@ -543,6 +543,127 @@ def classic_call(mid,kind,args,callback,route=""):
     if state!="succeeded":
         raise UncertainExecution("execution_uncertain_no_retry")
     return result
+
+
+
+@dataclass(frozen=True)
+class ClassicLeaf:
+    mission_id: str
+    task_id: str
+    attempt: str
+    execution_id: str
+    path: str
+    text: str
+
+
+def classic_call(mid,kind,args,callback,route="",*,task=None,source_binding=None):
+    """One exact leaf. Planning keeps its existing non-artifact interface.
+    An artifact-producing call must identify the persisted task attempt explicitly.
+    """
+    if task is None:return _classic_call_legacy(mid,kind,args,callback,route)
+    import engine
+    import safe_artifacts as safe
+    from security_control import classic_prefix
+    if type(task) is not tuple or len(task)!=2:
+        raise SecurityDenied("classic_result_identity")
+    task_id,attempt=task
+    with LAUNCH_GATE,engine.conn() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row=db.execute("SELECT payload FROM missions WHERE id=?",(mid,)).fetchone()
+        if row is None:raise SecurityDenied("classic_mission_not_authorized")
+        m=json.loads(row[0]);ledger=SecurityControl.in_transaction(db)
+        matches=[t for t in m["tasks"] if t["id"]==task_id]
+        if (m["status"]!="running" or not m.get("security_granted") or ledger.activity()!=(mid,"classic")
+                or len(matches)!=1 or matches[0]["status"]!="running" or matches[0].get("classic_attempt")!=attempt
+                or matches[0].get("classic_uncertain")):
+            raise SecurityDenied("classic_task_not_authorized")
+        saved=matches[0]
+        if "manual_input" in saved or "manual_input_digest" in saved:
+            raise SecurityDenied("classic_input_not_leaf")
+        provider=saved["provider"]
+        if not ((provider=="ollama" and kind=="local_model" and route=="local")
+                or (provider=="gemini" and kind=="delegate" and route.startswith("gemini:"))
+                or (provider=="external_ai" and kind=="delegate" and route in m.get("external_routes",[]))
+                or (provider=="research" and kind=="research" and route=="crossref")
+                or (provider=="python" and kind=="isa" and route=="")
+                or (provider=="demo" and kind=="calculate" and route=="")):
+            raise SecurityDenied("classic_result_route_hold")
+        # Rebuild from current authenticated snapshots in the same reservation
+        # transaction. Bind the actual prompt (not just declared dependency IDs).
+        source_binding=engine.admit_classic_sources(m,saved,ledger,args,source_binding)
+        req=request({**m,"deadline":m["security_deadline"]},kind,args,route=route)
+        lease=ledger.reserve(req);ledger.dispatch(lease,req)
+        pending=ledger.bind_classic_leaf(lease.execution_id,mid,saved,req,source_binding)
+    capture=None;entries=None;digest=None;callback_returned=False;failure=None
+    try:
+        root=engine.workspace(mid)
+        # Recheck at the last host checkpoint before invoking the leaf. The
+        # transaction ends before callback; physical scheduling is not fenced.
+        with LAUNCH_GATE,engine.conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current=engine._classic_checkpoint(db,mid)
+            current_task=engine._classic_task(current,task_id)
+            ledger=SecurityControl.in_transaction(db)
+            if (current.get('status')!='running' or ledger.activity()!=(mid,'classic')
+                    or current_task.get('status')!='running'
+                    or current_task.get('classic_uncertain')
+                    or is_stopped()):
+                raise SecurityDenied('classic_source_not_current')
+            from security_control import classic_task_digest
+            if classic_task_digest(current_task)!=pending['task_sha256']:
+                raise SecurityDenied('classic_source_not_current')
+            engine.check_classic_sources(current,current_task,ledger,pending['source_binding'])
+        with scope(mid,lease.execution_id,kind,route,req.seconds,args=args,local_model=args.get("model","")):
+            if kind in ("local_model","delegate","review"):
+                use_model(m,route,args["prompt"])
+            with safe.capture_classic_result(root,mid,task_id,attempt,lease.execution_id) as capture:
+                result=callback();callback_returned=True
+                if type(result) is not str or not result.strip():
+                    raise ValueError("Classic result is not bounded text")
+                # Exact writer serialization, fixed per-execution destination;
+                # no later task-wide materialization or filename attribution.
+                digest=safe.write_text(safe.classic_output_folder(),"result.md",result,exclusive=True)
+            entries=capture.rows("output")
+    except Exception as exc:
+        failure=exc
+        if capture is not None:
+            try:entries=capture.rows("diagnostic")
+            except (ValueError,OSError,TypeError,KeyError):entries=None
+    uncertain=failure is not None and (callback_returned or capture is None or capture.invalid
+                or kind in ("local_model","memory","delegate","review","lab","research","data","simulate"))
+    outcome=ExecutionOutcome("uncertain" if uncertain else "failed" if failure else "succeeded",
+                             not uncertain,uncertain,observed_calls=req.calls if failure is None else 0)
+    try:
+        # The callback ran outside the transaction. Terminal outcome and receipt
+        # are atomic; anything not captured is never a successful receipt.
+        with LAUNCH_GATE,engine.conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger=SecurityControl.in_transaction(db)
+            fresh=json.loads(db.execute("SELECT payload FROM missions WHERE id=?",(mid,)).fetchone()[0])
+            latest=[t for t in fresh["tasks"] if t["id"]==task_id]
+            from security_control import classic_task_digest
+            if (fresh["status"]!="running" or len(latest)!=1 or latest[0]["status"]!="running"
+                    or latest[0].get("classic_uncertain")
+                    or classic_task_digest(latest[0])!=pending["task_sha256"]
+                    or ledger.activity()!=(mid,"classic")):
+                outcome=ExecutionOutcome("uncertain",False,True)
+            if outcome.state=="succeeded":
+                try:engine.check_classic_sources(fresh,latest[0],ledger,pending["source_binding"])
+                except (SecurityDenied,ValueError,TypeError,KeyError,OSError):
+                    outcome=ExecutionOutcome("uncertain",False,True)
+            state=ledger.finalize(lease.execution_id,outcome)
+            if entries:
+                if state!="succeeded":entries=[{**entry,"role":"diagnostic"} for entry in entries]
+                ledger.seal_classic_leaf(pending,state,entries,capture.folder_identity,digest if state=="succeeded" else None)
+            elif state=="succeeded":
+                raise SecurityDenied("classic_result_unconfirmed")
+    except Exception:
+        raise UncertainExecution("execution_uncertain_no_retry") from None
+    if state=="uncertain":raise UncertainExecution("execution_uncertain_no_retry") from None
+    if failure is not None:raise failure
+    if state!="succeeded":raise UncertainExecution("execution_uncertain_no_retry")
+    return ClassicLeaf(mid,task_id,attempt,lease.execution_id,
+                       classic_prefix(task_id,attempt,lease.execution_id)+"/result.md",result)
 
 
 @dataclass(frozen=True)

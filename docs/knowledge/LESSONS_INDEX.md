@@ -103,3 +103,6 @@ B–L nu sunt documentate în copia disponibilă a LL-002; nu se completează pr
 - 0.7 — 2026-12-12: indexarea LL-002-Z (provizoriu).
 
 - 0.8 — 2026-12-14: M-090 — completări probatorii și preventive; fără lecții noi. Stări M-091 reconciliate.
+
+## Index probator NZ-224 — Rev. 0.9, 23.12.2026
+LL-002-Rev0.9.md consolidează cele 15 lecții existente; Rev0.8 conservată. INC-006 contracte S/T/R/Z/V; INC-007 integritate S/T/Z; INC-008 transport A/N/R/W; INC-009 harness O/W. Dosare și surse în INCIDENT_REGISTER.md Rev.0.3; recomandări PCR-002/003/004/006 actualizate probator, PROPOSED. Fără schimbări P1–P14 sau alocări B–L. NZ193 persistat o singură dată ca episod, nu lecție nouă.

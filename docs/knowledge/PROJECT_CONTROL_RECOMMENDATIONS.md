@@ -158,3 +158,13 @@ Recomandările nu autorizează implementări, modificări de roadmap sau relaxar
 - 0.7 — 2026-12-12: PCR-006, control efectiv al restricțiilor critice.
 
 - 0.8 — 2026-12-14: completări PCR-002/003/004/006 și șablon, aprobate documentar prin M-090; controale PROPOSED, append M-091.
+
+## Consolidare NZ-224 — Rev. 0.9, 23.12.2026
+Toate măsurile rămân PROPOSED; nu autorizează implementare sau schimbare roadmap. Dovezi și limite: INCIDENT_REGISTER.md INC-006–009.
+| PCR | Responsabil / etapă | Verificare minimă |
+|---|---|---|
+| 002/006 | PC/NEXUS înainte de dispatch | Agent, scope, contract, repo/SHA, efect, preflight și directive compatibile; refuz atomic fără efect; fără retry orb. |
+| 003/006 | Executor/PC la blocaj integritate | Predicat exact și identitate CLI/policy; zero apeluri/efect la refuz; fără fallback nesigur, fără relaxare gate sau atribuire modelului. |
+| 002/004 | PC/NEXUS la recuperare | Corelare original/attempt/ACK; zero replay/duplicate; măsoară întârzierea și intervenția; arhivare distinctă de ACK. |
+| 004 | Evaluator/PC la calificare | Preflight guard/Node, negative controls, oracole intacte, FAIL/ERROR/NOT_RUN distincte, campanie cumulativă exactă autorizată; fără PASS agregat artificial. |
+Costuri observate calitativ: reemitere, intervenții și întârziere; fără estimări inventate. Reutilizează mecanismele existente, fără infrastructură nouă implicită.

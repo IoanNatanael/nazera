@@ -296,7 +296,10 @@ class Handler(BaseHTTPRequestHandler):
                 if parts[3]=='pause':return self.respond(200,ae.pause(parts[2]))
             if path=='/api/missions':
                 with MISSION_GATE:
-                    check_agent_idle();return self.respond(201,e.create(body.get('goal'),body.get('mode'),body.get('providers',[]),body.get('profile','balanced'),body.get('advisor',False),body.get('budget',60)))
+                    advisor=body.get('advisor',False);confirmed=body.get('advisor_confirmed',False)
+                    if type(advisor) is not bool or type(confirmed) is not bool or (advisor and confirmed is not True):
+                        raise ValueError('Consilierul Gemini necesită acord explicit separat')
+                    check_agent_idle();return self.respond(201,e.create(body.get('goal'),body.get('mode'),body.get('providers',[]),body.get('profile','balanced'),advisor,body.get('budget',60),advisor_confirmed=confirmed))
             if len(parts)==4 and parts[:2]==['api','missions'] and parts[3] in ('start','retry'):
                 with MISSION_GATE:
                     check_agent_idle();return self.respond(200,e.start(parts[2],parts[3]=='retry'))

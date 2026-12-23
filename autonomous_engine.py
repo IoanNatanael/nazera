@@ -427,12 +427,58 @@ def producer_routes(m,ids):
         pending.extend(set(item.get('evidence',())) | set(evidence_dependencies(item)))
     return routes
 
-def matching_review(m,claim,ids):
-    excluded={tools.family(x,m['local_model']) for x in producer_routes(m,ids)|{m['director']}}
-    # Latest matching verdict wins, preventing a prior pass overriding a later revise.
-    for r in reversed(m['reviews']):
-        if r['claim']==claim and set(r['evidence'])==set(ids):
-            return r if r['verdict']=='pass' and tools.family(r['route'],m['local_model']) not in excluded else None
+def _text_result(root,item):
+    ident=item['id']
+    if not re.fullmatch('[0-9a-f]{32}',ident):
+        raise ValueError('Invalid action ID')
+    base='steps/'+ident+'/'
+    files=item['files']
+    if ([row['path'] for row in files]!=[base+'action.json',base+'result.txt']
+            or tools.manifest(root,root/'steps'/ident)!=files):
+        raise ValueError('Unknown review scope')
+    if item['evidence_metadata']['evidence_id']!=ident:
+        raise ValueError('Detached evidence')
+    if item['evidence_metadata']['integrity_digest']!='sha256:'+files[1]['sha256']:
+        raise ValueError('Evidence digest mismatch')
+    return tools.verify_file(root,files[1]).decode('utf-8')
+
+
+def _covered(m,r,claim,ids,root):
+    if not ids or r['evidence']!=ids or len(set(ids))!=len(ids):
+        return False
+    by={item['id']:item for item in m['evidence']}
+    if len(by)!=len(m['evidence']):
+        return False
+    context,views=tools.evidence_bundle(m,ids,root,2500)
+    for ident,part,view in zip(ids,json.loads(context),views,strict=True):
+        item=by[ident]
+        if (item['kind'] not in ('calculate','isa','delegate') or part['id']!=ident
+                or view['evidence_id']!=ident or view['verified_files']!=2
+                or view['integrity_digest']!=item['evidence_metadata']['integrity_digest']
+                or not 0<len(part['text'])==view['result_chars']==view['included_chars']
+                or part['excerpt'] or part['text']!=_text_result(root,item)):
+            return False
+    audit=tools.integrity.review_context(m['evidence'],[dict(v,truncated=False) for v in views])
+    if r['context_audit']!=audit or r['evidence_metadata']['review_context']!=audit:
+        return False
+    response=_text_result(root,r)
+    if il.parse(response)!={'verdict':'pass','findings':r['findings']}:
+        return False
+    prompt=tools.routed_prompt(m,'review',{'claim':claim},context)
+    return r['coverage_binding']==tools.review_binding(m,r,r['id'],prompt,response,r['files'])
+
+
+def matching_review(m,claim,ids,root=None):
+    # A newer matching decision always supersedes the older one, even if incomplete.
+    try:
+        for r in reversed(m['reviews']):
+            if r['claim']==claim and set(r['evidence'])==set(ids):
+                excluded={tools.family(x,m['local_model']) for x in producer_routes(m,ids)|{m['director']}}
+                if r['verdict']!='pass' or tools.family(r['route'],m['local_model']) in excluded:
+                    return None
+                return r if _covered(m,r,claim,ids,root or workspace(m['id'])) else None
+    except (KeyError,TypeError,ValueError,AttributeError,OSError,RuntimeError):
+        return None
     return None
 
 def observe(m,kind,message):
@@ -504,7 +550,7 @@ def begin_action(mid,action,usage):
 def final_report(m,action,root,folder):
     claim=action['args']['claim'];ids=action['evidence']
     tools.evidence_context(m,ids,root)
-    review=matching_review(m,claim,ids)
+    review=matching_review(m,claim,ids,root)
     if m['require_review'] and not review:raise ValueError('Review invalid')
     if review:
         for row in review['files']:tools.verify_file(root,row)
@@ -513,8 +559,8 @@ def final_report(m,action,root,folder):
     for ident in ids:
         item=by[ident];lines.append('- '+ident+' · '+item['kind']+' · '+str(item.get('route') or 'instrument determinist'))
         for row in item['files']:lines.append('  - '+row['path']+' · SHA-256 '+row['sha256'])
-    reviews=[r for r in m['reviews'] if r['claim']==claim and set(r['evidence'])==set(ids)]
-    review_note=('Reviewer '+review['route']+' · pass: '+review['findings']) if review else ('Fără verdict pass independent. Ultimul verdict: '+reviews[-1]['verdict']+' · '+reviews[-1]['findings'] if reviews else 'Fără review independent de model.')
+    review_note=('Reviewer '+review['route']+' · pass: '+review['findings'] if review
+                 else 'UNCONFIRMED. Fără verdict pass eligibil.')
     lines.extend(['## Review',review_note,'## Limite',
                   'Integritatea fișierelor nu demonstrează corectitudinea științifică. Review AI nu este validare experimentală. Calculele depind de date și ipoteze.',
                   'Acțiuni incerte anterioare: '+str(len(m['uncertain']))+'. Resurse rezervate: '+dump(m['used'])])

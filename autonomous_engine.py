@@ -88,16 +88,79 @@ def change(mid,fn):
 def get(mid):
     with db() as c:return load(c,mid)
 
+def _historical_observations(m):
+    # Checkpoint observations are not execution receipts, regardless of kind.
+    return [{'kind':'history','provenance':'UNCONFIRMED'}] if m.get('observations') else []
+
+def _historical_uncertain(m):
+    # Uncertainty is conservative; never forward free-form checkpoint fields.
+    return [{'provenance':'UNCONFIRMED'} for _ in m.get('uncertain',[])[:LIMITS['steps'][1]]]
+
+def _result_projection(m):
+    """Public result view only. Raw checkpoint, journal and authority stay intact."""
+    # Explicit public fields; arbitrary checkpoint extensions are not a result view.
+    visible={k:m[k] for k in ('schema','id','title','goal','mode','director','local_model',
+        'routes','cloud_confirmed','public_network','lab','require_review','engineering_models',
+        'limits','used','status','created','updated','deadline','pause_requested','invalid',
+        'security_granted','reason') if k in m}
+    try:root=workspace(m['id'])
+    except (ValueError,TypeError,KeyError,OSError):root=None
+    missing=[]
+    for key,role in (('evidence','evidence'),('reviews','review'),('diagnostics','diagnostic')):
+        visible[key]=tools.qualified_records(m,role,root) if root is not None else []
+        for item in m.get(key,[]):
+            if item not in visible[key]:
+                ident=item.get('id') if isinstance(item,dict) else None
+                entry={'role':role,'status':'UNCONFIRMED'}
+                if isinstance(ident,str) and re.fullmatch('[0-9a-f]{32}',ident):
+                    entry['id']=ident
+                missing.append(entry)
+    # Verify against the original checkpoint, including the report's dependency
+    # closure and linked review. Unrelated diagnostic history is not a dependency.
+    report=m.get('report')
+    visible['report']=None
+    terminal=m['status'] in ('completed','completed_unreviewed')
+    if report is not None or terminal:
+        try:
+            if not terminal or root is None:raise ValueError('Report outside valid terminal checkpoint')
+            tools.verified_record(m,report,'report',root)
+            visible['report']=report
+        except (SecurityDenied,ValueError,TypeError,KeyError,OSError):
+            missing.append({'role':'report','status':'UNCONFIRMED'})
+    if terminal:
+        if visible['report'] is None:
+            visible.update(status='interrupted',reason='Result provenance UNCONFIRMED',provenance='UNCONFIRMED')
+        else:
+            visible['status']='completed' if report.get('review_id') is not None else 'completed_unreviewed'
+            visible['reason']='Raport salvat; validare științifică separată'
+    elif m.get('reason'):
+        visible['reason']='Checkpoint history UNCONFIRMED'
+    visible['observations']=_historical_observations(m)
+    visible['uncertain']=_historical_uncertain(m)
+    visible['attempts']={}
+    # In-flight progress is not a terminal result; expose only known labels.
+    f=m.get('inflight')
+    visible['inflight']=None
+    if isinstance(f,dict):
+        if f.get('phase')=='decision':
+            visible['inflight']={'phase':'decision'}
+        elif f.get('phase')=='action':
+            action=f.get('action')
+            kind=action.get('kind') if isinstance(action,dict) else None
+            visible['inflight']={'phase':'action','action':{'kind':kind if isinstance(kind,str) and kind in ACTIONS else 'unknown'}}
+    visible['provenance_unconfirmed']=missing
+    return visible
+
 def list_missions():
     with db() as c:
         rows=[json.loads(r[0]) for r in c.execute('SELECT payload FROM agent_missions ORDER BY rowid DESC')]
     output=[]
     for m in rows:
-        entry=brief(m)
-        if entry['status'] in ('completed','completed_unreviewed'):
-            try:tools.verified_record(m,m.get('report'),'report',workspace(m['id']))
-            except (SecurityDenied,ValueError,TypeError,KeyError,OSError):
-                entry={**entry,'status':'interrupted','provenance':'UNCONFIRMED'}
+        visible=_result_projection(m)
+        entry=brief(visible)
+        entry['provenance_unconfirmed']=visible['provenance_unconfirmed']
+        if visible.get('provenance')=='UNCONFIRMED':
+            entry['provenance']='UNCONFIRMED'
         output.append(entry)
     return output
 
@@ -107,33 +170,15 @@ def brief(m):
 def detail(mid):
     with db() as c:
         m=load(c,mid)
-        rows=c.execute('SELECT seq,created,kind,payload FROM agent_events WHERE mission=? ORDER BY seq DESC LIMIT ?',(mid,MAX_EVENTS)).fetchall()
-    events=[]
-    for s,ts,k,p in reversed(rows):
-        payload=json.loads(p)
-        # Full action parameters stay in the local journal; omit large source text from polling responses.
-        action=payload.pop('action',None)
-        if action:payload['fingerprint']=action['fingerprint']
-        events.append({'seq':s,'created':ts,'kind':k,'detail':payload})
-    root=workspace(mid)
-    visible={**m}
-    missing=[]
-    for key,role in (('evidence','evidence'),('reviews','review'),('diagnostics','diagnostic')):
-        visible[key]=tools.qualified_records(m,role,root)
-        missing.extend({'role':role,'id':x.get('id'),'status':'UNCONFIRMED'} for x in m.get(key,[]) if x not in visible[key] and isinstance(x,dict))
-    if m.get('report'):
-        try:tools.verified_record(m,m['report'],'report',root)
-        except (SecurityDenied,ValueError,TypeError,KeyError,OSError):
-            visible['report']=None;missing.append({'role':'report','status':'UNCONFIRMED'})
-    if missing:
-        visible['observations']=[o for o in visible.get('observations',[]) if o.get('kind') not in ('action_success','review_pass','review_revise','review_inconclusive')]
-    if visible['status'] in ('completed','completed_unreviewed') and (visible.get('report') is None or missing):
-        visible['status']='interrupted';visible['reason']='Result provenance UNCONFIRMED'
-    # Historic action terminal entries are not authority over artifact bytes.
-    for e in events:
-        if e['kind'] in ('action_finished','action_failed','uncertain','completed','completed_unreviewed'):
-            e['detail']={'provenance':'HISTORICAL_UNCONFIRMED','id':e['detail'].get('id')}
-    return {**visible,'provenance_unconfirmed':missing,'events':events}
+        rows=c.execute('SELECT seq,created,kind FROM agent_events WHERE mission=? ORDER BY seq DESC LIMIT ?',(mid,MAX_EVENTS)).fetchall()
+    # Journal entries are historical metadata, not result receipts. Preserve safe
+    # lifecycle labels only; never expose raw payload or a positive terminal label.
+    lifecycle={'created','started','decision_started','decision_rejected','decision_cancelled',
+               'decision_accepted','action_started','action_rejected','interrupted','paused',
+               'pause_requested','budget_exhausted'}
+    events=[{'seq':s,'created':ts,'kind':k if k in lifecycle else 'historical_unconfirmed',
+             'detail':{'provenance':'HISTORICAL_UNCONFIRMED'}} for s,ts,k in reversed(rows)]
+    return {**_result_projection(m),'events':events}
 
 def create(goal,mode='live',limits=None,routes=None,director='local',cloud_confirmed=False,public_network=False,lab=False,require_review=False,engineering=False):
     if mode not in ('demo','live'):raise ValueError('Mod agent invalid')
@@ -220,14 +265,14 @@ def start(mid,acknowledge=False):
             ACTIVE.discard(mid)
             terminate(mid,'paused','Workerul nu a pornit')
             raise
-        return m
+        return _result_projection(m)
 
 def pause(mid):
     def op(c,m):
         if m['status']!='running':raise ValueError('Misiunea nu rulează')
         m['pause_requested']=True
         event(c,m,'pause_requested')
-    return change(mid,op)
+    return _result_projection(change(mid,op))
 
 def terminate(mid,status,reason):
     def op(c,m):
@@ -329,8 +374,8 @@ def decision_state(m,*,control=None):
            'allowed_actions':sorted(permissions),'cloud_routes_sample':m['routes'][:8],'cloud_route_count':len(m['routes']),
            'evidence':[{'id':x['id'],'kind':x['kind'],'route':x.get('route'),'summary':x['summary'][:500],'paths':[f['path'] for f in x['files'][:5]]} for x in m['evidence'][-4:]],
            'older_evidence_ids':[x['id'] for x in m['evidence'][:-4]],'reviews':[{k:r[k] for k in ('verdict','claim','evidence','route')}|{'findings':r['findings'][:500]} for r in m['reviews'][-2:]],
-           'recent_observations':m['observations'][-4:],
-           'uncertain':[{k:item[k] for k in ('kind','step','id') if k in item} for item in m['uncertain'][-3:]]}
+           'recent_observations':_historical_observations(m),
+           'uncertain':_historical_uncertain(m)[-3:]}
     # Bound observation context explicitly; the original goal is never silently truncated.
     while len(dump(state))>3600:
         if len(state['recent_observations'])>1:state['recent_observations'].pop(0)

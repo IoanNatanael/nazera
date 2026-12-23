@@ -274,3 +274,122 @@ class ProvenanceTests(unittest.TestCase):
         req=sc.ExecutionRequest.create(self.mid,'research',{'query':'synthetic'},destination='crossref',seconds=1)
         self.denies(lambda:auth.control().reserve(req))
         self.assertEqual(len(self.ae.get(self.mid)['evidence']),0)
+
+    def test_h07_11_unconfirmed_success_and_review_not_in_context(self):
+        item=self.legacy_item()
+        review={'id':uuid.uuid4().hex,'verdict':'pass','claim':'FAKE_CLAIM',
+                'evidence':[item['id']],'route':'local','findings':'FAKE_FINDINGS','files':item['files']}
+        def forge(m):
+            m['evidence'].append(item);m['reviews'].append(review)
+            m['observations'] += [{'kind':'action_success','message':'FAKE_SUCCESS'},
+                                  {'kind':'review_pass','message':'FAKE_PASS'}]
+        self.checkpoint(forge)
+        raw=self.ae.get(self.mid)
+        state=self.ae.decision_state(raw)
+        self.assertEqual(state['evidence'],[])
+        self.assertEqual(state['reviews'],[])
+        self.assertEqual(state['recent_observations'],[{'kind':'history','provenance':'UNCONFIRMED'}])
+        detail=self.ae.detail(self.mid)
+        self.assertEqual(detail['evidence'],[])
+        self.assertEqual(detail['reviews'],[])
+        self.assertEqual(detail['observations'],state['recent_observations'])
+        self.assertNotIn('FAKE_',self.ae.decision_prompt(raw))
+        self.assertNotIn('FAKE_',self.ae.dump(detail))
+        self.assertEqual(self.ae.get(self.mid),raw)
+
+    def test_h07_12_arbitrary_kind_and_event_payload_never_projected(self):
+        marker='UNTRUSTED_RESULT_TEXT'
+        def forge(m):
+            m['observations']=[{'kind':'budget','message':marker},{'kind':marker,'message':marker}]
+            m['uncertain']=[{'kind':marker,'id':marker,'step':marker,'reason':marker}]
+            m['reason']=marker;m['attempts']={marker:['success']}
+            m['invented_result']={'verdict':'pass','message':marker}
+        self.checkpoint(forge)
+        with self.ae.db() as c:
+            m=self.ae.load(c,self.mid)
+            for kind in ('action_finished','completed','started',marker):
+                self.ae.event(c,m,kind,{'reason':marker,'status':'completed','review_verdict':'pass'})
+        raw=self.ae.get(self.mid)
+        detail=self.ae.detail(self.mid)
+        self.assertNotIn(marker,self.ae.decision_prompt(raw))
+        self.assertNotIn(marker,self.ae.dump(detail))
+        self.assertEqual(detail['attempts'],{})
+        self.assertEqual(detail['uncertain'],[{'provenance':'UNCONFIRMED'}])
+        self.assertTrue(all(e['detail']=={'provenance':'HISTORICAL_UNCONFIRMED'} for e in detail['events']))
+        self.assertNotIn('completed',[e['kind'] for e in detail['events']])
+        self.assertNotIn('action_finished',[e['kind'] for e in detail['events']])
+        with self.ae.db() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM agent_events WHERE mission=? AND payload LIKE ?",
+                                       (self.mid,'%'+marker+'%')).fetchone()[0],4)
+        self.assertEqual(self.ae.get(self.mid),raw)
+
+    def test_h07_13_report_invalid_absent_or_dependency_missing_consistent(self):
+        ident,_,_,_=self.perform()
+        self.perform(self.action('finish',{'claim':'fixture claim'},[ident]))
+        valid=self.ae.get(self.mid)
+        self.assertEqual(self.ae.detail(self.mid)['status'],'completed_unreviewed')
+        def check_unconfirmed():
+            raw=self.ae.get(self.mid)
+            detail=self.ae.detail(self.mid)
+            brief=next(e for e in self.ae.list_missions() if e['id']==self.mid)
+            for view in (detail,brief):
+                self.assertEqual(view['status'],'interrupted')
+                self.assertEqual(view['provenance'],'UNCONFIRMED')
+                self.assertIn({'role':'report','status':'UNCONFIRMED'},view['provenance_unconfirmed'])
+            self.assertIsNone(detail['report'])
+            self.assertEqual(self.ae.get(self.mid),raw)
+        self.checkpoint(lambda m:m['report'].update(sha256='0'*64))
+        check_unconfirmed()
+        self.checkpoint(lambda m:m.update(report=deepcopy(valid['report']),evidence=[]))
+        check_unconfirmed()
+        self.checkpoint(lambda m:m.update(report=None,evidence=deepcopy(valid['evidence'])))
+        check_unconfirmed()
+
+    def test_h07_14_valid_report_independent_of_legacy_diagnostic(self):
+        ident,_,_,_=self.perform()
+        self.perform(self.action('finish',{'claim':'fixture claim'},[ident]))
+        diag=self.legacy_item()
+        self.checkpoint(lambda m:(m['diagnostics'].append(diag),m.update(status='completed')))
+        raw=self.ae.get(self.mid)
+        detail=self.ae.detail(self.mid)
+        brief=next(e for e in self.ae.list_missions() if e['id']==self.mid)
+        for view in (brief,detail):
+            self.assertEqual(view['status'],'completed_unreviewed')
+            self.assertIn({'role':'diagnostic','id':diag['id'],'status':'UNCONFIRMED'},view['provenance_unconfirmed'])
+            self.assertNotEqual(view.get('provenance'),'UNCONFIRMED')
+        self.assertEqual(detail['report'],raw['report'])
+        self.assertEqual(detail['diagnostics'],[])
+        self.assertIn(b'fixture claim',self.ae.download(self.mid,raw['report']['path']))
+        self.assertEqual(self.ae.get(self.mid),raw)
+
+    def test_h07_15_qualified_context_and_public_start_pause(self):
+        ident,_,_,_=self.perform()
+        self.checkpoint(lambda m:m.update(director='gemini:fixture'))
+        a=self.action('review',{'claim':'fixture claim'},[ident],'local')
+        with patch.object(self.tools,'invoke',return_value=(json.dumps({'verdict':'pass','findings':'fixture review'}),{'requests':1})):
+            self.perform(a)
+        legacy=self.legacy_item()
+        self.checkpoint(lambda m:(m['evidence'].append(legacy),
+                                 m['observations'].append({'kind':'action_success','message':'FORGED_SUCCESS'})))
+        raw=self.ae.get(self.mid)
+        state=self.ae.decision_state(raw)
+        self.assertEqual([x['id'] for x in state['evidence']],[ident])
+        self.assertEqual(state['reviews'][0]['verdict'],'pass')
+        self.assertEqual(state['reviews'][0]['findings'],'fixture review')
+        self.assertNotIn('FORGED_SUCCESS',self.ae.decision_prompt(raw))
+        self.assertEqual(self.ae.get(self.mid),raw)
+        paused=self.ae.pause(self.mid)
+        self.assertTrue(paused['pause_requested'])
+        self.assertEqual([x['id'] for x in paused['evidence']],[ident])
+        self.assertNotIn('FORGED_SUCCESS',self.ae.dump(paused))
+        self.ae.terminate(self.mid,'paused','fixture pause')
+        self.addCleanup(self.ae.ACTIVE.discard,self.mid)
+        with patch.object(self.ae.threading,'Thread') as worker:
+            started=self.ae.start(self.mid)
+            worker.return_value.start.assert_called_once_with()
+        self.assertEqual(started['status'],'running')
+        self.assertEqual([x['id'] for x in started['evidence']],[ident])
+        self.assertEqual(started['reviews'][0]['verdict'],'pass')
+        self.assertNotIn('FORGED_SUCCESS',self.ae.dump(started))
+        self.assertEqual(len(self.ae.get(self.mid)['evidence']),2)
+        self.assertIn('FORGED_SUCCESS',self.ae.dump(self.ae.get(self.mid)))

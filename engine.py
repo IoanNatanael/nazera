@@ -442,9 +442,12 @@ def _classic_context(m,t,ledger,base,*,cache=None,active=None,budget=None):
             raw=_input_bytes(m,previous,base)
             budget[0]-=len(raw)
             if budget[0]<0:raise SecurityDenied('classic_source_limit')
-            fragment=raw.decode('utf-8')[:excerpt]
+            content=raw.decode('utf-8')
+            fragment=content[:excerpt]
             part=fragment.encode('utf-8')
             rendered=dep+' [INPUT_ONLY; autor neconfirmat]:\n'+fragment
+            if len(content)>excerpt:
+                rendered+='\n[INPUT_ONLY trunchiat; restul nu a fost transmis]'
             contexts.append(rendered)
             sources.append(dict(task_id=dep,input=dict(previous['manual_input']),fragment_chars=len(fragment),
                 fragment_size=len(part),fragment_sha256=_source_hash(part),
@@ -797,17 +800,32 @@ def submit_manual(mid,tid,answer):
         path=classic_input_path(mid,tid,attempt)
         base=workspace(mid)
         raw=answer.encode('utf-8')
-        digest=safe.write_snapshot(base,path,raw,exclusive=True,limit=1200000)
-        info=(base/path).lstat()
-        t.update(status='input_only',error=None,manual_input_digest=digest,
-                 manual_input=dict(type='INPUT_ONLY',mission_id=mid,task_id=tid,attempt=attempt,
-                     task_sha256=classic_task_digest(t),path=path,size=len(raw),sha256=digest,
-                     dev=info.st_dev,ino=info.st_ino))
-        _input_bytes(m,t,base)
-        m['aggregate_provenance']='HOLD'
-        if not any(x['status']=='waiting' for x in m['tasks']):m['status']='interrupted'
-        log(m,'INPUT_ONLY: '+t['title'])
-        return m
+        # Exclusive publication is the one-way boundary. Never adopt an
+        # existing file (including an orphan from an unconfirmed checkpoint).
+        # A publication error may itself follow the physical publish.
+        try:
+            digest=safe.write_snapshot(base,path,raw,exclusive=True,limit=1200000)
+        except Exception:
+            raise SecurityDenied('classic_input_reconciliation_required') from None
+        try:
+            info=(base/path).lstat()
+            t.update(status='input_only',error=None,manual_input_digest=digest,
+                     manual_input=dict(type='INPUT_ONLY',mission_id=mid,task_id=tid,attempt=attempt,
+                         task_sha256=classic_task_digest(t),path=path,size=len(raw),sha256=digest,
+                         dev=info.st_dev,ino=info.st_ino))
+            _input_bytes(m,t,base)
+            m['aggregate_provenance']='HOLD'
+            if not any(x['status']=='waiting' for x in m['tasks']):m['status']='interrupted'
+            log(m,'INPUT_ONLY: '+t['title'])
+            confirmed=get(mid)
+            if confirmed!=m:raise SecurityDenied('classic_input_reconciliation_required')
+        except Exception:
+            # Do not delete, overwrite, adopt or retry the published bytes.
+            # The DB may be unavailable or the commit outcome uncertain; no
+            # second write can prove a durable HOLD marker. The exclusive
+            # canonical file remains as a denial boundary on resubmission.
+            raise SecurityDenied('classic_input_reconciliation_required') from None
+        return confirmed
 
 def recover():
     for m in all_missions():

@@ -311,7 +311,7 @@ class StopAdmission(unittest.TestCase):
         with patch('sys.stderr') as err, self.assertRaises(SystemExit) as caught:
             self.shutdown(**kwargs)
         self.assertEqual(caught.exception.code,1)
-        self.assertIn('persistence UNCONFIRMED',str(err.write.call_args_list))
+        self.assertIn('RECONCILIATION_UNCONFIRMED',str(err.write.call_args_list))
 
     def test_h02_18_shutdown_inflight_timeout(self):
         entered=threading.Event()
@@ -345,3 +345,33 @@ class StopAdmission(unittest.TestCase):
         self.assertFalse(authority._STOP.is_set())
         self.assertFalse(stop_signal.requested(self.root))
         self.assertFalse(self.ledger().status()['stopped'])
+
+    def test_h02_21_persistence_before_blocked_callback_is_not_completion(self):
+        entered=threading.Event();release=threading.Event()
+        def blocked():
+            entered.set();release.wait(3)
+        authority._LIVE['child']=('m','e',blocked)
+        watcher=threading.Thread(target=authority.watch_stop,args=(threading.Event(),self.root),daemon=True)
+        watcher.start()
+        # Latch first, then let the existing worker persist and block in callback.
+        authority.request_emergency_stop()
+        try:
+            self.assertTrue(entered.wait(1))
+            self.assertTrue(authority.status()['persisted'])
+            self.assertTrue(self.ledger().status()['stopped'])
+            with patch('sys.stderr') as err, self.assertRaises(SystemExit) as caught:
+                self.app.close_server(Mock(),threading.Event(),watcher,.02)
+            self.assertEqual(caught.exception.code,1)
+            self.assertIn('RECONCILIATION_UNCONFIRMED',str(err.write.call_args_list))
+            self.assertTrue(authority.status()['persisted'])
+            self.assertFalse(authority._STOP_COMPLETE.is_set())
+        finally:
+            release.set();watcher.join(2)
+
+    def test_h02_22_closing_wake_checks_existing_marker_before_idle_exit(self):
+        stop_signal.request(self.root)
+        done=threading.Event();done.set()
+        authority.watch_stop(done,self.root)
+        self.assertTrue(authority._STOP.is_set())
+        self.assertTrue(self.ledger().status()['stopped'])
+        self.assertTrue(authority._STOP_COMPLETE.is_set())

@@ -33,6 +33,30 @@ async function submit(code){node('pairing-code').value=code;await node('pairing-
   assert.equal(calls[1].options.credentials,'omit');
   assert.deepEqual(JSON.parse(calls[1].options.body),{code:'B'.repeat(22)});
   assert.equal(workspace.every(n=>!n.hidden&&!n.inert),true);
+  assert(calls.every(c=>c.options.redirect==='error'));
+  for(const [request,method] of [
+    ["api('/api/security/status')",'GET'],
+    ["api('/api/security/emergency-stop',{})",'POST'],
+    ["downloadFile('/export')",'GET']
+  ]){
+    const before=calls.length;
+    replies.push(new Error('redirect blocked'));
+    await assert.rejects(vm.runInContext(request,ctx),/redirect blocked/);
+    assert.equal(calls.length,before+1);
+    const {options}=calls.at(-1);
+    assert.equal(options.method||'GET',method);
+    assert.equal(options.redirect,'error');
+    assert.equal(options.headers['X-Studio-Token'],'C'.repeat(43));
+    assert.equal(state(),'C'.repeat(43));
+  }
+  let resolveStop;
+  replies.push(new Promise(resolve=>{resolveStop=resolve}));
+  const stale=vm.runInContext("api('/api/security/emergency-stop',{})",ctx);
+  const sent=calls.length;
+  vm.runInContext("token='D'.repeat(43)",ctx);
+  resolveStop(reply(403,{}));
+  await assert.rejects(stale,/\u00eenchis\u0103/);
+  assert.equal(state(),'D'.repeat(43));assert.equal(calls.length,sent);
   replies.push(reply(403,{error:'Token invalid'}));
   await assert.rejects(vm.runInContext("api('/api/security/status')",ctx),/invalid/);
   assert.equal(state(),null);assert.equal(workspace.every(n=>n.hidden&&n.inert),true);

@@ -672,16 +672,21 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
 
 def close_server(server, done, watcher, timeout=2.0):
-    global _closing
+    global _closing,_pair_pending
     deadline=time.monotonic()+timeout
     fenced=_stop_admission.acquire(timeout=timeout)
     _closing=True
     if fenced:
         _stop_admission.release()
+    # Closing revokes redemption even if pairing is busy. Never wait for console I/O.
+    if _pair_lock.acquire(blocking=False):
+        try:_pair_pending=None
+        finally:_pair_lock.release()
     try:
         recorded=authority.finish_stop(done, watcher, max(0,deadline-time.monotonic()))
         if not fenced or not recorded:
-            print('WARNING: STOP persistence UNCONFIRMED. Verify manually before restart. '
+            print('WARNING: RECONCILIATION_UNCONFIRMED. STOP persistence or completion '
+                  'was not confirmed; verify marker and ledger manually before restart. '
                   'Termination unconfirmed.', file=sys.stderr, flush=True)
             raise SystemExit(1)
     finally:

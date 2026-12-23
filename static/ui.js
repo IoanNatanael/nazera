@@ -1,7 +1,7 @@
 const identity = document.documentElement.dataset;
 const $=id=>document.getElementById(id); let token=null, pairingBusy=false, pairingInvalid=false; let selected=null, providers={}, polling=false;
 const labels={planning:'Planificare',approval:'Așteaptă aprobarea',running:'În execuție',done:'Finalizat',failed:'Eșuat',interrupted:'Întrerupt',pending:'În așteptare',waiting:'Așteaptă ChatGPT'};
-async function downloadFile(path,name){const current=requireSession();let r=await fetch(path,{headers:{'X-Studio-Token':current},cache:'no-store'});if(current!==token)throw Error('Sesiune închisă');if(r.status===503)throw Error('Server local ocupat; reîncearcă manual.');if(!r.ok){let j=await r.json();checkSessionResponse(r,j,current);throw Error(j.error||'Export blocat')}let blob=await r.blob();if(current!==token)throw Error('Sesiune închisă');let href=URL.createObjectURL(blob);let a=document.createElement('a');a.href=href;a.download=name||'export';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),1000)}
+async function downloadFile(path,name){const current=requireSession();let r=await fetch(path,{headers:{'X-Studio-Token':current},cache:'no-store',redirect:'error'});if(current!==token)throw Error('Sesiune închisă');if(r.status===503)throw Error('Server local ocupat; reîncearcă manual.');if(!r.ok){let j=await r.json();checkSessionResponse(r,j,current);throw Error(j.error||'Export blocat')}let blob=await r.blob();if(current!==token)throw Error('Sesiune închisă');let href=URL.createObjectURL(blob);let a=document.createElement('a');a.href=href;a.download=name||'export';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),1000)}
 function requireSession(){if(!token)throw Error('LOCKED · asociere necesară');return token}
 function lockSession(){
   token=null;pairingInvalid=true;cancelObservation();
@@ -15,7 +15,7 @@ function checkSessionResponse(r,j,current){
 }
 async function api(path,body,signal){
   const current=requireSession();
-  let r=await fetch(path,body===undefined?{signal,cache:'no-store',headers:{'X-Studio-Token':current}}:{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-Studio-Token':current},body:JSON.stringify(body)});
+  let r=await fetch(path,body===undefined?{signal,cache:'no-store',redirect:'error',headers:{'X-Studio-Token':current}}:{method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json','X-Studio-Token':current},body:JSON.stringify(body)});
   if(current!==token)throw Error('Sesiune închisă');
   if(r.status===503)throw Error('Server local ocupat; reîncearcă manual.');
   let j=await r.json();checkSessionResponse(r,j,current);if(!r.ok)throw Error(j.error);return j

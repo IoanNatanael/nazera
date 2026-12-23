@@ -232,6 +232,31 @@ class Pairing(h02.StopAdmission):
         raw=(self.stubs['engine'].ROOT/'app.py').read_text()
         self.assertIn('except KeyboardInterrupt:authority.request_emergency_stop()',raw)
 
+    def test_p18_late_publish_cannot_authorize_after_shutdown(self):
+        port=self.port(b'pair\n')
+        entered=threading.Event();release=threading.Event();published=[]
+        def publish(code):
+            entered.set()
+            if release.wait(5):published.append(code)
+        port.publish.side_effect=publish
+        done=threading.Event()
+        worker=threading.Thread(target=self.app._console_pair_reader,args=(port,done),daemon=True)
+        with patch.object(secrets,'token_urlsafe',return_value=CODE):
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(1))
+                self.assertEqual(self.app._pair_pending[0],CODE)
+                self.shutdown()
+                self.assertTrue(self.app._closing)
+                self.assertIsNone(self.app._pair_pending)
+                self.assertEqual(published,[])
+            finally:
+                done.set();release.set();worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(published,[CODE])
+        self.assertIn(b'403',self.exchange(self.pair_wire(published[0])))
+        self.assertIsNone(self.app._session_token)
+
     def test_p17_secret_registration_no_logging_or_persistence(self):
         before=list(self.root.iterdir())
         self.paired()

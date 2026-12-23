@@ -237,7 +237,7 @@ class ProvenanceTests(unittest.TestCase):
         a=self.ae.validate(m,{'kind':'inspect','reason':'fixture','args':{'path':row['path'],'offset':0,'count':120},'evidence':[ident]})
         inspect_id,_,_,_=self.perform(a)
         self.assertEqual(self.item()['id'],inspect_id)
-        self.checkpoint(lambda v:v.update(director='gemini:fixture'))
+        self.checkpoint(lambda v:v.update(director='gemini:gemini-2.5-flash'))
         a=self.action('review',{'claim':'fixture claim'},[ident],'local')
         with patch.object(self.tools,'invoke',return_value=(json.dumps({'verdict':'pass','findings':'fixture review'}),{'requests':1})):
             review_id,_,_,_=self.perform(a)
@@ -393,3 +393,130 @@ class ProvenanceTests(unittest.TestCase):
         self.assertNotIn('FORGED_SUCCESS',self.ae.dump(started))
         self.assertEqual(len(self.ae.get(self.mid)['evidence']),2)
         self.assertIn('FORGED_SUCCESS',self.ae.dump(self.ae.get(self.mid)))
+
+    def coverage_review(self,ids,claim='coverage claim',verdict='pass'):
+        self.checkpoint(lambda m:m.update(director='gemini:gemini-2.5-flash'))
+        action=self.action('review',{'claim':claim},ids,'local')
+        with patch.object(self.tools,'invoke',return_value=(json.dumps({'verdict':verdict,'findings':'fixture review'}),{'requests':1})):
+            self.perform(action)
+        return self.ae.get(self.mid)['reviews'][-1]
+
+    def test_o21_a_anchored_complete_ancestry_and_finish(self):
+        first,_,_,_=self.perform()
+        second,_,_,_=self.perform(self.action(args={'expression':'6+1','unit':'m'},refs=[first]))
+        ids=[first,second]
+        review=self.coverage_review(ids)
+        m=self.ae.get(self.mid)
+        self.assertEqual(self.ae._review_graph(m,ids),{'gemini:gemini-2.5-flash'})
+        self.assertEqual(self.ae.matching_review(m,'coverage claim',ids),review)
+        receipt=auth.control().result_receipt(self.mid,review['execution_id'],review['id'],'review')
+        self.assertEqual(receipt['record_sha256'],sc.result_record_digest(review))
+        self.perform(self.action('finish',{'claim':'coverage claim'},ids))
+        self.assertEqual(self.ae.detail(self.mid)['status'],'completed')
+
+    def test_o21_b_coverage_binding_without_h07_receipt(self):
+        ident,_,_,_=self.perform()
+        review=self.coverage_review([ident])
+        self.assertIsNotNone(self.ae.matching_review(self.ae.get(self.mid),'coverage claim',[ident]))
+        self.checkpoint(lambda m:m['reviews'][-1].pop('execution_id'))
+        m=self.ae.get(self.mid)
+        self.assertEqual(m['reviews'][-1]['coverage_binding'],review['coverage_binding'])
+        self.assertIsNone(self.ae.matching_review(m,'coverage claim',[ident]))
+
+    def test_o21_c_h07_valid_h08_incomplete_ancestry(self):
+        first,_,_,_=self.perform()
+        second,_,_,_=self.perform(self.action(args={'expression':'8+9','unit':'m'},refs=[first]))
+        review=self.coverage_review([second])
+        m=self.ae.get(self.mid)
+        self.assertTrue(self.tools.verified_record(m,review,'review',self.root))
+        self.assertIsNone(self.ae.matching_review(m,'coverage claim',[second]))
+        view=self.ae.detail(self.mid)['reviews'][-1]
+        self.assertEqual(view['verdict'],'pass')
+        self.assertEqual(view['coverage_status'],'UNCONFIRMED')
+
+    def test_o21_d_binding_tampered_after_seal(self):
+        ident,_,_,_=self.perform()
+        self.coverage_review([ident])
+        self.checkpoint(lambda m:m['reviews'][-1].update(coverage_binding='0'*64))
+        m=self.ae.get(self.mid)
+        self.denies(lambda:self.tools.verified_record(m,m['reviews'][-1],'review',self.root))
+        self.assertIsNone(self.ae.matching_review(m,'coverage claim',[ident]))
+
+    def test_o21_e_latest_unanchored_pass_and_revise_no_fallback(self):
+        ident,_,_,_=self.perform()
+        old=self.coverage_review([ident])
+        for verdict in ('pass','revise'):
+            forged={**old,'id':uuid.uuid4().hex,'verdict':verdict}
+            self.checkpoint(lambda m:m['reviews'].append(forged))
+            m=self.ae.get(self.mid)
+            self.assertTrue(self.tools.verified_record(m,old,'review',self.root))
+            self.assertIsNone(self.ae.matching_review(m,'coverage claim',[ident]))
+            self.checkpoint(lambda m:m['reviews'].pop())
+
+    def test_o21_f_change_between_report_prepare_and_finalize(self):
+        ident,_,_,_=self.perform()
+        self.coverage_review([ident])
+        finish,execution,result,capture=self.perform(self.action('finish',{'claim':'coverage claim'},[ident]),finish=False)
+        self.checkpoint(lambda m:m['reviews'][-1].update(findings='changed'))
+        self.denies(lambda:self.ae.finish_action(self.mid,finish,result=result,capture=capture))
+        self.assertEqual(auth.control().state(execution),'started')
+        self.assertIsNone(self.ae.get(self.mid)['report'])
+
+    def test_o21_g_terminal_rollback_no_report_receipt(self):
+        ident,_,_,_=self.perform()
+        self.coverage_review([ident])
+        finish,execution,result,capture=self.perform(self.action('finish',{'claim':'coverage claim'},[ident]),finish=False)
+        with patch.object(self.ae,'save',side_effect=RuntimeError('synthetic rollback')):
+            with self.assertRaises(RuntimeError):self.ae.finish_action(self.mid,finish,result=result,capture=capture)
+        self.assertEqual(auth.control().state(execution),'started')
+        self.assertIsNone(self.ae.get(self.mid)['report'])
+        self.denies(lambda:auth.control().result_receipt(self.mid,execution,finish,'report'))
+
+    def test_o21_h_disagreeing_snapshot_context_refused(self):
+        ident,_,_,_=self.perform()
+        self.coverage_review([ident])
+        m=self.ae.get(self.mid)
+        original=self.tools.evidence_bundle
+        def altered(*args,**kwargs):
+            context,views=original(*args,**kwargs)
+            data=json.loads(context);data[0]['text']=data[0]['text'].replace('5.0','6.0')
+            return json.dumps(data),views
+        with patch.object(self.tools,'evidence_bundle',side_effect=altered):
+            self.assertIsNone(self.ae.matching_review(m,'coverage claim',[ident]))
+        self.assertIsNotNone(self.ae.matching_review(m,'coverage claim',[ident]))
+
+    def test_o21_i_public_projections_hide_binding_and_label_eligibility(self):
+        ident,_,_,_=self.perform()
+        review=self.coverage_review([ident])
+        raw=self.ae.get(self.mid)
+        self.assertIn('coverage_binding',raw['reviews'][-1])
+        for view in (self.ae.detail(self.mid),self.ae.decision_state(raw),self.ae.pause(self.mid)):
+            self.assertNotIn('coverage_binding',self.ae.dump(view))
+            self.assertNotIn(review['coverage_binding'],self.ae.dump(view))
+            self.assertEqual(view['reviews'][-1]['coverage_status'],'ELIGIBLE')
+        self.ae.terminate(self.mid,'paused','fixture pause')
+        self.addCleanup(self.ae.ACTIVE.discard,self.mid)
+        with patch.object(self.ae.threading,'Thread') as thread:
+            view=self.ae.start(self.mid)
+            thread.return_value.start.assert_called_once_with()
+        self.assertNotIn('coverage_binding',self.ae.dump(view))
+        self.assertEqual(view['reviews'][-1]['coverage_status'],'ELIGIBLE')
+
+    def test_o21_j_strict_json_real_summary_and_transitive_family(self):
+        self.checkpoint(lambda m:m.update(director='gemini:gemini-2.5-flash'))
+        with patch.object(self.tools,'invoke',return_value=('synthetic delegate',{'requests':1})):
+            parent,_,_,_=self.perform(self.action('delegate',{'task':'fixture','role':'general'},route='local'))
+        child,_,_,_=self.perform(self.action(args={'expression':'3+4','unit':'m'},refs=[parent]))
+        review=self.coverage_review([parent,child])
+        m=self.ae.get(self.mid)
+        self.assertEqual(self.ae._review_graph(m,[parent,child]),{'local','gemini:gemini-2.5-flash'})
+        self.assertIsNone(self.ae.matching_review(m,'coverage claim',[parent,child]))
+        row=m['evidence'][-1]
+        snaps=self.tools.verified_record(m,row,'evidence',self.root)
+        self.assertEqual(snaps['steps/'+child+'/action.json'],self.ae.dump(self.ae.journal.action_summary(
+            self.action(args={'expression':'3+4','unit':'m'},refs=[parent]))).encode())
+        for text in ('{"verdict":"pass","verdict":"revise","findings":"x"}','```json\\n{"verdict":"pass","findings":"x"}\\n```'):
+            with self.assertRaises(ValueError):self.tools.strict_review_json(text)
+        with patch.object(self.tools,'invoke',return_value=('{"verdict":"pass","verdict":"pass","findings":"x"}',{'requests':1})):
+            with self.assertRaises(ValueError):
+                self.perform(self.action('review',{'claim':'other'},[child],'local'))

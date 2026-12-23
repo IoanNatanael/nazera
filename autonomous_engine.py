@@ -124,6 +124,7 @@ def _result_projection(m):
         try:
             if not terminal or root is None:raise ValueError('Report outside valid terminal checkpoint')
             tools.verified_record(m,report,'report',root)
+            _report_coverage(m,report,root)
             visible['report']=report
         except (SecurityDenied,ValueError,TypeError,KeyError,OSError):
             missing.append({'role':'report','status':'UNCONFIRMED'})
@@ -135,6 +136,7 @@ def _result_projection(m):
             visible['reason']='Raport salvat; validare științifică separată'
     elif m.get('reason'):
         visible['reason']='Checkpoint history UNCONFIRMED'
+    visible['reviews']=[_public_review(m,r,root) for r in visible['reviews']]
     visible['observations']=_historical_observations(m)
     visible['uncertain']=_historical_uncertain(m)
     visible['attempts']={}
@@ -294,11 +296,11 @@ def can_run(m):
         if m['used'][bucket]>=m['limits'][bucket]:return 'budget_exhausted','Bugetul directorului a fost consumat'
     return None
 
-def _security_finalize(c,m,inflight,state,usage=None):
+def _security_finalize(c,m,inflight,state,usage=None,*,control=None):
     ident=inflight.get('security_execution')
     if ident is None:
         return state
-    control=SecurityControl.in_transaction(c)
+    control=control or SecurityControl.in_transaction(c)
     model=inflight['phase']=='decision' or inflight.get('action',{}).get('kind') in ('delegate','review')
     usage=usage or {}
     calls=usage.get('requests',0) if model else 0
@@ -367,13 +369,14 @@ def begin_decision(mid):
 
 def decision_state(m,*,control=None):
     root=workspace(m['id'])
+    raw=m
     m={**m,'evidence':tools.qualified_records(m,'evidence',root,control=control),
        'reviews':tools.qualified_records(m,'review',root,control=control)}
     permissions=[k for k in ACTIONS if k not in ('research','data','lab','simulate') or (bool(m.get('engineering_models')) and not restricted_policy.native_simulation_denied() if k=='simulate' else (m.get('lab') is True and tools.python_lab.status().get('ready') is True) if k=='lab' else m['public_network'])]
     state={'remaining':{k:m['limits'][k]-v for k,v in m['used'].items()},'require_review':m['require_review'],
            'allowed_actions':sorted(permissions),'cloud_routes_sample':m['routes'][:8],'cloud_route_count':len(m['routes']),
            'evidence':[{'id':x['id'],'kind':x['kind'],'route':x.get('route'),'summary':x['summary'][:500],'paths':[f['path'] for f in x['files'][:5]]} for x in m['evidence'][-4:]],
-           'older_evidence_ids':[x['id'] for x in m['evidence'][:-4]],'reviews':[{k:r[k] for k in ('verdict','claim','evidence','route')}|{'findings':r['findings'][:500]} for r in m['reviews'][-2:]],
+           'older_evidence_ids':[x['id'] for x in m['evidence'][:-4]],'reviews':[{k:r[k] for k in ('verdict','claim','evidence','route')}|{'findings':r['findings'][:500],'coverage_status':_coverage_status(raw,r,root,control=control)} for r in m['reviews'][-2:]],
            'recent_observations':_historical_observations(m),
            'uncertain':_historical_uncertain(m)[-3:]}
     # Bound observation context explicitly; the original goal is never silently truncated.
@@ -508,15 +511,167 @@ def producer_routes(m,ids):
         pending.extend(set(item.get('evidence',())) | set(evidence_dependencies(item)))
     return routes
 
-def matching_review(m,claim,ids):
-    excluded={tools.family(x,m['local_model']) for x in producer_routes(m,ids)|{m['director']}}
-    # Latest matching verdict wins, preventing a prior pass overriding a later revise.
-    for r in reversed(m['reviews']):
-        if r['claim']==claim and set(r['evidence'])==set(ids):
-            try:tools.verified_record(m,r,'review',workspace(m['id']))
-            except (SecurityDenied,ValueError,TypeError,KeyError,OSError):return None
-            return r if r['verdict']=='pass' and tools.family(r['route'],m['local_model']) not in excluded else None
+def _text_result(item,snapshots):
+    ident=item['id']
+    if not re.fullmatch('[0-9a-f]{32}',ident):raise ValueError('Invalid action ID')
+    base='steps/'+ident+'/'
+    files=item['files']
+    if ([row['path'] for row in files]!=[base+'action.json',base+'result.txt']
+            or set(snapshots)!={row['path'] for row in files}):
+        raise ValueError('Unknown review scope')
+    for row in files:
+        raw=snapshots[row['path']]
+        if len(raw)!=row['bytes'] or hashlib.sha256(raw).hexdigest()!=row['sha256']:
+            raise ValueError('Snapshot mismatch')
+    if item['evidence_metadata']['evidence_id']!=ident or item['evidence_metadata']['integrity_digest']!='sha256:'+files[1]['sha256']:
+        raise ValueError('Detached evidence')
+    return snapshots[base+'result.txt'].decode('utf-8')
+
+
+def _review_graph(m,ids):
+    # Inspect raw references before any lossy export filtering.
+    if (not isinstance(ids,list) or not 1<=len(ids)<=6
+            or len(m['evidence'])>120 or len(m['reviews'])>120):
+        raise ValueError('Invalid review bounds')
+    by={x['id']:x for x in m['evidence']}
+    all_ids=list(by)+[r['id'] for r in m['reviews']]
+    if len(set(all_ids))!=len(m['evidence'])+len(m['reviews']):
+        raise ValueError('Ambiguous action')
+    active=set()
+    done=set()
+    routes={m['director']}
+
+    def visit(key):
+        if key in active or not re.fullmatch('[0-9a-f]{32}',key):
+            raise ValueError('Invalid ancestry')
+        if key in done:return
+        active.add(key)
+        item=by[key]
+        meta=item['evidence_metadata']
+        kind=item['kind']
+        route=item['route']
+        producer=meta['producer']
+        if (meta['evidence_id']!=key or kind=='review'
+                or tools.integrity.PROFILES[kind][:2]!=(meta['evidence_kind'],producer['tool'])):
+            raise ValueError('Unknown producer')
+        if kind=='delegate':
+            if not route or journal.public_route(route)!=route:
+                raise ValueError('Unknown model')
+            routes.add(route)
+            expected=('ollama',m['local_model']) if route=='local' else tuple(route.split(':',1))
+        else:
+            if route is not None or meta['provenance_status']!='observed':
+                raise ValueError('Unknown provenance')
+            expected=(None,None)
+        if expected!=(producer['provider'],producer['model']):
+            raise ValueError('Conflicting producer')
+        for refs in (item['evidence'],meta['dependency_evidence_ids'],meta['observed_reuse_evidence_ids']):
+            if not isinstance(refs,list) or len(refs)>256 or len(set(refs))!=len(refs):
+                raise ValueError('Invalid dependencies')
+            for ref in refs:visit(ref)
+        active.remove(key)
+        done.add(key)
+
+    for key in ids:visit(key)
+    if done!=set(ids):
+        raise ValueError('Uncovered ancestry')
+    return routes
+
+
+def _check_action(snapshots,item,kind,args):
+    refs=item['evidence']
+    payload={'kind':kind,'args':args,'evidence':sorted(refs)}
+    fingerprint=hashlib.sha256(dump(payload).encode()).hexdigest()
+    expected=journal.action_summary(dict(payload,evidence=refs,route=item['route'],fingerprint=fingerprint))
+    if kind=='calculate' and expected['omitted_args']!=['unit']:
+        return False
+    # Compare the writer's exact serialization, including duplicate-key rejection.
+    return snapshots[item['files'][0]['path']]==dump(expected).encode()
+
+
+def _calculation(snapshots,item,text):
+    data=json.loads(text)
+    expr=text_arg(data['expression'],400)
+    unit=text_arg(data['unit_label'],80)
+    expected={'expression':expr,'value':tools.arithmetic(expr),'unit_label':unit,
+              'limitation':'Numeric inputs and unit label supplied by agent; dimensional validity not checked.'}
+    meta=item['evidence_metadata']
+    return (text==json.dumps(expected,ensure_ascii=False)
+            and meta['dependency_evidence_ids']==sorted(item['evidence'])
+            and not meta['observed_reuse_evidence_ids']
+            and _check_action(snapshots,item,'calculate',{'expression':expr,'unit':unit}))
+
+
+def _covered(m,r,claim,ids,root,*,control=None,checked=None):
+    if not ids or r['evidence']!=ids or len(set(ids))!=len(ids):
+        return False
+    by={item['id']:item for item in m['evidence']}
+    if len(by)!=len(m['evidence']):
+        return False
+    if checked is None:checked=tools.evidence_rows(m,ids,root,control=control)
+    snapshots_by_id={row['id']:snapshots for row,snapshots in checked}
+    context,views=tools.evidence_bundle(m,ids,root,2500,control=control,checked=checked)
+    for ident,part,view in zip(ids,json.loads(context),views,strict=True):
+        item=by[ident]
+        if (item['kind']!='calculate' or part['id']!=ident
+                or part['kind']!=item['kind'] or part['route'] is not None
+                or not _calculation(snapshots_by_id[ident],item,part['text'])
+                or view['evidence_id']!=ident or view['verified_files']!=2
+                or view['integrity_digest']!=item['evidence_metadata']['integrity_digest']
+                or not 0<len(part['text'])==view['result_chars']==view['included_chars']
+                or part['excerpt'] or part['text']!=_text_result(item,snapshots_by_id[ident])):
+            return False
+    audit=tools.integrity.review_context(m['evidence'],[dict(v,truncated=False) for v in views])
+    if r['context_audit']!=audit or r['evidence_metadata']['review_context']!=audit:
+        return False
+    review_snapshots=tools.verified_record(m,r,'review',root,control=control,evidence_checked=checked)
+    response=_text_result(r,review_snapshots)
+    meta=r['evidence_metadata']
+    producer=meta['producer']
+    expected=('ollama',m['local_model']) if r['route']=='local' else tuple(r['route'].split(':',1))
+    if (expected!=(producer['provider'],producer['model']) or producer['tool']!='model_adapter'
+            or meta['dependency_evidence_ids']!=sorted(ids)
+            or not _check_action(review_snapshots,r,'review',{'claim':claim})):
+        return False
+    if tools.strict_review_json(response)!={'verdict':'pass','findings':r['findings']}:
+        return False
+    prompt=tools.routed_prompt(m,'review',{'claim':claim},context)
+    return r['coverage_binding']==tools.review_binding(m,r,r['id'],prompt,response,r['files'])
+
+
+def matching_review(m,claim,ids,root=None,*,control=None,checked=None):
+    # A newer matching decision always supersedes the older one, even if incomplete.
+    try:
+        for r in reversed(m['reviews']):
+            if r['claim']==claim and set(r['evidence'])==set(ids):
+                routes=_review_graph(m,ids)
+                if ('local' in routes|{r['route']} and not tools.integrity.PUBLIC_MODEL.fullmatch(m['local_model'])
+                        or any(not x or journal.public_route(x)!=x for x in routes|{r['route']})):
+                    return None
+                excluded={tools.family(x,m['local_model']) for x in routes}
+                if r['verdict']!='pass' or tools.family(r['route'],m['local_model']) in excluded:
+                    return None
+                return r if _covered(m,r,claim,ids,root or workspace(m['id']),control=control,checked=checked) else None
+    except (KeyError,TypeError,ValueError,AttributeError,OSError,RuntimeError,ArithmeticError,SyntaxError,IndexError):
+        return None
     return None
+
+def _coverage_status(m,r,root,*,control=None):
+    # A recorded verdict is not a coverage eligibility decision.
+    return 'ELIGIBLE' if matching_review(m,r['claim'],r['evidence'],root,control=control)==r else 'UNCONFIRMED'
+
+
+def _public_review(m,r,root):
+    return {**{k:v for k,v in r.items() if k!='coverage_binding'},
+            'coverage_status':_coverage_status(m,r,root)}
+
+
+def _report_coverage(m,report,root):
+    if report.get('review_id') is not None:
+        review=matching_review(m,report.get('claim'),report['evidence'],root)
+        if review is None or review['id']!=report['review_id']:
+            raise SecurityDenied('report_coverage_unconfirmed')
+
 
 def observe(m,kind,message):
     m['observations'].append({'step':m['used']['steps'],'kind':kind,'message':export_guard.diagnostic(message)[:500]})
@@ -584,24 +739,32 @@ def begin_action(mid,action,usage):
         m['attempts'].setdefault(action['fingerprint'],[]).append('running')
     return change(mid,op)
 
+def _finish_inputs(m,claim,ids,root,*,control=None):
+    checked=tools.evidence_rows(m,ids,root,control=control)
+    tools.evidence_bundle(m,ids,root,2500,control=control,checked=checked)
+    review=matching_review(m,claim,ids,root,control=control,checked=checked)
+    if m['require_review'] and not review:raise ValueError('Review invalid')
+    # Bind the prepared report to the exact selected records and latest qualified
+    # review (or explicit absence). Recomputed under the terminal transaction.
+    binding=hashlib.sha256(dump([m['id'],claim,ids,m['require_review'],
+        [item for item,_ in checked],review]).encode()).hexdigest()
+    return review,binding
+
+
 def final_report(m,action,root,folder):
     claim=action['args']['claim'];ids=action['evidence']
-    tools.evidence_context(m,ids,root)
-    review=matching_review(m,claim,ids)
-    if m['require_review'] and not review:raise ValueError('Review invalid')
-    if review:tools.verified_record(m,review,'review',root)
+    review,binding=_finish_inputs(m,claim,ids,root)
     by={x['id']:x for x in m['evidence']}
     lines=['# '+m['title'],'## Obiectiv',m['goal'],'## Concluzie propusă',claim,'## Dovezi cu hash verificat']
     for ident in ids:
         item=by[ident];lines.append('- '+ident+' · '+item['kind']+' · '+str(item.get('route') or 'instrument determinist'))
         for row in item['files']:lines.append('  - '+row['path']+' · SHA-256 '+row['sha256'])
-    reviews=[r for r in tools.qualified_records(m,'review',root) if r['claim']==claim and set(r['evidence'])==set(ids)]
-    review_note=('Reviewer '+review['route']+' · pass: '+review['findings']) if review else ('Fără verdict pass independent. Ultimul verdict: '+reviews[-1]['verdict']+' · '+reviews[-1]['findings'] if reviews else 'Fără review independent de model.')
+    review_note=('Reviewer '+review['route']+' · pass declarat, coverage eligibil: '+review['findings']) if review else 'UNCONFIRMED. Fără verdict pass eligibil.'
     lines.extend(['## Review',review_note,'## Limite',
                   'Integritatea fișierelor nu demonstrează corectitudinea științifică. Review AI nu este validare experimentală. Calculele depind de date și ipoteze.',
                   'Acțiuni incerte anterioare: '+str(len(m['uncertain']))+'. Resurse rezervate: '+dump(m['used'])])
     safe.write_text(folder,'report.md','\n\n'.join(lines),exclusive=True)
-    return {'summary':claim,'files':tools.manifest(root,folder),'usage':{},'review':review}
+    return {'summary':claim,'files':tools.manifest(root,folder),'usage':{},'review':review,'finish_binding':binding}
 
 def record_uncertain(c,m,inflight,cause,reason,causes=(),*,metrics=None,files=()):
     phase=inflight['phase']
@@ -656,14 +819,18 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=N
             uncertain=True;error='Result provenance unconfirmed'
         if result is None and not error and not uncertain:
             uncertain=True;error='Result absent'
+        execution=f.get('security_execution')
+        control=SecurityControl.in_transaction(c) if execution else None
+        if kind=='finish' and not uncertain and not error:
+            review,binding=_finish_inputs(m,result['summary'],a['evidence'],workspace(mid),control=control)
+            if result.get('finish_binding')!=binding or result.get('review')!=review:
+                raise SecurityDenied('finish_coverage_changed')
         sec=_security_finalize(c,m,f,'uncertain' if uncertain else 'failed' if error else 'succeeded',
-                               metrics if result is None else result.get('usage'))
+                               metrics if result is None else result.get('usage'),control=control)
         if sec=='uncertain':
             uncertain=True
             error=error or 'Rezultat necunoscut sau execuție revocată'
         m['inflight']=None
-        execution=f.get('security_execution')
-        control=SecurityControl.in_transaction(c) if execution else None
         def seal(record,role,rows):
             if control is None or rows is None:raise SecurityDenied('result_unconfirmed')
             control.seal_autonomous_result(mid,execution,ident,kind,sec,role,record,rows,capture.folder_identity,a)
@@ -701,7 +868,7 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=N
         elif kind=='finish':
             m['report']={**next(row for row in result['files'] if row['path'].endswith('/report.md')),
                          'id':ident,'execution_id':execution,'files':result['files'],'evidence':a['evidence'],
-                         'review_id':result['review']['id'] if result['review'] else None}
+                         'review_id':result['review']['id'] if result['review'] else None,'claim':result['summary']}
             seal(m['report'],'report',entries)
             m.update(status='completed' if result['review'] else 'completed_unreviewed',reason='Raport salvat; validare științifică separată',pause_requested=False)
         elif kind=='review':
@@ -814,7 +981,9 @@ def download(mid,name):
     if len(matches)!=1:raise ValueError('Artefact indisponibil sau ambiguu')
     item,role=matches[0]
     if role=='evidence':return tools.evidence_rows(m,[item['id']],root)[0][1][name]
-    return tools.verified_record(m,item,role,root)[name]
+    data=tools.verified_record(m,item,role,root)[name]
+    if role=='report':_report_coverage(m,item,root)
+    return data
 
 def options():
     return {'routes':tools.available_routes(),'local_model':tools.engine.MODEL,'limits':LIMITS,'max_goal':MAX_GOAL,'capabilities':tools.CAPABILITIES,'engineering':tools.engineering.catalog()}

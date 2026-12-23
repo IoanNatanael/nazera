@@ -63,7 +63,7 @@ class ProvenanceTests(unittest.TestCase):
         for target in ('socket.socket','socket.getaddrinfo','socket.create_connection','subprocess.Popen'):
             p=patch(target,side_effect=AssertionError('real external effect forbidden'))
             mock=p.start();self.addCleanup(p.stop);self.addCleanup(mock.assert_not_called)
-        m=self.ae.create('synthetic objective',limits={'steps':40,'local':20,'tool':30,'seconds':3600},
+        m=self.ae.create('synthetic objective',limits={'steps':40,'local':20,'tool':24,'seconds':3600},
                          public_network=True,lab=True)
         self.mid=m['id'];self.root=self.ae.workspace(self.mid)
         self.ae.claim(self.mid)
@@ -74,24 +74,30 @@ class ProvenanceTests(unittest.TestCase):
     def action(self,kind='calculate',args=None,refs=(),route=None):
         a={'kind':kind,'args':args if args is not None else {'expression':'2+3','unit':'m'},
            'evidence':list(refs),'route':route,'reason':'fixture'}
-        a['fingerprint']=hashlib.sha256(self.ae.dump(a).encode()).hexdigest()
+        a['fingerprint']=hashlib.sha256(self.ae.dump({'kind':kind,'args':a['args'],'evidence':sorted(a['evidence'])}).encode()).hexdigest()
         return a
 
     def pending(self,a,ident=None):
         ident=ident or uuid.uuid4().hex
         def op(c,m):
-            m['used']['steps']+=1
+            self.ae.reserve(c,m,'steps')
+            kind=a['kind']
+            bucket=('local' if a['route']=='local' else 'cloud') if kind in ('delegate','review') else 'tool' if kind not in ('finish','stop') else None
+            if bucket:self.ae.reserve(c,m,bucket)
+            summary=self.ae.journal.action_summary(a)
+            started=self.ae.event(c,m,'action_started',{'id':ident,'step':m['used']['steps'],
+                'kind':kind,'route':summary['route'],'evidence':summary['evidence'],'action':summary})
             m['inflight']={'phase':'action','step':m['used']['steps'],'id':ident,
                 'action':{k:a[k] for k in ('kind','route','evidence','fingerprint')},
-                'started_event_seq':1,'security_action_binding':self.ae._action_binding(a)}
-            m['attempts'][a['fingerprint']]=['running']
+                'started_event_seq':started,'security_action_binding':self.ae._action_binding(a)}
+            m['attempts'].setdefault(a['fingerprint'],[]).append('running')
         return ident,self.ae.change(self.mid,op)
 
     def perform(self,a=None,*,finish=True,err=None,uncertain=False,prewrite=None):
         a=a or self.action()
         ident,m=self.pending(a)
         with safe.capture_result(self.root,self.mid,ident) as capture:
-            safe.write_text(self.root,'steps/'+ident+'/action.json','{}',exclusive=True)
+            safe.write_text(self.root,'steps/'+ident+'/action.json',self.ae.dump(self.ae.journal.action_summary(a)),exclusive=True)
             folder=self.root/'steps'/ident
             if a['kind']=='finish':
                 m=self.ae.admit_action(self.mid,a);f=m['inflight']

@@ -17,7 +17,7 @@ import time
 
 from aml.provider_budget import default_budget_path, PROBE_NAMES, ProbeBudget
 from nexus_opencode_attempt import Attempt
-from nexus_opencode_project import REPO, HEX, ID, Request, Result, RelayFailure, _valid_branch
+from nexus_opencode_project import REPO, HEX, ID, Request, Result, RelayFailure, _valid_branch, valid_repo
 from nexus_opencode_gemini_relay import gemini_relay
 from nexus_opencode_runtime import HostConfig, ProviderState, run_task, readiness
 from nexus_opencode_workspace import valid_source_branch, validate_path
@@ -28,7 +28,7 @@ from nexus_redaction import redact_obj, redact_secrets
 # A single supported metadata form embedded in the already validated mandate.
 # It is not a permission grant. Host configuration independently authorizes it.
 MARKER = "NEXUS_ENGINEERING:"
-FIELDS = {"source_ref", "source_commit", "source_path", "source_blob",
+FIELDS = {"repo", "source_ref", "source_commit", "source_path", "source_blob",
           "work_branch", "delivery", "tests", "refresh_source"}
 MAX_REPORT = 32000
 # Trusted parent launch metadata; never taken from job/prompt fields.
@@ -58,6 +58,7 @@ def mandate(m):
         # Supported human-readable mandate fields, exact labels only. No
         # guessing from ambiguous prose, branch URLs or commit abbreviations.
         labels={
+            "repo":"repo","repository":"repo",
             "source ref":"source_ref","source branch":"source_ref",
             "ramura sursa":"source_ref","ramura sursă":"source_ref",
             "source commit":"source_commit","commit sursa":"source_commit",
@@ -95,6 +96,7 @@ def mandate(m):
         data = json.loads(rows[0], object_pairs_hook=unique)
         if not isinstance(data, dict) or set(data) - FIELDS:
             raise ValueError("fields")
+        repo = data.get("repo", REPO)
         ref = data.get("source_ref")
         commit = data.get("source_commit", "")
         path = data.get("source_path", "")
@@ -103,7 +105,7 @@ def mandate(m):
         work = data.get("work_branch", "")
         tests = data.get("tests", [])
         refresh = data.get("refresh_source", False)
-        if (not valid_source_branch(ref) or (commit and not HEX.fullmatch(commit))
+        if (not valid_repo(repo) or not valid_source_branch(ref) or (commit and not HEX.fullmatch(commit))
                 or (blob and (not path or not HEX.fullmatch(blob)))
                 or delivery not in ("LOCAL", "GIT") or type(refresh) is not bool
                 or (refresh and not commit) or (delivery == "GIT" and not work)
@@ -122,7 +124,7 @@ def mandate(m):
             work = "candidate/nexus-local/" + mid.lower()
         if not _valid_branch(work):
             raise ValueError("protected destination")
-        return dict(source_ref=ref, source_commit=commit, source_path=path,
+        return dict(repo=repo, source_ref=ref, source_commit=commit, source_path=path,
                     source_blob=blob, work_branch=work, delivery=delivery,
                     tests=tests, refresh_source=refresh)
     except (ValueError, TypeError, KeyError):
@@ -174,13 +176,24 @@ def _host_config(config_path, spec, job, cancel, *, offline=False):
     not model-generated booleans. No automatic installation or provider probe.
     """
     path, raw = _json_file(config_path)
-    if (not isinstance(raw,dict) or raw.get("repo") != REPO
+    if (not isinstance(raw,dict) or not valid_repo(raw.get("repo"))
             or raw.get("standing_project_authority") is not True
             or raw.get("free_only") is not True):
         raise HostBlocked("PROJECT_AUTHORITY_OR_FREE_ONLY_UNVERIFIED")
+    target_repo = (spec or {}).get("repo") or raw["repo"]
+    extra_repos = raw.get("repos") if isinstance(raw.get("repos"), dict) else {}
+    if target_repo == raw["repo"]:
+        mirror_path = (extra_repos.get(target_repo) or {}).get("mirror") or raw["mirror"]
+    elif target_repo in extra_repos and isinstance(extra_repos[target_repo], dict) and extra_repos[target_repo].get("mirror"):
+        mirror_path = extra_repos[target_repo]["mirror"]
+    else:
+        raise HostBlocked("PROJECT_REPO_NOT_CONFIGURED")
     initial = _digest(path)
-    roots = {k: Path(raw[k]).resolve(strict=True)
-             for k in ("mirror", "workspace_root", "evidence_root")}
+    roots = {
+        "mirror": Path(mirror_path).resolve(strict=True),
+        "workspace_root": Path(raw["workspace_root"]).resolve(strict=True),
+        "evidence_root": Path(raw["evidence_root"]).resolve(strict=True),
+    }
     if any(not p.is_dir() for p in roots.values()):
         raise HostBlocked("HOST_PROJECT_PATHS_MISSING")
     if any(_under(a,b) or _under(b,a) for k,a in roots.items()
@@ -238,22 +251,34 @@ def _host_config(config_path, spec, job, cancel, *, offline=False):
             raise HostBlocked("OPENCODE_CLI_UNAVAILABLE",True) from None
         if actual_version!=raw["cli_version"]:
             raise HostBlocked("OPENCODE_VERSION_MISMATCH")
-    model = raw["model"]
+    default_model = raw["model"]
+    allowed_models = raw.get("allowed_models")
+    if allowed_models is None:
+        allowed_set = {default_model}
+    elif isinstance(allowed_models, list) and all(isinstance(x, str) and x in PROBE_NAMES for x in allowed_models):
+        allowed_set = set(allowed_models) | {default_model}
+    else:
+        raise HostBlocked("HOST_CONFIG_INVALID")
+    req_model = job.get("model")
+    if req_model in (None, "", "default"):
+        model = default_model
+    elif req_model in allowed_set:
+        model = req_model
+    else:
+        raise HostBlocked("EXPLICIT_MODEL_MISMATCH")
     cap = raw["max_calls"]
     expiry = min(float(raw["authority_expires"]), float(job["deadline"]))
     if not math.isfinite(expiry) or expiry<=time.time():
         raise HostBlocked("PROJECT_AUTHORITY_OR_DEADLINE_EXPIRED")
     if (model not in PROBE_NAMES or type(cap) is not int or not 1<=cap<=40):
         raise HostBlocked("HOST_CONFIG_INVALID")
-    if job.get("model") not in (None,"","default",model):
-        raise HostBlocked("EXPLICIT_MODEL_MISMATCH")
     sources = raw.get("source_refs", ["*"])
     if not isinstance(sources,list) or (spec is not None and "*" not in sources and spec["source_ref"] not in sources):
         raise HostBlocked("SOURCE_NOT_AUTHORIZED")
     work_branch = spec["work_branch"] if spec is not None else ""
     prefixes = raw.get("work_branch_prefixes", [])
     if spec is not None and (not isinstance(prefixes,list) or not any(
-            isinstance(p,str) and p.startswith("candidate/") and p.endswith("/")
+            isinstance(p,str) and p.startswith(("candidate/", "lab/")) and p.endswith("/")
             and work_branch.startswith(p) for p in prefixes)):
         raise HostBlocked("WORK_BRANCH_NOT_AUTHORIZED")
     combined = CombinedCancel(cancel.is_set, stop.exists, pause.exists)
@@ -297,6 +322,10 @@ def _host_config(config_path, spec, job, cancel, *, offline=False):
                 return standing.clone(*args)
             if action=="data":
                 return standing.data(data)
+            if action=="publish":
+                return standing.publish()
+            if action=="candidate":
+                return standing.candidate(*args)
             return False  # no local grant for remote publication
         try:
             res = subprocess.run([str(policy), action, *map(str,args)],
@@ -308,10 +337,10 @@ def _host_config(config_path, spec, job, cancel, *, offline=False):
             return False
     if combined.is_set():
         raise HostBlocked("STOP_OR_PAUSE")
-    if builtin and spec is not None and spec["delivery"]=="GIT":
+    if builtin and spec is not None and spec["delivery"]=="GIT" and raw.get("allow_git_delivery") is not True:
         raise HostBlocked("GIT_DELIVERY_REQUIRES_SCOPED_BROKER")
-    if not (checked_policy("project",REPO,spec["source_ref"],work_branch,spec["delivery"])
-            if spec is not None else checked_policy("text",REPO)):
+    if not (checked_policy("project",target_repo,spec["source_ref"],work_branch,spec["delivery"])
+            if spec is not None else checked_policy("text",target_repo)):
         raise HostBlocked("PROJECT_POLICY_DENIED")
     if not credential():
         raise HostBlocked("MISSING_API_KEY")
@@ -347,17 +376,18 @@ def _host_config(config_path, spec, job, cancel, *, offline=False):
             return
         refresh_mirror(roots["mirror"],spec["source_ref"],spec["source_commit"],
                        askpass=read_askpass,
-                       ready=lambda: checked_policy("refresh",REPO,spec["source_ref"]),
-                       deadline=expiry,cancel=combined)
+                       ready=lambda: checked_policy("refresh",target_repo,spec["source_ref"]),
+                       deadline=expiry,cancel=combined,repo=target_repo)
     publish = None
     if spec is not None and spec["delivery"]=="GIT":
         if raw.get("allow_git_delivery") is not True:
             raise HostBlocked("GIT_DELIVERY_NOT_AUTHORIZED")
         publish = github_publisher(
             work_branch, askpass=askpass("write_askpass"),
-            ready=lambda: checked_policy("publish",REPO,work_branch),
+            ready=lambda: checked_policy("publish",target_repo,work_branch),
             candidate_allowed=lambda root,base,head: checked_policy("candidate",root,base,head),
-            allow_create=raw.get("allow_create_branch") is True)
+            allow_create=raw.get("allow_create_branch") is True,
+            repo=target_repo)
     conf = HostConfig(roots["mirror"],roots["workspace_root"],roots["evidence_root"],
                       budget,cli,raw["cli_sha256"],raw["cli_version"],model,cap,expiry,
                       authorized,provider_state,
@@ -432,7 +462,7 @@ ELIGIBLE_NO_EFFECT = {"PROVIDER_UNAVAILABLE","QUOTA_COOLDOWN","DAILY_LIMIT",
 
 
 def _request(job,conf,spec,workspace,pin):
-    return Request(job["mission_id"],job["attempt_id"],REPO,workspace,spec["work_branch"],
+    return Request(job["mission_id"],job["attempt_id"],spec.get("repo", REPO),workspace,spec["work_branch"],
                    job["prompt"],job["deadline"],conf.max_calls,
                    source_ref=spec["source_ref"],source_commit=pin,
                    source_path=spec["source_path"],source_blob=spec["source_blob"],

@@ -358,6 +358,9 @@ class OrchestratorStore:
             if granted and origin:
                 self.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)', ('delivery_origin:' + delivery_id, origin))
             if granted and report is not None:
+                if report.get('dialog_kind') == 'executor_status':
+                    self.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+                                    ('dialogue_quota_only_last', json.dumps(dict(id=delivery_id, at=time.time()))))
                 if report.get('id')!=delivery_id:
                     raise ValueError('Identitate raport diferită.')
                 from nexus_operational_directives import bind, read, write
@@ -658,6 +661,7 @@ class OrchestratorStore:
                     from nexus_continuity_supervisor import apply_dispositions
                     if decision.get('structured') and decision.get('outcome') != 'UNCERTAIN':
                         apply_dispositions(self,decision,decision_digest,decision_origin,now)
+                        _auto_resolve_covered_deferred_replies(self, decision, missions, now)
                 ids = [m['id'].casefold() for m in missions]
                 if len(ids) != len(set(ids)) or any(mission_retired(self,m['id']) for m in missions):
                     raise ValueError('Grup duplicat sau ID retras; emite ID nou cu supersedes.')
@@ -723,7 +727,8 @@ class OrchestratorStore:
                             ancestors.add(cursor)
                             prior = self.get(cursor)
                             if prior and (prior['source'] in ('ui:local_chat', 'chat_ui') or
-                                          prior['state'] not in ('REPORTED', 'FAILED', 'BLOCKED', 'ACCEPTED', 'COMPLETED', 'DELIVERED', 'RESULT_READY') or
+                                          (prior['state'] not in ('REPORTED', 'FAILED', 'BLOCKED', 'ACCEPTED', 'COMPLETED', 'DELIVERED', 'RESULT_READY')
+                                           and not (prior['state'] == 'UNCERTAIN' and mission_retired(self, prior['id']))) or
                                           stop_fenced(self, prior)):
                                 raise ValueError('Misiunea anterioară poate fi activă sau oprită explicit; nu relansa fără reconciliere.')
                             cursor = self.get_setting('mission_supersedes:' + cursor)
@@ -893,7 +898,7 @@ class OrchestratorStore:
                     raise ValueError('Atribuie un agent valid înainte de aprobare.')
                 if row['agent']=='OPENCODE' and (browser_retry or int(row['attempts'] or 0)):
                     raise ValueError('OpenCode: încercarea existentă necesită reconciliere sau mandat nou.')
-                allowed = ('DISPATCHED',) if browser_retry else ('PENDING_APPROVAL','FAILED','BLOCKED','CANCELLED')
+                allowed = ('DISPATCHED',) if browser_retry else ('PENDING_APPROVAL','FAILED','BLOCKED','CANCELLED','UNCERTAIN')
                 if row['state'] not in allowed or (browser_retry and (
                     row['agent'].startswith('CODEX') or row['agent'] in ('OLLAMA_LOCAL', 'NEMOTRON')
                 )):
@@ -1366,11 +1371,14 @@ class OrchestratorStore:
         except Exception:
             pass
 
-    def defer_report(self, report, reason):
+    def defer_report(self, report, reason, *, unsent_only=False):
         """Keep the complete unacknowledged report; do not mark any result delivered."""
         with self._lock, self.db:
             self.db.execute('BEGIN IMMEDIATE')
             if self.get_setting('report_reply:' + report['id']):
+                return False
+            if unsent_only and any(self.get_setting(key + report['id']) for key in
+                                   ('delivery_intent:', 'delivery_observed:')):
                 return False
             record = dict(report, deferred_at=time.time(), deferred_reason=reason)
             self.db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -1449,6 +1457,8 @@ class OrchestratorStore:
                 items.append(dict(id=rid, prompt=rep['text']))
             if target is not None:
                 return items
+            # Check results first, while still rotating older SYNC turns.
+            items.sort(key=lambda item: not item['id'].startswith('REP-'))
             # Keep each page stable long enough for the bridge's two-sample
             # check, but rotate absent turns so older reports cannot starve.
             pages=getattr(self,'_history_pages',{})
@@ -1922,6 +1932,7 @@ def _stop_codex_process(child, pid_file=None):
 
 
 _AUTOPILOT_CODEX = object()
+CODEX_1_PERMANENTLY_BLOCKED = True
 
 
 def manual_codex_allowed(store=None):
@@ -1962,7 +1973,7 @@ def run_codex_mission(
     reasoning=None,
     output_schema=None,
     session_id=None,
-    timeout=300,
+    timeout=900,
     runner=subprocess.run,
     cancel_event=None,
     profile=None,
@@ -1988,6 +1999,8 @@ def run_codex_mission(
             raise PermissionError('Manual Codex blocked by operator policy')
         registry = ResourceRegistry(policy_store)
     if profile != 'nvidia':
+        if executor == 'CODEX_1' and CODEX_1_PERMANENTLY_BLOCKED:
+            raise PermissionError('CODEX_1 este blocat permanent de operator; folosește CODEX_2.')
         if executor not in ('CODEX_1', 'CODEX_2') or policy_store is None:
             raise PermissionError('Invalid executor')
         registry.sync_codex_profiles_from_store(policy_store)
@@ -2742,6 +2755,8 @@ class AutopilotController:
                 exe = find_codex()
                 next_interval = 300.0
                 for cx in ('CODEX_1', 'CODEX_2'):
+                    if cx == 'CODEX_1' and CODEX_1_PERMANENTLY_BLOCKED:
+                        continue
                     prof = reg.codex_profile(cx) if reg is not None else {'configured': cx == 'CODEX_1', 'profile_dir': '', 'profile_rev': 1}
                     if not prof.get('configured'):
                         continue
@@ -2813,6 +2828,11 @@ class AutopilotController:
         if flag and self.report_load_error:
             self._set_status(self.report_load_error)
             return
+        # Finish a committed receipt before a restarted bridge can see
+        # the pending delivery. Observation alone is never an ACK.
+        pending = self.pending_report
+        if flag and pending and self.store.get_setting('report_reply:' + pending['id']):
+            self.ack_report(pending['id'])
         with self._lock:
             self.enabled = bool(flag)
             if self.enabled:
@@ -2847,17 +2867,14 @@ class AutopilotController:
         if self.pending_report is not None or self.report_load_error:
             return False
         stamp = time.time()
-        # The mission result is the primary communication. Append one compact
-        # snapshot, never a separate recurring quota message. This method already
-        # holds the non-reentrant controller lock, so use the cached quota directly.
-        quota_attached = bool(mission_ids and result_versions is not None)
-        if quota_attached:
+        if mission_ids and result_versions is not None:
             # Report local file verification separately from receipt and Git
             # publication. No claim that bytes reached the Coordinator.
+            from nexus_ollama import private_conversation
             recovered_lines=[]
             for mid in mission_ids:
                 row=self.store.get(mid)
-                if not row or not row.get('attempt_id') or not row.get('result_msg_id'):
+                if not row or private_conversation(row) or not row.get('attempt_id') or not row.get('result_msg_id'):
                     continue
                 try:
                     for art in self.store.recovered_artifacts(row,row['result_msg_id']):
@@ -2867,17 +2884,6 @@ class AutopilotController:
                     recovered_lines.append(f"- {mid}: verificarea locală a artefactelor recuperate este incompletă.")
             if recovered_lines:
                 text+='\n\nArtefacte recuperate — bytes verificați local; transferul la Coordonator/Git nu este confirmat:\n'+'\n'.join(recovered_lines)
-            try:
-                from nexus_operational_requests import compact_quota_summary
-                text += '\n\n' + compact_quota_summary(
-                    self.store, dict(self.quota), self.codex_blocked_until, stamp)
-                from nexus_antigravity_executor import enabled as agy_enabled, summary as agy_summary
-                if agy_enabled(self.store):
-                    text += '\n- ' + agy_summary(self, stamp)
-                if getattr(self, 'resource_registry', None) is not None:
-                    text += '\n\n' + self.resource_registry.format_coordinator_block(now=stamp)
-            except Exception:
-                text += '\n\nCote executori: UNKNOWN (telemetrie indisponibilă).'
         report = {'id':report_id,'text':text,'mission_ids':mission_ids,'ts':stamp,
                   'authority_hash':self.store.get_setting('coordinator_last_hash','')}
         if result_versions is not None:
@@ -2885,16 +2891,7 @@ class AutopilotController:
         from nexus_operational_directives import outbound_allowed
         if not outbound_allowed(self.store,report):
             return False
-        if quota_attached:
-            # Associate the snapshot with the actual report without claiming
-            # that it has been received. Preserve the existing receipt protocol.
-            with self.store._lock, self.store.db:
-                self.store.db.executemany(
-                    'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-                    [('pending_report_json', json.dumps(report, ensure_ascii=False)),
-                     ('last_mission_quota_report', json.dumps(dict(id=report_id, at=stamp)))])
-        else:
-            self.store.set_setting('pending_report_json', json.dumps(report, ensure_ascii=False))
+        self.store.set_setting('pending_report_json', json.dumps(report, ensure_ascii=False))
         self.pending_report = report
         self.pending_report_ts = report['ts']
         return True
@@ -2916,14 +2913,14 @@ class AutopilotController:
         self.on_change()
         return True
 
-    def defer_pending_report(self, report_id, reason):
+    def defer_pending_report(self, report_id, reason, *, unsent_only=False):
         with self._lock:
             if not self.pending_report or self.pending_report['id'] != report_id:
                 return bool(self.store.get_setting('deferred_report:' + report_id))
             # A committed reply must be acknowledged normally, not deferred.
             if self.store.get_setting('report_reply:' + report_id):
                 return False
-            if not self.store.defer_report(self.pending_report, reason):
+            if not self.store.defer_report(self.pending_report, reason, unsent_only=unsent_only):
                 return False
             self.pending_report = None
             self.pending_report_ts = 0.0
@@ -2955,11 +2952,16 @@ class AutopilotController:
                 and not self.store.get_setting('delivery_intent:'+rid) and explicit_standby(self.store)):
             self.defer_pending_report(rid,'STANDBY: consultare automată conservată.')
             return
+        if report.get('dialog_kind') in ('operational_status', 'executor_status'):
+            from nexus_operational_requests import result_waiting
+            if result_waiting(self.store):
+                if self.defer_pending_report(rid, 'Prioritate raport de misiune.', unsent_only=True):
+                    return
         # Old quota-only messages may remain on disk after an update. Never
         # send one that has not obtained its original delivery intent.
         if (rid.startswith('CODEX-QUOTA-') and not report.get('mission_ids')
                 and not self.store.get_setting('delivery_intent:' + rid)):
-            self.defer_pending_report(rid, 'Notificare cotă veche; înlocuită de anexa raportului de misiune.')
+            self.defer_pending_report(rid, 'Notificare cotă veche; înlocuită de informarea periodică.')
             return
         # A queued report may outlive deletion, reapproval, or a new result.
         # Never pass stale versions off as current coordinator input.
@@ -2977,6 +2979,18 @@ class AutopilotController:
             target = self.store.get(report['review_target'])
             if not target or mission_retired(self.store,target['id']) or _version(target) != report.get('review_revision'):
                 self.defer_pending_report(rid, 'Ținta notificării nu mai corespunde versiunii autorizate.')
+                return
+        # Once a newer Coordinator decision (e.g. via GitHub or another turn) advances
+        # coordinator_last_hash / authority_seq, this report's delivery_authority is permanently
+        # stale and /api/coordinator/ingest will reject it with "Stale report authority".
+        # Defer it immediately (without fake ACK) so ready results are never blocked for 2h.
+        from nexus_operational_directives import read as _read_dir
+        permit = _read_dir(self.store, 'delivery_authority:' + rid)
+        if permit:
+            current = _read_dir(self.store, 'coordinator_last_receipt')
+            if (permit.get('seq') != current.get('authority_seq', 0)
+                    or permit.get('hash') != self.store.get_setting('coordinator_last_hash', '')):
+                self.defer_pending_report(rid, 'Autoritate expirată (decizie mai nouă aplicată); raport conservat, eliberez canalul.')
                 return
         created = float(report.get('ts') or now)
         raw_intent = self.store.get_setting('delivery_intent:' + rid)
@@ -3066,6 +3080,11 @@ class AutopilotController:
             if not self.independent_limits:
                 self._check_limits()
             if not cancel_event.is_set():
+                try:
+                    from nexus_github_missions import poll_github_missions
+                    poll_github_missions(self)
+                except Exception:
+                    pass
                 self._run_step(cancel_event)
         except Exception as exc:
             # A local step can fail between claiming a mission and entering the
@@ -3192,6 +3211,12 @@ class AutopilotController:
             dynamic_local = isinstance(dynamic, dict) and dynamic.get('type') in ('Codex CLI', 'Ollama')
             if m['agent'] in ('OLLAMA_LOCAL', 'NEMOTRON','OPENCODE') or m['agent'].startswith('CODEX') or dynamic_local:
                 local_missions.append(m)
+        if local_missions and not self.pending_report:
+            from nexus_operational_requests import result_waiting
+            if result_waiting(self.store):
+                self._queue_results(cancel_event, now)
+                if cancel_event.is_set() or coordinator_execution_paused(self.store):
+                    return
         if local_missions:
             m = local_missions[0]
             mid = m['id']
@@ -3476,6 +3501,10 @@ class AutopilotController:
                 _run_ornith(chain)
 
             target_executor = m['agent'] if m['agent'] in ('CODEX_1', 'CODEX_2') else 'CODEX_1'
+            if target_executor == 'CODEX_1' and CODEX_1_PERMANENTLY_BLOCKED:
+                self.store.log(mid, 'CODEX_1_BLOCKED', 'CODEX_1 este blocat permanent de operator; folosește CODEX_2.')
+                _try_codex_fallback('CODEX_1 blocat permanent de operator; folosește CODEX_2.')
+                return
             reg = getattr(self, 'resource_registry', None)
             if reg is not None:
                 reg.sync_codex_profiles_from_store(self.store)
@@ -3608,7 +3637,7 @@ class AutopilotController:
             self.on_change()
             return
 
-        # 2. If no active missions remain, synthesize report for Coordinator
+        # 2. Publish the available revisions through the shared delivery slot.
         with self._lock:
             has_pending_report = self.pending_report is not None
         if has_pending_report:
@@ -3626,6 +3655,9 @@ class AutopilotController:
                 self._set_status('Raport pregătit — aștept trimiterea în tabul Coordonator...')
             return
 
+        self._queue_results(cancel_event, now)
+
+    def _queue_results(self, cancel_event, now):
         ready = (
             self.store.list_missions('RESULT_READY', include_local_chat=False)
             + self.store.list_missions('FAILED', include_local_chat=False)
@@ -3638,13 +3670,7 @@ class AutopilotController:
         in_progress = []
         for st in ACTIVE_STATES:
             in_progress.extend(self.store.list_missions(st, include_local_chat=False))
-        # An uncertainty notice cannot be held hostage by another unrelated active mission.
-        # Do not change execution authority or mark partial evidence as complete.
-        if ready and in_progress:
-            running = any(m['state'] in ('DISPATCHED', 'RUNNING', 'VALIDATING') for m in in_progress)
-            if running:
-                ready = [m for m in ready if m['state'] in ('UNCERTAIN', 'BLOCKED', 'FAILED') or now - float(m['updated']) >= 120]
-            # Waiting for approval or an unclaimed worker does not prevent delivery of available results.
+        # Group all revisions available now. Other workers may still be busy.
         if ready:
             self._set_status('Pregătesc raportul către Coordonator...')
             # One deterministic report for every executor. Do not spend a
@@ -3655,12 +3681,13 @@ class AutopilotController:
                 report_text = ('ATENȚIE: UNCERTAIN = rezultat nevalidat. Nu considera misiunea finalizată; '
                                'decide verificarea sau o misiune distinctă, fără retransmitere oarbă.\n\n'
                                + report_text)
+            from nexus_ollama import private_conversation
             routes = [f"- {r['id']} / {r.get('actual_executor') or r['agent']}: "
                       + redact_secrets(str(r['reallocation_reason']))
-                      for r in ready if r.get('reallocation_reason')]
+                      for r in ready if r.get('reallocation_reason') and not private_conversation(r)]
             if routes:
                 report_text += '\n\nRealocări și motive observate (nu sunt dovezi de succes):\n' + '\n'.join(routes)
-            nemotron_evidence = format_nemotron_execution_evidence(self.store, ready)
+            nemotron_evidence = format_nemotron_execution_evidence(self.store, [r for r in ready if not private_conversation(r)])
             if nemotron_evidence:
                 report_text += '\n\nTelemetrie executant NEMOTRON (configurat versus observat):\n' + nemotron_evidence
             if in_progress:
@@ -3672,9 +3699,6 @@ class AutopilotController:
                 from aml.coordination import PLAN
                 report_text += ('\n\nNEXUS propune să izolăm cauza înaintea unei noi încercări. '
                                 'Pot selecta un executant pentru o verificare suplimentară. ' + PLAN)
-            held_context = self.store.deferred_report_context()
-            if held_context:
-                report_text += '\n\nRapoarte amânate (nu reprezintă livrări confirmate):\n' + held_context
             rep_id = 'REP-' + uuid.uuid4().hex
             with self._lock:
                 versions = {m['id']: m['updated'] for m in ready}
@@ -3972,6 +3996,139 @@ def required_artifacts_preflight(artifacts, mission):
     return True, 'OK', verified
 
 
+def _looks_like_partial_json(text):
+    """Detect truncated/unclosed JSON fragments so partial captures never mask complete replies."""
+    s = str(text or '').strip()
+    if not s:
+        return False
+    if s.count('```') % 2 == 1:
+        return True
+    if re.match(r'^\s*[\}\]]', s) or re.match(r'^\s*"[A-Za-z0-9_.-]{1,48}"\s*:', s):
+        return True
+    blocks = re.findall(r'```(?:json)?\s*([\s\S]*?)```', s, re.I)
+    has_signal = bool(
+        blocks
+        or re.search(r'(?:^|\n)\s*\{', s)
+        or re.search(r'"(?:missions|pending_missions|status|reasoning|mission_dispositions|report_dispositions|operational_directives)"\s*:', s)
+    )
+    if not has_signal:
+        return False
+    for raw in (blocks if blocks else [s]):
+        t = str(raw or '').strip()
+        if not t:
+            continue
+        if re.match(r'^\s*[\}\]]', t) or re.match(r'^\s*"[A-Za-z0-9_.-]{1,48}"\s*:', t):
+            return True
+        curly = 0
+        square = 0
+        in_str = False
+        esc = False
+        started = False
+        for ch in t:
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == '\\':
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+                continue
+            if ch == '{':
+                curly += 1
+                started = True
+            elif ch == '}':
+                curly -= 1
+                if curly < 0:
+                    return True
+            elif ch == '[':
+                square += 1
+                started = True
+            elif ch == ']':
+                square -= 1
+                if square < 0:
+                    return True
+        if in_str or curly != 0 or square != 0:
+            return True
+        if not started and re.search(r'"(?:missions|pending_missions|status|reasoning)"\s*:', t):
+            return True
+    return False
+
+
+def _auto_resolve_covered_deferred_replies(store, decision, missions, now):
+    """Archive stale deferred_reply alerts once a newer valid Coordinator turn covers or archives them.
+
+    Never writes report_reply:<rid> (archiving never fabricates delivery receipt).
+    """
+    if not isinstance(decision, dict) or not decision.get('structured') or decision.get('outcome') == 'UNCERTAIN':
+        return
+    covered_mids = {m['id'] for m in (missions or []) if isinstance(m, dict) and m.get('id')}
+    covered_mids.update(mid for mid in (decision.get('pending_ids') or []) if isinstance(mid, str) and mid)
+    covered_mids.update(
+        d['id'] for d in (decision.get('mission_dispositions') or [])
+        if isinstance(d, dict) and isinstance(d.get('id'), str) and d.get('id')
+    )
+    archived_rids = {
+        d['id'] for d in (decision.get('report_dispositions') or [])
+        if isinstance(d, dict) and isinstance(d.get('id'), str) and d.get('id')
+    }
+    valid_agents = set(store.dynamic_agents())
+    rows = store.db.execute("SELECT key, value FROM settings WHERE key LIKE 'deferred_reply:%'").fetchall()
+    for row in rows:
+        key = row['key']
+        val = row['value']
+        rest = key.removeprefix('deferred_reply:')
+        if ':' not in rest:
+            continue
+        rid, digest = rest.rsplit(':', 1)
+        if not rid or not digest or store.get_setting('report_reply:' + rid):
+            continue
+        is_archived = rid in archived_rids or bool(store.get_setting('coordinator_report_archive:' + rid))
+        raw_rep = store.get_setting('deferred_report:' + rid)
+        try:
+            rep = json.loads(raw_rep) if raw_rep else None
+        except (ValueError, TypeError):
+            rep = None
+        if not is_archived:
+            if not isinstance(rep, dict) or not rep.get('mission_ids'):
+                continue
+            mids = [mid for mid in rep['mission_ids'] if isinstance(mid, str) and mid]
+            if not mids:
+                continue
+            # Do not discard valid unimported mandates unless retired/covered
+            parsed = try_parse_json_missions(val, valid_agents=valid_agents)
+            if parsed and parsed.get('missions'):
+                unimported = [
+                    m['id'] for m in parsed['missions']
+                    if store.get(m['id']) is None and not mission_retired(store, m['id']) and m['id'] not in covered_mids
+                ]
+                if unimported:
+                    continue
+            all_covered = all(
+                (mid in covered_mids)
+                or mission_retired(store, mid)
+                or ((m := store.get(mid)) is not None and m.get('state') in ('REPORTED', 'ACCEPTED', 'COMPLETED', 'DELIVERED', 'CANCELLED'))
+                for mid in mids
+            )
+            if not all_covered:
+                continue
+            # Only auto-resolve if the deferred report is no longer waiting on the exact original RESULT_READY hold,
+            # OR the newer Coordinator decision explicitly mentioned all its mission IDs.
+            if store.held_report_current(rep, followup=True) and not set(mids).issubset(covered_mids):
+                continue
+        dst_key = f'dismissed_deferred_reply:{rid}:{digest}'
+        if not store.get_setting(dst_key):
+            store.db.execute('INSERT INTO settings(key,value) VALUES(?,?)', (dst_key, val))
+        store.db.execute('DELETE FROM settings WHERE key=?', (key,))
+        store.db.execute(
+            'INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
+            (now, None, 'DEFERRED_REPLY_AUTO_RESOLVED',
+             f'{rid}: alertă curățată automat după decizia Coordonatorului (arhivată fără fals ACK).'),
+        )
+
+
 def _norm_url(u):
     return (u or '').split('?')[0].split('#')[0].rstrip('/')
 
@@ -4164,6 +4321,24 @@ class LocalBridgeServer:
         if reg is None:
             reg = ResourceRegistry(store)
         self.guard = DomainGuard(store, registry=reg)
+        if store.get_setting('guard_live_observer', '0') == '1':
+            def _live_observer(url, domain):
+                if self.guard._resolve_domain(url) != domain:
+                    return None
+                now_ts = self.guard.clock()
+                if domain == 'D1':
+                    try:
+                        cl = json.loads(store.get_setting('codex_limits_v1', '{}') or '{}')
+                    except Exception:
+                        cl = {}
+                    until = float(cl.get('until') or 0.0)
+                    if cl.get('limited') is True or (until and until > now_ts):
+                        return None
+                reg_chk = reg.check_domain_read_only(domain, now=now_ts) if reg is not None else {'known': False}
+                if reg_chk.get('known') and not reg_chk.get('eligible'):
+                    return None
+                return {'url': url, 'domain': domain, 'available': True, 'at': now_ts}
+            self.guard.observer = _live_observer
         self._last_coord_hash = None
         self.dialogue = None
         self.tab_polls = {}
@@ -4272,10 +4447,11 @@ class LocalBridgeServer:
                     return False
                 if not origins:
                     return self.headers.get('Sec-Fetch-Site') not in ('cross-site', 'same-site')
-                extension = os.environ.get('NEXUS_BRIDGE_EXTENSION_ID', '')
+                raw_ids = os.environ.get('NEXUS_BRIDGE_EXTENSION_ID', '') or bridge.store.get_setting('bridge_extension_ids', '')
+                allowed_exts = {eid.strip() for eid in str(raw_ids).split(',') if re.fullmatch('[a-p]{32}', eid.strip())}
                 return len(origins) == 1 and (
                     origins[0] == f'http://127.0.0.1:{bridge.port}' or
-                    (re.fullmatch('[a-p]{32}', extension) and origins[0] == 'chrome-extension://' + extension))
+                    any(origins[0] == 'chrome-extension://' + eid for eid in allowed_exts))
 
             def _turn(self, body, register=False, result=None):
                 store = bridge.store
@@ -4283,7 +4459,7 @@ class LocalBridgeServer:
                 user = body.get('user_msg_id')
                 assistant = body.get('msg_id')
                 def valid(value):
-                    return isinstance(value, str) and re.fullmatch('[a-zA-Z0-9._:-]{1,180}', value)
+                    return isinstance(value, str) and re.fullmatch('[a-zA-Z0-9._:~-]{1,180}', value)
 
                 with store._lock:
                     if (not url or url != _norm_url(_read_team_mapping(bridge.desk).get('COORDONATOR'))
@@ -4482,6 +4658,8 @@ class LocalBridgeServer:
                                         None, 'REPORT_MESSAGE_OBSERVED',
                                         f'{hb_delivery}: prompt observat în conversația Coordonatorului.',
                                     )
+                        if hb_stage.startswith('ERR:'):
+                            bridge.store.log(hb_mid or None, 'BRIDGE_SEND_ERR', f'{role or "TAB"}: {hb_stage[4:]}')
                         if hb_stage == 'PROMPT_OBSERVED' and role:
                             delivery = qs.get('delivery_id', [''])[0]
                             rep = bridge.autopilot.pending_report if bridge.autopilot and role == 'COORDONATOR' else None
@@ -4500,7 +4678,7 @@ class LocalBridgeServer:
                         rep = bridge.autopilot.pending_report
                         if (rep and rep['id'].startswith('CODEX-QUOTA-') and not rep.get('mission_ids')
                                 and not bridge.store.get_setting('delivery_intent:' + rep['id'])):
-                            bridge.autopilot.defer_pending_report(rep['id'], 'Notificare cotă veche; înlocuită de anexa raportului.')
+                            bridge.autopilot.defer_pending_report(rep['id'], 'Notificare cotă veche; înlocuită de informarea periodică.')
                             rep = None
                         if (rep and rep['id'].startswith('DLG-')
                                 and not bridge.store.get_setting('delivery_intent:' + rep['id'])
@@ -4646,7 +4824,7 @@ class LocalBridgeServer:
                     qs = parse_qs(parsed.query)
                     agent = (qs.get('agent', [''])[0] or '').strip().upper()
                     claim = (qs.get('claim', ['0'])[0] == '1')
-                    if agent not in WORKER_AGENTS:
+                    if agent not in WORKER_AGENTS and not bridge.store.is_dynamic_browser_agent(agent):
                         self._send_json(400, {'ok': False, 'error': 'Agent invalid'})
                         return
                     nxt = bridge.store.next_for_agent(agent, claim=claim)
@@ -4737,6 +4915,12 @@ class LocalBridgeServer:
                             if bridge.store.saved_reply_exists(source_delivery, dismissed=True):
                                 self._send_json(200, {'ok': False, 'deferred_reply': True, 'error': 'Răspuns închis anterior. Verifică manual istoricul.'})
                                 return
+                            if not historical and _looks_like_partial_json(text):
+                                bridge.store.log(None, 'DEFERRED_REPLY_PARTIAL_IGNORED', source_delivery + ': fragment JSON incomplet ignorat')
+                                self._send_json(200, {'ok': False, 'deferred_reply': True, 'partial_ignored': True,
+                                    'report_id': source_delivery, 'response_hash': h,
+                                    'error': 'Captură JSON incompletă ignorată; aștept răspunsul complet.'})
+                                return
                             # All three evidence fields must survive together. A
                             # lone historical marker would hide a recoverable turn.
                             suffix=source_delivery+':'+h
@@ -4747,6 +4931,37 @@ class LocalBridgeServer:
                             if historical:
                                 evidence.append(('historical_reply:'+suffix,str(body['msg_id'])[:180]))
                             with bridge.store._lock,bridge.store.db:
+                                if historical and report_id == source_delivery:
+                                    valid_agents = set(bridge.store.dynamic_agents())
+                                    if try_parse_json_missions(text, valid_agents=valid_agents) is not None:
+                                        prefix = 'deferred_reply:' + source_delivery + ':'
+                                        prior_rows = bridge.store.db.execute(
+                                            "SELECT key, value FROM settings WHERE substr(key,1,?)=? AND key<>?",
+                                            (len(prefix), prefix, 'deferred_reply:' + suffix),
+                                        ).fetchall()
+                                        msg_id_val = str(body['msg_id'])[:180]
+                                        for prow in prior_rows:
+                                            old_h = prow['key'].removeprefix(prefix)
+                                            old_hist = bridge.store.get_setting('historical_reply:' + source_delivery + ':' + old_h)
+                                            if old_hist and old_hist != msg_id_val:
+                                                continue
+                                            if try_parse_json_missions(prow['value'], valid_agents=valid_agents) is None:
+                                                old_sfx = source_delivery + ':' + old_h
+                                                bridge.store.db.execute(
+                                                    'INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+                                                    ('superseded_deferred_reply:' + old_sfx, prow['value']),
+                                                )
+                                                bridge.store.db.executemany(
+                                                    'DELETE FROM settings WHERE key=?',
+                                                    [('deferred_reply:' + old_sfx,),
+                                                     ('deferred_reply_origin:' + old_sfx,),
+                                                     ('historical_reply:' + old_sfx,)],
+                                                )
+                                                bridge.store.db.execute(
+                                                    'INSERT INTO events(at,mission,event,detail) VALUES(?,?,?,?)',
+                                                    (time.time(), None, 'DEFERRED_REPLY_PROMOTED',
+                                                     f'{source_delivery}: captura completă a înlocuit fragmentul anterior ({old_h[:8]} -> {h[:8]})'),
+                                                )
                                 bridge.store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',evidence)
                             try:
                                 if not report_id or not historical:
@@ -5073,7 +5288,7 @@ class LocalBridgeServer:
                         if (not bridge.autopilot or not bridge.autopilot.enabled or
                             bridge.store.get_setting('brain_live_preview', '0') != '1' or
                             not m or m['state'] != 'DISPATCHED' or m['attempt_id'] != aid or
-                            m['agent'] not in WORKER_AGENTS or m['agent'].startswith('CODEX') or
+                            (m['agent'] not in WORKER_AGENTS and not bridge.store.is_dynamic_browser_agent(m['agent'])) or m['agent'].startswith('CODEX') or
                             m['agent'] in ('OLLAMA_LOCAL', 'NEMOTRON') or not team.get(m['agent']) or _norm_url(team.get(m['agent'])) != _norm_url(url) or
                             bridge.store.get_setting('delivery_origin:' + aid) != _norm_url(url) or
                             not bridge.store.get_setting('delivery_intent:' + aid)):
@@ -5130,7 +5345,7 @@ class LocalBridgeServer:
                                     valid = bool(m and not coordinator_execution_paused(bridge.store)
                                                   and not mission_retired(bridge.store,mid) and not stop_fenced(bridge.store,m)
                                                   and m['state']=='DISPATCHED' and m['attempt_id']==did
-                                                 and m['agent'] in WORKER_AGENTS and not m['agent'].startswith('CODEX')
+                                                 and (m['agent'] in WORKER_AGENTS or bridge.store.is_dynamic_browser_agent(m['agent'])) and not m['agent'].startswith('CODEX')
                                                  and m['agent'] not in ('OLLAMA_LOCAL', 'NEMOTRON') and _norm_url(team.get(m['agent'])) == url)
                                 if not valid:
                                     raise ValueError('Intenția nu corespunde unei livrări active din conversația înregistrată.')
@@ -5139,6 +5354,7 @@ class LocalBridgeServer:
                                     raise ValueError('Conversația inițială a livrării nu corespunde.')
                                 gate = bridge.guard.check(url, body.get('guard') or {}, attempt=did)
                                 if not gate['allowed']:
+                                    bridge.store.log(mid or None, 'SEND_INTENT_DENIED', f'{did}: guard={gate.get("reason")}')
                                     self._send_json(200, dict(ok=True, granted=False, guard=gate))
                                     return
                                 granted = bridge.store.claim_send_intent(did,url,

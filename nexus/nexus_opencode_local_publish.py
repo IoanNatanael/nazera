@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import time
 
-from nexus_opencode_project import HEX, Publication, _valid_branch
+from nexus_opencode_project import REPO, HEX, Publication, _valid_branch, github_remote_for
 
 GITHUB_REMOTE = "https://github.com/IoanNatanael/nazera.git"
 
@@ -17,7 +17,7 @@ def local_publisher(remote: Path, authorized_branch: str, *, allow_create=False)
     return _publisher(remote, authorized_branch, lambda: True, None, local=True, allow_create=allow_create)
 
 
-def github_publisher(authorized_branch, *, askpass: Path, ready, candidate_allowed, allow_create=False):
+def github_publisher(authorized_branch, *, askpass: Path, ready, candidate_allowed, allow_create=False, repo=REPO):
     """Requires an external branch-scoped credential/remote policy and lease.
 
     ready() must verify remote-side scope and standing authorization; the
@@ -27,7 +27,8 @@ def github_publisher(authorized_branch, *, askpass: Path, ready, candidate_allow
     askpass = askpass.resolve(strict=True)
     if not askpass.is_file():
         raise ValueError("trusted askpass required")
-    return _publisher(GITHUB_REMOTE, authorized_branch, ready, askpass, local=False, allow_create=allow_create,
+    remote_url = GITHUB_REMOTE if repo == REPO else github_remote_for(repo)
+    return _publisher(remote_url, authorized_branch, ready, askpass, local=False, allow_create=allow_create,
                       candidate_allowed=candidate_allowed)
 
 

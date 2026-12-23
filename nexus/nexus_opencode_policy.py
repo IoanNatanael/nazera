@@ -5,7 +5,7 @@ import re
 import subprocess
 import time
 
-from nexus_opencode_project import REPO, HEX, _valid_branch
+from nexus_opencode_project import REPO, ALLOWED_REPOS, HEX, _valid_branch, valid_repo
 from nexus_opencode_workspace import valid_source_branch
 
 # Defense in depth, not a proof of absence of arbitrary encoded secrets.
@@ -29,16 +29,51 @@ class StandingPolicy:
         except Exception:
             return False
 
+    def _allowed_repos(self):
+        extra = self.raw.get('repos') if isinstance(self.raw.get('repos'), dict) else {}
+        return {r for r in ({self.raw.get('repo')} | set(extra.keys())) if valid_repo(r)}
+
     def project(self):
         s=self.spec
-        if not (self.authorized() and self.raw.get('repo')==REPO
+        if not (self.authorized() and self.raw.get('repo') in ALLOWED_REPOS
                 and self.raw.get('project_export_authorized') is True):
             return False
-        return s is None or (s['delivery']=='LOCAL' and valid_source_branch(s['source_ref'])
-                             and _valid_branch(s['work_branch']))
+        if s is None:
+            return True
+        target_repo = s.get('repo') or self.raw.get('repo')
+        delivery_ok = s['delivery']=='LOCAL' or (s['delivery']=='GIT' and self.raw.get('allow_git_delivery') is True)
+        return (target_repo in self._allowed_repos() and delivery_ok
+                and valid_source_branch(s['source_ref']) and _valid_branch(s['work_branch']))
 
     def refresh(self):
         return self.project() and self.raw.get('allow_refresh') is True
+
+    def publish(self):
+        return self.project() and self.raw.get('allow_git_delivery') is True
+
+    def candidate(self, root, base, head):
+        try:
+            root = Path(root)
+            if (not self.publish() or self.spec is None or not HEX.fullmatch(base) or not HEX.fullmatch(head)
+                    or root.is_symlink() or root.resolve().parent != self.roots['workspace_root']
+                    or not re.fullmatch(r'[0-9a-f]{64}', root.name)):
+                return False
+            env = {'PATH': os.defpath, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull,
+                   'GIT_TERMINAL_PROMPT': '0', 'GIT_NO_REPLACE_OBJECTS': '1'}
+            def git(*args):
+                if not self.authorized():
+                    raise ValueError('revoked')
+                return subprocess.check_output(['git', '-c', 'core.hooksPath=' + os.devnull, *args],
+                    cwd=root, env=env, stderr=subprocess.DEVNULL, timeout=25)
+            names = git('diff', '--name-only', '-z', f'{base}..{head}')
+            if len(names) > MAX_HISTORY or any(BAD_NAME.search(n.decode('utf-8', 'replace').strip('\n')) for n in names.split(b'\0') if n):
+                return False
+            diff = git('diff', f'{base}..{head}')
+            key = self.credential().encode()
+            return (len(diff) <= MAX_HISTORY and self.authorized() and not SECRET.search(diff)
+                    and bool(key) and key not in diff)
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+            return False
 
     def clone(self, root, base):
         """Verify trusted clone identity and scan all accessible Git objects.

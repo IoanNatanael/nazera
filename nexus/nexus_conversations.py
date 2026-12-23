@@ -17,7 +17,7 @@ def textsha(s): return sha(s.encode('utf-8'))
 def valid_url(s):
     if not isinstance(s,str) or len(s)>2048 or any(ord(c)<33 or ord(c)>126 for c in s): raise ValueError('URL invalid')
     u=urlsplit(s)
-    if u.scheme!='https' or u.netloc!='chatgpt.com' or u.query or u.fragment or not re.fullmatch(r'/(?:g/[A-Za-z0-9_-]+/)?c/[A-Za-z0-9_-]+/?',u.path): raise ValueError('Folosește URL-ul conversației https://chatgpt.com/c/... sau /g/.../c/... (fără parametri).')
+    if u.scheme!='https' or u.netloc!='chatgpt.com' or u.query or u.fragment or not re.fullmatch(r'/(?:(?:g/[A-Za-z0-9_-]+/)?c/[A-Za-z0-9_-]+|dots/[A-Za-z0-9_~-]+)/?',u.path): raise ValueError('Folosește URL-ul conversației https://chatgpt.com/c/..., /g/.../c/... sau /dots/... (fără parametri).')
     return 'https://chatgpt.com'+u.path.rstrip('/')
 def cid(url): return url.rsplit('/',1)[1]
 def mid(s):

@@ -22,7 +22,7 @@ def _read(path, limit):
 def recover(job, config_path):
     # Import lazily to reuse the existing contract and formatter, without
     # loading provider readiness, credentials, policy programs, Git or CLI.
-    from nexus_opencode_host import _json_file, _request, _summary, mandate, blocked, REPO
+    from nexus_opencode_host import _json_file, _request, _summary, mandate, blocked, valid_repo
     evidence = {}
     def unknown(code):
         return blocked(code, effect='UNKNOWN', status='UNCERTAIN', **evidence)
@@ -30,7 +30,7 @@ def recover(job, config_path):
         if not ID.fullmatch(job['mission_id']) or not ID.fullmatch(job['attempt_id']):
             return unknown('RECOVERY_ID_INVALID')
         _, raw = _json_file(config_path)
-        if raw.get('repo') != REPO:
+        if not valid_repo(raw.get('repo')):
             return unknown('RECOVERY_REPO_MISMATCH')
         root = Path(raw['evidence_root']).resolve(strict=True)
         workroot = Path(raw['workspace_root']).resolve()

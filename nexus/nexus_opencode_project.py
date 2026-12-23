@@ -17,11 +17,22 @@ import threading
 import time
 
 REPO = "IoanNatanael/nazera"
+ALLOWED_REPOS = frozenset({"IoanNatanael/nazera", "IoanNatanael/nazera-missions"})
 VERSION = "1.0"
 HEX = re.compile(r"[0-9a-f]{40}\Z")
-BRANCH = re.compile(r"candidate/[A-Za-z0-9][A-Za-z0-9._/-]{0,150}\Z")
+BRANCH = re.compile(r"(?:candidate|lab)/[A-Za-z0-9][A-Za-z0-9._/-]{0,150}\Z")
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}\Z")
 MAX_LINE = 2_000_000
+
+
+def valid_repo(repo) -> bool:
+    return isinstance(repo, str) and repo in ALLOWED_REPOS
+
+
+def github_remote_for(repo: str) -> str:
+    if not valid_repo(repo):
+        raise ValueError("unsupported repo")
+    return f"https://github.com/{repo}.git"
 
 
 class RelayFailure(RuntimeError):
@@ -107,7 +118,7 @@ def _file_sha(path):
 
 
 def _check(req, auth):
-    if (req.repo != REPO or req.branch != auth.branch or not _valid_branch(req.branch)
+    if (not valid_repo(req.repo) or req.branch != auth.branch or not _valid_branch(req.branch)
             or not ID.fullmatch(req.mission_id) or not ID.fullmatch(req.attempt_id)
             or not HEX.fullmatch(auth.base_sha) or type(req.calls) is not int
             or not 1 <= req.calls <= auth.max_calls or not req.prompt

@@ -299,7 +299,7 @@ class TestOrchestratorAndBridge(unittest.TestCase):
                 self.assertIsNotNone(auto.pending_report)
                 self.assertTrue(auto.pending_report['id'].startswith('REP-'))
                 self.assertEqual(set(auto.pending_report['mission_ids']), {'Q-1','Q-2'})
-                self.assertIn('Cote executori', auto.pending_report['text'])
+                self.assertNotIn('Cote executori', auto.pending_report['text'])
             finally:
                 store.close()
 

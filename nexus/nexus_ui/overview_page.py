@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from nexus_conversations import valid_url
+from nexus_orchestrator import mission_retired
 from nexus_ui.components import MissionInspectorWidget
 from nexus_ui.missions_page import NewMandateDialog
 from nexus_ui.ops_helpers import (
@@ -701,7 +702,11 @@ class OverviewPage(QWidget):
         missions = self.backend.store.list_missions()
         counts = {k: 0 for k in BUCKET_STATES}
         for m in missions:
-            counts[mission_bucket(m.get("state"))] += 1
+            st_u = (m.get("state") or "").upper()
+            b = mission_bucket(st_u)
+            if b in ("attention", "ready") and mission_retired(self.backend.store, m["id"]):
+                continue
+            counts[b] += 1
 
         for k, btn in self.kpis.items():
             btn.set_count(counts[k])
@@ -715,6 +720,7 @@ class OverviewPage(QWidget):
             m for m in missions
             if (m.get("state") or "").upper() in ("UNCERTAIN", "BLOCKED", "FAILED")
             and m.get("source") not in ("ui:local_chat", "chat_ui")
+            and not mission_retired(self.backend.store, m["id"])
         ]
         triage_key = (self._deferred_items, [(m["id"], m["updated"], m.get("error"), m["state"], m.get("actual_executor"))
                                              for m in issue_missions[:8]], len(issue_missions))
@@ -765,6 +771,8 @@ class OverviewPage(QWidget):
         for m in missions:
             st = (m.get("state") or "").upper()
             if self._active_bucket and mission_bucket(m.get("state")) != self._active_bucket:
+                continue
+            if self._active_bucket in ("attention", "ready") and mission_retired(self.backend.store, m["id"]):
                 continue
             if self._state_filter != "Toate" and st != self._state_filter:
                 continue

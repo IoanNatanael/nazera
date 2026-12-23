@@ -536,7 +536,7 @@ def coordinator_dispositions(obj):
                     or item['id'].casefold() in seen
                     or not isinstance(item.get('status'), str) or item['status'] not in allowed
                     or not isinstance(item.get('reason'), str) or not item['reason'].strip()
-                    or len(item['reason']) > 500):
+                    or len(item['reason']) > 2000):
                 raise ValueError('Dispoziție incompletă, duplicată sau nevalidă.')
             seen.add(item['id'].casefold())
             result[key].append(dict(item))
@@ -633,10 +633,11 @@ def try_parse_json_missions(raw_text, valid_agents=None, *, expected_report=None
     if raw_text.strip().strip('"') == 'ROADMAP_COMPLET':
         return {'missions': [], 'source': 'json_direct',
                 'decision': coordinator_metadata({}, explicit_done=True)}
+    cleaned = raw_text.replace('\u00a0', ' ').replace('\u200b', '').replace('\ufeff', '')
     sanitized = re.sub(
         r'"missions"\s*:\s*\[\s*Nici\s+o\s+misiune\s+nou[aă]\s*\]',
         '"missions": []',
-        raw_text,
+        cleaned,
         flags=re.IGNORECASE,
     )
     candidates = [sanitized.strip()]
@@ -647,6 +648,34 @@ def try_parse_json_missions(raw_text, valid_agents=None, *, expected_report=None
     end = sanitized.rfind('}')
     if start != -1 and end > start:
         candidates.append(sanitized[start:end + 1])
+    # Fallback: scan top-level JSON objects (e.g. code blocks with ChatGPT "JSON\n" header,
+    # DOM-duplicated identical blocks, or JSON surrounded by prose with braces).
+    # Never dive inside a truncated/unclosed root JSON object (which could match inner "ack" or "mission_dispositions").
+    trimmed = sanitized.strip()
+    root_json_match = bool(re.match(
+        r'^(?:```(?:json)?\s*|json\s*(?:\r?\n|\s+)(?:(?:copy(?:\s+code)?|copiaz[ăa](?:\s+codul)?)\s*(?:\r?\n|\s+))?)?\{',
+        trimmed,
+        flags=re.IGNORECASE,
+    ))
+    first_brace = sanitized.find('{')
+    dec = json.JSONDecoder()
+    pos = first_brace
+    while pos != -1 and len(candidates) < 12:
+        prev_prefix = sanitized[:pos].rstrip()
+        if prev_prefix and prev_prefix[-1] in (':', '[', ','):
+            pos = sanitized.find('{', pos + 1)
+            continue
+        try:
+            obj_tmp, end_pos = dec.raw_decode(sanitized, pos)
+            if isinstance(obj_tmp, dict):
+                snippet = sanitized[pos:end_pos]
+                if snippet not in candidates:
+                    candidates.append(snippet)
+            pos = sanitized.find('{', end_pos)
+        except ValueError:
+            if root_json_match and pos == first_brace:
+                break
+            pos = sanitized.find('{', pos + 1)
 
     for cand in candidates:
         try:
@@ -773,6 +802,13 @@ def extract_missions(raw_text, model=DEFAULT_MODEL, base_url=OLLAMA_URL, opener=
     return {'missions': parsed, 'source': f'ollama:{model}'}
 
 
+def private_conversation(row):
+    # Dynamic browser roles use both hyphens and underscores.
+    return any(str(row.get(field) or '').strip().upper().replace('_', '-').replace(' ', '-')
+               in ('DOT-WORKER', 'NAZIR', 'COORDONATOR')
+               for field in ('agent', 'requested_agent', 'actual_executor'))
+
+
 def format_raw_report(results):
     """NX-06 / NX-10: Deterministic full-context report preserving executor, artifacts, and verbatim output."""
     if not results:
@@ -783,6 +819,9 @@ def format_raw_report(results):
         act_exec = r.get('actual_executor') or req_agent
         exec_info = f'{act_exec} (realocat din {req_agent})' if act_exec != req_agent else act_exec
         lines.append(f"### [{r['id']}] Executor: {exec_info} ({r.get('state', 'RESULT_READY')})")
+        if private_conversation(r):
+            lines.append('Doar stare. Conținutul conversației este exclus de la retransmitere.')
+            continue
         if r.get('artifacts_json'):
             lines.append(f"Artefact salvat local: {r['artifacts_json']}")
         body = str(r.get('response') or '').strip()

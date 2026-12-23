@@ -11,7 +11,7 @@ import nexus_ollama
 from nexus_redaction import redact_secrets
 from nexus_operational_requests import (
     operational_request_types, operational_report, explicit_executor_request,
-    quota_work_pending,
+    quota_work_pending, quota_bulletin, result_waiting,
 )
 
 CODE = re.compile(r'[A-Za-z0-9_-]{1,70}')
@@ -61,6 +61,9 @@ def proposal(model, evidence, infer):
             or re.search(r'://|[\\<>]|\[NEXUS|(?:^|\s)/\w|(?:powershell|cmd\.exe|system:)', answer, re.I)):
         raise ValueError('text')
     return answer + (' Propun ' + out['executor'] + '.' if out['executor'] != 'NONE' else '')
+
+
+QUOTA_INTERVAL = 18 * 60
 
 
 class CoordinatorDialogue:
@@ -221,43 +224,34 @@ class CoordinatorDialogue:
         return sorted(set(issues)&software)
 
     def _quota_request_current(self, digest, stamp, now):
-        """One genuine idle question can unblock planning; routine quota travels with REP."""
         try:
-            if not 0 <= now - float(stamp) <= 180:
-                return False
+            fresh = 0 <= now - float(stamp) <= 180
         except (ValueError, TypeError):
             return False
-        if digest != self.store.get_setting('coordinator_last_hash') or quota_work_pending(self.store):
-            return False
-        attached = read_dict(self.store, 'last_mission_quota_report')
-        rid = attached.get('id')
-        if rid and attached.get('at', 0) >= float(stamp) and (
-                self.store.get_setting('delivery_intent:' + rid) or self.store.get_setting('report_reply:' + rid)):
-            return False
-        return True
+        return (fresh and digest == self.store.get_setting('coordinator_last_hash')
+                and not quota_work_pending(self.store))
 
-    def _quota_standalone_allowed(self, record, previous, now):
-        if previous:
-            return False  # Never regenerate a separate quota reply after an uncertain send.
-        explicit = record.get('executor_explicit')
-        if explicit is None:
-            explicit = explicit_executor_request(record.get('text', ''))
-        if not explicit or not self._quota_request_current(record.get('digest'), record.get('at'), now):
-            return False
-        last = read_dict(self.store, 'dialogue_quota_only_last').get('at')
+    def _quota_due(self, now, *, periodic=False):
+        last = read_dict(self.store, 'dialogue_quota_only_last')
         try:
-            return last is None or now - float(last) >= 600
-        except (TypeError, ValueError):
+            if last:
+                return now - float(last['at']) >= QUOTA_INTERVAL
+            return not periodic or now - self.started >= QUOTA_INTERVAL
+        except (KeyError, TypeError, ValueError):
             return False
+
+    def _periodic_allowed(self):
+        from nexus_continuity_supervisor import explicit_standby
+        return not self.ap.roadmap_completed and not explicit_standby(self.store)
 
     def case(self, origin):
         now = self.clock()
-        # Answer explicit operational requests before generic model-led dialogue.
-        # A newer mandate does not erase the request. A conserved read-only reply
-        # can be regenerated with fresh evidence; no worker is ever re-dispatched.
+        # Both planning and the final queue transaction use this check.
+        if result_waiting(self.store):
+            return None
         with self.store._lock:
             rows = self.store.db.execute(
-                "SELECT key,value FROM settings WHERE key LIKE 'operational_request:%' ORDER BY rowid").fetchall()
+                "SELECT key,value FROM settings WHERE key LIKE 'operational_request:%' ORDER BY rowid DESC").fetchall()
             for key, raw in rows:
                 try:
                     record = json.loads(raw)
@@ -271,17 +265,25 @@ class CoordinatorDialogue:
                 kinds = record.get('kinds') or operational_request_types(record.get('text', ''))
                 if not kinds:
                     continue
-                previous = self.store.get_setting('dialogue_seen:op:' + digest)
-                if 'executor_status' in kinds and not record.get('durable_refresh') and not self._quota_standalone_allowed(record, previous, now):
-                    # Preserve any independently requested reconciliation/status categories.
-                    kinds = [kind for kind in kinds if kind != 'executor_status']
-                if not kinds:
+                # A deferred message may already be visible. Never mint a new
+                # delivery ID for the same question, even across restarts.
+                if (self.store.get_setting('dialogue_seen:op:' + digest)
+                        or self.store.get_setting('dialogue_suppressed:op:' + digest)):
                     continue
-                if previous:
-                    if self.store.get_setting('report_reply:' + previous) or (record.get('durable_refresh') and self.store.get_setting('delivery_intent:'+previous)):
+                durable = bool(record.get('durable_refresh'))
+                try:
+                    if not durable and not 0 <= now - float(record['at']) <= 900:
                         continue
-                    deferred = read_dict(self.store, 'deferred_report:' + previous)
-                    if not deferred or now - float(deferred.get('deferred_at') or now) < 60:
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if 'executor_status' in kinds:
+                    if len(kinds) > 1:
+                        # Keep the operational answer quota-free. The periodic
+                        # bulletin covers availability at the next scheduled slot.
+                        kinds = [k for k in kinds if k != 'executor_status']
+                    elif not self._quota_due(now) or not (durable or (
+                            record.get('executor_explicit', explicit_executor_request(record.get('text','')))
+                            and self._quota_request_current(record.get('digest'), record.get('at'), now))):
                         continue
                 return dict(kind='executor_status' if kinds == ['executor_status'] else 'operational_status',
                             keys=['op:' + digest], depth=0, kinds=kinds,
@@ -294,6 +296,9 @@ class CoordinatorDialogue:
                 and not self.store.get_setting('dialogue_seen:q:' + incoming['digest'])):
             return dict(kind='question', keys=['q:' + incoming['digest']], depth=incoming['depth'] + 1,
                         question=incoming['text'], previous=incoming.get('previous', ''))
+        if self._periodic_allowed() and self._quota_due(now, periodic=True):
+            return dict(kind='executor_status', keys=[], kinds=['executor_status'],
+                        depth=0, periodic=True)
         if now - self.started < 45:
             return None
         # Held reports and missing mandates are owned by ContinuitySupervisor.
@@ -330,15 +335,18 @@ class CoordinatorDialogue:
                 or (report.get('dialog_kind') not in ('executor_status','operational_status','incident') and
                     report.get('dialog_context') != self.store.get_setting('coordinator_last_hash', ''))):
             return False
+        if report['dialog_kind'] in ('executor_status','operational_status') and result_waiting(self.store):
+            return False
         if report['dialog_kind'] == 'executor_status':
-            # Suppress old standalone quota messages queued before this policy.
-            # The bridge does not retract a delivery whose send intent already exists.
+            if report.get('periodic'):
+                return self._periodic_allowed() and report.get('dialog_context') == self.store.get_setting('coordinator_last_hash', '')
             if report.get('durable_refresh'):
                 return True
             return bool(report.get('quota_idle_explicit') and self._quota_request_current(
                 report.get('quota_digest'), report.get('quota_at'), self.clock()))
         if report['dialog_kind'] == 'operational_status':
-            return True
+            # Do not publish a pre-upgrade snapshot that contains the old backlog.
+            return report.get('status_version') == 2
         if report['dialog_kind'] == 'reports':
             return False  # Old queued consultation: replaced by continuity supervisor.
         if report['dialog_kind'] == 'incident':
@@ -377,8 +385,8 @@ class CoordinatorDialogue:
 
     def compose(self, case):
         if case['kind'] in ('executor_status', 'operational_status'):
-            # Full availability evidence is useful for a genuine idle request;
-            # routine quota updates use the much shorter mission-report appendix.
+            if case.get('periodic'):
+                return quota_bulletin(self.b, self.clock()), ''
             return operational_report(self.b, case.get('kinds', ['executor_status'])), ''
         available = sorted(self.b.dialogue_executors())
         context = {k: v for k, v in case.items() if k not in ('keys','depth')}
@@ -459,14 +467,33 @@ class CoordinatorDialogue:
             report = dict(id=rid, text=text, mission_ids=[], ts=now, dialog_kind=case['kind'],
                           dialog_origin=origin, dialog_keys=case['keys'], dialog_depth=case['depth'],
                           dialog_context=context, dialog_model=model)
+            if case['kind'] == 'operational_status':
+                report['status_version'] = 2
             quota_answer = direct and 'executor_status' in case.get('kinds', [])
             if quota_answer:
-                report.update(quota_idle_explicit=True,durable_refresh=case.get('durable_refresh',False), quota_digest=case.get('quota_digest'),
+                report.update(periodic=bool(case.get('periodic')), quota_idle_explicit=not case.get('periodic'), durable_refresh=case.get('durable_refresh',False), quota_digest=case.get('quota_digest'),
                               quota_at=case.get('quota_at'))
             with self.store.db:
                 self.store.db.execute('BEGIN IMMEDIATE')
                 if self.store.get_setting('pending_report_json'):
                     return False
+                if direct and result_waiting(self.store):
+                    return False
+                if quota_answer and not self._quota_due(now, periodic=bool(case.get('periodic'))):
+                    return False
+                if case['kind'] == 'operational_status':
+                    # Ignore only the generated timestamp. A real state change
+                    # produces a different fingerprint, including on restart.
+                    body = '\\n'.join(line for line in text.splitlines() if not line.startswith('Snapshot:'))
+                    signature = hashlib.sha256((origin + '\\n' + body).encode()).hexdigest()
+                    key = 'dialogue_last_status:' + ','.join(sorted(case['kinds']))
+                    last = read_dict(self.store, key)
+                    if last.get('signature') == signature and now - last.get('at', 0) < QUOTA_INTERVAL:
+                        self.store.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+                                              ('dialogue_suppressed:' + case['keys'][0], signature))
+                        return False
+                    self.store.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+                                          (key, json.dumps(dict(at=now, signature=signature, id=rid))))
                 for key in case['keys']:
                     if direct:
                         self.store.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)', ('dialogue_seen:'+key, rid))

@@ -207,7 +207,7 @@ class DomainGuard:
                      paused=paused)
         if prior.get('event') != event:
             elapsed = max(0, int(now-prior.get('since',now)))
-            db.log(None, 'GUARD_CHANGE', json.dumps(dict(event, domain=domain, previous_seconds=elapsed)))
+            db.log(None, 'GUARD_CHANGE', json.dumps(dict(event, domain=domain, proof_reason=reason, proof_quota=quota, previous_seconds=elapsed)))
             db.set_setting(local, json.dumps(dict(event=event, since=now)))
         if domain and db.get_setting(key) != json.dumps(state):
             db.set_setting(key, json.dumps(state))

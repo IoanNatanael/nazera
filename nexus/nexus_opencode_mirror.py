@@ -5,13 +5,13 @@ import subprocess
 import time
 import uuid
 
-from nexus_opencode_project import HEX
+from nexus_opencode_project import REPO, HEX, github_remote_for
 from nexus_opencode_workspace import valid_source_branch
 from nexus_opencode_local_publish import GITHUB_REMOTE
 
 
 def refresh_mirror(mirror: Path, source_ref: str, expected_commit: str, *,
-                   askpass: Path, ready, deadline, cancel):
+                   askpass: Path, ready, deadline, cancel, repo: str = REPO):
     """Fetch one fixed NAZERA ref into a dedicated trusted bare mirror.
 
     External ready() must establish read-only GitHub credential scope,
@@ -38,12 +38,13 @@ def refresh_mirror(mirror: Path, source_ref: str, expected_commit: str, *,
              "-c", "http.followRedirects=false", "-c", "protocol.ext.allow=never",
              "--git-dir", str(mirror), *args], cwd=mirror.parent, env=env,
             stderr=subprocess.DEVNULL, timeout=max(.1, min(30, deadline-time.time()))).decode().strip()
+    remote_url = GITHUB_REMOTE if repo == REPO else github_remote_for(repo)
     if git("rev-parse", "--is-bare-repository") != "true":
         raise ValueError("BARE_MIRROR_REQUIRED")
-    remote = git("ls-remote", "--refs", GITHUB_REMOTE, ref).split()
+    remote = git("ls-remote", "--refs", remote_url, ref).split()
     if remote != [expected_commit, ref]:
         raise ValueError("SOURCE_MOVED_OR_MISSING")
-    git("fetch", "--no-tags", "--no-write-fetch-head", GITHUB_REMOTE, ref + ":" + staging)
+    git("fetch", "--no-tags", "--no-write-fetch-head", remote_url, ref + ":" + staging)
     if git("rev-parse", staging) != expected_commit:
         raise ValueError("SOURCE_MOVED")
     try:

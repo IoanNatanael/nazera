@@ -431,7 +431,7 @@ class BackendAdapter(QObject):
         except (OSError, ValueError):
             codex_path = None
         if time.time() >= self.autopilot.codex_blocked_until and codex_path:
-            eligible.update(('CODEX_1', 'CODEX_2'))
+            eligible.add('CODEX_2')
         # Retired independent executors are not offered to Project Control.
         # Ornith remains the internal last-resort route, not a blanket grant
         # of authority to a delegated OLLAMA_LOCAL mission.
@@ -952,7 +952,7 @@ class BackendAdapter(QObject):
                 if len(parts) != 2:
                     continue
                 report_id, digest = parts
-                if self.store.get_setting('report_reply:' + report_id):
+                if self.store.get_setting('report_reply:' + report_id) or self.store.get_setting('coordinator_report_archive:' + report_id):
                     continue
                 raw = self.store.get_setting('deferred_report:' + report_id)
                 if not raw:
@@ -1348,6 +1348,21 @@ class BackendAdapter(QObject):
         self.store.save_dynamic_agents(registry)
         self.missions_changed.emit()
 
+    def delete_dynamic_team_agent(self, role: str) -> None:
+        registry = self.store.dynamic_agents()
+        if role not in registry:
+            raise ValueError("Agentul nu există.")
+        active_states = ("PENDING_APPROVAL", "QUEUED", "APPROVED", "DISPATCHED", "RUNNING", "VALIDATING", "WAITING")
+        for state in active_states:
+            if any(m.get("agent") == role for m in self.store.list_missions(state, include_local_chat=False)):
+                raise ValueError("Agentul are misiuni active și nu poate fi șters.")
+        registry.pop(role, None)
+        self.store.save_dynamic_agents(registry)
+        with self.desk._agents_lock, self.desk.db:
+            self.desk.db.execute("BEGIN IMMEDIATE")
+            self.desk.db.execute("DELETE FROM agents WHERE role=?", (role,))
+        self.missions_changed.emit()
+
     def set_dynamic_team_agent_available(self, role: str, enabled: bool, available: bool | None = None) -> dict[str, Any]:
         registry = self.store.dynamic_agents()
         entry = registry.get(role)
@@ -1403,13 +1418,24 @@ class BackendAdapter(QObject):
                 "age_s": round(max(0.0, now - rep_ts), 1) if rep_ts else 0.0,
             }
 
-        missions = self.store.list_missions(include_local_chat=False) if missions is None else missions
+        from aml.operation_actions import mission_retired
+        raw_missions = self.store.list_missions(include_local_chat=False) if missions is None else missions
+        missions = [
+            m for m in raw_missions
+            if not (
+                m.get("state") in ("RESULT_READY", "UNCERTAIN", "BLOCKED", "FAILED")
+                and mission_retired(self.store, m.get("id", ""))
+            )
+        ]
         by_state = {}
         for mission in missions:
             by_state.setdefault(mission.get("state"), []).append(mission)
+        from aml.operation_actions import mission_retired
         active_missions: list[dict[str, Any]] = []
         for st in ("PENDING_APPROVAL", "QUEUED", "APPROVED", "DISPATCHED", "RUNNING", "VALIDATING", "WAITING", "RESULT_READY", "UNCERTAIN", "BLOCKED", "FAILED"):
             for m in by_state.get(st, ()):
+                if st in ("RESULT_READY", "UNCERTAIN", "BLOCKED", "FAILED") and mission_retired(self.store, m.get("id", "")):
+                    continue
                 upd = float(m.get("updated") or m.get("created") or now)
                 p_raw = " ".join(str(m.get("summary") or m.get("title") or m.get("prompt") or "").split())
                 r_raw = " ".join(str(m.get("response") or "").split())
@@ -2087,7 +2113,15 @@ class BackendAdapter(QObject):
             ol_state = "OFFLINE"
             ol_detail = "Server Ollama indisponibil / 0 modele"
 
-        missions = self.store.list_missions(include_local_chat=False) if missions is None else missions
+        from aml.operation_actions import mission_retired
+        raw_missions = self.store.list_missions(include_local_chat=False) if missions is None else missions
+        missions = [
+            m for m in raw_missions
+            if not (
+                m.get("state") in ("RESULT_READY", "UNCERTAIN", "BLOCKED", "FAILED")
+                and mission_retired(self.store, m.get("id", ""))
+            )
+        ]
         uncertain_cnt = sum(m.get("state") == "UNCERTAIN" for m in missions)
         blocked_cnt = sum(m.get("state") == "BLOCKED" for m in missions)
         ready_cnt = sum(m.get("state") == "RESULT_READY" for m in missions)
@@ -2163,7 +2197,15 @@ class BackendAdapter(QObject):
         if getattr(self, "_closed", False):
             return []
         now = time.time()
-        missions = self.store.list_missions(include_local_chat=False) if missions is None else missions
+        from aml.operation_actions import mission_retired
+        raw_missions = self.store.list_missions(include_local_chat=False) if missions is None else missions
+        missions = [
+            m for m in raw_missions
+            if not (
+                m.get("state") in ("RESULT_READY", "UNCERTAIN", "BLOCKED", "FAILED")
+                and mission_retired(self.store, m.get("id", ""))
+            )
+        ]
         team = self.desk.mapping()
         polls: dict[str, Any] = {}
         if self.bridge is not None:
@@ -2975,6 +3017,9 @@ class BackendAdapter(QObject):
                     return
                 reg.sync_codex_profiles_from_store(self.store)
                 target_ex = m.get("agent") if m.get("agent") in ("CODEX_1", "CODEX_2") else "CODEX_1"
+                if target_ex == "CODEX_1":
+                    self.status_message.emit("CODEX_1 este blocat permanent de operator; folosește CODEX_2.")
+                    return
                 prof = reg.codex_profile(target_ex)
                 if not prof.get("configured") or not prof.get("identity_verified") or not prof.get("profile_dir"):
                     self.status_message.emit(f"Profilul {target_ex} este neconfigurat (AUTH_REQUIRED).")

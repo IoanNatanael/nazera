@@ -36,7 +36,11 @@
 
   const LEGACY_MSG_SELECTOR = '[data-message-author-role="user"], [data-message-author-role="assistant"]';
   const MODERN_MSG_SELECTOR = '[data-chatgpt-search-unit-key], [data-accepted-prompt-id], [data-chatgpt-assistant-response], [data-final-response], [data-response-body]';
-  const ANY_MSG_CONTAINER_SELECTOR = '[data-message-author-role], [data-chatgpt-search-unit-key], [data-accepted-prompt-id], [data-chatgpt-assistant-response], [data-final-response]';
+  const ANY_MSG_CONTAINER_SELECTOR = '[data-message-author-role], [data-chatgpt-search-unit-key], [data-accepted-prompt-id], [data-chatgpt-assistant-response], [data-final-response], .message-body[data-message-id], [data-dot-selectable-message="true"]';
+
+  function isDotPage() {
+    return typeof location !== "undefined" && /^\/dots\//.test(location?.pathname || "");
+  }
 
   function messageRole(node) {
     if (!node || typeof node.getAttribute !== "function") return "";
@@ -46,6 +50,16 @@
     if (unitKey.endsWith(":user")) return "user";
     if (unitKey.endsWith(":assistant")) return "assistant";
     if (node.getAttribute("data-accepted-prompt-id")) return "user";
+    if (isDotPage() && node.classList?.contains?.("message-body") && node.getAttribute("data-message-id")) {
+      const descId = (node.getAttribute("aria-describedby") || "").trim();
+      const descEl = descId && typeof document?.getElementById === "function" ? document.getElementById(descId) : null;
+      const sender = (descEl?.innerText || descEl?.textContent || "").trim().toLowerCase();
+      if (/^(?:tu|you)\b/.test(sender)) return "user";
+      if (sender && /\b(dot|nazir|chatgpt|assistant)\b/.test(sender)) return "assistant";
+      if (node.querySelector?.('[data-markdown-text-style="user-message"]')) return "user";
+      if (node.querySelector?.('[data-markdown-text-style="assistant-message"]')) return "assistant";
+      if (node.querySelector?.('[data-dot-selectable-message="true"], [data-content-search-unit-key]')) return "user";
+    }
     if (
       node.getAttribute("data-chatgpt-assistant-response") !== null ||
       node.getAttribute("data-final-response") !== null ||
@@ -74,6 +88,10 @@
   function allMessages() {
     const legacy = [...document.querySelectorAll(LEGACY_MSG_SELECTOR)];
     if (legacy.length) return legacy;
+    if (isDotPage()) {
+      const dotMsgs = [...document.querySelectorAll('.message-body[data-message-id]')];
+      if (dotMsgs.length) return collapseNestedMessages(dotMsgs);
+    }
     const modern = [...document.querySelectorAll(MODERN_MSG_SELECTOR)];
     return collapseNestedMessages(modern);
   }
@@ -103,27 +121,139 @@
     return node.getAttribute("data-chatgpt-search-unit-key") || "";
   }
 
+  function looksLikePartialJson(text) {
+    const s = String(text || "").trim();
+    if (!s) return false;
+    if (((s.match(/```/g) || []).length % 2) === 1) return true;
+    if (/^\s*[\}\]]/.test(s) || /^\s*"[A-Za-z0-9_.-]{1,48}"\s*:/.test(s)) return true;
+    const blocks = [...s.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map((m) => m[1]);
+    const hasJsonSignal = (
+      blocks.length > 0 ||
+      /(?:^|\n)\s*\{/.test(s) ||
+      /"(?:missions|pending_missions|status|reasoning|mission_dispositions|report_dispositions|operational_directives)"\s*:/.test(s)
+    );
+    if (!hasJsonSignal) return false;
+    const targets = blocks.length ? blocks : [s];
+    for (const raw of targets) {
+      const t = String(raw || "").trim();
+      if (!t) continue;
+      if (/^\s*[\}\]]/.test(t) || /^\s*"[A-Za-z0-9_.-]{1,48}"\s*:/.test(t)) return true;
+      let curly = 0, square = 0, inStr = false, esc = false, started = false;
+      for (let i = 0; i < t.length; i++) {
+        const ch = t[i];
+        if (inStr) {
+          if (esc) { esc = false; continue; }
+          if (ch === "\\") { esc = true; continue; }
+          if (ch === '"') inStr = false;
+          continue;
+        }
+        if (ch === '"') { inStr = true; continue; }
+        if (ch === "{") { curly++; started = true; }
+        else if (ch === "}") { curly--; if (curly < 0) return true; }
+        else if (ch === "[") { square++; started = true; }
+        else if (ch === "]") { square--; if (square < 0) return true; }
+      }
+      if (inStr || curly !== 0 || square !== 0) return true;
+      if (!started && /"(?:missions|pending_missions|status|reasoning)"\s*:/.test(t)) return true;
+    }
+    return false;
+  }
+
+  function readNodeText(el) {
+    if (!el) return "";
+    const clean = (s) => String(s || "").replace(/\u00a0/g, " ").replace(/[\u200b\ufeff]/g, "").trim();
+    const inner = clean(el.innerText);
+    const raw = clean(el.textContent);
+    if (inner && looksLikePartialJson(inner) && raw && !looksLikePartialJson(raw)) return raw;
+    return inner || raw;
+  }
+
+  function dedupeExactDouble(text) {
+    const s = String(text || "").trim();
+    if (s.length < 34) return s;
+    const mid = Math.floor(s.length / 2);
+    const searchFrom = Math.max(0, mid - 8);
+    const searchTo = Math.min(s.length, mid + 8);
+    let idx = s.indexOf("\n\n", searchFrom);
+    while (idx !== -1 && idx <= searchTo) {
+      const left = s.slice(0, idx).trim();
+      const right = s.slice(idx).trim();
+      if (left.length >= 16 && left === right) return left;
+      idx = s.indexOf("\n\n", idx + 2);
+    }
+    return s;
+  }
+
+  function stripBareJsonCodeChrome(text) {
+    const s = String(text || "").trim();
+    const m = s.match(/^json\s*(?:\r?\n|\s+)(?:(?:copy(?:\s+code)?|copiaz[ăa](?:\s+codul)?)\s*(?:\r?\n|\s+))?(\{[\s\S]*\})$/i);
+    if (m && m[1] && !looksLikePartialJson(m[1])) return m[1].trim();
+    return s;
+  }
+
   function extractMessageText(node) {
     if (!node) return "";
     const role = messageRole(node);
     if (role === "user") {
-      const body = node.querySelector?.(".whitespace-pre-wrap") || node.querySelector?.("[data-content-search-unit-key]") || node;
-      return (body.innerText || body.textContent || "").trim();
+      const body = node.querySelector?.('[data-dot-selectable-message="true"]') || node.querySelector?.(".whitespace-pre-wrap") || node.querySelector?.("[data-content-search-unit-key]") || node;
+      return readNodeText(body);
     }
+    const stripPrefix = (t) => String(t || "").replace(/^(?:ChatGPT\s+(?:a spus|said)\s*:\s*)/i, "").trim();
+    const finalizeAssistant = (t) => {
+      const deduped = dedupeExactDouble(stripPrefix(t));
+      return isDotPage() ? stripBareJsonCodeChrome(deduped) : deduped;
+    };
+    const fullRaw = finalizeAssistant(readNodeText(node));
+    const pickParts = (list) => {
+      if (!list.length) return "";
+      const top = [];
+      for (const el of list) {
+        if (top.some((prev) => prev !== el && typeof prev.contains === "function" && prev.contains(el))) continue;
+        top.push(el);
+      }
+      const rawParts = top.map((x) => readNodeText(x)).filter(Boolean);
+      if (!rawParts.length) return "";
+      const parts = [];
+      for (const p of rawParts) {
+        if (parts.length && parts[parts.length - 1] === p) continue;
+        parts.push(p);
+      }
+      if (parts.length >= 2 && parts.length % 2 === 0) {
+        const half = parts.length / 2;
+        if (parts.slice(0, half).every((p, i) => p === parts[i + half])) parts.length = half;
+      }
+      const joined = finalizeAssistant(parts.join("\n\n"));
+      if (!joined) return "";
+      if (looksLikePartialJson(joined) && fullRaw && !looksLikePartialJson(fullRaw) && fullRaw.length > joined.length) {
+        return fullRaw;
+      }
+      return joined;
+    };
     if (role === "assistant") {
       const bodies = [...(node.querySelectorAll?.("[data-response-body]") || [])].filter(visible);
-      if (bodies.length) {
-        const joined = bodies.map((b) => (b.innerText || b.textContent || "").trim()).filter(Boolean).join("\n\n").trim();
-        if (joined) return joined;
-      }
+      const fromBodies = pickParts(bodies);
+      if (fromBodies) return fromBodies;
       const contents = [...(node.querySelectorAll?.('[data-markdown-copy="contents"]') || [])].filter(visible);
-      if (contents.length) {
-        const joined = contents.map((c) => (c.innerText || c.textContent || "").trim()).filter(Boolean).join("\n\n").trim();
-        if (joined) return joined;
+      const fromContents = pickParts(contents);
+      if (fromContents) return fromContents;
+      if (isDotPage()) {
+        const dotCodes = [...(node.querySelectorAll?.('pre code, .cm-content') || [])].filter(visible);
+        const dotJsonCode = dotCodes.map(readNodeText).find((t) => t.startsWith("{") && t.endsWith("}") && !looksLikePartialJson(t));
+        const dotMd = [...(node.querySelectorAll?.('[data-markdown-text-style="assistant-message"]') || [])].filter(visible);
+        const fromDotMd = pickParts(dotMd);
+        if (fromDotMd && (!dotJsonCode || fromDotMd.includes("{"))) return fromDotMd;
+        if (dotJsonCode) return dotJsonCode;
+        const dotSel = [...(node.querySelectorAll?.('[data-dot-selectable-message="true"]') || [])].filter(visible);
+        const fromDotSel = pickParts(dotSel);
+        if (fromDotSel) return fromDotSel;
       }
     }
     const raw = (node.innerText || node.textContent || "").trim();
-    return role === "assistant" ? raw.replace(/^(?:ChatGPT\s+(?:a spus|said)\s*:\s*)/i, "").trim() : raw;
+    const cleaned = role === "assistant" ? finalizeAssistant(raw) : raw;
+    if (role === "assistant" && looksLikePartialJson(cleaned) && fullRaw && !looksLikePartialJson(fullRaw)) {
+      return fullRaw;
+    }
+    return cleaned;
   }
 
   // Never capture the whole page, a user prompt, or an earlier assistant turn.
@@ -234,7 +364,7 @@
   const COPY_SELECTOR = 'button[data-testid*="copy-turn-action"], button[aria-label="Copy"], button[aria-label*="Copy"], button[aria-label*="Copiază"], button[aria-label*="Copiere"], button[title*="Copy"], button[title*="Copiază"], button[title*="Copiere"]';
   const FEEDBACK_SELECTOR = 'button[data-testid="good-response-turn-action-button"], button[data-testid="bad-response-turn-action-button"], button[data-testid*="response-turn-action"], button[aria-label*="Good response"], button[aria-label*="Bad response"], button[aria-label*="Răspuns bun"], button[aria-label*="Răspuns slab"], button[aria-label*="Feedback"], button[data-testid*="feedback"]';
   const SEND_BUTTON_TEST_IDS = new Set(["send-button", "composer-send-button", "send-prompt-button", "composer-submit-button"]);
-  const SEND_BUTTON_LABELS = /^(send|send prompt|send message|submit|submit prompt|trimite|trimite promptul|trimite mesajul|trimite mesaj|trimiteți|trimiteti|trimiteți promptul|trimiteti promptul|trimiteți mesajul|trimiteti mesajul|întreabă|întreabă chatgpt)$/i;
+  const SEND_BUTTON_LABELS = /^(send|send prompt|send message|send a message|submit|submit prompt|trimite|trimite prompt|trimite promptul|trimite mesajul|trimite mesaj|trimite un mesaj|trimiteți|trimiteti|trimiteți promptul|trimiteti promptul|trimiteți mesajul|trimiteti mesajul|întreabă|întreabă chatgpt)$/i;
   const NON_SEND_LABELS = /stop|oprește|opreste|voce|voice|dicteaz|dictat|adaugă|adauga|add|ataș|atas|new chat|chat nou|model|selectează|selecteaza|mai multe|extinde|expand|minimize|restrânge|restrange|instant|thinking|gândire|gandire|ridicată|ridicata|medie|scăzută|scazuta|auto|search|caută|cauta|canvas|reason/i;
 
   function isComposerSendButton(button) {
@@ -306,7 +436,38 @@
     return turnControls(assistant, COPY_SELECTOR).length > 0;
   }
 
+  function isDotBusy() {
+    if (!isDotPage() || typeof document === "undefined" || typeof document.querySelectorAll !== "function") return false;
+    const busySel = [
+      '[aria-busy="true"]',
+      '[role="progressbar"]',
+      '[data-testid*="tool"]',
+      '[data-testid*="thinking"]',
+      '[data-testid*="loading"]',
+      '[class*="animate-pulse"]',
+      '[class*="animate-spin"]',
+      '[class*="animate-bounce"]',
+    ].join(", ");
+    for (const n of document.querySelectorAll(busySel)) {
+      if (!visible(n)) continue;
+      if (n.closest?.(`${ANY_MSG_CONTAINER_SELECTOR}, .markdown, .prose, pre, code, #nexus-v09-bar, nav, aside`)) continue;
+      return true;
+    }
+    const form = findComposer()?.closest?.("form");
+    const scopes = form ? [form, form.parentElement].filter(Boolean) : [];
+    for (const scope of scopes) {
+      for (const n of scope.querySelectorAll?.("div, span, p") || []) {
+        if (!visible(n) || n.closest?.(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar, [contenteditable="true"], [role="textbox"], button`)) continue;
+        const t = (n.innerText || n.textContent || "").trim();
+        if (/^[•·.…\s]{2,8}$/.test(t)) return true;
+        if (t && t.length < 80 && /^(?:working|running|thinking|calling|lucrează|lucreaza|execută|executa|caută|cauta)/i.test(t)) return true;
+      }
+    }
+    return false;
+  }
+
   function isReconnectingOrReasoning() {
+    if (isDotBusy()) return true;
     const nodes = document.querySelectorAll('[role="status"], [role="alert"], [aria-live], [data-testid*="thinking"], [data-testid*="reasoning"], [data-testid*="reconnect"]');
     for (const n of nodes) {
       if (
@@ -341,10 +502,14 @@
   }
 
   // Deterministic decision policy: no model can override an active UI guard.
-  function decideCompletion({ active, hasCopy, feedback, ready }) {
+  function decideCompletion({ active, hasCopy, feedback, ready, partialJson = false }) {
     if (active) return { state: "WAIT_ACTIVE", confidence: "NONE", complete: false, stableMs: 0 };
+    if (partialJson) return { state: "PARTIAL_JSON_WAIT", confidence: "LOW", complete: false, stableMs: 0 };
     if (hasCopy) return { state: "VERIFY_COPY", confidence: "HIGH", complete: true, stableMs: 3000 };
     if (feedback && ready) return { state: "VERIFY_FEEDBACK", confidence: "SUPPORTED", complete: true, stableMs: 8000 };
+    if (ready && /^\/dots\//.test(location?.pathname || "")) {
+      return { state: "VERIFY_DOT_STABLE", confidence: "SUPPORTED", complete: true, stableMs: 6000 };
+    }
     return { state: "INSUFFICIENT_EVIDENCE", confidence: "LOW", complete: false, stableMs: 0 };
   }
 
@@ -383,7 +548,10 @@
     if (!composer || !composerText()) return;
     if (event.type === "keydown") {
       if (event.key !== "Enter" || !composer.contains(event.target)) return;
-    } else if (!event.target?.closest?.('[data-testid="send-button"],#composer-submit-button')) return;
+    } else {
+      const btn = event.target?.closest?.("button");
+      if (!btn || (!btn.matches?.('[data-testid="send-button"],#composer-submit-button') && !isComposerSendButton(btn) && btn !== findComposerSendButton(composer))) return;
+    }
     const turns = allMessages();
     saveSubmission({url:location.href, request:globalThis.crypto?.randomUUID?.(), time:Date.now(), prompt:normalizePrompt(composerText()),
       previous:messageId(turns.at(-1)), ids:new Set(turns.map(messageId))});
@@ -451,7 +619,8 @@
     const feedback = feedbackCount >= 1;
     const composer = findComposer();
     const ready = Boolean(composer && enabled(composer));
-    const signals = { active, generating, reasoning, dialog, hasCopy, copyCount, feedback, feedbackCount, ready };
+    const partialJson = Boolean(assistant && looksLikePartialJson(extractMessageText(assistant)));
+    const signals = { active, generating, reasoning, dialog, hasCopy, copyCount, feedback, feedbackCount, ready, partialJson };
     return { ...signals, ...decideCompletion(signals) };
   }
 
@@ -459,6 +628,7 @@
     if (ev.generating) return 'generare activa';
     if (ev.reasoning) return 'indicator de rationament/reconectare activ';
     if (ev.dialog) return 'dialog modal deschis';
+    if (ev.partialJson) return 'JSON parțial detectat; aștept răspunsul complet';
     if (!ev.hasCopy && !(ev.feedback && ev.ready)) return `dovezi insuficiente: Copy=${ev.copyCount}, Feedback=${ev.feedbackCount}, composer=${ev.ready ? 'ready' : 'absent/dezactivat'}`;
     return 'dovezile sunt in perioada de stabilizare';
   }
@@ -494,10 +664,16 @@
       document.querySelector('[data-testid="composer-input"] [contenteditable="true"]'),
       document.querySelector('form [role="textbox"][contenteditable="true"]'),
       document.querySelector('form div[contenteditable="true"]'),
+      document.querySelector('form [role="textbox"]'),
+      document.querySelector('form div[contenteditable="plaintext-only"]'),
       document.querySelector("form textarea"),
+      document.querySelector('[role="textbox"][contenteditable="true"]'),
+      document.querySelector('[role="textbox"]'),
+      document.querySelector('textarea[placeholder], textarea[aria-label]'),
+      ...document.querySelectorAll('div[contenteditable="true"], div[contenteditable="plaintext-only"], [role="textbox"], textarea'),
     ];
     for (const el of candidates) {
-      if (el && visible(el) && !el.closest("pre, code, .cm-editor, article")) {
+      if (el && visible(el) && !el.closest('pre, code, .cm-editor, article, #nexus-v09-bar, [role="dialog"]')) {
         return el;
       }
     }
@@ -846,11 +1022,12 @@
     const testScope = composer.closest?.('[data-testid*="composer"]');
     if (testScope && !scopes.includes(testScope)) scopes.push(testScope);
     let cur = composer.parentElement;
-    for (let depth = 0; cur && depth < 4; depth++, cur = cur.parentElement) {
+    for (let depth = 0; cur && depth < 7; depth++, cur = cur.parentElement) {
       const tag = String(cur.tagName || "").toUpperCase();
       if (tag === "MAIN" || tag === "ARTICLE" || tag === "BODY") break;
       if (!scopes.includes(cur)) scopes.push(cur);
     }
+    const isDot = isDotPage();
     for (const scope of scopes) {
       const allBtns = [...(scope?.querySelectorAll?.("button") || [])];
       const buttons = allBtns.filter((b) =>
@@ -863,6 +1040,15 @@
           return SEND_BUTTON_TEST_IDS.has(tid) || SEND_BUTTON_TEST_IDS.has(bid);
         }) || buttons[0];
         return { scope, btn };
+      }
+      if (isDot) {
+        const dotBtns = allBtns.filter((b) => {
+          if (!enabled(b) || b.closest?.(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`)) return false;
+          if (b.getAttribute("data-composer-voice-start") || b.getAttribute("data-dictation-button")) return false;
+          const txt = `${b.getAttribute("aria-label") || ""} ${b.getAttribute("title") || ""} ${b.textContent || ""}`.trim();
+          return !NON_SEND_LABELS.test(txt) && Boolean(b.querySelector?.("svg"));
+        });
+        if (dotBtns.length) return { scope, btn: dotBtns[dotBtns.length - 1] };
       }
     }
     return { scope: scopes[0] || null, btn: null };
@@ -914,6 +1100,7 @@
     currentUrl = (typeof location !== "undefined" ? location.href : "")
   ) {
     if (!deliveryId || !expectedText) return null;
+    if (typeof findNotSentRetryButton === "function" && findNotSentRetryButton(deliveryId)) return null;
     const normExpectedOrigin = expectedOrigin ? normalizeConversationUrl(expectedOrigin) : "";
     const normCurrent = currentUrl ? normalizeConversationUrl(currentUrl) : "";
     if (normExpectedOrigin && normCurrent && normExpectedOrigin !== normCurrent) {
@@ -934,7 +1121,10 @@
       } else {
         const body = normalizePrompt(extractMessageText(node));
         const full = body !== expectedNorm ? normalizePrompt(node.innerText || "") : "";
-        if (body.includes(tag) || full.includes(tag)) {
+        if ((typeof isDotPage === "function" && isDotPage()) && (body.endsWith(tag) || full.endsWith(tag)) &&
+            Math.max(body.length, full.length) >= Math.min(40, Math.floor(expectedNorm.length * 0.5))) {
+          matches.push(i);
+        } else if (body.includes(tag) || full.includes(tag)) {
           return null;
         }
       }
@@ -986,6 +1176,7 @@
   // NX-220. Isolated-world UI observations only. Never infer provider routing.
   const MODEL_SELECTOR = '[data-testid="model-switcher-dropdown-button"], [data-testid="model-selector"]';
   const EFFORT_SELECTOR = '[data-testid="reasoning-effort"], [data-testid="thinking-level"]';
+  const COMPOSER_REASONING_SELECTOR = 'form button[data-composer-navigation-target="reasoning"]';
   const NOTICE_SELECTOR = '[role="alert"], [role="dialog"], [role="alertdialog"], [role="status"], [data-testid*="limit"], [data-testid*="error"], [data-testid*="quota"]';
   const guardClock = {ready_ms:0, standby_ms:0, unobserved_ms:0, last:null, ready:false};
   const guardHold = "nexus:reasoning_guard_v1:hold";
@@ -1001,25 +1192,34 @@
       .normalize("NFKD").replace(/[\u0300-\u036f]/g,"").trim().replace(/\s+/g," ").toLowerCase();
   }
 
+  const STATUS_RISK_RE = /usage limit|rate limit|limit|quota|credit|upgrade|treci la|actualizeaza planul|locked|blocked|disabled|blocat|nu poti trimite|temporar|unavailable|try again|incearca din nou|indisponibil|server busy|epuizat|nu mai ai utilizari|error|eroare|restrict|denied|failed|esuat/;
+
   function guardNotices() {
     // Length exhaustion has a separate, authorized project handover. Never
     // ignore a combined quota/length warning.
-    return guardNodes(NOTICE_SELECTOR).map(guardText).filter(t =>
-      !/^(?:you(?:'ve|’ve| have) reached (?:the )?maximum length for this conversation|maximum length for this conversation|ai atins lungimea maxima permisa pentru aceasta conversatie)[.!]?$/.test(t));
+    return guardNodes(NOTICE_SELECTOR).filter(node => {
+      const t = guardText(node);
+      if (!t) return false;
+      if (/^(?:you(?:'ve|’ve| have) reached (?:the )?maximum length for this conversation|maximum length for this conversation|ai atins lungimea maxima permisa pentru aceasta conversatie)[.!]?$/.test(t)) return false;
+      // ChatGPT renders benign accessibility/UI live regions with role="status".
+      // Ignore role="status" unless it mentions an actual limit, quota, error, or restriction.
+      if (node.getAttribute?.("role") === "status" && !STATUS_RISK_RE.test(t)) return false;
+      return true;
+    }).map(guardText);
   }
 
-  function quotaSignal(notices) {
+  function quotaSignal(notices, { ignoreBenign = false } = {}) {
     const text = notices.join(" ");
     const reset = text.match(/(?:resets?|try again|se reseteaza|reincearca|incearca din nou)\s+(?:at |in |la |dupa )?(\d{1,2}:\d{2}(?:\s?[ap]m)?|\d+\s?(?:hours?|hrs?|minutes?|mins?|ore|minute|h|m)\b)/i);
     const patterns = [
-      ["EXHAUSTED", /usage limit|rate limit|reached.{0,30}limit|out of (?:messages|credits)|quota|limita de|atins.{0,24}limita|cota epuizata/],
+      ["EXHAUSTED", /usage limit|rate limit|reached.{0,30}limit|out of (?:messages|credits)|quota|limita de|atins.{0,24}limita|cota epuizata|nu mai ai utilizari/],
       ["CREDITS", /(?:buy|purchase|add|get|cumpara|achizition).{0,30}credit/],
       ["UPGRADE", /upgrade|treci la|actualizeaza planul/],
       ["LOCKED", /locked|blocked|disabled|conversation.{0,32}(?:closed|unavailable)|blocata|nu poti trimite/],
       ["TEMPORARY", /temporar|unavailable|try again|inc[eă]arca din nou|indisponibil|server busy/]
     ];
     return {quota_state:patterns.find(([,re])=>re.test(text))?.[0] ||
-      (notices.length ? "UNKNOWN" : "NO_VISIBLE_LIMIT"), reset_display:reset?.[1] || null};
+      ((notices.length && !ignoreBenign) ? "UNKNOWN" : "NO_VISIBLE_LIMIT"), reset_display:reset?.[1] || null};
   }
 
   const positiveEvidence = Symbol("local verified observation");
@@ -1042,16 +1242,37 @@
 
   function observeGuard(expected, previous = null, rotation = false, acknowledge = false) {
     const page = normalizeConversationUrl(location.href || rotationURL());
+    const isDotPage = /^https:\/\/chatgpt\.com\/dots\/[A-Za-z0-9_~-]+$/.test(page);
     const identity = page === expected && (rotation
       ? /^https:\/\/chatgpt\.com\/g\/[\w-]+\/project$/
-      : /^https:\/\/chatgpt\.com\/(?:g\/[\w-]+\/)?c\/[\w-]+$/).test(page);
+      : /^https:\/\/chatgpt\.com\/(?:(?:g\/[\w-]+\/)?c\/[\w-]+|dots\/[A-Za-z0-9_~-]+)$/).test(page);
     const models = guardNodes(MODEL_SELECTOR);
     const efforts = guardNodes(EFFORT_SELECTOR);
-    const labels = [...models,...efforts].flatMap(n => [guardText(n), n.getAttribute?.("aria-label") || "", n.getAttribute?.("title") || ""]);
+    const composerBtns = guardNodes(COMPOSER_REASONING_SELECTOR);
+    const editor = findComposer();
+    const composerBtn = (!models.length && !efforts.length && composerBtns.length === 1 && editor &&
+      composerBtns[0].closest?.("form")?.contains?.(editor)) ? composerBtns[0] : null;
+    const composerEffort = (composerBtn?.getAttribute?.("data-selected-reasoning-effort") || "").trim().toLowerCase();
+    const composerLabel = composerBtn ? guardText(composerBtn) : "";
+    const labels = [...models,...efforts,...composerBtns].flatMap(n => [
+      guardText(n),
+      n.getAttribute?.("aria-label") || "",
+      n.getAttribute?.("title") || "",
+      n.getAttribute?.("data-selected-reasoning-effort") || "",
+    ]);
     const signals = labels.join(" ").normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
-    const label = models.length === 1 ? guardText(models[0]) : "";
+    const label = models.length === 1 ? guardText(models[0]) : composerLabel;
     const risk = /\b(extra[ -]?high|very high|foarte ridicata|xhigh|high|ridicata|medium|medie|pro|thinking|gandire|auto)\b/.exec(signals);
     const instant = /^(?:(?:chatgpt|gpt-5(?:\.\d+)?) )?instant$/.test(label);
+    const composerInstant = /^(?:(?:(?:chatgpt|gpt-)?\d+(?:\.\d+)?(?:\s+[a-z0-9.-]+)?|chatgpt)\s+)?instant$/.test(composerLabel);
+    const composerInstantReady = Boolean(
+      composerBtn &&
+      enabled(composerBtn) &&
+      !composerBtn.closest?.('[disabled], [inert], [aria-disabled="true"]') &&
+      composerInstant &&
+      composerEffort === "none" &&
+      !risk
+    );
     const conflicting = [...models,...efforts].some(n => {
       const attr = key => n.getAttribute?.(key);
       if (!enabled(n) || n.closest?.('[disabled], [inert], [aria-disabled="true"]') ||
@@ -1060,15 +1281,19 @@
       return ["aria-label","title","data-model","data-value","aria-valuetext","data-reasoning"]
         .some(key => attr(key) != null && attr(key).trim().toLowerCase() !== guardText(n));
     });
-    const quota = quotaSignal(guardNotices());
-    const editor = findComposer();
-    const reason = !identity ? "IDENTITY" : models.length !== 1 ? "SELECTOR" :
-      risk ? "REASONING" : conflicting || !instant || efforts.length !== 1 || efforts.some(n=>guardText(n)!=="instant") ? "UNKNOWN" :
-      previous && label !== previous ? "MODEL_CHANGED" :
-      quota.quota_state !== "NO_VISIBLE_LIMIT" ? quota.quota_state :
-      !enabled(models[0]) || !enabled(editor) || editor.readOnly ||
+    const quota = isDotPage
+      ? { quota_state: "NO_VISIBLE_LIMIT", reset_display: null }
+      : quotaSignal(guardNotices(), { ignoreBenign: false });
+    const dotReady = Boolean(isDotPage && !rotation && enabled(editor));
+    const singleUiReady = dotReady || composerInstantReady;
+    const effectiveLabel = singleUiReady ? "instant" : label;
+    const reason = !identity ? "IDENTITY" : (!singleUiReady && models.length !== 1 && !composerBtn) ? "SELECTOR" :
+      (!isDotPage && risk) ? "REASONING" : (!singleUiReady && (conflicting || !instant || efforts.length !== 1 || efforts.some(n=>guardText(n)!=="instant"))) ? "UNKNOWN" :
+      previous && effectiveLabel !== previous && !dotReady ? "MODEL_CHANGED" :
+      (!isDotPage && quota.quota_state !== "NO_VISIBLE_LIMIT") ? quota.quota_state :
+      (!singleUiReady && !enabled(models[0])) || !enabled(editor) || editor.readOnly ||
       editor.closest?.('[disabled], [inert], [aria-disabled="true"], [contenteditable="false"], [aria-readonly="true"]') ||
-      editor.getAttribute?.("contenteditable")==="false" || document.querySelector("#prompt-textarea") !== editor ? "UI_UNAVAILABLE" : null;
+      editor.getAttribute?.("contenteditable")==="false" || (!singleUiReady && document.querySelector("#prompt-textarea") !== editor) ? "UI_UNAVAILABLE" : null;
     let block = reason;
     try {
       const limit = quota.quota_state !== "NO_VISIBLE_LIMIT";
@@ -1082,7 +1307,7 @@
       }
       if (acknowledge === positiveEvidence && !reason && !screenBusy() && !composerText()) {
         const hold = sessionStorage.getItem(guardHold);
-        if (!["REASONING","MODEL_CHANGED","SELECTOR"].includes(hold) || sessionStorage.getItem(guardHold+":review")==="1") {
+        if (isDotPage || !["REASONING","MODEL_CHANGED"].includes(hold) || sessionStorage.getItem(guardHold+":review")==="1") {
           sessionStorage.removeItem(guardHold);
           sessionStorage.removeItem(guardHold+":review");
         }
@@ -1096,8 +1321,8 @@
     }
     guardClock.last = now;
     guardClock.ready = !block;
-    guardLast = {schema:"reasoning_guard_v1", model:instant ? label : (models.length === 1 && /^(?:chatgpt |gpt-5(?:\.\d+)? )?(?:thinking|pro|auto|medium|high|extra high)$/.test(label) ? label : null),
-      reasoning:risk ? risk[1] : instant && !efforts.some(n=>guardText(n)!=="instant") ? "instant" : "unknown",
+    guardLast = {schema:"reasoning_guard_v1", model:(dotReady || composerInstantReady) ? "instant" : (instant ? label : (models.length === 1 && /^(?:chatgpt |gpt-5(?:\.\d+)? )?(?:thinking|pro|auto|medium|high|extra high)$/.test(label) ? label : null)),
+      reasoning:risk ? risk[1] : (dotReady || composerInstantReady || (instant && !efforts.some(n=>guardText(n)!=="instant"))) ? "instant" : "unknown",
       confidence:!block ? "UI_ONLY" : "INSUFFICIENT", conversation:identity ? page : null,
       ...quota, checked_at:Date.now(), block_reason:block, admitted:!block};
     return guardLast;
@@ -1124,10 +1349,12 @@
             reportDiagnostic({ code: "SEND_NOT_ARMED", deliveryState: DELIVERY_STATES.NOT_ATTEMPTED });
             return false;
           }
+          const isDotBtn = /^\/dots\//.test(location.pathname || "") &&
+            !NON_SEND_LABELS.test(`${plan.btn?.getAttribute?.("aria-label") || ""} ${plan.btn?.getAttribute?.("title") || ""}`);
           const btnStillValid = plan.method === "button_click"
             ? Boolean(plan.btn && plan.btn.isConnected !== false && enabled(plan.btn) &&
                 [...(plan.scope?.querySelectorAll("button") || [])].includes(plan.btn) &&
-                isComposerSendButton(plan.btn) &&
+                (isComposerSendButton(plan.btn) || isDotBtn) &&
                 !plan.btn.closest?.(`${ANY_MSG_CONTAINER_SELECTOR}, #nexus-v09-bar`))
             : Boolean(plan.scope && plan.scope.isConnected !== false && plan.scope === composer?.closest?.("form"));
           if (!stillCurrent() || sendGuardDiagnostic(expectedText).code !== "SEND_GUARDS_OK" ||
@@ -1417,11 +1644,17 @@
     for (let j = i + 1; j < turns.length && messageRole(turns[j]) !== "user"; j++) {
       if (messageRole(turns[j]) === "assistant") replies.push(turns[j]);
     }
-    if (replies.length !== 1 || !visible(replies[0])) {
+    const dotMode = typeof isDotPage === "function" && isDotPage();
+    if (dotMode) {
+      if (!replies.length || !visible(replies.at(-1))) {
+        check.reason = "NO_REPLY";
+        return null;
+      }
+    } else if (replies.length !== 1 || !visible(replies[0])) {
       check.reason = replies.length > 1 ? "MULTIPLE_REPLIES" : "NO_REPLY";
       return null;
     }
-    const reply = replies[0];
+    const reply = dotMode ? replies.at(-1) : replies[0];
     const msgId = messageId(reply);
     const prevMsgId = messageRole(turns[i-1]) === "assistant" ? messageId(turns[i-1]) : "";
     const text = extractMessageText(reply);
@@ -1434,7 +1667,7 @@
     if (screenBusy()) { check.reason = "BUSY"; return null; }
     const turn = historicalTurn(prompt, deliveryId, check);
     if (!turn) return null;
-    if (!lastTurnHasCopyButton(turn.reply)) { check.reason = "NO_COPY"; return null; }
+    if (!lastTurnHasCopyButton(turn.reply) && !(typeof isDotPage === "function" && isDotPage())) { check.reason = "NO_COPY"; return null; }
     // Read exact historical text first. The worker recovery path can then
     // retrieve verified files from this turn without sending another prompt.
     const filesPending = [...turn.reply.querySelectorAll("a, button")].some(el => {
@@ -1458,6 +1691,47 @@
     const users = allUserMessages();
     const tag = `[NEXUS delivery: ${deliveryId}]`;
     return users.slice(0, -1).some(n => normalizePrompt(extractMessageText(n)).endsWith(tag));
+  }
+
+  function findNotSentRetryButton(deliveryId) {
+    if (!deliveryId) return null;
+    const tag = `[NEXUS delivery: ${deliveryId}]`;
+    const users = allUserMessages();
+    const userNode = [...users].reverse().find((n) => {
+      const txt = normalizePrompt(extractMessageText(n));
+      return txt.includes(tag);
+    });
+    if (!userNode) return null;
+    const isRetryBtn = (el) =>
+      visible(el) && enabled(el) &&
+      /^(?:retry|reîncearcă|reincearca)$/i.test((el.innerText || el.textContent || el.getAttribute?.("aria-label") || "").trim());
+    if (isDotPage()) {
+      const turns = allMessages();
+      if (turns.at(-1) !== userNode || !normalizePrompt(extractMessageText(userNode)).endsWith(tag)) return null;
+      // Dot renders the delivery status beside the bubble, sometimes as plain spans.
+      for (let row = userNode, depth = 0; row && depth < 6; row = row.parentElement, depth++) {
+        const status = row.nextElementSibling;
+        if (!status || userNode.contains(status) || turns.some(n => n !== userNode && (row.contains(n) || status.contains(n)))) continue;
+        if (!/^(?:not sent|netrimis)\s*[·•.\-]?\s*(?:retry|reîncearcă|reincearca)$/i.test(normalizePrompt(status.innerText || ''))) continue;
+        const buttons = [...status.querySelectorAll('button, [role="button"], a, span')].filter(isRetryBtn);
+        const targets = buttons.filter(el => !buttons.some(child => child !== el && el.contains(child)));
+        if (targets.length === 1) return targets[0];
+      }
+    }
+    let root = userNode;
+    for (let d = 0; d < 5 && root; d++, root = root.parentElement) {
+      const msgCount = root.querySelectorAll?.(ANY_MSG_CONTAINER_SELECTOR)?.length || 0;
+      if (msgCount > 1) break;
+      const scopes = [root, root.nextElementSibling].filter(Boolean);
+      for (const scope of scopes) {
+        if ((scope.querySelectorAll?.(ANY_MSG_CONTAINER_SELECTOR)?.length || 0) > (scope === root ? 1 : 0)) continue;
+        const txt = (scope.innerText || scope.textContent || "").trim();
+        if (!/\b(?:not sent|netrimis)\b/i.test(txt)) continue;
+        const btn = [...scope.querySelectorAll('button, [role="button"], a')].find(isRetryBtn);
+        if (btn) return btn;
+      }
+    }
+    return null;
   }
 
   async function sendHeartbeat(stage, missionId, deliveryId = "") {
@@ -1597,6 +1871,7 @@
         // Claim the SQLite permit only after draft + compatible Submit control are
         // verified, immediately before the single submit action.
         let permitGranted = true;
+        let permitBlockReason = "";
         let intentClaimed = false;
         let requestedAt = null;
         let clickAttempted = false;
@@ -1616,6 +1891,8 @@
             }
             if (!permit.granted || !negotiated(permit.guard) || permit.guard.epoch !== guardEpoch) {
               permitGranted = false;
+              permitBlockReason = permit?.guard?.block_reason || permit?.guard?.reason || "DENIED";
+              sessionStorage.removeItem(intentKey);
               return false;
             }
             intentClaimed = true;
@@ -1641,15 +1918,15 @@
           throw preClickErr;
         }
         if (!permitGranted) {
+          sessionStorage.removeItem(intentKey);
           if (insertedOwnDraft && !clickAttempted) {
             clearComposerIfExact(prompt);
           }
-          recoverOnly = true;
-          submitAttempted = true;
-          telemetry.deliveryState = DELIVERY_STATES.DELIVERY_UNCERTAIN;
-          markStage("PROMPT_RECOVERY_PENDING");
+          telemetry.deliveryState = DELIVERY_STATES.NOT_ATTEMPTED;
+          throw new Error(`PRE_SEND_BUSY: Permisiune refuzată (${permitBlockReason || "DENIED"}); niciun click executat`);
         } else if (!sentOk) {
           console.warn("[NEXUS] Send blocked", sendDiagnostic);
+          statusLbl.textContent = "Trimitere blocată: " + (sendDiagnostic.code || "UNKNOWN");
           if (!intentClaimed && !clickAttempted) {
             if (insertedOwnDraft) clearComposerIfExact(prompt);
             telemetry.deliveryState = DELIVERY_STATES.NOT_ATTEMPTED;
@@ -1685,6 +1962,8 @@
     let stopOffer = null;
     let stopOfferSeen = "";
     let controlHalted = false;
+    let notSentRetries = 0;
+    let lastNotSentRetryAt = 0;
     const observeHeartbeat = (stage) => sendHeartbeat(stage, missionId, deliveryId).then((o) => {
       if (missionId !== deliveryId && o?.operator_stop) stopOffer = o.operator_stop;
       if (o && (o.autopilot === false || (missionId !== deliveryId && o.control_paused === true))) {
@@ -1834,10 +2113,24 @@
 
       if (!generating && !reconnectingOrReasoning && (!doneEnough || !cur || !isNewTurn)) {
         if (!idleNoGenSince) idleNoGenSince = now;
+        if (notSentRetries < 2 && now - lastNotSentRetryAt >= 5000 && !controlHalted) {
+          const retryBtn = findNotSentRetryButton(deliveryId);
+          if (retryBtn && observeGuard(deliveryOrigin, protectedModel).admitted) {
+            notSentRetries++;
+            lastNotSentRetryAt = now;
+            idleNoGenSince = now;
+            markStage("NOT_SENT_RETRY");
+            statusLbl.textContent = `Retrimit mesaj netrimis (Retry ${notSentRetries}/2)...`;
+            retryBtn.click();
+            continue;
+          }
+        }
         // A visible Coordinator report may sit idle between reasoning phases.
         // Recovery-only checks allow 75s so 60s ChatGPT latency never cuts off prematurely.
-        const observedReport = turn && missionId === deliveryId && /^(REP|SYNC)-/.test(deliveryId);
-        const idleLimit = recoverOnly && !turn ? 75000 : observedReport ? 300000 : 120000;
+        const isWorkerTurn = missionId !== deliveryId;
+        const observedReport = turn && !isWorkerTurn && /^(REP|SYNC)-/.test(deliveryId);
+        const observedDot = Boolean(isWorkerTurn && isDotPage() && (turn || (submitAttempted && !recoverOnly)));
+        const idleLimit = recoverOnly && !turn ? 75000 : (observedDot || (isWorkerTurn && (turn || (submitAttempted && !recoverOnly)))) ? 900000 : observedReport ? 180000 : 120000;
         if (now - idleNoGenSince >= idleLimit) {
           telemetry.elapsed_ms = Math.round(now - start);
           if (cur && isNewTurn) {
@@ -2399,13 +2692,15 @@
     });
     bar.appendChild(statusLbl);
     const recheck = document.createElement("button");
+    if (!recheck.dataset) recheck.dataset = {};
     recheck.textContent = "NX220";
     recheck.addEventListener("click", event => {
       if (!event.isTrusted || busy || polling) return;
       const page = normalizeConversationUrl(location.href);
-      const result = observeGuard(page, null, page.endsWith("/project"), true);
-      if (result.block_reason === "RECHECK_REQUIRED" && !screenBusy() && !composerText())
-        sessionStorage.setItem(guardHold+":review","1");
+      if (!screenBusy() && !composerText()) {
+        try { sessionStorage.setItem(guardHold+":review","1"); } catch (_) {}
+      }
+      const result = observeGuard(page, null, page.endsWith("/project"), positiveEvidence);
       statusLbl.textContent = "NX220 · " + (result.block_reason || "Instant UI");
     });
     bar.appendChild(recheck);
@@ -2622,14 +2917,23 @@
 
     let candidateSince = 0;
     async function watchCoordinator() {
-      if ((isGenerating() || isReconnectingOrReasoning())) { candidateHash = ""; candidateStableTicks = 0; statusLbl.textContent = "Coordonator in asteptare: protectia busy este activa (generare/rationament/dialog); fara citirea raspunsului"; return true; }
+      if ((isGenerating() || isReconnectingOrReasoning())) { candidateHash = ""; candidateStableTicks = 0; statusLbl.textContent = "Coordonator in asteptare: protectia busy este activa (generare/rationament/dialog); fara citirea raspunsului"; recheck.dataset.step = "watch_busy"; return true; }
       const source = latestUserDelivery();
-      if (source && sessionStorage.getItem("nexus_sent:"+location.pathname+":"+source)) return true;
       const assistant = latestAssistant();
+      if (source && sessionStorage.getItem("nexus_sent:"+location.pathname+":"+source)) {
+        const lastUser = allUserMessages().at(-1);
+        const answered = Boolean(
+          lastUser && assistant &&
+          (lastUser.compareDocumentPosition(assistant) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          completionEvidence(assistant, true).complete
+        );
+        if (!answered) { recheck.dataset.step = "watch_nexus_sent:" + source; return true; }
+        sessionStorage.removeItem("nexus_sent:"+location.pathname+":"+source);
+      }
       const cur = lastAssistantText();
       const ev = completionEvidence(assistant, true);
       const stableMs = ev.stableMs;
-      if (!assistant || !cur || !ev.complete) {
+      if (!assistant || !cur || !ev.complete || looksLikePartialJson(cur)) {
         candidateHash = ""; candidateStableTicks = 0;
         statusLbl.textContent = `Coordonator in asteptare: ${completionDiagnostic(ev)}`;
         return false;
@@ -2637,22 +2941,42 @@
       const h = simpleHash(cur);
       const candidate = JSON.stringify([lastAssistantMsgId(), cur, stableMs]);
       if (h === lastHash) { statusLbl.textContent = lastReceiptLabel || "Coordonator monitorizat"; return false; }
-      if (candidate !== candidateHash) { candidateHash = candidate; candidateSince = performance.now(); candidateStableTicks = 1; statusLbl.textContent = "Verific stabilitatea deciziei"; return true; }
+      if (candidate !== candidateHash) { candidateHash = candidate; candidateSince = performance.now(); candidateStableTicks = 1; statusLbl.textContent = "Verific stabilitatea deciziei"; recheck.dataset.step = "watch_candidate_init"; return true; }
       candidateStableTicks++;
-      if (candidateStableTicks < 2 || performance.now() - candidateSince < stableMs) return true;
+      if (candidateStableTicks < 2 || performance.now() - candidateSince < stableMs) { recheck.dataset.step = "watch_stabilizing"; return true; }
       const finalEvidence = completionEvidence(assistant, true);
       if ((isGenerating() || isReconnectingOrReasoning()) || assistant !== latestAssistant() || cur !== lastAssistantText() ||
-          !finalEvidence.complete) return true;
-      const j = await apiJson("/api/coordinator/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: cur, dedup: true, structured_only: true, conversation_url: location.href, source_delivery: latestUserDelivery(), msg_id: messageId(assistant), ...controlProof(assistant, finalEvidence) }) });
+          !finalEvidence.complete) { recheck.dataset.step = "watch_final_incomplete"; return true; }
+      const delivery = latestUserDelivery();
+      const proof = controlProof(assistant, finalEvidence);
+      if (!delivery && !proof.user_msg_id) {
+        lastHash = h;
+        sessionStorage.setItem(storageKey, h);
+        candidateHash = "";
+        candidateStableTicks = 0;
+        statusLbl.textContent = lastReceiptLabel || "Coordonator monitorizat";
+        return false;
+      }
+      const j = await apiJson("/api/coordinator/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: cur, dedup: true, structured_only: true, conversation_url: location.href, source_delivery: delivery, msg_id: messageId(assistant), ...proof }) });
       if (j?.deferred_reply) {
         lastHash = h; sessionStorage.setItem(storageKey, h); candidateHash = ""; candidateStableTicks = 0;
         lastReceiptLabel = "Răspuns tardiv păstrat · verificare necesară";
         statusLbl.textContent = lastReceiptLabel;
         return false;
       }
-      if (!j?.ok) throw new Error(j?.error || "Decizia Coordonatorului nu a fost salvată");
+      if (!j?.ok) {
+        const errTxt = String(j?.error || "");
+        if (/^(?:Tură|Răspuns vechi)/.test(errTxt)) {
+          lastHash = h; sessionStorage.setItem(storageKey, h); candidateHash = ""; candidateStableTicks = 0;
+          lastReceiptLabel = "Tură anterioară ignorată · monitorizez";
+          statusLbl.textContent = lastReceiptLabel;
+          return false;
+        }
+        throw new Error(errTxt || "Decizia Coordonatorului nu a fost salvată");
+      }
       lastHash = h; sessionStorage.setItem(storageKey, h); candidateHash = ""; candidateStableTicks = 0;
       lastReceiptLabel = coordinatorReceiptLabel(j); statusLbl.textContent = lastReceiptLabel; statusLbl.title = j?.decision?.reason || lastReceiptLabel;
+      recheck.dataset.step = "watch_ingested";
       return true;
     }
 
@@ -2805,12 +3129,17 @@
         livePreviewEnabled = data.live_preview === true;
 
         roleLbl.textContent = `NEXUS ${BRIDGE_VERSION}` + (data.role ? ` · ${data.role}` : "");
+        recheck.dataset.poll = JSON.stringify({ ok: data.ok, auto: data.autopilot, role: data.role, act: data.action, quiet: data.coordinator_quiet, at: Date.now() });
         if (!data.autopilot) {
           lateCandidates.clear(); recoveryWait = null; scanUntil = scanAfter = 0;
           statusLbl.textContent = "Autopilot OFF";
           return;
         }
+        if (statusLbl.textContent === "Autopilot OFF" || statusLbl.textContent === "Conectare...") {
+          statusLbl.textContent = admission.admitted ? "Autopilot ON · standby" : "NX220 · " + admission.block_reason;
+        }
         if (data.role === "COORDONATOR") await observePendingUser();
+        recheck.dataset.step = "after_pending:" + data.action;
         if (data.role === "COORDONATOR" && (data.action === "guard_standby" ||
             (data.action === "watch_coordinator" && (!guardEpoch || data.control_paused)) ||
             (data.action === "send_report" && !data.intent_saved && !data.reply_saved &&
@@ -2912,7 +3241,7 @@
             } else {
               try {
                 const sent = sessionStorage.getItem(`nexus_sent:${location.pathname}:${data.attempt_id}`);
-                const ambiguous = sent || data.recovery_only || /RECOVERY_PENDING|DELIVERY_SUPERSEDED|PRE_SEND_BUSY|timeout/i.test(err.message);
+                const ambiguous = sent || data.recovery_only || /RECOVERY_PENDING|DELIVERY_SUPERSEDED|timeout/i.test(err.message);
                 const error = ambiguous ? `Livrare incertă: ${err.message}` : err.message;
                 const retry = await apiJson("/api/worker/requeue", {
                   method: "POST",
@@ -2932,10 +3261,12 @@
           sessionStorage.removeItem(attemptKey);
         }
         if (data.action === "send_report") {
+          recheck.dataset.step = "enter_send_report:" + data.report_id;
           const reportIntent = `nexus_sent:${location.pathname}:${data.report_id}`;
           const reportPrompt = `${data.text.trim()}\n\n[NEXUS delivery: ${data.report_id}]`;
           const matched = sentTurn(reportPrompt, data.report_id);
           if (data.reply_saved) {
+            recheck.dataset.step = "sr_reply_saved";
             const ack = await apiJson("/api/autopilot/report_ack", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ report_id: data.report_id, require_saved_reply: true }) });
             if (ack?.ok) {
               if (matched?.reply && matched.reply === latestAssistant()) {
@@ -2945,8 +3276,9 @@
             }
             return;
           }
-          if (screenBusy()) { lateCandidates.clear(); const generating = isGenerating() || isReconnectingOrReasoning(); statusLbl.textContent = generating ? "Coordonator generează · nu trimit alt mesaj" : "Fereastră activă · aștept operatorul"; await sendHeartbeat(generating ? "GENERATION_ACTIVE" : "WAITING_UI_READY", data.report_id, data.report_id); return; }
+          if (screenBusy()) { recheck.dataset.step = "sr_screen_busy"; lateCandidates.clear(); const generating = isGenerating() || isReconnectingOrReasoning(); statusLbl.textContent = generating ? "Coordonator generează · nu trimit alt mesaj" : "Fereastră activă · aștept operatorul"; await sendHeartbeat(generating ? "GENERATION_ACTIVE" : "WAITING_UI_READY", data.report_id, data.report_id); return; }
           if (data.recovery_only) {
+            recheck.dataset.step = "sr_recovery_only";
             // Only observe the exact original turn. Never fall through to sendAndWaitForReply.
             if (!recoveryWait || recoveryWait.id !== data.report_id) {
               recoveryWait = { id: data.report_id, since: performance.now() };
@@ -2958,7 +3290,12 @@
               return;
             }
             statusLbl.textContent = "Verific tura originală fără retrimitere · " + data.report_id;
-            if (performance.now() - recoveryWait.since >= 45000 || !data.intent_saved) {
+            const reportVisibleAtBottom = typeof latestUserDelivery === "function" && latestUserDelivery() === data.report_id;
+            const deferThresholdMs = (data.intent_saved && reportVisibleAtBottom) ? 180000 : 45000;
+            if (screenBusy()) {
+              recoveryWait.since = performance.now();
+            }
+            if (performance.now() - recoveryWait.since >= deferThresholdMs || !data.intent_saved) {
               const held = await apiJson("/api/autopilot/report_defer", { method: "POST", headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ report_id: data.report_id, conversation_url: location.href,
                   reason: "RECOVERY_PENDING: stare incertă fără tură confirmată; pornesc inspecția istoricului fără retransmitere." }) });
@@ -2973,6 +3310,7 @@
             return;
           }
           if (deliverySuperseded(data.report_id)) {
+            recheck.dataset.step = "sr_superseded";
             const held = await apiJson("/api/autopilot/report_defer", {
               method: "POST", headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ report_id: data.report_id, conversation_url: location.href,
@@ -2989,6 +3327,7 @@
           if (!matched && (data.intent_saved || sessionStorage.getItem(reportIntent)) && lastHash) {
             const cur = lastAssistantText();
             if (cur && simpleHash(cur) !== lastHash && completionEvidence(latestAssistant()).complete) {
+              recheck.dataset.step = "sr_lost_marker_watch";
               const previousHash = lastHash;
               await watchCoordinator();
               if (lastHash !== previousHash) {
@@ -3002,20 +3341,25 @@
           // Process it first rather than overwrite/ignore it.
           if (!matched && !sessionStorage.getItem(reportIntent) && !data.intent_saved) {
             if (!guardEpoch || !admission.admitted || data.control_paused) {
+              recheck.dataset.step = "sr_guard_block";
               statusLbl.textContent = "NX220 · " + (admission.block_reason || "STOP/PAUSE");
               return;
             }
             const cur = lastAssistantText();
             if (cur && simpleHash(cur) !== lastHash) {
               if (!completionEvidence(latestAssistant()).complete) {
+                recheck.dataset.step = "sr_incomplete_decision";
                 statusLbl.textContent = "Decizie Coordonator neconfirmată · nu suprascriu tura";
                 return;
               }
-              if (await watchCoordinator()) return;
+              recheck.dataset.step = "sr_before_watch";
+              if (await watchCoordinator()) { recheck.dataset.step = "sr_watch_returned_true:" + (recheck.dataset.step || ""); return; }
+              recheck.dataset.step = "sr_watch_returned_false";
             }
-            if (composerText()) { statusLbl.textContent = "Draft operator · aștept"; return; }
+            if (composerText()) { recheck.dataset.step = "sr_composer_draft"; statusLbl.textContent = "Draft operator · aștept"; return; }
           }
           busy = true;
+          recheck.dataset.step = "before_sendAndWaitForReply:" + data.report_id;
           statusLbl.textContent = "Trimit raport la Coordonator...";
           try {
             const nextReplyObj = await sendAndWaitForReply(data.text, statusLbl, [], data.report_id, data.report_id, Boolean(data.intent_saved), page, admission.model);
@@ -3031,9 +3375,11 @@
             statusLbl.textContent = lastReceiptLabel;
             statusLbl.title = receipt?.decision?.reason || lastReceiptLabel;
           } catch (err) {
+            console.warn("[NEXUS] Report send error:", err?.message || err);
             statusLbl.textContent = String(err.message || "").includes("RECOVERY_PENDING")
               ? "Confirmare incertă · pornesc recuperarea automată fără retransmitere..."
               : `Eroare raport: ${err.message}`;
+            sendHeartbeat("ERR:" + String(err?.message || err).slice(0, 140), data.report_id, data.report_id).catch(() => {});
             if (/RECOVERY_PENDING|DELIVERY_SUPERSEDED|timeout/i.test(String(err.message || ""))) {
               try {
                 const held = await apiJson("/api/autopilot/report_defer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ report_id: data.report_id, conversation_url: location.href, reason: err.message }) });
@@ -3073,7 +3419,7 @@
           statusLbl.textContent = `Eroare extensie: ${msg.slice(0, 48)}`;
         }
       } finally {
-        recheck.title = JSON.stringify({observation:guardLast, durations:guardClock});
+        recheck.title = JSON.stringify({observation:guardLast, durations:guardClock, poll: recheck.dataset.poll || null, step: recheck.dataset.step || null});
         polling = false;
       }
     }

@@ -458,6 +458,7 @@ class TeamPage(QWidget):
         menu.addAction("Activează", lambda: self._set_dynamic_state(role, True))
         menu.addAction("Dezactivează", lambda: self._set_dynamic_state(role, False))
         menu.addAction("Arhivează", lambda: self._archive_dynamic(role))
+        menu.addAction("Șterge", lambda: self._delete_dynamic(role))
         menu.exec(self.agent_list.viewport().mapToGlobal(pos))
 
     def _set_dynamic_state(self, role: str, enabled: bool) -> None:
@@ -472,6 +473,14 @@ class TeamPage(QWidget):
         try:
             self.backend.archive_dynamic_team_agent(role)
             self.backend.status_message.emit(f"{role} arhivat.")
+            self.refresh()
+        except Exception as exc:
+            self.backend.status_message.emit(str(exc))
+
+    def _delete_dynamic(self, role: str) -> None:
+        try:
+            self.backend.delete_dynamic_team_agent(role)
+            self.backend.status_message.emit(f"{role} șters.")
             self.refresh()
         except Exception as exc:
             self.backend.status_message.emit(str(exc))

@@ -122,10 +122,82 @@ def explicit_executor_request(text):
     return False
 
 
+def result_waiting(store):
+    from aml.operation_actions import visible_operational_issue
+    # This runs on the UI supervisor tick. Avoid reading full response bodies.
+    with store._lock:
+        rows = store.db.execute(
+            "SELECT id, updated FROM missions WHERE state='RESULT_READY' "
+            "AND COALESCE(archived,0)=0 AND source NOT IN ('ui:local_chat','chat_ui') "
+            "ORDER BY updated DESC")
+        return any(not store.report_held(m) and visible_operational_issue(store, dict(m))
+                   for m in rows)
+
+
+def recent_activity(store, now):
+    """Completion time is execution evidence, never a quota observation."""
+    from nexus_orchestrator import is_codex_quota_error
+    recent = {}
+    for m in store.list_missions(include_local_chat=False):
+        agent = m.get('actual_executor') or m['agent']
+        if agent not in ('CODEX_1','CODEX_2','OPENCODE','ANTIGRAVITY','OLLAMA_LOCAL','ORNITH'):
+            continue
+        stamp = m.get('completed_at')
+        if not isinstance(stamp, (float, int)) or not 0 <= now - stamp <= 3600:
+            continue
+        if stamp <= recent.get(agent, (0,))[0]:
+            continue
+        error = str(m.get('error') or '')
+        if m['state'] not in ('UNCERTAIN','BLOCKED','FAILED','RESULT_READY','REPORTED'):
+            continue
+        if m['state'] == 'UNCERTAIN':
+            label = 'execuție incertă'
+        elif error and agent.startswith('CODEX') and is_codex_quota_error(error):
+            label = 'limită de cotă observată'
+        elif m['state'] == 'BLOCKED':
+            label = 'blocat'
+        elif m['state'] == 'FAILED':
+            label = 'eroare de execuție'
+        elif error:
+            label = 'incident raportat'
+        elif m.get('result_hash') and m['state'] in ('RESULT_READY','REPORTED'):
+            label = 'rezultat local'
+        else:
+            continue
+        recent[agent] = (stamp, label)
+    return {agent: label + ' la ' + time.strftime('%H:%M', time.localtime(stamp))
+            for agent, (stamp, label) in recent.items()}
+
+
+def quota_bulletin(backend, now):
+    """Use the same validated counters as the Resources tab."""
+    ap = backend.autopilot
+    registry = getattr(ap, 'resource_registry', None)
+    if registry is None:
+        with ap._lock:
+            quota, cooldown = dict(ap.quota), ap.codex_blocked_until
+        lines = [compact_quota_summary(backend.store, quota, cooldown, now)]
+    else:
+        snapshot = registry.build_snapshot(now=now, mode='LIVE')
+        view = registry.format_ui_view(snapshot, now=now)
+        lines = ['Cote executori · ' + view['as_of_local']]
+        for row in view['rows']:
+            summary = row['summary']
+            if row['state'] not in summary:
+                summary += ' (' + row['state'] + ')'
+            lines.append('- ' + row['title'] + ' — ' + summary)
+    for agent, label in sorted(recent_activity(backend.store, now).items()):
+        lines.append('- ' + agent + ' · ' + label)
+    return '\n'.join(lines)
+
+
 def quota_work_pending(store):
     """A real mission report takes precedence over separate quota dialogue."""
     from nexus_governance import ACTIVE_STATES
+    from aml.operation_actions import visible_operational_issue
     for m in store.list_missions(include_local_chat=False):
+        if m['state'] == 'REPORTED' or not visible_operational_issue(store, m):
+            continue
         if m['state'] in ACTIVE_STATES:
             return True
         if (m['state'] in ('RESULT_READY', 'FAILED', 'BLOCKED', 'CANCELLED', 'UNCERTAIN')
@@ -135,7 +207,7 @@ def quota_work_pending(store):
 
 
 def compact_quota_summary(store, quota, cooldown, now=None):
-    """Small appendix to an existing report. No model or provider calls."""
+    """Fallback bulletin without the resource registry. No model or provider calls."""
     now = time.time() if now is None else float(now)
     from nexus_ui.quota_display import quota_rows
     codex = ' | '.join(label + ': ' + summary for label, summary, _ in quota_rows(quota, now=now))
@@ -231,8 +303,11 @@ def availability_report(backend, now=None):
     c1_snap = reg.codex_quota_snapshot('CODEX_1', now=now) if reg is not None else None
     c2_snap = reg.codex_quota_snapshot('CODEX_2', now=now) if reg is not None else None
     missions = store.list_missions(include_local_chat=False)
+    from aml.operation_actions import visible_operational_issue
+    activity = recent_activity(store, now)
     busy = {m.get('actual_executor') or m['agent'] for m in missions
-            if m['state'] in ('DISPATCHED', 'RUNNING', 'VALIDATING', 'UNCERTAIN')}
+            if m['state'] in ('DISPATCHED', 'RUNNING', 'VALIDATING', 'UNCERTAIN')
+            and visible_operational_issue(store, m)}
     rev_note = f' (snapshot rev {snap["revision"]})' if snap is not None else ''
     lines = ['Răspuns direct NEXUS — disponibilitate executori locali (fără misiune).',
              'Date observate/configurate la ' + time.strftime('%Y-%m-%d %H:%M:%S %z', time.localtime(now)) + rev_note + '.']
@@ -243,6 +318,8 @@ def availability_report(backend, now=None):
         except (ValueError, TypeError, OverflowError):
             return None
     def add(agent, status):
+        if agent in activity:
+            status += ' · ' + activity[agent]
         if agent in busy:
             status += '; ocupat sau încercare nerezolvată'
         lines.append(agent + ': ' + status)
@@ -252,7 +329,7 @@ def availability_report(backend, now=None):
         q = cx_snap if (cx_snap is not None and (cx_snap.get('at') or not cx_snap.get('configured'))) else fallback_quota
         cd = max(float(cx_snap.get('until') or 0.0), float(fallback_cooldown or 0.0)) if (
             cx_snap is not None and (cx_snap.get('executor') == 'CODEX_1' or cx_snap.get('shared'))
-        ) else float((cx_snap or {}).get('until') or 0.0)
+        ) else float((cx_snap or {}).get('until') or fallback_cooldown or 0.0)
         if cx_snap is not None and not cx_snap.get('configured'):
             return 'neconfigurat (AUTH_REQUIRED); fără fallback implicit la CODEX_1', q, None
         q_age = age(q.get('at'))
@@ -331,7 +408,9 @@ def operational_report(backend, kinds, now=None):
         pending = dict(ap.pending_report or {})
         complete = ap.roadmap_completed
     with store._lock:
-        rows = store.list_missions(include_local_chat=False)
+        from aml.operation_actions import mission_retired
+        all_rows = store.list_missions(include_local_chat=False)
+        rows = [m for m in all_rows if not m.get('archived') and not mission_retired(store, m['id'])]
         held = [m for m in rows if store.report_held(m) and m['state'] != 'REPORTED']
         try:
             receipt = json.loads(store.get_setting('coordinator_last_receipt', '{}'))
@@ -347,22 +426,27 @@ def operational_report(backend, kinds, now=None):
                     rotations.append((key.removeprefix('chat_handover:'), record))
             except (TypeError, ValueError):
                 continue
+        held_ids = {m['id'] for m in held}
         deferred = []
         for key, raw in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'deferred_report:%'").fetchall():
             rid = key.removeprefix('deferred_report:')
-            if store.get_setting('report_reply:' + rid):
+            if (not rid.startswith('REP-') or store.get_setting('report_reply:' + rid)
+                    or store.get_setting('coordinator_report_archive:' + rid)):
                 continue
             try:
                 record = json.loads(raw)
-                if isinstance(record, dict):
-                    deferred.append((rid, record))
+                if (isinstance(record, dict) and record.get('id') == rid
+                        and store.held_report_current(record, followup=True)):
+                    current_ids = [mid for mid in record['mission_ids'] if mid in held_ids]
+                    if current_ids:
+                        deferred.append((rid, current_ids))
             except (TypeError, ValueError):
                 continue
-    ids = {m['id'] for m in rows}
+    ids = {m['id'] for m in all_rows}
     missing = [mid for mid in receipt.get('pending_missing', []) or [] if isinstance(mid, str) and mid not in ids]
     active = [m for m in rows if m['state'] in ACTIVE_STATES]
     unresolved = [m for m in rows if m['state'] in ('UNCERTAIN', 'FAILED', 'BLOCKED', 'CANCELLED')]
-    ready = [m for m in rows if m['state'] == 'RESULT_READY']
+    ready = [m for m in rows if m['state'] == 'RESULT_READY' and m['id'] not in held_ids]
     def mission_line(m):
         return ' / '.join(_label(m.get(k)) for k in ('id', 'agent', 'state'))
     def show(lines, name, items):
@@ -381,9 +465,9 @@ def operational_report(backend, kinds, now=None):
     if kinds & {'report_status', 'progress_status'}:
         show(lines, 'Rezultate pregătite local', [mission_line(m) for m in ready])
         show(lines, 'Rezultate cu raport reținut', [mission_line(m) for m in held])
-        show(lines, 'Rapoarte amânate fără receipt original', [
-            _label(rid) + ' / ' + ', '.join(_label(mid) for mid in r.get('mission_ids', []) or [])
-            for rid, r in deferred])
+        show(lines, 'Rapoarte de misiune în așteptarea confirmării', [
+            _label(rid) + ' / ' + ', '.join(_label(mid) for mid in mids)
+            for rid, mids in deferred])
         lines.append('Raport curent: ' + (_label(pending.get('id')) if pending else 'niciunul'))
     if 'conversation_status' in kinds:
         bridge = backend.bridge

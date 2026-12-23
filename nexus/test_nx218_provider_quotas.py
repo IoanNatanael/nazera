@@ -330,7 +330,7 @@ class NX218ProviderQuotasTests(unittest.TestCase):
         self.assertFalse(ui['opencode_catalog'][0]['eligible'])
         self.assertIn('Plafon configurat', ui['opencode_catalog'][0]['summary'])
 
-        # Report text attaches executor_resources_v1 BEFORE queuing and remains immutable after quota refresh
+        # Mission text stays independent of the standalone resource bulletin.
         ap = AutopilotController(self.store, background=False)
         ap.resource_registry = reg
         self.store.add_missions([dict(id='NX-T1', agent='CODEX_1', scope='LOCAL_AND_GIT', prompt='test')], auto_approve=True)
@@ -340,7 +340,13 @@ class NX218ProviderQuotasTests(unittest.TestCase):
         with ap._lock:
             self.assertTrue(ap._queue_report('REP-nx218imm', 'Rezultat NX-T1', ['NX-T1'], result_versions={'NX-T1': ver}))
         original_text = ap.pending_report['text']
-        self.assertIn('executor_resources_v1:', original_text)
+        self.assertEqual(original_text, 'Rezultat NX-T1')
+        from types import SimpleNamespace
+        from nexus_operational_requests import quota_bulletin
+        bulletin = quota_bulletin(SimpleNamespace(autopilot=ap, store=self.store), self.clock())
+        self.assertIn('CODEX_1', bulletin)
+        self.assertIn('OpenCode', bulletin)
+        self.assertNotIn('executor_resources_v1:', bulletin)
         # Subsequent quota refresh must NOT mutate already-queued report text
         reg.record_codex_observation('CODEX_1', self._codex_obs(w5=10, w7=5))
         self.assertEqual(ap.pending_report['text'], original_text)

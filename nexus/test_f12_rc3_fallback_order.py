@@ -124,15 +124,15 @@ class FallbackOrderTests(unittest.TestCase):
         self.assertIsNone(self.ap.pending_report)
         self.assertNotIn('notice', self.ap.quota)
 
-    def test_real_mission_report_has_one_quota_appendix(self):
+    def test_real_mission_report_has_only_result(self):
         self.add()
         self.store.record_result('M-FALLBACK', 'fixture result', state='RESULT_READY')
         row = self.store.get('M-FALLBACK')
         with self.ap._lock:
             self.assertTrue(self.ap._queue_report('REP-fixture', 'fixture result',
                 ['M-FALLBACK'], result_versions={'M-FALLBACK': row['updated']}))
-        self.assertEqual(self.ap.pending_report['text'].count('Cote executori'), 1)
-        self.assertIn('OpenCode:', self.ap.pending_report['text'])
+        self.assertEqual(self.ap.pending_report['text'], 'fixture result')
+        self.assertEqual(self.ap.pending_report['result_versions']['M-FALLBACK'], row['updated'])
         self.assertEqual(self.ap.pending_report['mission_ids'], ['M-FALLBACK'])
 
     def test_known_quota_skips_codex_but_not_first_reserve(self):

@@ -8,7 +8,7 @@ import time
 
 from aml.provider_budget import ProbeBudget, gemini_quota_snapshot, PROBE_NAMES
 from nexus_opencode_project import (REPO, HEX, ID, Request, Authority, Result,
-                                    _valid_branch, execute)
+                                    _valid_branch, valid_repo, execute)
 from nexus_opencode_workspace import prepare_clone, valid_source_branch
 from nexus_opencode_gemini_relay import gemini_relay, cooldown_until
 from nexus_opencode_attempt import Attempt
@@ -114,7 +114,7 @@ def run_task(req: Request, config: HostConfig, cancel) -> Result:
     except Exception:
         return failure("AUTHORITY_UNAVAILABLE")
     if (not math.isfinite(req.deadline) or not math.isfinite(config.expires)
-            or not authorized or req.repo != REPO or req.branch != config.work_branch
+            or not authorized or not valid_repo(req.repo) or req.branch != config.work_branch
             or not _valid_branch(req.branch) or not valid_source_branch(req.source_ref)
             or not HEX.fullmatch(req.source_commit) or not ID.fullmatch(req.mission_id)
             or not ID.fullmatch(req.attempt_id) or req.delivery not in ("LOCAL", "GIT")

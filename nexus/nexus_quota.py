@@ -145,6 +145,25 @@ def _child_env_for_profile(base_env=None, profile_dir=None):
     return env
 
 
+def _read_profile_account_id(profile_dir) -> str | None:
+    """Read only the non-secret account_id from <profile_dir>/auth.json if present."""
+    if not profile_dir:
+        return None
+    auth_path = os.path.join(str(profile_dir), 'auth.json')
+    try:
+        with open(auth_path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    tokens = data.get('tokens')
+    acct = (tokens.get('account_id') if isinstance(tokens, dict) else None) or data.get('account_id')
+    if isinstance(acct, str) and acct.strip():
+        return acct.strip()
+    return None
+
+
 def read_codex_quota(exe, *, env=None, profile_dir=None, timeout=15, now=None):
     """Read structured Codex quota windows over official app-server stdio protocol."""
     stamp = time.time() if now is None else float(now)
@@ -166,7 +185,7 @@ def read_codex_quota(exe, *, env=None, profile_dir=None, timeout=15, now=None):
     timer = threading.Timer(timeout, proc.kill)
     timer.start()
     caps = ()
-    account_raw = None
+    account_raw = _read_profile_account_id(profile_dir)
     try:
         def request(**msg):
             proc.stdin.write(json.dumps(msg).encode('utf-8') + b'\n')

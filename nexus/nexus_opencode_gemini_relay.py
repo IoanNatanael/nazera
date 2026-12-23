@@ -147,7 +147,7 @@ def gemini_relay(*, budget, mission_key, model, remaining, reserve, cap,
             "User-Agent": "NEXUS-OpenCode-M147/1.0"})
         try:
             with urllib.request.build_opener(urllib.request.ProxyHandler({}), Direct()).open(
-                    req, timeout=max(.1, min(5, deadline-time.time()))) as response:
+                    req, timeout=max(.1, min(90, deadline-time.time()))) as response:
                 if response.status != 200:
                     raise RelayFailure("PROVIDER_HTTP", diagnostic=_http_diagnostic(response.status))
                 parts = []

@@ -92,6 +92,92 @@ def execution_mode(m, required=False):
     return 'ENGINEERING'
 
 
+def _run_windows_local_opencode(job, combined, store):
+    """Operator-authorized native Windows OpenCode CLI (PowerShell / local files / Git)."""
+    import shutil, threading
+    from aml.provider_budget import PROBE_NAMES, ProbeBudget, default_budget_path, agent_call
+    from nexus_opencode_project import Result
+    from nexus_opencode_host import blocked, MAX_REPORT
+    from nexus_redaction import redact_secrets
+
+    exe = shutil.which("opencode.cmd") or shutil.which("opencode")
+    if not exe:
+        return blocked("OPENCODE_CLI_UNAVAILABLE", True)
+    if not (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_GENERATIVE_AI_API_KEY")):
+        return blocked("MISSING_API_KEY")
+    req_model = str(job.get("model") or "").strip()
+    model = "gemini-3.8-flash" if req_model in ("", "default") else req_model
+    if model not in PROBE_NAMES:
+        return blocked("EXPLICIT_MODEL_MISMATCH")
+    prompt = str(job.get("prompt") or "").strip()
+    if not prompt:
+        return blocked("EMPTY_PROMPT")
+    if combined.is_set():
+        return blocked("STOP_OR_PAUSE", status="CANCELLED")
+    try:
+        est_tokens = max(256, len(prompt) // 3)
+        pb = ProbeBudget(default_budget_path())
+        job_key = str(job.get("attempt_id") or job.get("mission_id") or "win-local")
+        deny = agent_call(pb, job_key, model, est_tokens, remaining=500, reserve=0, cap=20)
+        if deny != "ATTEMPT_RESERVED":
+            return blocked(deny or "QUOTA_UNAVAILABLE", deny in ("DAILY_LIMIT", "RPM_LIMIT", "TPM_LIMIT", "QUOTA_COOLDOWN"))
+    except Exception:
+        return blocked("QUOTA_UNAVAILABLE")
+    cmd = [exe, "run", "--auto", "--standalone", "--model", f"google/{model}", prompt]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.Popen(
+            cmd, cwd=str(Path.home()), stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags,
+        )
+    except OSError:
+        return blocked("OPENCODE_CLI_UNAVAILABLE", True)
+    out_chunks, err_chunks = [], []
+    def _drain(pipe, buf):
+        try:
+            for chunk in iter(lambda: pipe.read(4096), b""):
+                buf.append(chunk)
+        except Exception:
+            pass
+    t_out = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
+    t_err = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
+    t_out.start()
+    t_err.start()
+    deadline = min(float(job.get("deadline") or (time.time() + 600)), time.time() + 600)
+    while proc.poll() is None:
+        if combined.is_set() or time.time() >= deadline:
+            try:
+                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                               capture_output=True, timeout=5, creationflags=flags)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            reason = "STOP_OR_PAUSE" if combined.is_set() else "WINDOWS_LOCAL_OPENCODE_TIMEOUT"
+            return blocked(reason, effect="UNKNOWN", status="CANCELLED" if combined.is_set() else "UNCERTAIN")
+        time.sleep(0.2)
+    t_out.join(2)
+    t_err.join(2)
+    out = redact_secrets(b"".join(out_chunks).decode("utf-8", "replace")).strip()
+    err = redact_secrets(b"".join(err_chunks).decode("utf-8", "replace")).strip()
+    if proc.returncode == 0 and out:
+        return Result(
+            "SUCCESS", "CONFIRMED", False, "WINDOWS_LOCAL_OPENCODE_OK",
+            model=model, cli_version="opencode v2.5.1", calls=1,
+            evidence={"text": out[:MAX_REPORT], "text_truncated": len(out) > MAX_REPORT,
+                      "stderr_excerpt": err[:1500], "mode": "WINDOWS_LOCAL_CLI"},
+            version="2.0", provider="gemini",
+        )
+    return Result(
+        "FAILED", "UNKNOWN", False, "WINDOWS_LOCAL_OPENCODE_ERR",
+        model=model, cli_version="opencode v2.5.1", calls=1,
+        evidence={"returncode": proc.returncode, "stdout_excerpt": out[:2000],
+                  "stderr_excerpt": err[:2000], "mode": "WINDOWS_LOCAL_CLI"},
+        version="2.0", provider="gemini",
+    )
+
+
 def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=None,executor='OPENCODE'):
     """Claim the existing ledger attempt, run M149, and return a typed outcome.
 
@@ -158,8 +244,17 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
         elif redact_secrets(m['prompt'])!=m['prompt']:
             result=blocked('SENSITIVE_MANDATE')
         else:
+            use_windows_local = False
             if mode=='ENGINEERING':
-                mandate(m)  # malformed source/delivery contracts are typed blocks
+                try:
+                    mandate(m)  # malformed source/delivery contracts are typed blocks
+                except HostBlocked as exc:
+                    if (not agy and os.name == 'nt'
+                            and exc.code in ('COORDINATOR_SOURCE_CONTRACT_REQUIRED', 'SCOPE_NOT_LOCAL_ENGINEERING')
+                            and store.get_setting('opencode_windows_local_enabled', '0') == '1'):
+                        use_windows_local = True
+                    else:
+                        raise
             elif mode!='TEXT':
                 raise HostBlocked('INVALID_EXECUTION_MODE')
             if combined.is_set():
@@ -177,7 +272,7 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
                     admitted_dom = dom_key
                 job=dict(mission_id=mid,attempt_id=attempt,scope=m['scope'],prompt=m['prompt'],
                          model=m.get('model','default') if m['agent']=='OPENCODE' else 'default',
-                         deadline=time.time()+3600,mode=mode)
+                         deadline=time.time()+3600,mode='WINDOWS_LOCAL' if use_windows_local else mode)
                 if agy:
                     job['executor']=executor
                 # Record the exact dispatch identity for recovery; this is
@@ -186,10 +281,13 @@ def dispatch(ap,m,cancel,*,replaces_attempt=None,reallocation_reason=None,mode=N
                     store.db.executemany('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
                         [('engineering_job:'+attempt,json.dumps(job,ensure_ascii=False)),
                          ('engineering_job_digest:'+attempt,job_digest(job))])
-                store.log(mid,'AGY_ADAPTER_ENTERED' if agy else 'OPENCODE_STARTED',attempt+' '+mode)
+                store.log(mid,'AGY_ADAPTER_ENTERED' if agy else 'OPENCODE_STARTED',attempt+' '+job['mode'])
                 ap._set_status(f'{label}: {mid}' if agy else f'OpenCode · Gemini execută {mid}')
                 ap.on_change()
-                result=run_host(job,combined)
+                if use_windows_local:
+                    result=_run_windows_local_opencode(job,combined,store)
+                else:
+                    result=run_host(job,combined)
     except HostBlocked as exc:
         result=blocked(exc.code,exc.fallback)
     except Exception:

@@ -443,6 +443,25 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
             if (m and eligible(m['id']) and not stop_fenced(store,m)
                     and m['state'] in ('REPORTED','FAILED','BLOCKED','CANCELLED','UNCERTAIN')):
                 unresolved[m['id']]=m['state']
+        unresolved_deferred={}
+        for key, _val in store.db.execute("SELECT key,value FROM settings WHERE key LIKE 'deferred_reply:%' ORDER BY rowid").fetchall():
+            rest = key.removeprefix('deferred_reply:')
+            if ':' not in rest:
+                continue
+            rid, _digest = rest.rsplit(':', 1)
+            if not rid.startswith('REP-') or report_archived(store, rid) or store.get_setting('report_reply:' + rid) or store.saved_reply_exists(rid, dismissed=True):
+                continue
+            raw_rep = store.get_setting('deferred_report:' + rid)
+            try:
+                rep_obj = json.loads(raw_rep) if raw_rep else None
+            except (TypeError, ValueError):
+                rep_obj = None
+            if not isinstance(rep_obj, dict) or rep_obj.get('id') != rid or not store.held_report_current(rep_obj, followup=True):
+                continue
+            mids = [mid for mid in (rep_obj.get('mission_ids') or []) if mid in by_id and eligible(mid) and not stop_fenced(store, by_id[mid])]
+            if not mids:
+                continue
+            unresolved_deferred[rid] = sorted(set(mids))
         # A specific blocked artifact is actionable only after verified change.
         # Existing checker reads evidence; it never creates execution authority.
         resolved=ap._verified_resolved_artifact_blocker(last) if last.get('outcome')=='BLOCKED' else None
@@ -498,7 +517,7 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
             else:
                 clarifications=clarification_ids(store)
                 idle=not active
-                if not (missing or rejected or unresolved or held or resolved or idle or clarifications):
+                if not (missing or rejected or unresolved or held or resolved or idle or clarifications or unresolved_deferred):
                     if waiting_retries:
                         wait_status = _format_waiting_retry_status(waiting_retries, now)
                     else:
@@ -510,7 +529,8 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                               if not mission_retired(store,m['id'])]
                     artifact=(resolved['artifact']['artifact_id'],resolved['artifact']['sha256']) if resolved else None
                     fingerprint=sha256_text(json.dumps([sorted(progress),missing,sorted(rejected),
-                        sorted(unresolved.items()),sorted(held.items()),sorted(conserved.items()),artifact,clarifications],ensure_ascii=False))
+                        sorted(unresolved.items()),sorted(held.items()),sorted(conserved.items()),
+                        sorted(unresolved_deferred.items()),artifact,clarifications],ensure_ascii=False))
                     previous=read('continuity_last_query')
                     if not operator_requested and not consultation_due(previous,fingerprint,now):
                         # Retry one time under the SAME ID only if no delivery intent exists.
@@ -563,6 +583,9 @@ def queue_operational_continuity(ap, now=None, *, operator_requested=False):
                         if held:
                             lines.append('Rapoarte curente neconfirmate (nu retransmit): '+ '; '.join(
                                 rid+'/'+','.join(ids) for rid,ids in sorted(held.items()))+'.')
+                        if unresolved_deferred:
+                            lines.append('Rapoarte cu răspuns tardiv neconfirmat (emite decizia JSON completă sau report_dispositions ARCHIVED): ' + '; '.join(
+                                f"{rid}/({','.join(mids) or '-'})" for rid, mids in sorted(unresolved_deferred.items())) + '.')
                         if resolved:
                             blocker_obj = resolved.get('blocker') or {}
                             next_obj = resolved.get('next_mission') or {}

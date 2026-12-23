@@ -23,18 +23,36 @@ def write(store,key,obj):
                      (key,json.dumps(obj,ensure_ascii=False)))
 
 
+def _strip_json_code_wrapper(s):
+    s = s.strip()
+    if s.startswith('\x60'*3):
+        return re.sub(r'^\x60{3}(?:json)?\s*|\s*\x60{3}$', '', s, flags=re.I).strip()
+    if re.match(r'^json\s*(?:\r?\n|\s+)(?:(?:copy(?:\s+code)?|copiaz[ăa](?:\s+codul)?)\s*(?:\r?\n|\s+))?\{', s, flags=re.I):
+        return re.sub(r'^json\s*(?:\r?\n|\s+)(?:(?:copy(?:\s+code)?|copiaz[ăa](?:\s+codul)?)\s*(?:\r?\n|\s+))?(?=\{)', '', s, count=1, flags=re.I).strip()
+    return s
+
+
 def parse(text):
     """Entire direct sentence or explicit top-level field; never worker prompts."""
     if not isinstance(text,str):
         return (),False
-    v=text.strip()
-    if v.startswith('\x60'*3):
-        v=re.sub(r'^\x60{3}(?:json)?\s*|\s*\x60{3}$','',v,flags=re.I)
+    v=_strip_json_code_wrapper(text.replace('\u00a0',' ').replace('\u200b','').replace('\ufeff',''))
     if v.startswith('{'):
         try:
             obj=json.loads(v)
         except ValueError:
-            return (),'operational_directives' in v
+            # Tolerate only an exact DOM-duplicated copy of the same JSON object
+            # (e.g. "JSON\n{...}\n\nJSON\n{...}"), never mismatched or trailing text.
+            obj=None
+            try:
+                first_obj,end_pos=json.JSONDecoder().raw_decode(v)
+                rest=_strip_json_code_wrapper(v[end_pos:])
+                if rest.startswith('{') and json.loads(rest)==first_obj:
+                    obj=first_obj
+            except ValueError:
+                obj=None
+            if obj is None:
+                return (),'operational_directives' in v
         if not isinstance(obj,dict) or 'operational_directives' not in obj:
             return (),False
         items=obj['operational_directives']

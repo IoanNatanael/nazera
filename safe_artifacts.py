@@ -150,21 +150,33 @@ def ensure_directory(root,name=None):
             return p
     except OSError as exc:raise ValueError('Unsafe artifact directory') from exc
 
-def read_snapshot(root,name,limit,*,digest=None,size=None,identity=None):
+@contextmanager
+def open_source(root,name):
+    """Hold verified parent directories open while reading the source."""
     tokens=parts(name)
+    import engineering_execution as ex
+    with _directory(root,tokens[:-1]) as (path,dirfd):
+        fd=(ex.open_windows_artifact(path/tokens[-1]) if dirfd is None else
+            os.open(tokens[-1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=dirfd))
+        # The outer scope owns the descriptor even if stream construction
+        # fails. closefd=False prevents the stream from also closing it.
+        try:
+            with os.fdopen(fd,'rb',closefd=False) as source:
+                yield source
+        finally:
+            os.close(fd)
+
+def read_snapshot(root,name,limit,*,digest=None,size=None,identity=None):
     if type(limit) is not int or limit<0:raise ValueError('Invalid artifact limit')
     import engineering_execution as ex
     try:
-        with _directory(root,tokens[:-1]) as (path,dirfd):
-            fd=(ex.open_windows_artifact(path/tokens[-1]) if dirfd is None else
-                os.open(tokens[-1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=dirfd))
-            with os.fdopen(fd,'rb') as source:
-                before=os.fstat(source.fileno())
-                if (not stat.S_ISREG(before.st_mode) or before.st_nlink!=1 or before.st_size>limit
-                        or identity is not None and (before.st_dev,before.st_ino)!=identity):
-                    raise ValueError('Artifact type or size rejected')
-                raw=source.read(limit+1)
-                after=os.fstat(source.fileno())
+        with open_source(root,name) as source:
+            before=os.fstat(source.fileno())
+            if (not stat.S_ISREG(before.st_mode) or before.st_nlink!=1 or before.st_size>limit
+                    or identity is not None and (before.st_dev,before.st_ino)!=identity):
+                raise ValueError('Artifact type or size rejected')
+            raw=source.read(limit+1)
+            after=os.fstat(source.fileno())
             if (len(raw)>limit or len(raw)!=before.st_size or before.st_size!=after.st_size
                     or before.st_mtime_ns!=after.st_mtime_ns or before.st_ino!=after.st_ino or after.st_nlink!=1
                     or identity is not None and (before.st_dev!=after.st_dev or before.st_ctime_ns!=after.st_ctime_ns)):

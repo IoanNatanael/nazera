@@ -106,3 +106,6 @@ B–L nu sunt documentate în copia disponibilă a LL-002; nu se completează pr
 
 ## Index probator NZ-224 — Rev. 0.9, 23.12.2026
 LL-002-Rev0.9.md consolidează cele 15 lecții existente; Rev0.8 conservată. INC-006 contracte S/T/R/Z/V; INC-007 integritate S/T/Z; INC-008 transport A/N/R/W; INC-009 harness O/W. Dosare și surse în INCIDENT_REGISTER.md Rev.0.3; recomandări PCR-002/003/004/006 actualizate probator, PROPOSED. Fără schimbări P1–P14 sau alocări B–L. NZ193 persistat o singură dată ca episod, nu lecție nouă.
+
+## Index NZ-238 — Rev. 0.10, 23.12.2026
+LL-002-Rev0.10.md extinde A/M–Z existente (15 lecții, P1–P14 neschimbate). INC-006 refresh/rol/capabilitate; INC-007 referință fără cauză nouă; INC-008 dovadă livrare; INC-009 corpus/schema. Relocarea Git este probă pozitivă transversală M/N/W, nu incident nou. Registru Rev0.4, recomandări Rev0.10 PROPOSED. Reviziile anterioare conservate.

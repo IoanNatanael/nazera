@@ -168,3 +168,13 @@ Toate măsurile rămân PROPOSED; nu autorizează implementare sau schimbare roa
 | 002/004 | PC/NEXUS la recuperare | Corelare original/attempt/ACK; zero replay/duplicate; măsoară întârzierea și intervenția; arhivare distinctă de ACK. |
 | 004 | Evaluator/PC la calificare | Preflight guard/Node, negative controls, oracole intacte, FAIL/ERROR/NOT_RUN distincte, campanie cumulativă exactă autorizată; fără PASS agregat artificial. |
 Costuri observate calitativ: reemitere, intervenții și întârziere; fără estimări inventate. Reutilizează mecanismele existente, fără infrastructură nouă implicită.
+
+## Consolidare NZ-238 — Rev. 0.10, 23.12.2026
+Controale PROPOSED, fără mandat de implementare. Dovezi și limite în registru NZ-238.
+| PCR | Responsabil / etapă | Verificare minimă |
+|---|---|---|
+| 002/003/006 | PC înainte de dispatch | Rol, TEXT/CLI/engineering, mount-uri, refresh autorizat și pin exact; refuz fără efect; cotă locală distinctă de remote. |
+| 004/006 | PC înainte/după relocare | Topologie Git, autoritate explicită, HEAD/status/registru worktree și hashuri neschimbate unde aplicabil, jurnal reversibil, canonice intacte. |
+| 002/004 | PC la acceptare | Branch-only distinct de 40/40 artefacte verificate; zero livrare nu dovedește connector defect; reatribuire legitimă. |
+| 004 | Reviewer/evaluator | Verifică shortcut metadata/label, remedii, poziții/lexic, suport și split leakage; loader exact și gold separat; fără calificare model implicită. |
+| 004 | Executor înainte de suită | Schema/arity INSERT, campanii distincte, synthetic vs REAL; zero agregare artificială. |

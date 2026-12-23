@@ -15,6 +15,7 @@ _GET={
     '/api/autonomous/options','/api/autonomous','/api/missions',
 }
 _POST={
+    '/api/security/pair',
     '/api/security/emergency-stop','/api/security/revoke','/api/security/crossref-approve',
     '/api/ecosystem/register','/api/ecosystem/safety','/api/ecosystem/authorize',
     '/api/ecosystem/call','/api/ecosystem/benchmark','/api/ecosystem/memory/add',
@@ -75,4 +76,4 @@ def parse(method,target):
     elif path not in (_GET if method=='GET' else _POST) and not any(
             re.fullmatch(pattern,path) for pattern in (_DYNAMIC_GET if method=='GET' else _DYNAMIC_POST)):
         raise ValueError('Unsupported route')
-    return Route(path,tuple(path[1:].split('/')),path.startswith('/api/') and path!='/api/health',artifact,reserve)
+    return Route(path,tuple(path[1:].split('/')),path.startswith('/api/') and path not in ('/api/health','/api/security/pair'),artifact,reserve)

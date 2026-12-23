@@ -1,8 +1,25 @@
 const identity = document.documentElement.dataset;
-const $=id=>document.getElementById(id); const token=document.querySelector('meta[name=studio-token]').content; let selected=null, providers={}, polling=false;
+const $=id=>document.getElementById(id); let token=null, pairingBusy=false, pairingInvalid=false; let selected=null, providers={}, polling=false;
 const labels={planning:'Planificare',approval:'Așteaptă aprobarea',running:'În execuție',done:'Finalizat',failed:'Eșuat',interrupted:'Întrerupt',pending:'În așteptare',waiting:'Așteaptă ChatGPT'};
-async function downloadFile(path,name){let r=await fetch(path,{headers:{'X-Studio-Token':token}});if(r.status===503)throw Error('Server local ocupat; reîncearcă manual.');if(!r.ok){let j=await r.json();throw Error(j.error||'Export blocat')}let blob=await r.blob();let href=URL.createObjectURL(blob);let a=document.createElement('a');a.href=href;a.download=name||'export';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),1000)}
-async function api(path,body,signal){let r=await fetch(path,body===undefined?{signal,headers:{'X-Studio-Token':token}}:{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Token':token},body:JSON.stringify(body)});if(r.status===503)throw Error('Server local ocupat; reîncearcă manual.');let j=await r.json();if(!r.ok)throw Error(j.error);return j}
+async function downloadFile(path,name){const current=requireSession();let r=await fetch(path,{headers:{'X-Studio-Token':current},cache:'no-store'});if(current!==token)throw Error('Sesiune închisă');if(r.status===503)throw Error('Server local ocupat; reîncearcă manual.');if(!r.ok){let j=await r.json();checkSessionResponse(r,j,current);throw Error(j.error||'Export blocat')}let blob=await r.blob();if(current!==token)throw Error('Sesiune închisă');let href=URL.createObjectURL(blob);let a=document.createElement('a');a.href=href;a.download=name||'export';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),1000)}
+function requireSession(){if(!token)throw Error('LOCKED · asociere necesară');return token}
+function lockSession(){
+  token=null;pairingInvalid=true;cancelObservation();
+  for(const node of document.querySelectorAll('body > aside, body > main')){node.inert=true;node.hidden=true}
+  $('pairing-panel').hidden=false;$('pairing-form').hidden=true;
+  $('pairing-status').textContent='LOCKED · sesiune invalidă sau refuzată. Reîncarcă pagina și cere un cod nou. Nu se retrimite STOP.';
+}
+function checkSessionResponse(r,j,current){
+  if(current!==token)throw Error('Sesiune închisă');
+  if(r.status===403){lockSession();throw Error('Sesiune invalidă')}
+}
+async function api(path,body,signal){
+  const current=requireSession();
+  let r=await fetch(path,body===undefined?{signal,cache:'no-store',headers:{'X-Studio-Token':current}}:{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-Studio-Token':current},body:JSON.stringify(body)});
+  if(current!==token)throw Error('Sesiune închisă');
+  if(r.status===503)throw Error('Server local ocupat; reîncearcă manual.');
+  let j=await r.json();checkSessionResponse(r,j,current);if(!r.ok)throw Error(j.error);return j
+}
 function err(e){$('error').textContent=e.message;$('error').hidden=false;setTimeout(()=>$('error').hidden=true,7000)}
 function el(tag,txt,cls){let a=document.createElement(tag);if(txt!==undefined)a.textContent=txt;if(cls)a.className=cls;return a}
 function entry(parent,title,sub,status){let r=el('div',undefined,'entry'),l=el('div');l.append(el('div',title));if(sub)l.append(el('small',sub));r.append(l);if(status)r.append(el('span',labels[status]||status,'state '+status));parent.append(r);return r}
@@ -35,7 +52,7 @@ function compose(){$('advisor').checked=false;hideAgent();$('ecosystem').hidden=
 async function refreshMissions(){let ms=await api('/api/missions');$('missions').replaceChildren();for(let m of ms){let b=el('button',shortTitle(m),'navitem'+(selected===m.id?' active':''));b.title=shortTitle(m);b.onclick=()=>openMission(m.id).catch(err);$('missions').append(b)}}
 async function openMission(id){hideAgent();$('ecosystem').hidden=true;$('intelligence').hidden=true;if(selected!==id){$('manual').hidden=true;manualTask=null;}selected=id;$('compose').hidden=true;$('detail').hidden=false;await render(id);await refreshMissions()}
 async function render(id){let m=await api('/api/missions/'+id);if(selected!==id)return;$('external').hidden=true;activeMission=m;$('datasets').hidden=!['approval','failed','interrupted'].includes(m.status);$('mission-config').hidden=!['approval','failed','interrupted','waiting'].includes(m.status);if(configMission!==id){configMission=id;$('mission-profile').value=m.profile||'balanced';$('mission-budget').value=m.budget||60;$('mission-model-refresh').checked=false;}$('mission-models').textContent='Modele autorizate la creare: '+(m.models||[]).join(', ');$('mode').textContent=m.mode==='demo'?'DEMO · DATE SINTETICE · FĂRĂ AI':'MISIUNE LIVE · '+identity.agent;$('title').textContent=shortTitle(m);if($('goal-full').textContent!==m.goal)$('goal-full').textContent=m.goal;$('status').textContent=labels[m.status]||m.status;let n=m.tasks.filter(t=>t.status==='done').length;$('bar').style.width=(m.tasks.length?n/m.tasks.length*100:0)+'%';$('count').textContent=n+' / '+m.tasks.length+' sarcini';$('approve').hidden=m.status!=='approval';$('retry').hidden=!['failed','interrupted'].includes(m.status)||!m.tasks.length;$('tasks').replaceChildren();for(let t of m.tasks){let r=entry($('tasks'),t.title,t.provider+(t.actual_model?' / '+t.actual_model:'')+' · '+(t.deps.length?'După: '+t.deps.join(', '):'Independentă')+(t.error?'\n'+t.error:''),t.status);if(t.status==='waiting'&&m.status==='waiting'){let b=el('button','Deschide sarcina');b.onclick=()=>openManual(id,t.id).catch(err);r.append(b)}if(t.provider==='python'&&t.status!=='done'&&['approval','failed','interrupted'].includes(m.status)){let b=el('button','Editează parametrii');b.onclick=()=>editParams(id,t);r.append(b)}if(['approval','failed','interrupted'].includes(m.status)){let d=el('details');d.append(el('summary','Vezi instrucțiunea'),el('small',t.prompt+(t.provider==='python'?'\n'+JSON.stringify(t.params,null,2):'')));r.firstChild.append(d)}}$('files').replaceChildren();for(let f of m.artifacts){let a=el('a',f);a.href='#';a.onclick=ev=>{ev.preventDefault();downloadFile('/api/missions/'+id+'/files/'+encodeURIComponent(f),f.split('/').pop()).catch(err)};let r=el('div',undefined,'entry');r.append(a);$('files').append(r)}if(!m.artifacts.length)$('files').append(el('p','Rezultatele vor apărea aici.','muted'));$('events').replaceChildren();for(let ev of [...m.events].reverse())entry($('events'),ev.time+' · '+ev.text)}
-$('new').onclick=compose;$('refresh').onclick=()=>refreshProviders().catch(err);$('example').onclick=()=>{$('goal').value='Evaluează energia eoliană aeriană între 100 m și 10 km. Calculează densitatea ISA și puterea brută pentru viteze ipotetice; separă datele reale de ipoteze și documentează limitele.';goalLength()};document.querySelectorAll('input[name=mode]').forEach(x=>x.onchange=()=>{$('advisor').checked=false;$('providerselect').hidden=x.value!=='live'});$('form').onsubmit=async ev=>{ev.preventDefault();let b=ev.submitter;b.disabled=true;try{let mode=document.querySelector('input[name=mode]:checked').value;if(mode==='live'&&!providers.ollama)throw Error('Pornește Ollama și descarcă modelul înainte de o misiune live.');let ps=[...$('checks').querySelectorAll('input:checked')].map(x=>x.value);let advisor=mode==='live'&&$('advisor').checked;if(advisor&&!ps.includes('gemini'))throw Error('Selectează Gemini pentru consilier.');$('advisor').checked=false;let m=await api('/api/missions',{goal:$('goal').value,mode,providers:ps,profile:document.querySelector('input[name=profile]:checked').value,advisor,advisor_confirmed:advisor,budget:Number($('budget').value)});await openMission(m.id)}catch(e){err(e)}finally{b.disabled=false}};for(let [id,action] of [['approve','start'],['retry','retry']])$(id).onclick=async()=>{let b=$(id);b.disabled=true;try{await api('/api/missions/'+selected+'/'+action,{});await render(selected)}catch(e){err(e)}finally{b.disabled=false}};refreshProviders().catch(err);refreshMissions().catch(err);setInterval(async()=>{if(polling||!selected)return;polling=true;try{await render(selected)}catch(e){err(e)}finally{polling=false}},1800);
+$('new').onclick=compose;$('refresh').onclick=()=>refreshProviders().catch(err);$('example').onclick=()=>{$('goal').value='Evaluează energia eoliană aeriană între 100 m și 10 km. Calculează densitatea ISA și puterea brută pentru viteze ipotetice; separă datele reale de ipoteze și documentează limitele.';goalLength()};document.querySelectorAll('input[name=mode]').forEach(x=>x.onchange=()=>{$('advisor').checked=false;$('providerselect').hidden=x.value!=='live'});$('form').onsubmit=async ev=>{ev.preventDefault();let b=ev.submitter;b.disabled=true;try{let mode=document.querySelector('input[name=mode]:checked').value;if(mode==='live'&&!providers.ollama)throw Error('Pornește Ollama și descarcă modelul înainte de o misiune live.');let ps=[...$('checks').querySelectorAll('input:checked')].map(x=>x.value);let advisor=mode==='live'&&$('advisor').checked;if(advisor&&!ps.includes('gemini'))throw Error('Selectează Gemini pentru consilier.');$('advisor').checked=false;let m=await api('/api/missions',{goal:$('goal').value,mode,providers:ps,profile:document.querySelector('input[name=profile]:checked').value,advisor,advisor_confirmed:advisor,budget:Number($('budget').value)});await openMission(m.id)}catch(e){err(e)}finally{b.disabled=false}};for(let [id,action] of [['approve','start'],['retry','retry']])$(id).onclick=async()=>{let b=$(id);b.disabled=true;try{await api('/api/missions/'+selected+'/'+action,{});await render(selected)}catch(e){err(e)}finally{b.disabled=false}};setInterval(async()=>{if(!token||polling||!selected)return;polling=true;try{await render(selected)}catch(e){err(e)}finally{polling=false}},1800);
 
 $('dataset-add').onclick=async()=>{let b=$('dataset-add'),f=$('dataset-file').files[0],id=selected;if(!f||!id)return;if(f.size>8*1024*1024){err(Error('Maximum 8 MiB'));return;}b.disabled=true;try{let content=await new Promise((resolve,reject)=>{let r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=()=>reject(Error('Fișierul nu poate fi citit'));r.readAsDataURL(f)});await api('/api/missions/'+id+'/dataset',{name:f.name,content});$('dataset-file').value='';await render(id)}catch(e){err(e)}finally{b.disabled=false}};
 
@@ -358,7 +375,7 @@ $('agent-pause').onclick=async()=>{
   try{await api('/api/autonomous/'+m.id+'/pause',{});await agentRender(m.id)}catch(e){err(e)}
   finally{agentBusy=false;$('agent-pause').disabled=false}
 };
-setInterval(async()=>{if(agentPolling||!agentSelected||$('autonomous').hidden)return;agentPolling=true;try{await agentRender(agentSelected)}catch(e){err(e)}finally{agentPolling=false}},1800);
+setInterval(async()=>{if(!token||agentPolling||!agentSelected||$('autonomous').hidden)return;agentPolling=true;try{await agentRender(agentSelected)}catch(e){err(e)}finally{agentPolling=false}},1800);
 agentMode();
 
 for(const link of document.querySelectorAll('a[href^="/api/intelligence/export/"]')){let path=link.getAttribute('href');link.onclick=ev=>{ev.preventDefault();downloadFile(path,'nazera-benchmark.'+(path.endsWith('/blind')?'blind.json':path.split('/').pop())).catch(err)}}
@@ -423,10 +440,9 @@ $('emergency-stop').onclick=async()=>{
     const r=await api('/api/security/emergency-stop',{})
     if(r.state!=='STOP_REQUESTED')throw Error('STOP neconfirmat')
     await observeStop(true)
-  }catch(e){button.disabled=false;err(e)}
+  }catch(e){button.disabled=true;if(token)observeStop(true);err(e)}
   finally{stopPending=false}
 }
-observeStop(false)
 // End STOP status observation
 
 // Explicit operator approval of the text shown, not execution or a generic grant.
@@ -441,3 +457,26 @@ $('crossref-approve-form').onsubmit=async ev=>{
         $('crossref-query').value='';
     }catch(e){err(e)}finally{b.disabled=false}
 };
+
+// Pairing is the sole unauthenticated UI request; no storage or automatic retries.
+$('pairing-form').onsubmit=async ev=>{
+  ev.preventDefault();if(pairingBusy||token||pairingInvalid)return;
+  const input=$('pairing-code'),button=$('pairing-submit');
+  let code=input.value;input.value='';
+  pairingBusy=true;button.disabled=true;
+  try{
+    if(!/^[A-Za-z0-9_-]{22}$/.test(code))throw Error('Invalid');
+    const r=await fetch('/api/security/pair',{method:'POST',cache:'no-store',credentials:'omit',
+      redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})});
+    const result=await r.json();
+    if(!r.ok||!result||Object.keys(result).length!==1||typeof result.token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(result.token))throw Error('Rejected');
+    if(pairingInvalid)throw Error('Closed');
+    token=result.token;$('pairing-panel').hidden=true;
+    for(const node of document.querySelectorAll('body > aside, body > main')){node.inert=false;node.hidden=false}
+    refreshProviders().catch(err);refreshMissions().catch(err);observeStop(false);
+  }catch{
+    $('pairing-status').textContent='Asociere nereușită sau răspuns pierdut. Cere manual un cod nou în consolă.';
+  }finally{code='';pairingBusy=false;button.disabled=false}
+};
+window.addEventListener('pagehide',()=>{token=null;pairingInvalid=true;cancelObservation()});
+window.addEventListener('pageshow',event=>{if(event.persisted)lockSession()});

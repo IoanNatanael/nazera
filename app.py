@@ -34,8 +34,141 @@ from identity import (
     RELEASE, SLOGAN, STARTUP_TITLE, USER_AGENT, VERSION,
 )
 
-TOKEN=secrets.token_urlsafe(24)
-export_guard.register_secret(TOKEN)
+# Volatile operator session. No bootstrap credential, no persisted token.
+_session_token=None
+_pair_lock=threading.Lock()
+_pair_pending=None
+PAIR_PATH='/api/security/pair'
+PAIR_PREFIX=b'POST /api/security/pair '
+PAIR_TTL=120.0
+PAIR_ATTEMPTS=5
+
+
+def _valid_token(value):
+    # Snapshot admission: rotation cannot undo already admitted ordinary work.
+    token=_session_token
+    return (token is not None and type(value) is str and value.isascii()
+            and len(value)<=128 and secrets.compare_digest(value,token))
+
+
+def _header_token(headers):
+    values=headers.get_all('X-Studio-Token',[])
+    return values[0] if len(values)==1 else ''
+
+
+def _issue_pair():
+    global _pair_pending
+    with _pair_lock:
+        if _closing:return None
+        _pair_pending=None
+        code=secrets.token_urlsafe(16)  # 128 random bits, 22 ASCII characters
+        export_guard.register_secret(code)
+        if _closing:return None
+        _pair_pending=(code,time.monotonic()+PAIR_TTL,PAIR_ATTEMPTS)
+        return code
+
+
+def _consume_pair(code,deadline):
+    global _pair_pending,_session_token
+    if not _pair_lock.acquire(timeout=_remaining(deadline)):
+        raise TimeoutError
+    try:
+        if _closing or _pair_pending is None:return None
+        expected,expires,tries=_pair_pending
+        if time.monotonic()>=expires:
+            _pair_pending=None;return None
+        # Attempts are shared across all clients, not per source address.
+        tries-=1
+        match=(type(code) is str and code.isascii() and len(code)==22
+               and secrets.compare_digest(code,expected))
+        _pair_pending=None if match or tries<=0 else (expected,expires,tries)
+        if not match:return None
+        token=secrets.token_urlsafe(32)
+        export_guard.register_secret(token)
+        # No I/O, export registry or pairing lock acquisition inside STOP's fence.
+        if not _stop_admission.acquire(timeout=_remaining(deadline)):
+            raise TimeoutError
+        try:
+            if _closing or time.monotonic()>=min(expires,deadline):return None
+            _session_token=token
+            return token
+        finally:_stop_admission.release()
+    finally:_pair_lock.release()
+
+
+class _ConsolePort:
+    """Raw terminal descriptors avoid buffered stream locks at interpreter exit."""
+    def __init__(self,stdin,stdout):
+        self.input=stdin.fileno();self.output=stdout.fileno()
+        self.stdin=stdin;self.stdout=stdout
+
+    def interactive(self):
+        return (self.stdin.isatty() and self.stdout.isatty()
+                and os.isatty(self.input) and os.isatty(self.output))
+
+    def read(self):
+        # Poll rather than use a buffered blocking readline. Neither OS poll
+        # nor console write has a physical hard-deadline guarantee.
+        if os.name=='nt':
+            import msvcrt
+            if not msvcrt.kbhit():return None
+            char=msvcrt.getwch()
+            if char=='\r':return b'\n'
+            return char.encode('ascii') if char.isascii() else b'\xff'
+        import select
+        if not select.select([self.input],[],[],.1)[0]:return None
+        return os.read(self.input,1)
+
+    def publish(self,code):
+        raw=('Pairing code (120s, single use): '+code+'\n').encode('ascii')
+        if os.write(self.output,raw)!=len(raw):raise OSError
+
+
+def _console_pair_reader(port,done):
+    """One daemon, bounded command memory, never joined.
+    Raw terminal I/O may stall; no lock is held during it. Late reads are inert.
+    """
+    global _pair_pending
+    try:
+        if not port.interactive():return
+        line=bytearray();overlong=False
+        while not done.is_set() and not _closing:
+            part=port.read()
+            if done.is_set() or _closing:return
+            if part is None:
+                done.wait(.1);continue
+            if not part:return
+            if type(part) is not bytes or len(part)!=1:return
+            if part!=b'\n':
+                if len(line)<5:line.extend(part)
+                else:overlong=True
+                continue
+            command=not overlong and bytes(line) in (b'pair',b'pair\r')
+            line.clear();overlong=False
+            if not command:continue
+            if not port.interactive():return
+            code=_issue_pair()
+            if code is None:return
+            try:
+                if done.is_set() or _closing or not port.interactive():raise OSError
+                port.publish(code)
+            except Exception:
+                with _pair_lock:
+                    if _pair_pending and _pair_pending[0]==code:_pair_pending=None
+                return
+    except Exception:
+        # Never reflect terminal contents or exception arguments.
+        return
+
+
+def start_pair_console(stdin,stdout,done):
+    try:
+        port=_ConsolePort(stdin,stdout)
+        if not port.interactive():return False
+        threading.Thread(target=_console_pair_reader,args=(port,done),daemon=True).start()
+        return True
+    except Exception:return False
+
 MISSION_GATE=threading.RLock()
 PAGE_CSP="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 DOWNLOAD_CSP="sandbox; default-src 'none'; frame-ancestors 'none'"
@@ -53,7 +186,6 @@ def check_agent_idle():
 def render_index():
     page = (e.ROOT / 'static/index.html').read_text(encoding='utf-8')
     for key, value in {
-        'TOKEN': TOKEN,
         'PROJECT_NAME': PROJECT_NAME,
         'PROJECT_MARK': PROJECT_NAME[0],
         'AGENT_NAME': AGENT_NAME,
@@ -100,12 +232,14 @@ class _StopReader:
         if len(data)!=1:raise ValueError('Incomplete STOP request')
         return data
 
-    def prefix(self):
+    def prefix(self,ordinary=False):
         data=bytearray()
-        for expected in STOP_PREFIX:
-            part=self.byte();data.extend(part)
-            if part[0]!=expected:break
-        return bytes(data)
+        prefixes=(STOP_PREFIX,PAIR_PREFIX) if ordinary else (STOP_PREFIX,)
+        while True:
+            data.extend(self.byte())
+            current=bytes(data)
+            if current in prefixes or not any(p.startswith(current) for p in prefixes):
+                return current
 
     def line(self,limit,prefix=b''):
         data=bytearray(prefix)
@@ -121,7 +255,7 @@ class _StopReader:
 
 def _stop_reply(request,deadline,status,body):
     # Fixed trusted response only; no reflection, no DB/credential/export lookup.
-    reasons={202:'Accepted',400:'Bad Request',403:'Forbidden',503:'Service Unavailable'}
+    reasons={200:'OK',202:'Accepted',400:'Bad Request',403:'Forbidden',503:'Service Unavailable'}
     raw=json.dumps(body,ensure_ascii=True,separators=(',',':')).encode('ascii')
     header=(f'HTTP/1.1 {status} {reasons[status]}\r\nConnection: close\r\n'
             f'Content-Length: {len(raw)}\r\nContent-Type: application/json; charset=utf-8\r\n'
@@ -158,7 +292,7 @@ def _stop_exchange(reader,prefix):
             if key in seen:raise ValueError('Duplicate STOP header')
             seen.add(key);headers[key]=value.decode('ascii').strip(' \t')
         _guard_headers(headers)
-        if not secrets.compare_digest(headers.get('X-Studio-Token',''),TOKEN):
+        if not _valid_token(_header_token(headers)):
             status=403;body={'error':'Token invalid'}
         else:
             lengths=headers.get_all('Content-Length',[])
@@ -183,14 +317,65 @@ def _stop_exchange(reader,prefix):
                 if _closing:
                     status,body=503,{'error':'Server closing'}
                 else:
-                    body=authority.request_emergency_stop()
-                    status=202
+                    if not _valid_token(_header_token(headers)):
+                        status,body=403,{'error':'Token invalid'}
+                    else:
+                        body=authority.request_emergency_stop()
+                        status=202
             finally:
                 _stop_admission.release()
     except (TimeoutError,OSError):
         return
     except (ValueError,TypeError,UnicodeError,RecursionError):
         pass
+    try:_stop_reply(reader.request,reader.deadline,status,body)
+    except OSError:pass
+
+    
+
+def _pair_exchange(reader,prefix):
+    """Only on the ordinary slot, exact canonical target and bounded framing."""
+    status,body=400,{'error':'Pairing rejected'}
+    try:
+        if prefix!=PAIR_PREFIX or reader.line(STOP_LINE_LIMIT,prefix) not in (
+                PAIR_PREFIX+b'HTTP/1.0\r\n',PAIR_PREFIX+b'HTTP/1.1\r\n'):
+            raise ValueError
+        if parse_route('POST',PAIR_PATH).private:raise ValueError
+        headers=Message();seen=set();total=0
+        while True:
+            raw=reader.line(STOP_HEADER_LIMIT-total);total+=len(raw)
+            if raw==b'\r\n':break
+            name,sep,value=raw[:-2].partition(b':')
+            if (not sep or not re.fullmatch(rb"[!#$%&'*+.^_\x60|~0-9A-Za-z-]+",name)
+                    or any(c<32 and c!=9 or c>126 for c in value)):
+                raise ValueError
+            key=name.decode('ascii').lower()
+            if key in seen:raise ValueError
+            seen.add(key);headers[key]=value.decode('ascii').strip(' \t')
+        _guard_headers(headers)
+        if headers.get('Origin')!='http://'+headers['Host']:
+            raise ValueError
+        lengths=headers.get_all('Content-Length',[])
+        if (len(lengths)!=1 or not lengths[0].isascii() or not lengths[0].isdigit()
+                or len(lengths[0])>9 or seen & {'transfer-encoding','expect','x-studio-token','cookie'}
+                or headers.get_content_type()!='application/json'):
+            raise ValueError
+        count=int(lengths[0])
+        if not 2<=count<=STOP_BODY_LIMIT:raise ValueError
+        def unique(pairs):
+            obj={}
+            for k,v in pairs:
+                if k in obj:raise ValueError
+                obj[k]=v
+            return obj
+        def reject(value):raise ValueError
+        obj=json.loads(reader.body(count).decode('utf-8'),object_pairs_hook=unique,parse_constant=reject)
+        if type(obj) is not dict or set(obj)!={'code'} or type(obj['code']) is not str:raise ValueError
+        token=_consume_pair(obj['code'],reader.deadline)
+        status,body=(200,{'token':token}) if token else (403,{'error':'Pairing rejected'})
+    except (TimeoutError,OSError):return
+    except Exception:pass
+    # Deliberately dedicated fixed response only. No ordinary export bypass.
     try:_stop_reply(reader.request,reader.deadline,status,body)
     except OSError:pass
 
@@ -263,7 +448,11 @@ class Handler(BaseHTTPRequestHandler):
         # slot. Once the prefix diverges, retain the standard HTTP dispatch.
         reader=_StopReader(self.request,self.rfile.read,time.monotonic()+STOP_SECONDS)
         try:
-            prefix=reader.prefix()
+            prefix=reader.prefix(ordinary=True)
+            if prefix==PAIR_PREFIX:
+                self.close_connection=True
+                _pair_exchange(reader,prefix)
+                return
             if prefix==STOP_PREFIX:
                 self.close_connection=True
                 _stop_exchange(reader,prefix)
@@ -299,9 +488,8 @@ class Handler(BaseHTTPRequestHandler):
     def respond(self,status,data,mime='application/json; charset=utf-8',extra=None,csp=PAGE_CSP):
         if isinstance(data,(dict,list)): data=json.dumps(data,ensure_ascii=False).encode()
         if isinstance(data,str): data=data.encode()
-        # The HTML bootstrap intentionally carries the session token. All API
-        # bodies and downloads must be checked without changing artifact bytes.
-        if getattr(getattr(self,'route',None),'private',False) and not export_guard.permitted(data,extra=(TOKEN,)):
+        # Private responses remain under the existing export boundary.
+        if getattr(getattr(self,'route',None),'private',False) and not export_guard.permitted(data,extra=(_session_token,)):
             status=403;data=b'{"error":"Export blocat: credentiale cunoscute sau verificare indisponibila"}'
             mime='application/json; charset=utf-8';extra=None;csp=PAGE_CSP
         self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer')
@@ -310,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(data)
     def download(self,data,name,mime='application/octet-stream'):
         if isinstance(data,str):data=data.encode('utf-8')
-        if not export_guard.downloadable(name,data,extra=(TOKEN,)):
+        if not export_guard.downloadable(name,data,extra=(_session_token,)):
             return self.respond(403,{'error':'Export blocat: format opac sau verificare credențiale nereușită'})
         name=''.join(ch for ch in Path(name).name if ch.isprintable())
         safe=string.ascii_letters+string.digits+'._- '
@@ -322,7 +510,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             route=self.validated_route();self.guard();path=route.path;parts=list(route.parts)
-            if route.private and not secrets.compare_digest(self.headers.get('X-Studio-Token',''),TOKEN):return self.respond(403,{'error':'Token invalid'})
+            if route.private and not _valid_token(_header_token(self.headers)):return self.respond(403,{'error':'Token invalid'})
             if path=='/': return self.respond(200,render_index(),'text/html; charset=utf-8')
             if path in STATIC:return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),STATIC[path])
             if path=='/api/security/status':return self.respond(200,authority.status())
@@ -370,7 +558,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             route=self.validated_route();self.guard()
-            if not secrets.compare_digest(self.headers.get('X-Studio-Token',''),TOKEN): return self.respond(403,{'error':'Token invalid'})
+            if route.path==PAIR_PATH:return self.respond(400,{'error':'Pairing rejected'})
+            if not _valid_token(_header_token(self.headers)): return self.respond(403,{'error':'Token invalid'})
             lengths=self.headers.get_all('Content-Length',[])
             if len(lengths)!=1 or not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0])>9 or self.headers.get('Transfer-Encoding'):
                 raise ValueError('Invalid request framing')
@@ -513,6 +702,9 @@ if __name__=='__main__':
     done=threading.Event()
     watcher=threading.Thread(target=authority.watch_stop,args=(done,paths.workspace),daemon=True)
     watcher.start()
-    try: server.serve_forever()
+    try:
+        if not start_pair_console(sys.stdin,sys.stdout,done):
+            print('HOLD: asociere indisponibilă fără consolă interactivă.',flush=True)
+        server.serve_forever()
     except KeyboardInterrupt:authority.request_emergency_stop()
     finally:close_server(server,done,watcher)

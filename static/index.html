@@ -3,12 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="studio-token" content="__TOKEN__">
   <title>__PROJECT_NAME__ · __AGENT_NAME__</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <aside>
+  <section id="pairing-panel" aria-label="Asociere operator">
+    <h1>LOCKED · Asociere operator</h1>
+    <p>În consola interactivă NAZERA tastează pair, apoi introdu codul afișat. Codul este temporar și de unică folosință. După reload, închiderea browserului sau restart, cere un cod nou. Fără consolă interactivă: HOLD.</p>
+    <form id="pairing-form" autocomplete="off"><label>Cod temporar <input id="pairing-code" type="password" maxlength="22" required autocomplete="off" spellcheck="false"></label><button id="pairing-submit" type="submit">Asociază</button></form>
+    <p id="pairing-status" role="status"></p>
+  </section>
+  <aside inert hidden>
     <div class="brand">
       <span class="mark" aria-hidden="true">__PROJECT_MARK__</span>
       <div>
@@ -29,7 +34,7 @@
     <nav id="missions" aria-label="Misiuni"></nav>
     <div class="bottom"><span class="dot"></span> Server local <small>127.0.0.1</small></div>
   </aside>
-  <main>
+  <main inert hidden>
     <header>
       <span>Spațiu de lucru</span>
       <span class="active-agent"><span class="dot" aria-hidden="true"></span> <span id="security-state" role="status">Verificare autoritate</span> <button id="emergency-stop" type="button" class="quiet">Oprire de urgență</button></span>

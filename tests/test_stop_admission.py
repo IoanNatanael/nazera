@@ -66,8 +66,9 @@ class StopAdmission(unittest.TestCase):
         with conn() as db:
             db.execute('BEGIN IMMEDIATE');sc.SecurityControl.in_transaction(db,install=True)
         sys.modules.pop('app',None)
-        with patch('secrets.token_urlsafe',return_value='synthetic-stop-token'):
-            self.app=importlib.import_module('app')
+        self.app=importlib.import_module('app')
+        # Same authenticated fixture principal, now explicitly provisioned in memory.
+        self.app._session_token='synthetic-stop-token'
         p=patch.object(self.app.time,'monotonic',self.clock);p.start();self.addCleanup(p.stop)
         self.server=self.app.LocalServer.__new__(self.app.LocalServer)
         self.server._request_slots=threading.BoundedSemaphore(self.app.MAX_HTTP_WORKERS)

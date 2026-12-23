@@ -236,27 +236,179 @@ class _TLSHandler(HTTPSHandler):
         return self.do_open(factory,request,context=self._context)
 
 class _BoundedResponse:
+    """Only expose bytes after the complete explicitly framed body is verified.
+
+    Product callers consume finite JSON, including read1 loops that collect the
+    final JSON before interpreting it. No prefix is a successful read(n).
+    """
     def __init__(self,response,deadline):
-        self._response=response;self._deadline=deadline;self._remaining=_MAX_RESPONSE
-    def __getattr__(self,name):
-        return getattr(self._response,name)
+        self._response=response;self._deadline=deadline
+        self._data=None;self._offset=0;self._closed=False;self._failed=False
+
+    @property
+    def headers(self):return self._response.headers
+
+    @property
+    def status(self):return self._response.status
+
     def __enter__(self):return self
-    def __exit__(self,*args):self._response.close()
-    def read1(self,n=-1):
+
+    def __exit__(self,*args):self.close()
+
+    def close(self):
+        if not self._closed:
+            self._closed=True
+            self._data=None
+            self._response.close()
+
+    def _abort(self):
+        self._failed=True
+        try:self.close()
+        except Exception:pass  # retain failure; never retry the response
+
+    def _guard(self):
         import execution_authority as authority
+        if self._closed or self._failed:raise SecurityDenied('response_unavailable')
         authority.recheck()
         if time.monotonic()>=self._deadline:raise TimeoutError('response_deadline')
-        chunk=self._response.read1(min(65536,self._remaining+1,n if n>=0 else 65536))
-        self._remaining-=len(chunk)
-        if self._remaining<0:raise SecurityDenied('response_size_limit')
-        return chunk
+
+    def _read_checked(self,reader,count):
+        self._guard()
+        value=reader(count)
+        self._guard()
+        if type(value) is not bytes or len(value)>count:
+            raise SecurityDenied('response_framing_denied')
+        return value
+
+    def _exact(self,reader,size,output):
+        # A partial successful read is legitimate; an early empty read is not.
+        remaining=size
+        while remaining:
+            value=self._read_checked(reader,min(remaining,65536))
+            if not value:raise SecurityDenied('response_truncated')
+            output.extend(value)
+            remaining-=len(value)
+
+    def _chunked(self,limit):
+        # The inventory reader is deliberately unchanged. Its 1 MiB cap and
+        # unfenced local metadata reads cannot be reused for common responses.
+        # Read raw chunk delimiters: HTTPResponse.read/read1 normalize them
+        # and may swallow a truncated trailer as EOF.
+        stream=getattr(self._response,'fp',None)
+        reader=getattr(stream,'read1',None)
+        if not callable(reader):reader=getattr(stream,'read',None)
+        readline=getattr(stream,'readline',None)
+        if not callable(reader) or not callable(readline):
+            raise SecurityDenied('response_framing_denied')
+        raw=bytearray()
+        framing=0
+
+        def line():
+            nonlocal framing
+            value=self._read_checked(readline,_MAX_CHUNK_FRAMING-framing+1)
+            framing+=len(value)
+            if framing>_MAX_CHUNK_FRAMING:raise SecurityDenied('response_framing_limit')
+            if not value.endswith(b'\r\n'):raise SecurityDenied('response_framing_denied')
+            return value[:-2]
+
+        while True:
+            size_line=line()
+            # As with local inventory, only plain hex sizes are supported;
+            # extensions/ambiguous whitespace fail closed.
+            if (not size_line or len(size_line)>16
+                    or any(c not in b'0123456789abcdefABCDEF' for c in size_line)):
+                raise SecurityDenied('response_framing_denied')
+            size=int(size_line,16)
+            if size==0:
+                trailers=set()
+                while True:
+                    trailer=line()
+                    if not trailer:return bytes(raw)
+                    name,sep,value=trailer.partition(b':')
+                    key=name.lower()
+                    if (not sep or not name
+                            or any(c not in b"!#$%&'*+-.^_\x60|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" for c in name)
+                            or any(c<32 and c!=9 or c==127 for c in value)
+                            or key in trailers or key in (b'content-length',b'transfer-encoding',b'trailer',b'host')):
+                        raise SecurityDenied('response_framing_denied')
+                    trailers.add(key)
+            if len(raw)+size>limit:raise SecurityDenied('response_size_limit')
+            self._exact(reader,size,raw)
+            framing+=2
+            if framing>_MAX_CHUNK_FRAMING:raise SecurityDenied('response_framing_limit')
+            delimiter=bytearray()
+            self._exact(reader,2,delimiter)
+            if delimiter!=b'\r\n':raise SecurityDenied('response_framing_denied')
+
+    def _load(self,limit):
+        self._guard()
+        if self._data is not None:return
+        headers=getattr(self._response,'headers',None)
+        get_all=getattr(headers,'get_all',None)
+        if not callable(get_all) or getattr(headers,'defects',()):
+            raise SecurityDenied('response_framing_denied')
+        lengths=get_all('Content-Length',[])
+        encodings=get_all('Transfer-Encoding',[])
+        if (type(lengths) is not list or type(encodings) is not list
+                or len(lengths)>1 or len(encodings)>1 or (lengths and encodings)):
+            raise SecurityDenied('response_framing_denied')
+        if lengths:
+            value=lengths[0]
+            if (type(value) is not str or len(value)>20 or not value.isascii()
+                    or not value.isdecimal()):
+                raise SecurityDenied('response_framing_denied')
+            expected=int(value)
+            if expected>limit:raise SecurityDenied('response_size_limit')
+            # Header and HTTPResponse's parsed state must agree.
+            if getattr(self._response,'chunked',None) is not False or getattr(self._response,'length',None)!=expected:
+                raise SecurityDenied('response_framing_denied')
+            raw=bytearray()
+            self._exact(self._response.read1,expected,raw)
+            if self._response.length!=0:raise SecurityDenied('response_truncated')
+            data=bytes(raw)
+        elif encodings:
+            value=encodings[0]
+            if (type(value) is not str or value.strip().lower()!='chunked'
+                    or getattr(self._response,'chunked',None) is not True
+                    or getattr(self._response,'length',0) is not None
+                    or getattr(self._response,'chunk_left',0) is not None):
+                raise SecurityDenied('response_framing_denied')
+            data=self._chunked(limit)
+        else:
+            # Close-delimited EOF is not evidence that the sender completed.
+            raise SecurityDenied('response_framing_denied')
+        self._guard()
+        self._data=data
+
+    def read1(self,n=-1):
+        try:
+            if type(n) is not int or n==0:raise SecurityDenied('response_read_size_denied')
+            self._load(_MAX_RESPONSE)
+            count=min(65536,n if n>0 else 65536)
+            data=self._data[self._offset:self._offset+count]
+            self._guard()
+            self._offset+=len(data)
+            return data
+        except BaseException:
+            self._abort()
+            raise
+
     def read(self,n=-1):
-        result=bytearray()
-        while n<0 or len(result)<n:
-            chunk=self.read1(65536 if n<0 else min(65536,n-len(result)))
-            if not chunk:break
-            result.extend(chunk)
-        return bytes(result)
+        try:
+            if type(n) is not int:raise SecurityDenied('response_read_size_denied')
+            # For these finite JSON consumers n is an upper bound, not a
+            # request to return a potentially valid-looking partial JSON.
+            limit=_MAX_RESPONSE if n<0 else min(n,_MAX_RESPONSE)
+            self._load(limit)
+            if len(self._data)-self._offset>limit:raise SecurityDenied('response_size_limit')
+            data=self._data[self._offset:]
+            self._guard()
+            self._offset=len(self._data)
+            return data
+        except BaseException:
+            self._abort()
+            raise
+
 
 def urlopen(request,timeout=120):
     import execution_authority as authority

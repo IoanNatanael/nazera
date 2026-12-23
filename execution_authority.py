@@ -521,6 +521,8 @@ def classic_call(mid,kind,args,callback,route="",*,task=None,source_binding=None
                 or matches[0].get("classic_uncertain")):
             raise SecurityDenied("classic_task_not_authorized")
         saved=matches[0]
+        if "manual_input" in saved or "manual_input_digest" in saved:
+            raise SecurityDenied("classic_input_not_leaf")
         provider=saved["provider"]
         if not ((provider=="ollama" and kind=="local_model" and route=="local")
                 or (provider=="gemini" and kind=="delegate" and route.startswith("gemini:"))

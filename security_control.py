@@ -336,6 +336,24 @@ def classic_prefix(task,attempt,execution):
     return "classic-results/"+task+"/"+attempt+"/"+execution
 
 
+def classic_input_path(mid,tid,attempt):
+    import re
+    if (not _result_hex(mid,12) or type(tid) is not str or not re.fullmatch(r"[a-z0-9_-]{1,24}",tid)
+            or not _result_hex(attempt,32)):
+        raise SecurityDenied("classic_input_identity")
+    return f"classic-inputs/{mid}/{tid}/{attempt}.txt"
+
+
+def validate_classic_input(row):
+    if (type(row) is not dict or set(row)!={"type","mission_id","task_id","attempt","task_sha256",
+            "path","size","sha256","dev","ino"} or row["type"]!="INPUT_ONLY"
+            or row["path"]!=classic_input_path(row["mission_id"],row["task_id"],row["attempt"])
+            or not _integer(row["size"],1,1200000) or not _integer(row["dev"],0,2**64-1)
+            or not _integer(row["ino"],1,2**128-1)
+            or not all(_result_hex(row[k],64) for k in ("sha256","task_sha256"))):
+        raise SecurityDenied("classic_input_hold")
+
+
 def validate_classic_sources(binding):
     """Bounded exact ordered direct-source witness, not a standalone grant."""
     if (type(binding) is not dict or set(binding)!={"sources","prompt_sha256"}
@@ -344,6 +362,17 @@ def validate_classic_sources(binding):
         raise SecurityDenied("classic_source_binding")
     seen=set()
     for item in binding["sources"]:
+        if type(item) is dict and "input" in item:
+            row=item["input"]
+            validate_classic_input(row)
+            if (set(item)!={"task_id","input","fragment_chars","fragment_size","fragment_sha256","rendered_sha256"}
+                    or item["task_id"]!=row["task_id"] or item["task_id"] in seen
+                    or not _integer(item["fragment_chars"],1,6000)
+                    or not _integer(item["fragment_size"],1,min(24000,row["size"]))
+                    or not all(_result_hex(item[k],64) for k in ("fragment_sha256","rendered_sha256"))):
+                raise SecurityDenied("classic_source_binding")
+            seen.add(item["task_id"])
+            continue
         if (type(item) is not dict or set(item)!={"task_id","attempt","execution_id","path",
                 "receipt_sha256","size","sha256","fragment_chars","fragment_size","fragment_sha256","rendered_sha256"}
                 or item["path"]!=classic_prefix(item["task_id"],item["attempt"],item["execution_id"])+"/result.md"

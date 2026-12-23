@@ -722,3 +722,118 @@ class ClassicProvenance(unittest.TestCase):
         self.assertEqual(files,sorted(str(p.relative_to(self.root)) for p in self.root.rglob('*') if p.is_file()))
         self.deny(lambda:self.e.read_artifact(self.mid,'report.md'))
         self.deny(lambda:self.e.read_artifact(self.mid,meta['name'].replace(self.mid,'f'*12)))
+
+    def _operator(self,text='manual data',admit=True):
+        a=self.replace_task('a','chatgpt')
+        a['status']='waiting'
+        b=self.m['tasks'][1]
+        b.update(deps=['a'],status='pending')
+        self.m['status']='waiting'
+        self.e.save(self.m)
+        self.m=self.e.submit_manual(self.mid,'a',text)
+        a,b=self.m['tasks']
+        if admit:
+            b['status']=self.m['status']='running'
+            self.e.save(self.m,admit=True)
+        return a,b
+
+    def test_i01_submit_input_only(self):
+        a,b=self._operator(admit=False)
+        self.assertEqual((a['status'],self.m['status']),('input_only','interrupted'))
+        self.assertEqual(self.e._input_bytes(self.m,a,self.root),b'manual data')
+        self.assertNotIn('classic_execution',a)
+        self.assertIsNone(a['artifact'])
+
+    def test_i02_leaf_spoof_legacy(self):
+        a,b=self._operator()
+        a.update(status='running',provider='gemini')
+        self.e.save(self.m)
+        self.deny(lambda:self.leaf(a))
+        a.pop('manual_input')
+        self.e.save(self.m)
+        self.deny(lambda:self._nz132_prepare(b))
+
+    def test_i03_drift(self):
+        a,b=self._operator()
+        prompt,binding=self._nz132_prepare(b)
+        row=a['manual_input']
+        path=self.root/row['path']
+        path.write_bytes(b'manual date')
+        self.deny(lambda:self._nz132_invoke(b,prompt,binding,lambda:'bad'))
+        path.rename(path.with_suffix('.old'))
+        path.write_bytes(b'manual data')
+        self.deny(lambda:self._nz132_prepare(b))
+        row.update(ino=path.stat().st_ino,path='a/answer.txt')
+        self.e.save(self.m)
+        self.deny(lambda:self._nz132_prepare(b))
+
+    def test_i04_mission_attempt(self):
+        a,b=self._operator()
+        for key in ('mission_id','attempt','task_id'):
+            row=a['manual_input']
+            old=row[key]
+            row[key]='0'*len(old)
+            self.e.save(self.m)
+            self.deny(lambda:self._nz132_prepare(b))
+            row[key]=old
+
+    def test_i05_fragment_receipt(self):
+        text='\u0219'*6000+'excluded'
+        a,b=self._operator(text)
+        prompt,binding=self._nz132_prepare(b)
+        self.assertNotIn('excluded',prompt)
+        src=binding['sources'][0]
+        self.assertEqual(src['fragment_sha256'],hashlib.sha256(text[:6000].encode()).hexdigest())
+        self.assertEqual(src['input'],a['manual_input'])
+        self.deny(lambda:self._nz132_invoke(b,prompt+'!',binding,lambda:'bad'))
+        leaf=self._nz132_invoke(b,prompt,binding,lambda:'result')
+        self.select(b,leaf)
+        self.assertEqual(self.receipt(b,leaf)['source_binding'],binding)
+        self.assertEqual(self.e.read_artifact(self.mid,leaf.path),b'result')
+        (self.root/src['input']['path']).write_bytes(b'drift')
+        self.deny(lambda:self.e.read_artifact(self.mid,leaf.path))
+
+    def test_i06_callback_drift(self):
+        a,b=self._operator()
+        def effect():
+            (self.root/a['manual_input']['path']).write_bytes(b'drift')
+            return 'diagnostic'
+        with self.assertRaises(auth.UncertainExecution):
+            self._nz132_invoke(b,*self._nz132_prepare(b),effect)
+        self.assertEqual(next(iter(self._nz130_execution_rows().values()))[1],'uncertain')
+        self.assertEqual(self.e.artifacts(self.mid),[])
+
+    def test_i07_public_download_ui(self):
+        a,b=self._operator(admit=False)
+        visible=self.e.public_mission(self.m,include_artifacts=True)
+        self.assertEqual(visible['tasks'][0]['provenance'],'INPUT_ONLY')
+        self.assertEqual(visible['artifacts'],[])
+        self.deny(lambda:self.e.read_artifact(self.mid,a['manual_input']['path']))
+        ui=(Path(__file__).resolve().parents[1]/'static/ui.js').read_text(encoding='utf-8')
+        for label in ('INPUT_ONLY','DERIVED_CONFIRMED','ROOT_PROMPT_FRESHNESS_UNCONFIRMED'):
+            self.assertIn(label,ui)
+
+    def test_i08_no_dispatch(self):
+        with patch.object(self.e,'start') as start,patch.object(auth,'classic_call') as call:
+            self._operator(admit=False)
+            start.assert_not_called()
+            call.assert_not_called()
+        self.assertEqual(self._nz130_execution_rows(),{})
+
+    def test_i09_mixed_report_hold(self):
+        a,b=self._operator()
+        leaf=self._nz132_invoke(b,*self._nz132_prepare(b),lambda:'result')
+        self.select(b,leaf)
+        self.assertIsNone(self.e._maybe_classic_report(self.m))
+        self.assertEqual(self.e.public_mission(self.m)['aggregate_provenance'],'HOLD')
+
+    def test_i10_selection_both_checkpoints(self):
+        a,b=self._operator()
+        leaf=self._nz132_invoke(b,*self._nz132_prepare(b),lambda:'result')
+        original=deepcopy(self.m)
+        a['manual_input']['ino']+=1
+        self.deny(lambda:self.select(b,leaf))
+        original['tasks'][0]['manual_input']['ino']+=1
+        self.e.save(original)
+        a['manual_input']['ino']-=1
+        self.deny(lambda:self.select(b,leaf))

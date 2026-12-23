@@ -393,12 +393,31 @@ def _same_classic_task(left,right):
     from security_control import classic_task_digest
     if (left.get('classic_uncertain') or right.get('classic_uncertain')
             or classic_task_digest(left)!=classic_task_digest(right)
-            or any(left.get(k)!=right.get(k) for k in ('status','classic_execution','artifact'))):
+            or any(left.get(k)!=right.get(k) for k in ('status','classic_execution','artifact','manual_input','manual_input_digest'))):
         raise SecurityDenied('classic_source_not_current')
 
 
 def _source_hash(value):
     return hashlib.sha256(value).hexdigest()
+
+
+def _input_bytes(m,t,base):
+    from security_control import classic_task_digest, validate_classic_input
+    row=t.get('manual_input')
+    validate_classic_input(row)
+    if (m.get('mode')!='live' or t.get('status')!='input_only' or t.get('provider')!='chatgpt' or t.get('kind')!='work'
+            or t.get('feedback') or t.get('classic_uncertain') or t.get('artifact') is not None
+            or t.get('classic_execution') is not None or row['mission_id']!=m['id']
+            or row['task_id']!=t['id'] or row['attempt']!=t.get('classic_attempt')
+            or row['task_sha256']!=classic_task_digest(t) or row['sha256']!=t.get('manual_input_digest')
+            or Path(base)!=workspace(m['id'])):
+        raise SecurityDenied('classic_input_hold')
+    raw=safe.read_snapshot(base,row['path'],1200000,digest=row['sha256'],size=row['size'],
+                           identity=(row['dev'],row['ino']))
+    text=raw.decode('utf-8')
+    if not text.strip() or len(text)>300000 or export_guard.checked_text(text)!=text:
+        raise SecurityDenied('classic_input_hold')
+    return raw
 
 
 def _classic_context(m,t,ledger,base,*,cache=None,active=None,budget=None):
@@ -417,6 +436,20 @@ def _classic_context(m,t,ledger,base,*,cache=None,active=None,budget=None):
     for dep in deps:
         if dep in active:raise SecurityDenied('classic_source_cycle')
         previous=_classic_task(m,dep)
+        if previous.get('provider')=='chatgpt' or 'manual_input' in previous or 'manual_input_digest' in previous:
+            if t.get('kind')!='work' or t.get('provider') not in ('gemini','ollama','external_ai'):
+                raise SecurityDenied('classic_input_consumer_hold')
+            raw=_input_bytes(m,previous,base)
+            budget[0]-=len(raw)
+            if budget[0]<0:raise SecurityDenied('classic_source_limit')
+            fragment=raw.decode('utf-8')[:excerpt]
+            part=fragment.encode('utf-8')
+            rendered=dep+' [INPUT_ONLY; autor neconfirmat]:\n'+fragment
+            contexts.append(rendered)
+            sources.append(dict(task_id=dep,input=dict(previous['manual_input']),fragment_chars=len(fragment),
+                fragment_size=len(part),fragment_sha256=_source_hash(part),
+                rendered_sha256=_source_hash(rendered.encode('utf-8'))))
+            continue
         receipt,snapshots=_current_classic_snapshots(m,previous,base,ledger,cache,active,budget)
         raw=snapshots[previous['artifact']]
         content=export_guard.checked_text(raw.decode('utf-8'))
@@ -470,7 +503,8 @@ def check_classic_sources(m,t,ledger,binding,*,cache=None,active=None,budget=Non
 
 def _current_classic_snapshots(m,t,base,ledger,cache,active,budget):
     from security_control import classic_prefix
-    if (t.get('status')!='done' or not t.get('classic_execution') or not t.get('classic_attempt')
+    if ('manual_input' in t or 'manual_input_digest' in t or t.get('provider')=='chatgpt'
+            or t.get('status')!='done' or not t.get('classic_execution') or not t.get('classic_attempt')
             or Path(base)!=workspace(m['id'])):
         raise SecurityDenied('classic_source_not_current')
     tid=t['id']
@@ -498,7 +532,10 @@ def _task_snapshots(m,t,base):
         fresh=_classic_checkpoint(db,m['id'])
         current=_classic_task(fresh,t['id'])
         _same_classic_task(t,current)
-        return _current_classic_snapshots(fresh,current,base,SecurityControl.in_transaction(db),{},set(),[40*1024*1024])
+        ledger=SecurityControl.in_transaction(db)
+        receipt,snapshots=_current_classic_snapshots(fresh,current,base,ledger,{},set(),[40*1024*1024])
+        check_classic_sources(m,t,ledger,receipt['source_binding'])
+        return receipt,snapshots
 
 
 _DERIVED_PREFIX='derived-report/'
@@ -686,14 +723,15 @@ def start(mid,retry=False,resume=False):
                 try: t['params']=research_tools.validate_wind(t.get('params'))
                 except ValueError as exc: raise ValueError(t['title']+': '+str(exc)+' — editează parametrii înainte de reluare.') from None
         for t in m['tasks']:
-            if t['status']!='done' and t['status']!='waiting': t.update(status='pending',error=None)
+            if t['status']=='input_only':_input_bytes(m,t,workspace(mid))
+            elif t['status']!='done' and t['status']!='waiting': t.update(status='pending',error=None)
         m['status']='running';save(m,admit=True)
         ACTIVE.add(mid); log(m,'Execuție aprobată. Maximum 2 sarcini simultan.')
     def runner():
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 while True:
-                    done={t['id'] for t in m['tasks'] if t['status']=='done'}
+                    done={t['id'] for t in m['tasks'] if t['status'] in ('done','input_only')}
                     pending=[t for t in m['tasks'] if t['status']=='pending']
                     if not pending: break
                     ready=[t for t in pending if set(t['deps'])<=done][:2]
@@ -721,7 +759,7 @@ def start(mid,retry=False,resume=False):
                             # cannot authorize automatic revision of any dependency.
                             if t.get('review',{}).get('verdict')=='revise':
                                 log(m,'Revizuire automată HOLD: review fără output selectat.')
-            if all(t['status']=='done' for t in m['tasks']):
+            if all(t['status'] in ('done','input_only') for t in m['tasks']):
                 # Check the persisted running checkpoint before its terminal
                 # transition. Do not store report bytes or a new receipt.
                 report=_maybe_classic_report(m)
@@ -750,10 +788,25 @@ def submit_manual(mid,tid,answer):
         if mid in ACTIVE or m['status']!='waiting': raise ValueError('Așteaptă oprirea execuției automate')
         t=next((t for t in m['tasks'] if t['id']==tid and t['status']=='waiting' and t['provider']=='chatgpt'),None)
         if not t: raise ValueError('Sarcină ChatGPT indisponibilă')
-        # Operator input is retained as input only; it is not an execution output.
-        t['manual_input_digest']=safe.write_text(workspace(mid),tid+'/answer.txt',answer)
-        t.update(status='failed',error='Manual input retained; output provenance HOLD')
-        m['status']='failed';log(m,'Input manual păstrat; calificarea outputului HOLD: '+t['title'])
+        from security_control import classic_input_path,classic_task_digest
+        if (_classic_task(m,tid) is not t or t.get('kind')!='work' or t.get('feedback')
+                or t.get('classic_uncertain') or t.get('artifact') is not None or t.get('classic_execution')
+                or 'manual_input' in t or 'manual_input_digest' in t or m.get('mode')!='live'):
+            raise SecurityDenied('classic_input_hold')
+        attempt=t.get('classic_attempt')
+        path=classic_input_path(mid,tid,attempt)
+        base=workspace(mid)
+        raw=answer.encode('utf-8')
+        digest=safe.write_snapshot(base,path,raw,exclusive=True,limit=1200000)
+        info=(base/path).lstat()
+        t.update(status='input_only',error=None,manual_input_digest=digest,
+                 manual_input=dict(type='INPUT_ONLY',mission_id=mid,task_id=tid,attempt=attempt,
+                     task_sha256=classic_task_digest(t),path=path,size=len(raw),sha256=digest,
+                     dev=info.st_dev,ino=info.st_ino))
+        _input_bytes(m,t,base)
+        m['aggregate_provenance']='HOLD'
+        if not any(x['status']=='waiting' for x in m['tasks']):m['status']='interrupted'
+        log(m,'INPUT_ONLY: '+t['title'])
         return m
 
 def recover():
@@ -807,6 +860,16 @@ def public_mission(m,*,include_artifacts=False):
         t['artifact']=original.get('artifact')
         t['error']='HISTORICAL_UNCONFIRMED' if original.get('error') else None
         if original.get('manual_input_digest'):t['manual_input']='OPERATOR_INPUT_UNCONFIRMED'
+        if original.get('status')=='input_only':
+            try:
+                current=_classic_task(get(m['id']),original['id'])
+                _same_classic_task(original,current)
+                _input_bytes(m,current,base)
+                t.update(manual_input='INPUT_ONLY',provenance='INPUT_ONLY',artifact=None)
+            except (SecurityDenied,ValueError,TypeError,KeyError,OSError):
+                t.update(status='interrupted',artifact=None,provenance='HOLD')
+            tasks.append(t)
+            continue
         if original.get('status')=='done':
             try:
                 receipt,snapshots=(report_cache[original['id']] if report is not None else _task_snapshots(m,original,base))

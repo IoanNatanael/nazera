@@ -499,7 +499,7 @@ class ClassicLeaf:
     text: str
 
 
-def classic_call(mid,kind,args,callback,route="",*,task=None):
+def classic_call(mid,kind,args,callback,route="",*,task=None,source_binding=None):
     """One exact leaf. Planning keeps its existing non-artifact interface.
     An artifact-producing call must identify the persisted task attempt explicitly.
     """
@@ -529,12 +529,31 @@ def classic_call(mid,kind,args,callback,route="",*,task=None):
                 or (provider=="python" and kind=="isa" and route=="")
                 or (provider=="demo" and kind=="calculate" and route=="")):
             raise SecurityDenied("classic_result_route_hold")
+        # Rebuild from current authenticated snapshots in the same reservation
+        # transaction. Bind the actual prompt (not just declared dependency IDs).
+        source_binding=engine.admit_classic_sources(m,saved,ledger,args,source_binding)
         req=request({**m,"deadline":m["security_deadline"]},kind,args,route=route)
         lease=ledger.reserve(req);ledger.dispatch(lease,req)
-        pending=ledger.bind_classic_leaf(lease.execution_id,mid,saved,req)
+        pending=ledger.bind_classic_leaf(lease.execution_id,mid,saved,req,source_binding)
     capture=None;entries=None;digest=None;callback_returned=False;failure=None
     try:
         root=engine.workspace(mid)
+        # Recheck at the last host checkpoint before invoking the leaf. The
+        # transaction ends before callback; physical scheduling is not fenced.
+        with LAUNCH_GATE,engine.conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current=engine._classic_checkpoint(db,mid)
+            current_task=engine._classic_task(current,task_id)
+            ledger=SecurityControl.in_transaction(db)
+            if (current.get('status')!='running' or ledger.activity()!=(mid,'classic')
+                    or current_task.get('status')!='running'
+                    or current_task.get('classic_uncertain')
+                    or is_stopped()):
+                raise SecurityDenied('classic_source_not_current')
+            from security_control import classic_task_digest
+            if classic_task_digest(current_task)!=pending['task_sha256']:
+                raise SecurityDenied('classic_source_not_current')
+            engine.check_classic_sources(current,current_task,ledger,pending['source_binding'])
         with scope(mid,lease.execution_id,kind,route,req.seconds,args=args,local_model=args.get("model","")):
             if kind in ("local_model","delegate","review"):
                 use_model(m,route,args["prompt"])
@@ -568,6 +587,10 @@ def classic_call(mid,kind,args,callback,route="",*,task=None):
                     or classic_task_digest(latest[0])!=pending["task_sha256"]
                     or ledger.activity()!=(mid,"classic")):
                 outcome=ExecutionOutcome("uncertain",False,True)
+            if outcome.state=="succeeded":
+                try:engine.check_classic_sources(fresh,latest[0],ledger,pending["source_binding"])
+                except (SecurityDenied,ValueError,TypeError,KeyError,OSError):
+                    outcome=ExecutionOutcome("uncertain",False,True)
             state=ledger.finalize(lease.execution_id,outcome)
             if entries:
                 if state!="succeeded":entries=[{**entry,"role":"diagnostic"} for entry in entries]

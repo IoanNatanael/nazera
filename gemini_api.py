@@ -166,7 +166,7 @@ def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None
             VERIFIED.add(model);TESTED=MODEL in VERIFIED
     return output
 
-def routed(prompt,role,profile,mission=None,cap=60,allowed=None,*,task=None):
+def routed(prompt,role,profile,mission=None,cap=60,allowed=None,*,task=None,source_binding=None):
     with LOCK: enabled=set(ENABLED)
     if allowed is not None: enabled &= set(allowed)
     errors=[]; waits=[]
@@ -181,7 +181,7 @@ def routed(prompt,role,profile,mission=None,cap=60,allowed=None,*,task=None):
         settings={'max_output_tokens':4096,'temperature':.2,'timeout_seconds':120}
         answer=authority.classic_call(mission,'delegate',{'prompt':prompt,'settings':settings},
             lambda:generate(prompt,model=model,mission=mission,cap=cap,benchmark_settings=settings),
-            route='gemini:'+model,task=task)
+            route='gemini:'+model,task=task,source_binding=source_binding)
         return answer,model,[]
     for model in order:
         try: return generate(prompt,model=model,mission=mission,cap=cap),model,errors

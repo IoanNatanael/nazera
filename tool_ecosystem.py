@@ -53,7 +53,7 @@ def route_preview(role='general',providers=None,exclude=None):
                 rows.append({'provider':'gemini','model':m,'family':capacity.group('gemini',m),'approved_score':scored.get(('gemini',m)),'remaining_rpd':rpd-q['rpd']-q['external']})
     return sorted(rows,key=lambda x:(x['approved_score'] is None,-(x['approved_score'] or 0),x['provider'],x['model']))
 
-def routed(prompt,role,providers,mission_id,budget,exclude=None,allowed=None,*,task=None):
+def routed(prompt,role,providers,mission_id,budget,exclude=None,allowed=None,*,task=None,source_binding=None):
     import quotas, gemini_api
     import execution_authority as authority
     for r in route_preview(role,providers,exclude):
@@ -66,7 +66,7 @@ def routed(prompt,role,providers,mission_id,budget,exclude=None,allowed=None,*,t
             quotas.reserve_external_mission(mission_id,budget,execution_id=authority.recheck().execution_id)
             return xp.generate(p,m,prompt,metrics,settings)
         answer=authority.classic_call(mission_id,'delegate',{'prompt':prompt,'settings':settings},
-                                      effect,route=p+':'+m,task=task)
+                                      effect,route=p+':'+m,task=task,source_binding=source_binding)
         return answer,p+':'+m,[]
     raise authority.SecurityDenied('route_denied')
 

@@ -336,15 +336,39 @@ def classic_prefix(task,attempt,execution):
     return "classic-results/"+task+"/"+attempt+"/"+execution
 
 
+def validate_classic_sources(binding):
+    """Bounded exact ordered direct-source witness, not a standalone grant."""
+    if (type(binding) is not dict or set(binding)!={"sources","prompt_sha256"}
+            or binding["prompt_sha256"] is not None and not _result_hex(binding["prompt_sha256"],64)
+            or type(binding["sources"]) is not list or len(binding["sources"])>23):
+        raise SecurityDenied("classic_source_binding")
+    seen=set()
+    for item in binding["sources"]:
+        if (type(item) is not dict or set(item)!={"task_id","attempt","execution_id","path",
+                "receipt_sha256","size","sha256","fragment_chars","fragment_size","fragment_sha256","rendered_sha256"}
+                or item["path"]!=classic_prefix(item["task_id"],item["attempt"],item["execution_id"])+"/result.md"
+                or item["task_id"] in seen or not all(_result_hex(item[k],64) for k in
+                    ("receipt_sha256","sha256","fragment_sha256","rendered_sha256"))
+                or not _integer(item["size"],1,16*1024*1024)
+                or not _integer(item["fragment_chars"],0,6000)
+                or not _integer(item["fragment_size"],0,min(24000,item["size"]))):
+            raise SecurityDenied("classic_source_binding")
+        seen.add(item["task_id"])
+    if binding["sources"] and binding["prompt_sha256"] is None:
+        raise SecurityDenied("classic_source_binding")
+    result_record_digest(binding)
+
+
 def _validate_classic_receipt(r):
     if (type(r) is not dict or set(r)!={"version","mission_id","task_id","attempt","execution_id",
             "kind","route","binding","task_sha256","terminal_state","role","files","folder_dev",
-            "folder_ino","text_sha256","selected","superseded"} or r["version"]!="classic_v1"
+            "folder_ino","text_sha256","selected","superseded","source_binding"} or r["version"]!="classic_v1"
             or not _result_hex(r["mission_id"],12) or not _result_hex(r["binding"],64)
             or not _result_hex(r["task_sha256"],64) or not _identifier(r["kind"])
             or type(r["route"]) is not str or (r["route"] and not _identifier(r["route"]))
             or type(r["selected"]) is not bool or type(r["superseded"]) is not bool):
         raise SecurityDenied("classic_result_identity")
+    validate_classic_sources(r["source_binding"])
     prefix=classic_prefix(r["task_id"],r["attempt"],r["execution_id"])+"/"
     state=r["terminal_state"];success=state=="succeeded"
     if state not in ("succeeded","failed","uncertain") or r["role"]!=("output" if success else "diagnostic"):
@@ -975,7 +999,10 @@ class SecurityControl:
             except (ValueError,TypeError,KeyError,RecursionError):
                 raise SecurityDenied("result_unconfirmed") from None
 
-    def bind_classic_leaf(self,execution_id,mission_id,task,request):
+    def bind_classic_leaf(self,execution_id,mission_id,task,request,source_binding):
+        validate_classic_sources(source_binding)
+        if [r["task_id"] for r in source_binding["sources"]]!=task.get("deps"):
+            raise SecurityDenied("classic_source_binding")
         prefix=classic_prefix(task["id"],task["classic_attempt"],execution_id)
         if not _result_hex(mission_id,12) or type(request) is not ExecutionRequest:
             raise SecurityDenied("classic_result_identity")
@@ -1010,7 +1037,7 @@ class SecurityControl:
             pending={"version":"classic_v1","mission_id":mission_id,"task_id":task["id"],
                      "attempt":task["classic_attempt"],"execution_id":execution_id,"kind":request.action,
                      "route":request.destination,"binding":request.binding,"task_sha256":classic_task_digest(task),
-                     "terminal_state":"started","superseded":False}
+                     "terminal_state":"started","superseded":False,"source_binding":source_binding}
             db.execute("UPDATE executions SET result_binding=? WHERE id=?",(_json(pending),execution_id))
             return pending
 
@@ -1047,6 +1074,7 @@ class SecurityControl:
                         or receipt["mission_id"]!=mission_id or receipt["execution_id"]!=execution_id
                         or receipt["task_id"]!=task["id"] or receipt["attempt"]!=task["classic_attempt"]
                         or receipt["task_sha256"]!=classic_task_digest(task)
+                        or [r["task_id"] for r in receipt["source_binding"]["sources"]]!=task.get("deps")
                         or receipt["terminal_state"]!=row["state"] or receipt["kind"]!=row["action"]
                         or receipt["route"]!=row["destination"] or receipt["binding"]!=row["binding"]
                         or receipt["role"]!=("diagnostic" if diagnostic else "output")

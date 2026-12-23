@@ -370,3 +370,128 @@ class ClassicProvenance(unittest.TestCase):
         self.assertEqual(self.e.read_artifact(self.mid,leaf.path),leaf.text.encode('utf-8'))
         self.assertEqual(self.e.get(self.mid)['tasks'][1]['feedback'],b['feedback'])
         self.assertEqual(len(self._nz130_execution_rows()),len(before)+1)
+
+    def _nz132_prepare(self,t):
+        with self.e.conn() as db:
+            db.execute('BEGIN IMMEDIATE')
+            fresh=self.e._classic_checkpoint(db,self.mid)
+            return self.e._classic_context(fresh,self.e._classic_task(fresh,t['id']),
+                sc.SecurityControl.in_transaction(db),self.root)
+
+    def _nz132_invoke(self,t,prompt,binding,callback):
+        return auth.classic_call(self.mid,'delegate',{'prompt':prompt,'settings':{}},callback,
+            route='gemini:gemini-b',task=(t['id'],t['classic_attempt']),source_binding=binding)
+
+    def _nz132_new_attempt(self,t):
+        t.update(status='running',classic_attempt=uuid.uuid4().hex,artifact=None)
+        t.pop('classic_execution',None)
+        self.e.save(self.m)
+
+    def test_c01_stale_checkpoint_before_first_new_dispatch(self):
+        a,b=self.m['tasks'];prior=self.leaf(a,'prior');self.select(a,prior)
+        b['deps']=['a'];self.e.save(self.m);old=self.e.get(self.mid)
+        self._nz132_new_attempt(a)
+        # Old receipt remains selected and not superseded yet.
+        self.assertFalse(self.receipt(old['tasks'][0],prior)['superseded'])
+        self.deny(lambda:self.e.read_result(old,'a',self.root))
+        g=self._nz130_router('must not dispatch')
+        before=self._nz130_execution_rows()
+        self.deny(lambda:self.e.execute_task(old,old['tasks'][1]))
+        self.assertEqual(self._nz130_execution_rows(),before);g.generate.assert_not_called()
+        self.assertEqual(self.e.artifacts(self.mid),[])
+
+    def test_c02_upstream_reselected_same_text_after_context(self):
+        a,b=self.m['tasks'];first=self.leaf(a,'same bytes');self.select(a,first)
+        b['deps']=['a'];self.e.save(self.m)
+        prompt,binding=self._nz132_prepare(b)
+        self._nz132_new_attempt(a);second=self.leaf(a,'same bytes');self.select(a,second)
+        self.assertNotEqual(first.execution_id,second.execution_id)
+        before=self._nz130_execution_rows();cb=Mock(return_value='bad')
+        self.deny(lambda:self._nz132_invoke(b,prompt,binding,cb))
+        cb.assert_not_called();self.assertEqual(self._nz130_execution_rows(),before)
+
+    def test_c03_public_projection_no_internal_feedback_or_arbitrary_output(self):
+        a,b=self.m['tasks'];leaf=self.leaf(a,'qualified');self.select(a,leaf)
+        b.update(feedback='RAW_FEEDBACK_SECRET',prompt_digest='0'*64,untrusted_output='ARBITRARY_OUTPUT')
+        self.m.update(mission_digest='1'*64,untrusted_output='ARBITRARY_OUTPUT')
+        self.m['events'].append({'time':'00:00','text':'RAW_FEEDBACK_SECRET'})
+        self.e.save(self.m);raw=self.e.get(self.mid)
+        view=self.e.public_mission(raw);encoded=json.dumps(view)
+        for word in ('RAW_FEEDBACK_SECRET','ARBITRARY_OUTPUT','classic_attempt','prompt_digest','mission_digest','classic_execution'):
+            self.assertNotIn(word,encoded)
+        self.assertEqual(view['historical'],'HISTORICAL_UNCONFIRMED')
+        self.assertEqual(view['goal'],raw['goal'])
+        self.assertEqual(view['tasks'][0]['artifact'],leaf.path)
+        self.assertEqual(self.e.get(self.mid),raw)
+
+    def test_c04_fragment_request_and_current_source_checked_at_boundaries(self):
+        a,b=self.m['tasks'];first=self.leaf(a,'ă'*6500);self.select(a,first)
+        b['deps']=['a'];self.e.save(self.m)
+        prompt,binding=self._nz132_prepare(b);source=binding['sources'][0]
+        self.assertEqual(source['fragment_chars'],6000)
+        self.assertEqual(source['fragment_size'],12000)
+        self.assertEqual(source['fragment_sha256'],hashlib.sha256(('ă'*6000).encode()).hexdigest())
+        bad=deepcopy(binding);bad['sources'][0]['fragment_sha256']='0'*64
+        cb=Mock(return_value='qualified child');before=self._nz130_execution_rows()
+        self.deny(lambda:self._nz132_invoke(b,prompt,bad,cb))
+        self.deny(lambda:self._nz132_invoke(b,prompt+' changed',binding,cb))
+        self.deny(lambda:self._nz132_invoke(b,prompt,None,cb))
+        cb.assert_not_called();self.assertEqual(self._nz130_execution_rows(),before)
+        leaf=self._nz132_invoke(b,prompt,binding,cb)
+        self.assertEqual(self.receipt(b,leaf,selected=False)['source_binding'],binding)
+        self._nz132_new_attempt(a)
+        self.deny(lambda:self.select(b,leaf))
+        self.assertEqual(self.e.get(self.mid)['tasks'][1]['status'],'running')
+        self.assertEqual(self.e.artifacts(self.mid),[])
+
+    def test_c05_missing_duplicate_cycle_and_unbound_legacy_deny(self):
+        a,b=self.m['tasks'];prior=self.leaf(a,'root');self.select(a,prior)
+        g=self._nz130_router('must not dispatch');before=self._nz130_execution_rows()
+        for deps in (['missing'],['a','a'],['b']):
+            b['deps']=deps;self.e.save(self.m)
+            self.deny(lambda:self.e.execute_task(self.m,b))
+        g.generate.assert_not_called();self.assertEqual(self._nz130_execution_rows(),before)
+        # Explicit historical legacy receipt lack of the new witness, on an
+        # anchored temporary fixture (not a corrupted-anchor test).
+        with closing(security_state.connect(self.base/'studio.sqlite')) as db:
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                row=json.loads(db.execute('SELECT result_binding FROM executions WHERE id=?',(prior.execution_id,)).fetchone()[0])
+                del row['source_binding']
+                db.execute('UPDATE executions SET result_binding=? WHERE id=?',(json.dumps(row,sort_keys=True,separators=(',',':'),ensure_ascii=True),prior.execution_id))
+        self.deny(lambda:self.e.read_result(self.e.get(self.mid),'a',self.root))
+
+    def test_c06_multi_source_order_transitive_and_parallel(self):
+        a,b=self.m['tasks']
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fa=pool.submit(self.leaf,a,'alpha');fb=pool.submit(self.leaf,b,'bêta')
+            la,lb=fa.result(timeout=5),fb.result(timeout=5)
+        self.select(a,la);self.select(b,lb)
+        c=self.task('c',deps=['b','a']);d=self.task('d',deps=['a','b'])
+        self.m['tasks'].extend([c,d]);self.e.save(self.m)
+        g=self._nz130_router('child')
+        barrier=threading.Barrier(2)
+        def effect(prompt,**kw):
+            barrier.wait(timeout=5);return 'child'
+        g.generate.side_effect=effect
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fc=pool.submit(self.e.execute_task,self.m,c);fd=pool.submit(self.e.execute_task,self.m,d)
+            lc,ld=fc.result(timeout=10),fd.result(timeout=10)
+        self.select(c,lc);self.select(d,ld)
+        for t,leaf,order in ((c,lc,['b','a']),(d,ld,['a','b'])):
+            binding=self.receipt(t,leaf)['source_binding']
+            self.assertEqual([x['task_id'] for x in binding['sources']],order)
+            for x in binding['sources']:
+                correct={'a':la,'b':lb}[x['task_id']]
+                self.assertEqual(x['execution_id'],correct.execution_id)
+                self.assertEqual(x['sha256'],hashlib.sha256(correct.text.encode()).hexdigest())
+            self.assertEqual(self.e.read_result(self.e.get(self.mid),t['id'],self.root),'child')
+        self.assertEqual(g.generate.call_count,2)
+        e=self.task('e',deps=['c']);self.m['tasks'].append(e);self.e.save(self.m)
+        g.generate.side_effect=None;g.generate.return_value='grandchild'
+        grandchild=self.e.execute_task(self.m,e);self.select(e,grandchild)
+        self.assertEqual(self.e.read_result(self.e.get(self.mid),'e',self.root),'grandchild')
+        self._nz132_new_attempt(a)
+        for tid in ('c','d','e'):
+            self.deny(lambda:self.e.read_result(self.e.get(self.mid),tid,self.root))
+        self.assertEqual(self.e.artifacts(self.mid),[lb.path])

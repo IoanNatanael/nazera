@@ -26,6 +26,8 @@ import stop_signal
 
 _ACTIVE = ContextVar("nazera_execution", default=None)
 _STOP = threading.Event()
+_STOP_FLIGHT = threading.Lock()
+_STOP_RESULT = None
 _LIVE = {}
 _OPERATOR_OWNERS = set()
 # Pin the process policy at common-authority initialization, before any caller
@@ -327,30 +329,61 @@ def _cancel_all(callbacks):
         except Exception:errors+=1
     return errors
 
-def emergency_stop():
-    """Model-independent latched stop. On ledger error stay stopped in memory."""
+def request_emergency_stop():
+    """Authenticated host ingress: only latch, no gate, storage or callback."""
     _STOP.set()
-    pending=()
-    persisted=False
+    return {"state":"STOP_REQUESTED","stopped":True,"persisted":False,
+            "persistence":"PERSISTENCE_UNCONFIRMED","pending":None,"cleanup":"UNCONFIRMED"}
+
+
+def emergency_stop():
+    """Existing synchronous entry, also the single reconciliation worker.
+
+    A consumed flight is never reset, including on failure. The memory latch
+    takes effect first; persistence and cancellation are separate observations.
+    """
+    global _STOP_RESULT
+    requested=request_emergency_stop()
+    if not _STOP_FLIGHT.acquire(blocking=False):
+        return dict(_STOP_RESULT or requested)
+    marker=False;persisted=False;pending=None;errors=None
     try:
-        stop_signal.request(storage_paths.workspace_data())
-        import engine
-        with LAUNCH_GATE,engine.conn() as db:
-            db.execute("BEGIN IMMEDIATE")
-            ledger=install_for_mission(db,{"id":"operator:stop"})
-            pending=ledger.emergency_stop()
-        persisted=True
+        try:
+            stop_signal.request(storage_paths.workspace_data())
+            marker=True
+        except Exception:
+            pass
+        try:
+            import engine
+            with LAUNCH_GATE,engine.conn() as db:
+                db.execute("BEGIN IMMEDIATE")
+                ledger=install_for_mission(db,{"id":"operator:stop"})
+                pending=len(ledger.emergency_stop())
+            persisted=True
+        except Exception:
+            pending=None
+        _STOP_RESULT={**requested,"persisted":persisted,"marker_requested":marker,
+                      "persistence":"PERSISTENCE_RECORDED" if persisted and marker else "PERSISTENCE_UNCONFIRMED",
+                      "pending":pending,"cleanup_errors":None}
+        try:errors=_cancel_all(_cancel_callbacks())
+        except Exception:pass
     finally:
-        errors=_cancel_all(_cancel_callbacks())
-    return {"stopped":True,"persisted":persisted,"pending":len(pending),"cleanup_errors":errors,
-            "note":"Remote in-flight effects may be uncertain; no automatic replay."}
+        _STOP_RESULT={**requested,"persisted":persisted,"marker_requested":marker,
+                      "persistence":"PERSISTENCE_RECORDED" if persisted and marker else "PERSISTENCE_UNCONFIRMED",
+                      "pending":pending,"cleanup_errors":errors,
+                      "note":"Remote in-flight effects may be uncertain; no automatic replay."}
+    return dict(_STOP_RESULT)
+
 
 def watch_stop(done,workspace):
-    """Independent of HTTP admission and model execution. Stop once, then exit."""
+    """Existing independent worker; also sees the fast authenticated latch."""
     while not done.wait(.1):
-        if stop_signal.requested(workspace):
-            try:emergency_stop()
-            except Exception:_STOP.set()
+        try:
+            requested=_STOP.is_set() or stop_signal.requested(workspace)
+        except Exception:
+            requested=True
+        if requested:
+            emergency_stop()
             return
 
 
@@ -361,6 +394,10 @@ def revoke_mission(mid):
     return {"revoked":True,"pending":len(pending),"cleanup_errors":errors}
 
 def status():
+    if _STOP.is_set():
+        result=_STOP_RESULT or {"state":"STOP_REQUESTED","stopped":True,"persisted":False,
+                              "persistence":"PERSISTENCE_UNCONFIRMED","pending":None,"cleanup":"UNCONFIRMED"}
+        return {**result,"available":result["persisted"]}
     try:
         result=control().status()
         return {**result,"stopped":result["stopped"] or is_stopped(),"available":True}
@@ -378,6 +415,7 @@ def startup_recover():
         with engine.conn() as db:
             db.execute("BEGIN IMMEDIATE")
             ledger=install_for_mission(db,{"id":"operator:startup"})
+            if ledger.status()["stopped"]:_STOP.set()
             ledger.recover()
 
 

@@ -363,8 +363,8 @@ agentMode();
 
 for(const link of document.querySelectorAll('a[href^="/api/intelligence/export/"]')){let path=link.getAttribute('href');link.onclick=ev=>{ev.preventDefault();downloadFile(path,'nazera-benchmark.'+(path.endsWith('/blind')?'blind.json':path.split('/').pop())).catch(err)}}
 
-async function securityState(){let s=await api('/api/security/status');$('security-state').textContent=!s.available?'Autoritate indisponibilă':s.stopped?'Execuții blocate':'Execuție autorizabilă';$('emergency-stop').disabled=s.available&&s.stopped}
-$('emergency-stop').onclick=async()=>{if(!confirm('Oprești toate execuțiile și revoci granturile? Oprirea rămâne activă după repornire.'))return;try{await api('/api/security/emergency-stop',{});await securityState()}catch(e){err(e)}};securityState().catch(err);
+async function securityState(){let s=await api('/api/security/status');$('security-state').textContent=s.state==='STOP_REQUESTED'?(s.persistence==='PERSISTENCE_RECORDED'?'STOP solicitat; persistență înregistrată; terminare neconfirmată':'STOP solicitat; persistență și terminare neconfirmate'):!s.available?'Autoritate indisponibilă':s.stopped?'Execuții blocate; terminare neconfirmată':'Execuție autorizabilă';$('emergency-stop').disabled=s.state==='STOP_REQUESTED'||(s.available&&s.stopped)}
+$('emergency-stop').onclick=async()=>{if(!confirm('Soliciți blocarea execuțiilor? Persistența și terminarea necesită confirmare.'))return;try{let r=await api('/api/security/emergency-stop',{});if(r.state!=='STOP_REQUESTED')throw Error('STOP neconfirmat');$('security-state').textContent='STOP solicitat; persistență și terminare neconfirmate';$('emergency-stop').disabled=true;await securityState()}catch(e){err(e)}};securityState().catch(err);
 
 // Explicit operator approval of the text shown, not execution or a generic grant.
 $('crossref-approve-form').onsubmit=async ev=>{

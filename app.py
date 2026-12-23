@@ -1,4 +1,5 @@
-import json, os, secrets, socket, string, webbrowser, threading, traceback
+import json, os, re, secrets, socket, string, time, webbrowser, threading, traceback
+from email.message import Message
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -64,6 +65,123 @@ def render_index():
 
 
 MAX_HTTP_WORKERS=12
+STOP_PATH='/api/security/emergency-stop'
+STOP_PREFIX=b'POST /api/security/emergency-stop '
+STOP_LINE_LIMIT=4096
+STOP_HEADER_LIMIT=8192
+STOP_BODY_LIMIT=256
+STOP_SECONDS=1.0
+
+
+def _guard_headers(headers):
+    if headers.get('Host') not in (f'127.0.0.1:{PORT}',f'localhost:{PORT}'):raise ValueError('Host invalid')
+    origin=headers.get('Origin')
+    if origin is not None and origin not in (f'http://127.0.0.1:{PORT}',f'http://localhost:{PORT}'):
+        raise ValueError('Origin invalid')
+    if headers.get('Sec-Fetch-Site')=='cross-site':raise ValueError('Cross-site request denied')
+
+
+def _remaining(deadline):
+    remaining=deadline-time.monotonic()
+    if remaining<=0:raise TimeoutError('STOP deadline')
+    return remaining
+
+
+class _StopReader:
+    """One bounded classification/read budget, even with fragmented I/O."""
+    def __init__(self,request,read,deadline):
+        self.request=request;self.read=read;self.deadline=deadline
+
+    def byte(self):
+        self.request.settimeout(_remaining(self.deadline))
+        data=self.read(1)
+        _remaining(self.deadline)
+        if len(data)!=1:raise ValueError('Incomplete STOP request')
+        return data
+
+    def prefix(self):
+        data=bytearray()
+        for expected in STOP_PREFIX:
+            part=self.byte();data.extend(part)
+            if part[0]!=expected:break
+        return bytes(data)
+
+    def line(self,limit,prefix=b''):
+        data=bytearray(prefix)
+        while not data.endswith(b'\n'):
+            if len(data)>=limit:raise ValueError('STOP line limit')
+            data.extend(self.byte())
+        if len(data)>limit or not data.endswith(b'\r\n'):raise ValueError('STOP line framing')
+        return bytes(data)
+
+    def body(self,count):
+        return b''.join(self.byte() for _ in range(count))
+
+
+def _stop_reply(request,deadline,status,body):
+    # Fixed trusted response only; no reflection, no DB/credential/export lookup.
+    reasons={202:'Accepted',400:'Bad Request',403:'Forbidden',503:'Service Unavailable'}
+    raw=json.dumps(body,ensure_ascii=True,separators=(',',':')).encode('ascii')
+    header=(f'HTTP/1.1 {status} {reasons[status]}\r\nConnection: close\r\n'
+            f'Content-Length: {len(raw)}\r\nContent-Type: application/json; charset=utf-8\r\n'
+            'Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n'
+            'Referrer-Policy: no-referrer\r\nContent-Security-Policy: '+PAGE_CSP+'\r\n\r\n').encode('ascii')
+    request.settimeout(_remaining(deadline))
+    request.sendall(header+raw)
+    _remaining(deadline)
+
+
+def _stop_exchange(reader,prefix):
+    """The only STOP parser on both slot classes; no route dispatch fallback."""
+    status=400;body={'error':'STOP request rejected'}
+    try:
+        if prefix!=STOP_PREFIX:raise ValueError('Reserved STOP only')
+        line=reader.line(STOP_LINE_LIMIT,prefix)
+        if line not in (STOP_PREFIX+b'HTTP/1.0\r\n',STOP_PREFIX+b'HTTP/1.1\r\n'):
+            raise ValueError('Canonical STOP required')
+        route=parse_route('POST',STOP_PATH)
+        if not route.private or route.path!=STOP_PATH:raise ValueError('STOP route invalid')
+        headers=Message();seen=set();total=0
+        while True:
+            raw=reader.line(STOP_HEADER_LIMIT-total);total+=len(raw)
+            if raw==b'\r\n':break
+            name,sep,value=raw[:-2].partition(b':')
+            if (not sep or not re.fullmatch(rb"[!#$%&'*+.^_\x60|~0-9A-Za-z-]+",name)
+                    or any(c<32 and c!=9 or c>126 for c in value)):
+                raise ValueError('Invalid STOP header')
+            key=name.decode('ascii').lower()
+            if key in seen:raise ValueError('Duplicate STOP header')
+            seen.add(key);headers[key]=value.decode('ascii').strip(' \t')
+        _guard_headers(headers)
+        if not secrets.compare_digest(headers.get('X-Studio-Token',''),TOKEN):
+            status=403;body={'error':'Token invalid'}
+        else:
+            lengths=headers.get_all('Content-Length',[])
+            if (len(lengths)!=1 or not lengths[0].isascii() or not lengths[0].isdigit()
+                    or len(lengths[0])>9 or 'transfer-encoding' in seen or 'expect' in seen
+                    or headers.get_content_type()!='application/json'):
+                raise ValueError('Invalid STOP framing')
+            count=int(lengths[0])
+            if not 2<=count<=STOP_BODY_LIMIT:raise ValueError('STOP body limit')
+            def unique(pairs):
+                obj={}
+                for k,v in pairs:
+                    if k in obj:raise ValueError('Duplicate JSON key')
+                    obj[k]=v
+                return obj
+            def reject(value):raise ValueError('Invalid JSON constant')
+            obj=json.loads(reader.body(count).decode('utf-8'),object_pairs_hook=unique,parse_constant=reject)
+            if type(obj) is not dict or obj:raise ValueError('Empty STOP object required')
+            _remaining(reader.deadline)
+            body=authority.request_emergency_stop()
+            status=202
+    except (TimeoutError,OSError):
+        return
+    except (ValueError,TypeError,UnicodeError,RecursionError):
+        pass
+    try:_stop_reply(reader.request,reader.deadline,status,body)
+    except OSError:pass
+
 
 class LocalServer(ThreadingHTTPServer):
     request_queue_size=16
@@ -73,10 +191,19 @@ class LocalServer(ThreadingHTTPServer):
 
     def __init__(self,*args,**kwargs):
         self._request_slots=threading.BoundedSemaphore(MAX_HTTP_WORKERS)
+        self._stop_slot=threading.BoundedSemaphore(1)
         super().__init__(*args,**kwargs)
 
     def process_request(self,request,client_address):
         if not self._request_slots.acquire(blocking=False):
+            if self._stop_slot.acquire(blocking=False):
+                deadline=time.monotonic()+STOP_SECONDS
+                try:
+                    threading.Thread(target=self._stop_request_thread,args=(request,deadline),daemon=True).start()
+                except BaseException:
+                    self._stop_slot.release()
+                    raise
+                return
             try:
                 request.settimeout(.5)
                 request.sendall(b'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
@@ -87,6 +214,18 @@ class LocalServer(ThreadingHTTPServer):
         except BaseException:
             self._request_slots.release()
             raise
+
+    def _stop_request_thread(self,request,deadline):
+        try:
+            reader=_StopReader(request,request.recv,deadline)
+            _stop_exchange(reader,reader.prefix())
+        except (OSError,ValueError):
+            pass
+        except Exception:
+            self.handle_error(request,None)
+        finally:
+            try:self.shutdown_request(request)
+            finally:self._stop_slot.release()
 
     def process_request_thread(self,request,client_address):
         try:super().process_request_thread(request,client_address)
@@ -107,6 +246,30 @@ class Handler(BaseHTTPRequestHandler):
     def setup(self):
         self.request.settimeout(5)
         super().setup()
+    def handle_one_request(self):
+        # The canonical prefix gets the same bounded parser on an ordinary
+        # slot. Once the prefix diverges, retain the standard HTTP dispatch.
+        reader=_StopReader(self.request,self.rfile.read,time.monotonic()+STOP_SECONDS)
+        try:
+            prefix=reader.prefix()
+            if prefix==STOP_PREFIX:
+                self.close_connection=True
+                _stop_exchange(reader,prefix)
+                return
+            self.request.settimeout(5)
+            self.raw_requestline=prefix if prefix.endswith(b'\n') else prefix+self.rfile.readline(65537-len(prefix))
+            if len(self.raw_requestline)>65536:
+                self.requestline='';self.request_version='';self.command=''
+                self.send_error(414);return
+            if not self.parse_request():return
+            method='do_'+self.command
+            if not hasattr(self,method):
+                self.send_error(501);return
+            getattr(self,method)()
+            self.wfile.flush()
+        except (OSError,ValueError):
+            self.close_connection=True
+
     def validated_route(self):
         # BaseHTTPRequestHandler normalizes leading // before dispatch.
         # Validate the original request-line target instead.
@@ -143,11 +306,7 @@ class Handler(BaseHTTPRequestHandler):
         disposition=f'attachment; filename="{fallback}"; filename*=UTF-8\'\'{quote(name or fallback,safe="")}'
         return self.respond(200,data,mime,{'Content-Disposition':disposition},csp=DOWNLOAD_CSP)
     def guard(self):
-        if self.headers.get('Host') not in (f'127.0.0.1:{PORT}',f'localhost:{PORT}'): raise ValueError('Host invalid')
-        origin=self.headers.get('Origin')
-        if origin is not None and origin not in (f'http://127.0.0.1:{PORT}',f'http://localhost:{PORT}'):
-            raise ValueError('Origin invalid')
-        if self.headers.get('Sec-Fetch-Site')=='cross-site':raise ValueError('Cross-site request denied')
+        _guard_headers(self.headers)
     def do_GET(self):
         try:
             route=self.validated_route();self.guard();path=route.path;parts=list(route.parts)
@@ -221,7 +380,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/security/crossref-approve':
                 if set(body)!={'mission','query'}:raise ValueError('Exact mission and query required')
                 return self.respond(201,authority.approve_crossref(body['mission'],body['query']))
-            if path=='/api/security/emergency-stop':return self.respond(200,authority.emergency_stop())
+            if path==STOP_PATH:raise ValueError('Canonical STOP parser required')
             if path=='/api/security/revoke':
                 mid=body.get('mission')
                 if not isinstance(mid,str) or not mid:raise ValueError('Mission required')

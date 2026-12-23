@@ -1019,3 +1019,46 @@ class ClassicProvenance(unittest.TestCase):
         self.e.save(old)
         self.deny(lambda:self.e.classic_revision_proposal(old,'b'))
         self.deny(lambda:self.e.read_result(old,'b',self.root))
+
+    def test_v10_pure_family_import_table_aliases_and_fallback(self):
+        import builtins
+        source=Path(__file__).resolve().parents[1]
+        tree=ast.parse((source/'capacity.py').read_bytes())
+        expected={
+            'GPT-OSS 120B':{'openai/gpt-oss-120b','@cf/openai/gpt-oss-120b'},
+            'GPT-OSS 20B':{'openai/gpt-oss-20b','@cf/openai/gpt-oss-20b'},
+            'Qwen 3.8 27B':{'qwen/qwen3.8-27b','@cf/qwen/qwen3.8-27b'},
+            'Gemma 4 31B':{'gemma-4-31b-it','google/gemma-4-31b-it:free'},
+            'Gemma 4 26B A4B':{'gemma-4-26b-a4b-it','google/gemma-4-26b-a4b-it:free','@cf/google/gemma-4-26b-a4b-it'},
+            'Nemotron 3 Ultra':{'nvidia/nemotron-3-ultra-550b-a55b','nvidia/nemotron-3-ultra-550b-a55b:free'},
+            'Nemotron 3 Nano Omni':{'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning','nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'},
+            'Nemotron 3.5 Lightning':{'nvidia/nemotron-3.5-lightning-30b-a3b','nvidia/nemotron-3.5-lightning:free'},
+            'Nemotron 3.5 Super VL':{'nvidia/nemotron-3.5-super-vl-120b-a12b','nvidia/nemotron-3.5-super-vl:free'},
+        }
+        def deny_effectful(name,*args,**kwargs):
+            root=name.partition('.')[0]
+            if root in {'capacity','external_providers','gemini_api','quotas','tool_ecosystem'}:
+                raise AssertionError('effectful import denied: '+root)
+            return original_import(name,*args,**kwargs)
+        original_import=builtins.__import__
+        sys.modules.pop('model_family',None)
+        with patch('builtins.__import__',side_effect=deny_effectful):
+            families=importlib.import_module('model_family')
+            self.assertEqual(families.GROUPS,expected)
+            self.assertEqual(families.group('groq','openai/gpt-oss-120b'),'GPT-OSS 120B')
+            self.assertEqual(families.group('cloudflare','@cf/openai/gpt-oss-120b'),'GPT-OSS 120B')
+            self.assertEqual(families.group('groq','provider-specific-model'),
+                             'groq:provider-specific-model')
+            with self.assertRaisesRegex(AssertionError,'effectful import denied: capacity'):
+                __import__('capacity')
+            with self.assertRaisesRegex(AssertionError,'effectful import denied: external_providers'):
+                __import__('external_providers')
+        reexport=next(n for n in tree.body if isinstance(n,ast.ImportFrom)
+                      and n.module=='model_family')
+        self.assertEqual({alias.name for alias in reexport.names},{'GROUPS','group'})
+
+    def test_v11_v06_cross_provider_alias_is_same_review_family(self):
+        import model_family
+        source_family=model_family.group('groq','openai/gpt-oss-120b')
+        reviewer_family=model_family.group('cloudflare','@cf/openai/gpt-oss-120b')
+        self.assertEqual(source_family,reviewer_family)

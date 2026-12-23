@@ -733,7 +733,7 @@ def _require_pass(task,raw):
 
 def _review_evidence(m,t,ledger,receipt,text,cache):
     """Call only after rebuilding the exact source DAG in this transaction."""
-    from capacity import group
+    from model_family import group
     def family(row):
         if row['kind']!='delegate':
             raise SecurityDenied('classic_review_family_unknown')

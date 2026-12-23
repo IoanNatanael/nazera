@@ -602,9 +602,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,authority.operator_call('data',body.get('args'),lambda:de.fetch(body.get('args'),True),route='nasa_power'))
             if path=='/api/ecosystem/data/verify':return self.respond(200,de.verify(body.get('id')))
             if path=='/api/ecosystem/data/attach':
-                import base64
-                ident=body.get('id');_,snapshots=de.verified_snapshot(ident)
-                return self.respond(200,e.public_mission(e.upload_dataset(body.get('mission'),'nasa-'+ident[:12]+'.csv',base64.b64encode(snapshots['data.csv']).decode())))
+                return self.respond(200,e.public_mission(e.attach_nasa_dataset(body.get('mission'),body.get('id'))))
             if len(parts)==4 and parts[:2]==['api','missions'] and parts[3]=='config': return self.respond(200,e.public_mission(e.configure_mission(parts[2],body.get('profile'),body.get('budget'),body.get('use_current_models',False))))
             if len(parts)==4 and parts[:2]==['api','missions'] and parts[3]=='dataset': return self.respond(200,e.public_mission(e.upload_dataset(parts[2],body.get('name'),body.get('content'))))
             if len(parts)==4 and parts[:2]==['api','external']:

@@ -228,11 +228,16 @@ class DisclosureTests(unittest.TestCase):
             lambda:research.literature(QUERY,Path(self.temp.name)),route="crossref")
         self.assertIn("fixture",result)
         self.ledger.release_activity(MID);self.ledger.acquire_activity(AUTO,"autonomous")
-        action={"kind":"research","args":{"query":"second exact"},"evidence":[]}
         auto=self.load("autonomous_engine")
+        # Same action projection and fingerprint as the actual H07 fixture.
+        from hashlib import sha256
+        action={"kind":"research","args":{"query":"second exact"},"evidence":[],"route":None,"reason":"fixture"}
+        action["fingerprint"]=sha256(auto.dump({k:action[k] for k in ("kind","args","evidence")}).encode()).hexdigest()
         auto.db=self.conn
         m={"schema":1,"id":AUTO,"status":"running","pause_requested":False,"security_granted":True,
-           "deadline":self.now+1000,"inflight":{"phase":"action","security_action_binding":auto._action_binding(action)}}
+           "deadline":self.now+1000,"inflight":{"phase":"action","id":"c"*32,
+           "action":{k:action[k] for k in ("kind","route","evidence","fingerprint")},
+           "security_action_binding":auto._action_binding(action)}}
         with self.conn() as db:
             db.execute("CREATE TABLE agent_missions(id TEXT PRIMARY KEY,payload TEXT NOT NULL)")
             db.execute("INSERT INTO agent_missions VALUES(?,?)",(AUTO,json.dumps(m)))
@@ -249,6 +254,11 @@ class DisclosureTests(unittest.TestCase):
     def test_h04_11_authenticated_endpoint_exact_text_and_ui(self):
         # App import with no real provider or credential modules.
         app=self.load("app")
+        # Reuse the pairing fixture values; actual issue/consume and token check.
+        from test_operator_pairing import CODE,SESSION
+        with patch.object(app.secrets,"token_urlsafe",side_effect=[CODE,SESSION]):
+            self.assertEqual(app._issue_pair(),CODE)
+            self.assertEqual(app._consume_pair(CODE,app.time.monotonic()+1),SESSION)
         def post(body,token):
             raw=json.dumps(body).encode()
             handler=app.Handler.__new__(app.Handler)
@@ -263,9 +273,9 @@ class DisclosureTests(unittest.TestCase):
             handler.do_POST();return handler.respond.call_args.args
         body={"mission":MID,"query":QUERY}
         self.assertEqual(post(body,"invalid")[0],403)
-        self.assertEqual(post(dict(body,confirmed=True),app.TOKEN)[0],400)
-        self.assertEqual(post(dict(body,query="x"*501),app.TOKEN)[0],400)
-        status,receipt=post(body,app.TOKEN)
+        self.assertEqual(post(dict(body,confirmed=True),SESSION)[0],400)
+        self.assertEqual(post(dict(body,query="x"*501),SESSION)[0],400)
+        status,receipt=post(body,SESSION)
         self.assertEqual(status,201)
         self.assertEqual((receipt["mission"],receipt["query"],receipt["destination"]),(MID,QUERY,"crossref"))
         self.assertEqual(self.count(),0)

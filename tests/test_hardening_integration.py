@@ -58,7 +58,10 @@ class HardeningIntegration(unittest.TestCase):
             with self.assertRaisesRegex(sc.SecurityDenied, 'emergency_stop'):
                 c.leaf(c.m['tasks'][0], callback=effect)
         effect.assert_not_called()
-        self.assertEqual(c._nz130_execution_rows(), {})
+        # result_binding is installed only on first leaf admission. Prove zero
+        # reservations without selecting a column that need not exist yet.
+        with c.e.conn() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM executions WHERE mission=?',(c.mid,)).fetchone()[0],0)
 
     def test_int04_stop_in_callback(self):
         c = self.fixture(classic.ClassicProvenance)

@@ -14,6 +14,7 @@ import sys
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from security_control import result_record_digest as _fixture_result_digest
 
 ROOT=Path(__file__).resolve().parents[1]
 GOAL="Obiectiv sintetic pentru planificare"
@@ -77,6 +78,13 @@ class ConsentTests(unittest.TestCase):
             thread.return_value.start.assert_called_once()
         return m
 
+    def pair_session(self):
+        from test_operator_pairing import CODE,SESSION
+        with patch.object(self.app.secrets,"token_urlsafe",side_effect=[CODE,SESSION]):
+            self.assertEqual(self.app._issue_pair(),CODE)
+            self.assertEqual(self.app._consume_pair(CODE,self.app.time.monotonic()+1),SESSION)
+        return SESSION
+
     def post(self,body,authenticated=True):
         raw=json.dumps(body).encode()
         h=self.app.Handler.__new__(self.app.Handler)
@@ -85,9 +93,12 @@ class ConsentTests(unittest.TestCase):
         h.headers["Host"]=f"127.0.0.1:{self.app.PORT}"
         h.headers["Content-Type"]="application/json"
         h.headers["Content-Length"]=str(len(raw))
-        h.headers["X-Studio-Token"]=self.app.TOKEN if authenticated else "invalid-fixture"
+        h.headers["X-Studio-Token"]=self.pair_session() if authenticated else "invalid-fixture"
         h.rfile=BytesIO(raw);h.respond=Mock()
-        with patch.object(self.e.threading,"Thread"):
+        # Planning-only fixture has no artifact ledger. Model unavailable ledger
+        # as a denial, not a successful report or bypass of public_mission.
+        sys.modules["security_control"].result_record_digest=_fixture_result_digest
+        with patch.object(self.e.threading,"Thread"),patch.object(self.e,"conn",side_effect=Denied("fixture_no_result_ledger")):
             h.do_POST()
         return h.respond.call_args.args
 
@@ -120,11 +131,13 @@ class ConsentTests(unittest.TestCase):
         status,m=self.post(body)
         self.assertEqual(status,201)
         self.assertIs(m["advisor"],False)
-        self.e.make_plan(m)
+        self.e.make_plan(deepcopy(self.persisted[m["id"]]))
         self.g.routed.assert_not_called()
         status,m=self.post(dict(body,advisor=True,advisor_confirmed=True,
                                 advisor_consent={"destination":"forged"}))
         self.assertEqual(status,201)
+        self.assertNotIn("advisor_consent",m)  # H07 public projection hides internal consent.
+        m=deepcopy(self.persisted[m["id"]])
         self.assertEqual(m["advisor_consent"]["destination"],"gemini")
         self.e.make_plan(m)
         self.g.routed.assert_called_once()

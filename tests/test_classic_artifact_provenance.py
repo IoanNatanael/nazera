@@ -678,6 +678,7 @@ class ClassicProvenance(unittest.TestCase):
 
     def test_r09_list_detail_download_share_virtual_identity(self):
         import secrets
+        from email.message import Message
         from urllib.parse import quote
         from http_routes import parse
         a,b,la,lb=self._nz142_complete()
@@ -685,11 +686,15 @@ class ClassicProvenance(unittest.TestCase):
         tree=ast.parse((Path(__file__).resolve().parents[1]/'app.py').read_bytes())
         cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='Handler')
         method=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='do_GET')
-        ns=dict(e=self.e,secrets=secrets,TOKEN='synthetic',export_guard=self.stubs['export_guard'],VERSION='test',STATIC={})
-        exec(compile(ast.Module(body=[method],type_ignores=[]),'app.py','exec'),ns)
+        helpers=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in ('_valid_token','_header_token')]
+        self.assertEqual(len(helpers),2)
+        session='C'*43  # volatile synthetic fixture, not a bootstrap credential
+        ns=dict(e=self.e,secrets=secrets,_session_token=session,export_guard=self.stubs['export_guard'],VERSION='test',STATIC={})
+        exec(compile(ast.Module(body=helpers+[method],type_ignores=[]),'app.py','exec'),ns)
         def get(target):
+            headers=Message();headers['X-Studio-Token']=session
             h=SimpleNamespace(validated_route=lambda:parse('GET',target),guard=Mock(),
-                              headers={'X-Studio-Token':'synthetic'},respond=Mock(),download=Mock())
+                              headers=headers,respond=Mock(),download=Mock())
             ns['do_GET'](h)
             return h
         base='/api/missions/'+self.mid

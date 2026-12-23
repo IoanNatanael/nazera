@@ -1,0 +1,270 @@
+"""NZ116 actual isolated host ledger, checkpoint, safe IO and autonomous adapters.
+No provider, native/lab process, server or actual workspace is used.
+"""
+from contextlib import closing
+from copy import deepcopy
+import hashlib
+import importlib
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import time
+from types import ModuleType, SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+import uuid
+
+import security_control as sc
+import security_state
+import safe_artifacts as safe
+import execution_authority as auth
+import storage_paths
+
+class EngineeringFailure(Exception):pass
+
+class ProvenanceTests(unittest.TestCase):
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base=Path(temp.name)
+        self.path=self.base/'studio.sqlite'
+        names=('autonomous_engine','autonomous_tools','experience_errors','benchmark_policy',
+               'engineering_execution','data_engine','external_providers','gemini_api',
+               'intelligence_lab','python_lab','quotas','research_tools','tool_ecosystem','engine',
+               'capacity','export_guard')
+        stubs={n:ModuleType(n) for n in names if n not in ('autonomous_engine','autonomous_tools','experience_errors')}
+        stubs['benchmark_policy'].delivery=Mock()
+        stubs['engineering_execution'].runtime=SimpleNamespace(EngineeringFailure=EngineeringFailure)
+        stubs['engine'].MODEL='qwen3:4b'
+        stubs['capacity'].group=lambda p,m:p+':'+m
+        stubs['quotas'].QuotaError=type('QuotaError',(Exception,),{})
+        self.lab=stubs['python_lab']
+        self.lab.status=Mock(return_value={'ready':True})
+        self.lab.spec=lambda x:x
+        self.lab.INPUT_EXT={'.json','.txt','.csv'}
+        self.lab.NAME=Mock()
+        self.lab.run=Mock(side_effect=AssertionError('real lab forbidden'))
+        self.lab.NAME.fullmatch=Mock(return_value=True)
+        stubs['intelligence_lab'].parse=json.loads
+        guard=stubs['export_guard']
+        guard.checked_bytes=lambda b:b
+        guard.checked_text=lambda s:s
+        guard.diagnostic=str
+        guard.permitted=lambda b:True
+        p=patch.dict(sys.modules,stubs);p.start();self.addCleanup(p.stop)
+        for n in ('autonomous_engine','autonomous_tools','experience_errors'):
+            sys.modules.pop(n,None)
+        self.ae=importlib.import_module('autonomous_engine')
+        self.tools=self.ae.tools
+        p=patch.object(storage_paths,'workspace_data',return_value=self.base);p.start();self.addCleanup(p.stop)
+        p=patch.object(auth,'is_stopped',return_value=False);p.start();self.addCleanup(p.stop)
+        for target in ('socket.socket','socket.getaddrinfo','socket.create_connection','subprocess.Popen'):
+            p=patch(target,side_effect=AssertionError('real external effect forbidden'))
+            mock=p.start();self.addCleanup(p.stop);self.addCleanup(mock.assert_not_called)
+        m=self.ae.create('synthetic objective',limits={'steps':40,'local':20,'tool':30,'seconds':3600},
+                         public_network=True,lab=True)
+        self.mid=m['id'];self.root=self.ae.workspace(self.mid)
+        self.ae.claim(self.mid)
+        self.assertTrue(auth.native_simulation_denied())
+        with closing(security_state.connect(self.path)) as db:
+            self.assertNotIn('result_binding',{r[1] for r in db.execute('PRAGMA table_info(executions)')})
+
+    def action(self,kind='calculate',args=None,refs=(),route=None):
+        a={'kind':kind,'args':args if args is not None else {'expression':'2+3','unit':'m'},
+           'evidence':list(refs),'route':route,'reason':'fixture'}
+        a['fingerprint']=hashlib.sha256(self.ae.dump(a).encode()).hexdigest()
+        return a
+
+    def pending(self,a,ident=None):
+        ident=ident or uuid.uuid4().hex
+        def op(c,m):
+            m['used']['steps']+=1
+            m['inflight']={'phase':'action','step':m['used']['steps'],'id':ident,
+                'action':{k:a[k] for k in ('kind','route','evidence','fingerprint')},
+                'started_event_seq':1,'security_action_binding':self.ae._action_binding(a)}
+            m['attempts'][a['fingerprint']]=['running']
+        return ident,self.ae.change(self.mid,op)
+
+    def perform(self,a=None,*,finish=True,err=None,uncertain=False,prewrite=None):
+        a=a or self.action()
+        ident,m=self.pending(a)
+        with safe.capture_result(self.root,self.mid,ident) as capture:
+            safe.write_text(self.root,'steps/'+ident+'/action.json','{}',exclusive=True)
+            folder=self.root/'steps'/ident
+            if a['kind']=='finish':
+                m=self.ae.admit_action(self.mid,a);f=m['inflight']
+                with auth.scope(self.mid,f['security_execution'],'finish',seconds=f['security_seconds'],args=a,refs=a['evidence']):
+                    safe.bind_result_execution(self.mid,f['security_execution'],ident)
+                    result=self.ae.final_report(m,a,self.root,folder)
+            else:
+                result=self.tools.execute(m,a,self.root,folder)
+            if prewrite:prewrite(folder)
+        current=self.ae.get(self.mid);execution=current['inflight']['security_execution']
+        if finish:
+            self.ae.finish_action(self.mid,ident,result=None if err else result,error=err,
+                                  uncertain=uncertain,capture=capture)
+        return ident,execution,result,capture
+
+    def item(self):
+        return self.ae.get(self.mid)['evidence'][-1]
+
+    def checkpoint(self,callback):
+        with self.ae.db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            m=self.ae.load(c,self.mid);callback(m);self.ae.save(c,m)
+
+    def denies(self,fn):
+        with self.assertRaises((sc.SecurityDenied,ValueError,KeyError,OSError)):fn()
+
+    def legacy_item(self,ident=None):
+        ident=ident or uuid.uuid4().hex
+        path='steps/'+ident+'/result.txt'
+        digest=safe.write_text(self.root,path,'coherent legacy',exclusive=True)
+        return {'id':ident,'kind':'calculate','summary':'coherent legacy','route':None,'evidence':[],
+                'files':[{'path':path,'bytes':15,'sha256':digest}],'usage':{}}
+
+    def test_h07_01_coherent_manifest_without_receipt_rejected(self):
+        item=self.legacy_item()
+        self.checkpoint(lambda m:m['evidence'].append(item))
+        m=self.ae.get(self.mid)
+        self.denies(lambda:self.tools.evidence_bundle(m,[item['id']],self.root,1000))
+        self.denies(lambda:self.ae.download(self.mid,item['files'][0]['path']))
+        self.assertEqual(self.ae.detail(self.mid)['evidence'],[])
+        self.assertEqual(self.ae.decision_state(m)['evidence'],[])
+        self.denies(lambda:self.ae.validate(m,{'kind':'inspect','reason':'x','args':{'path':item['files'][0]['path'],'offset':0,'count':4},'evidence':[item['id']]}))
+
+    def test_h07_02_cross_mission_execution_action_and_checkpoint_identity(self):
+        ident,execution,_,_=self.perform()
+        item=self.item()
+        m=self.ae.get(self.mid)
+        for key in ('id','execution_id'):
+            forged={**item,key:'f'*32}
+            self.denies(lambda:self.tools.verified_record(m,forged,'evidence',self.root))
+        self.denies(lambda:auth.control().result_receipt('f'*32,execution,ident,'evidence'))
+        self.denies(lambda:auth.control().result_receipt(self.mid,execution,'f'*32,'evidence'))
+        self.denies(lambda:auth.control().result_receipt(self.mid,execution,ident,'review'))
+        # Exact live capture but a manipulated checkpoint cannot be sealed.
+        ident2,execution2,result,capture=self.perform(self.action(args={'expression':'8+9','unit':'m'}),finish=False)
+        self.checkpoint(lambda v:v['inflight']['action'].update(evidence=[ident]))
+        self.denies(lambda:self.ae.finish_action(self.mid,ident2,result=result,capture=capture))
+        self.assertEqual(auth.control().state(execution2),'started')
+
+    def test_h07_03_role_path_size_hash_summary_and_file_identity(self):
+        self.perform()
+        item=self.item();m=self.ae.get(self.mid)
+        for key,value in [('path','steps/'+item['id']+'/other.txt'),('bytes',10),('sha256','0'*64)]:
+            forged=deepcopy(item);forged['files'][-1][key]=value
+            self.denies(lambda:self.tools.verified_record(m,forged,'evidence',self.root))
+        self.denies(lambda:self.tools.verified_record(m,{**item,'summary':'forged'},'evidence',self.root))
+        row=item['files'][-1];path=self.root/row['path']
+        data=path.read_bytes()
+        path.write_bytes(b'changed')
+        self.denies(lambda:self.ae.download(self.mid,row['path']))
+        path.write_bytes(data)
+        # Replacing with identical bytes still changes object identity.
+        replacement=path.with_name('replacement')
+        replacement.write_bytes(data);replacement.replace(path)
+        self.denies(lambda:self.ae.download(self.mid,row['path']))
+
+    def test_h07_04_failed_and_uncertain_diagnostic_only(self):
+        for i,uncertain in enumerate((False,True)):
+            ident,execution,_,_=self.perform(self.action(args={'expression':str(i)+'+7','unit':'m'}),
+                                            err='synthetic failure',uncertain=uncertain)
+            m=self.ae.get(self.mid);item=m['diagnostics'][-1]
+            self.assertEqual(m['evidence'],[])
+            receipt=auth.control().result_receipt(self.mid,execution,ident,'diagnostic')
+            self.assertEqual(receipt['terminal_state'],'uncertain' if uncertain else 'failed')
+            self.assertTrue(self.ae.download(self.mid,item['files'][-1]['path']))
+            self.denies(lambda:self.tools.verified_record(m,item,'evidence',self.root))
+            self.denies(lambda:auth.control().result_receipt(self.mid,execution,ident,'review'))
+        self.assertEqual(len(self.ae.detail(self.mid)['diagnostics']),2)
+
+    def test_h07_05_live_capture_crash_pre_finalize_and_preexisting(self):
+        ident,execution,result,_=self.perform(finish=False)
+        self.denies(lambda:auth.control().result_receipt(self.mid,execution,ident,'evidence'))
+        self.ae.interrupt(self.mid)
+        self.denies(lambda:auth.control().result_receipt(self.mid,execution,ident,'evidence'))
+        forged={'id':ident,'execution_id':execution,'kind':'calculate','route':None,'summary':result['summary'],'files':result['files'],'evidence':[],'usage':{}}
+        self.checkpoint(lambda m:m['evidence'].append(forged))
+        self.denies(lambda:self.ae.download(self.mid,result['files'][-1]['path']))
+        with self.assertRaises((OSError,ValueError)):
+            with safe.capture_result(self.root,self.mid,ident):pass
+
+    def test_h07_06_partial_restore_and_unattributed_file(self):
+        self.perform()
+        item=self.item();m=self.ae.get(self.mid)
+        self.checkpoint(lambda v:v.update(evidence=[]))
+        self.denies(lambda:self.ae.download(self.mid,item['files'][-1]['path']))
+        self.checkpoint(lambda v:v['evidence'].append(item))
+        (self.root/item['files'][0]['path']).unlink()
+        self.denies(lambda:self.ae.download(self.mid,item['files'][-1]['path']))
+        self.assertEqual(self.ae.detail(self.mid)['evidence'],[])
+        ident,execution,_,_=self.perform(self.action(args={'expression':'9+1','unit':'m'}),
+                                      prewrite=lambda p:(p/'unknown.txt').write_text('not a captured write'))
+        self.assertEqual(auth.control().state(execution),'uncertain')
+        self.denies(lambda:auth.control().result_receipt(self.mid,execution,ident,'evidence'))
+
+    def test_h07_07_legacy_terminal_and_anchor_inconsistent(self):
+        ledger=auth.control()
+        req=sc.ExecutionRequest.create(self.mid,'calculate',{'fixture':'old'},seconds=1)
+        lease=ledger.reserve(req);ledger.dispatch(lease,req)
+        ledger.finalize(lease.execution_id,sc.ExecutionOutcome('succeeded',True))
+        self.denies(lambda:ledger.result_receipt(self.mid,lease.execution_id,'f'*32,'evidence'))
+        self.perform()
+        self.denies(lambda:auth.control().result_receipt(self.mid,lease.execution_id,'f'*32,'evidence'))
+        with closing(sqlite3.connect(self.path)) as db:
+            with db:db.execute('UPDATE executions SET result_binding=NULL WHERE id=?',(self.item()['execution_id'],))
+        self.denies(lambda:auth.control())
+        self.denies(lambda:self.ae.detail(self.mid))
+
+    def test_h07_08_positive_consume_inspect_review_report_and_download(self):
+        ident,execution,_,_=self.perform()
+        m=self.ae.get(self.mid);item=self.item()
+        self.assertEqual(auth.control().result_receipt(self.mid,execution,ident,'evidence')['terminal_state'],'succeeded')
+        row=item['files'][-1]
+        self.assertIn(b'"value": 5.0',self.ae.download(self.mid,row['path']))
+        self.assertIn('5.0',self.tools.evidence_bundle(m,[ident],self.root,2500)[0])
+        self.assertEqual(self.ae.detail(self.mid)['evidence'],[item])
+        self.assertEqual(self.ae.decision_state(m)['evidence'][0]['id'],ident)
+        a=self.ae.validate(m,{'kind':'inspect','reason':'fixture','args':{'path':row['path'],'offset':0,'count':120},'evidence':[ident]})
+        inspect_id,_,_,_=self.perform(a)
+        self.assertEqual(self.item()['id'],inspect_id)
+        self.checkpoint(lambda v:v.update(director='gemini:fixture'))
+        a=self.action('review',{'claim':'fixture claim'},[ident],'local')
+        with patch.object(self.tools,'invoke',return_value=(json.dumps({'verdict':'pass','findings':'fixture review'}),{'requests':1})):
+            review_id,_,_,_=self.perform(a)
+        m=self.ae.get(self.mid)
+        self.assertEqual(self.ae.matching_review(m,'fixture claim',[ident])['id'],review_id)
+        finish=self.action('finish',{'claim':'fixture claim'},[ident])
+        self.perform(finish)
+        detail=self.ae.detail(self.mid)
+        self.assertEqual(detail['status'],'completed')
+        self.assertIn(b'fixture claim',self.ae.download(self.mid,detail['report']['path']))
+
+    def test_h07_09_forged_review_finish_lab_and_inspect_no_effect(self):
+        ident,_,_,_=self.perform()
+        item=self.item()
+        self.checkpoint(lambda m:m.update(director='gemini:fixture',require_review=True))
+        self.checkpoint(lambda m:m['reviews'].append({'id':ident,'execution_id':item['execution_id'],
+            'verdict':'pass','claim':'fake','evidence':[ident],'route':'local','findings':'fake','files':item['files']}))
+        m=self.ae.get(self.mid)
+        self.assertIsNone(self.ae.matching_review(m,'fake',[ident]))
+        self.denies(lambda:self.ae.final_report(m,self.action('finish',{'claim':'fake'},[ident]),self.root,self.root/'unused'))
+        self.checkpoint(lambda v:v['evidence'][0].update(summary='mutated'))
+        m=self.ae.get(self.mid)
+        for kind,args in [('lab',{'code':'pass','tests':'pass'}),('inspect',{'path':item['files'][-1]['path'],'offset':0,'count':10})]:
+            self.denies(lambda:self.tools._execute_impl(m,self.action(kind,args,[ident]),self.root,self.root/'unused'))
+        self.lab.run.assert_not_called()
+
+    def test_h07_10_commit_rollback_no_receipt_crossref_gate_preserved(self):
+        ident,execution,result,capture=self.perform(finish=False)
+        with patch.object(self.ae,'save',side_effect=RuntimeError('synthetic checkpoint failure')):
+            with self.assertRaises(RuntimeError):self.ae.finish_action(self.mid,ident,result=result,capture=capture)
+        self.assertEqual(auth.control().state(execution),'started')
+        self.denies(lambda:auth.control().result_receipt(self.mid,execution,ident,'evidence'))
+        self.assertEqual(self.ae.get(self.mid)['evidence'],[])
+        req=sc.ExecutionRequest.create(self.mid,'research',{'query':'synthetic'},destination='crossref',seconds=1)
+        self.denies(lambda:auth.control().reserve(req))
+        self.assertEqual(len(self.ae.get(self.mid)['evidence']),0)

@@ -8,6 +8,64 @@ from pathlib import Path
 from contextvars import ContextVar
 
 _WRITES=ContextVar('artifact_writes',default=None)
+_RESULT_WRITES=ContextVar('autonomous_result_writes',default=None)
+
+class ResultCapture:
+    def __init__(self,root,mission,action):
+        self.root=Path(root).absolute()
+        self.mission=mission;self.action=action;self.execution=None
+        self.prefix='steps/'+action;self.entries={};self.closed=False;self.invalid=False
+        if (not all(type(v) is str and len(v)==32 and all(c in '0123456789abcdef' for c in v)
+                    for v in (mission,action)) or self.root.name!=mission):
+            raise ValueError('Result identity denied')
+        # Exclusive action directory. Existing—even empty—means no new attribution.
+        with _directory(self.root,('steps',),create=True) as (parent,fd):
+            if fd is None:(parent/action).mkdir()
+            else:os.mkdir(action,dir_fd=fd)
+        self.folder_identity=self._identity()
+
+    def _identity(self):
+        return result_folder_identity(self.root,self.prefix)
+
+    def rows(self,role):
+        if not self.closed or self.invalid or not self.execution or self._identity()!=self.folder_identity:
+            raise ValueError('Result capture unconfirmed')
+        names=list_files(self.root,self.prefix,maximum=40,strict=True)
+        if set(names)!=set(self.entries) or len(names)!=len(self.entries) or not names:
+            raise ValueError('Unattributed result file')
+        rows=[];total=0
+        for path in sorted(names):
+            entry=self.entries[path];total+=entry['size']
+            if total>40*1024*1024:raise ValueError('Result size limit')
+            read_snapshot(self.root,path,16*1024*1024,size=entry['size'],digest=entry['sha256'],
+                          identity=(entry['dev'],entry['ino']))
+            rows.append({**entry,'path':path,'role':'action' if path==self.prefix+'/action.json' and role!='diagnostic' else role})
+        if self._identity()!=self.folder_identity:raise ValueError('Result folder changed')
+        return rows
+
+def result_folder_identity(root,prefix):
+    with _directory(root,parts(prefix)) as (p,fd):
+        st=p.stat() if fd is None else os.fstat(fd)
+        if st.st_ino<=0:raise ValueError('Result folder identity unavailable')
+        return st.st_dev,st.st_ino
+
+@contextmanager
+def capture_result(root,mission,action):
+    if _RESULT_WRITES.get() is not None:raise ValueError('Nested result capture')
+    capture=ResultCapture(root,mission,action)
+    token=_RESULT_WRITES.set(capture)
+    try:yield capture
+    finally:
+        capture.closed=True
+        _RESULT_WRITES.reset(token)
+
+def bind_result_execution(mission,execution,action):
+    capture=_RESULT_WRITES.get()
+    if (capture is None or capture.mission!=mission or capture.action!=action or capture.execution is not None
+            or type(execution) is not str or len(execution)!=32 or any(c not in '0123456789abcdef' for c in execution)):
+        raise ValueError('Result capture identity denied')
+    capture.execution=execution
+
 
 @contextmanager
 def capture_writes(root):
@@ -92,7 +150,7 @@ def ensure_directory(root,name=None):
             return p
     except OSError as exc:raise ValueError('Unsafe artifact directory') from exc
 
-def read_snapshot(root,name,limit,*,digest=None,size=None):
+def read_snapshot(root,name,limit,*,digest=None,size=None,identity=None):
     tokens=parts(name)
     if type(limit) is not int or limit<0:raise ValueError('Invalid artifact limit')
     import engineering_execution as ex
@@ -102,12 +160,14 @@ def read_snapshot(root,name,limit,*,digest=None,size=None):
                 os.open(tokens[-1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=dirfd))
             with os.fdopen(fd,'rb') as source:
                 before=os.fstat(source.fileno())
-                if not stat.S_ISREG(before.st_mode) or before.st_nlink!=1 or before.st_size>limit:
+                if (not stat.S_ISREG(before.st_mode) or before.st_nlink!=1 or before.st_size>limit
+                        or identity is not None and (before.st_dev,before.st_ino)!=identity):
                     raise ValueError('Artifact type or size rejected')
                 raw=source.read(limit+1)
                 after=os.fstat(source.fileno())
             if (len(raw)>limit or len(raw)!=before.st_size or before.st_size!=after.st_size
-                    or before.st_mtime_ns!=after.st_mtime_ns or before.st_ino!=after.st_ino or after.st_nlink!=1):
+                    or before.st_mtime_ns!=after.st_mtime_ns or before.st_ino!=after.st_ino or after.st_nlink!=1
+                    or identity is not None and (before.st_dev!=after.st_dev or before.st_ctime_ns!=after.st_ctime_ns)):
                 raise ValueError('Artifact changed during read')
         if size is not None and (type(size) is not int or size!=len(raw)):
             raise ValueError('Artifact size mismatch')
@@ -124,6 +184,16 @@ def write_snapshot(root,name,raw,*,exclusive=False,limit=MAX_TEXT):
     if not isinstance(raw,bytes) or len(raw)>limit:raise ValueError('Artifact size or type rejected')
     checked_bytes(raw)
     checked_bytes(name.encode('utf-8'))
+    result_capture=_RESULT_WRITES.get()
+    capture_path=None
+    if result_capture is not None:
+        published=Path(root).absolute().joinpath(*tokens)
+        if published.is_relative_to(result_capture.root/result_capture.prefix):
+            capture_path=published.relative_to(result_capture.root).as_posix()
+            if capture_path in result_capture.entries or len(result_capture.entries)>=40 or len(raw)>16*1024*1024:
+                result_capture.invalid=True
+                raise ValueError('Result write replay or limit')
+            exclusive=True
     temp='.stage-'+uuid.uuid4().hex
     try:
         with _directory(root,tokens[:-1],create=True) as (path,fd):
@@ -144,6 +214,10 @@ def write_snapshot(root,name,raw,*,exclusive=False,limit=MAX_TEXT):
                 with os.fdopen(stage,'wb') as out:
                     if out.write(raw)!=len(raw):raise OSError('Short write')
                     out.flush();os.fsync(out.fileno())
+                    if capture_path is not None:
+                        info=os.fstat(out.fileno())
+                        if info.st_ino<=0:raise ValueError('Result file identity unavailable')
+                        captured_identity=(info.st_dev,info.st_ino)
                 if fd is None:
                     if exclusive:os.rename(tmp,dest)
                     else:os.replace(tmp,dest)
@@ -154,38 +228,53 @@ def write_snapshot(root,name,raw,*,exclusive=False,limit=MAX_TEXT):
                 try:os.unlink(tmp,**opts)
                 except FileNotFoundError:pass
         digest=hashlib.sha256(raw).hexdigest()
+        if capture_path is not None:
+            result_capture.entries[capture_path]={'size':len(raw),'sha256':digest,
+                'dev':captured_identity[0],'ino':captured_identity[1]}
         receipt=_WRITES.get()
         if receipt is not None:
             base,entries=receipt
             published=Path(root).absolute().joinpath(*tokens)
             if published.is_relative_to(base):entries[published.relative_to(base).as_posix()]=digest
         return digest
-    except OSError as exc:raise ValueError('Artifact publication failed') from exc
+    except BaseException as exc:
+        if capture_path is not None:result_capture.invalid=True
+        if isinstance(exc,OSError):raise ValueError('Artifact publication failed') from exc
+        raise
 
 def write_text(root,name,text,**kw):
     if not isinstance(text,str):raise ValueError('Expected text')
     return write_snapshot(root,name,text.encode('utf-8'),**kw)
 
-def list_files(root,sub='',*,depth=5,maximum=1024):
+def list_files(root,sub='',*,depth=5,maximum=1024,strict=False):
     """Bounded safe enumeration; every consumer still reads a validated snapshot."""
-    output=[]
+    output=[];visited=0
     def visit(prefix,remaining):
+        nonlocal visited
         tokens=parts(prefix) if prefix else ()
         with _directory(root,tokens) as (path,fd):
             names=os.listdir(path if fd is None else fd)
-            if len(names)>maximum:raise ValueError('Too many artifact entries')
+            visited+=len(names)
+            if len(names)>maximum or strict and visited>maximum*4:raise ValueError('Too many artifact entries')
             for name in sorted(names):
                 try:
                     parts(name)
                     info=(path/name).lstat() if fd is None else os.stat(name,dir_fd=fd,follow_symlinks=False)
-                except (ValueError,OSError):continue
-                if getattr(info,'st_file_attributes',0)&getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',0):continue
+                except (ValueError,OSError):
+                    if strict:raise ValueError('Unconfirmed result entry')
+                    continue
+                if getattr(info,'st_file_attributes',0)&getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',0):
+                    if strict:raise ValueError('Unconfirmed result entry')
+                    continue
                 rel=prefix+'/'+name if prefix else name
                 if stat.S_ISREG(info.st_mode) and info.st_nlink==1:
                     output.append(rel)
                     if len(output)>maximum:raise ValueError('Too many artifact files')
                 elif stat.S_ISDIR(info.st_mode) and remaining:visit(rel,remaining-1)
+                elif strict:raise ValueError('Unconfirmed result entry')
     try:visit(sub,depth)
-    except FileNotFoundError:return []
+    except FileNotFoundError:
+        if strict:raise ValueError('Result directory missing')
+        return []
     except OSError as exc:raise ValueError('Artifact listing unavailable') from exc
     return output

@@ -275,6 +275,54 @@ CREATE TABLE execution_activity (
 """
 
 
+def _result_hex(value,length):
+    return type(value) is str and len(value)==length and all(c in "0123456789abcdef" for c in value)
+
+
+def result_record_digest(record):
+    encoded=_json(record).encode("ascii")
+    if len(encoded)>MAX_ARGUMENT_BYTES:raise SecurityDenied("result_record_limit")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _validate_result_receipt(r):
+    from safe_artifacts import parts
+    if (type(r) is not dict or set(r)!={"mission_id","execution_id","action_id","kind","binding",
+            "terminal_state","role","record_sha256","files","folder_dev","folder_ino","checkpoint_sha256"}
+            or not all(_result_hex(r.get(k),32) for k in ("mission_id","execution_id","action_id"))
+            or not _result_hex(r.get("binding"),64) or not _result_hex(r.get("record_sha256"),64) or not _result_hex(r.get("checkpoint_sha256"),64)
+            or not _identifier(r.get("kind"))
+            or not _integer(r.get("folder_dev"),0,2**64-1) or not _integer(r.get("folder_ino"),1,2**64-1)):
+        raise SecurityDenied("result_receipt_denied")
+    state,role=r["terminal_state"],r["role"]
+    expected={"review":"review","finish":"report","stop":"stop"}.get(r["kind"],"evidence")
+    if not ((state=="succeeded" and role==expected) or (state in ("failed","uncertain") and role=="diagnostic")):
+        raise SecurityDenied("result_role_denied")
+    files=r["files"]
+    if type(files) is not list or not 1<=len(files)<=40:
+        raise SecurityDenied("result_manifest_denied")
+    prefix="steps/"+r["action_id"]+"/"
+    total=0;last="";identities=set()
+    for entry in files:
+        if (type(entry) is not dict or set(entry)!={"path","size","sha256","role","dev","ino"}
+                or type(entry["path"]) is not str or len(entry["path"])>512
+                or not entry["path"].startswith(prefix) or entry["path"]<=last
+                or not _integer(entry["size"],0,16*1024*1024) or not _result_hex(entry["sha256"],64)
+                or not _integer(entry["dev"],0,2**64-1) or not _integer(entry["ino"],1,2**64-1)):
+            raise SecurityDenied("result_manifest_denied")
+        try:parts(entry["path"])
+        except ValueError:raise SecurityDenied("result_manifest_denied") from None
+        if entry["role"]!=("action" if entry["path"]==prefix+"action.json" and role!="diagnostic" else role):
+            raise SecurityDenied("result_role_denied")
+        identity=(entry["dev"],entry["ino"])
+        if identity in identities:raise SecurityDenied("result_manifest_denied")
+        identities.add(identity);last=entry["path"];total+=entry["size"]
+    required=prefix+("report.md" if role=="report" else "result.txt")
+    if (total>40*1024*1024 or role in ("evidence","review","report") and required not in {x["path"] for x in files}
+            or prefix+"action.json" not in {x["path"] for x in files}):
+        raise SecurityDenied("result_manifest_denied")
+
+
 class SecurityControl:
     """SQLite ledger. Creation is explicit; opening an absent ledger fails closed.
 
@@ -794,6 +842,82 @@ class SecurityControl:
             db.execute("UPDATE executions SET state='uncertain',cleanup=0 WHERE state IN ('started','cancel_requested')")
             cle_budget.recover(db)
             db.execute("DELETE FROM execution_activity")
+
+    def _result_host_transaction(self, db):
+        from security_state import HostConnection, RELATED
+        if (self._connection is not db or not isinstance(db, HostConnection)
+                or db.host_path.name in RELATED or not db._checked or db._before is None):
+            raise SecurityDenied("result_anchor_required")
+
+    def bind_autonomous_action(self, execution_id, mission_id, action_id, action, binding, checkpoint):
+        """Trusted admission only; reserve the exact action identity before effects."""
+        if not all(_result_hex(v,32) for v in (execution_id,mission_id,action_id)) or not _result_hex(binding,64):
+            raise SecurityDenied("result_identity_denied")
+        with self._tx() as db:
+            self._result_host_transaction(db)
+            self._policy(db)
+            if self.activity()!=(mission_id,"autonomous"):
+                raise SecurityDenied("result_identity_denied")
+            if "result_binding" not in {r[1] for r in db.execute("PRAGMA table_info(executions)")}:
+                db.execute("ALTER TABLE executions ADD COLUMN result_binding TEXT")
+            row=db.execute("SELECT * FROM executions WHERE id=?",(execution_id,)).fetchone()
+            if (row is None or row["mission"]!=mission_id or row["action"]!=action
+                    or row["binding"]!=binding or row["state"]!="started" or row["result_binding"] is not None):
+                raise SecurityDenied("result_identity_denied")
+            # No action id may be reused, even by a later execution.
+            for old, in db.execute("SELECT result_binding FROM executions WHERE mission=? AND result_binding IS NOT NULL",(mission_id,)):
+                if json.loads(old).get("action_id")==action_id:
+                    raise SecurityDenied("result_action_replay")
+            pending={"mission_id":mission_id,"execution_id":execution_id,"action_id":action_id,
+                     "kind":action,"binding":binding,"checkpoint_sha256":result_record_digest(checkpoint),"terminal_state":"started"}
+            db.execute("UPDATE executions SET result_binding=? WHERE id=?",(_json(pending),execution_id))
+
+    def seal_autonomous_result(self, mission_id, execution_id, action_id, kind, state, role, record, entries, folder_identity, checkpoint):
+        """Only in the existing anchored finalization/checkpoint transaction."""
+        with self._tx() as db:
+            self._result_host_transaction(db)
+            self._policy(db,allow_stopped=True)
+            row=db.execute("SELECT * FROM executions WHERE id=?",(execution_id,)).fetchone()
+            pending={"mission_id":mission_id,"execution_id":execution_id,"action_id":action_id,
+                     "kind":kind,"binding":row["binding"] if row else None,"checkpoint_sha256":result_record_digest(checkpoint),"terminal_state":"started"}
+            if (row is None or row["mission"]!=mission_id or row["action"]!=kind or row["state"]!=state
+                    or row["result_binding"]!=_json(pending)):
+                raise SecurityDenied("result_identity_denied")
+            receipt={**pending,"terminal_state":state,"role":role,
+                     "record_sha256":result_record_digest(record),"files":entries,
+                     "folder_dev":folder_identity[0],"folder_ino":folder_identity[1]}
+            _validate_result_receipt(receipt)
+            if (record.get("id")!=action_id or record.get("execution_id")!=execution_id
+                    or record.get("files")!=[{"path":r["path"],"bytes":r["size"],"sha256":r["sha256"]} for r in entries]):
+                raise SecurityDenied("result_record_mismatch")
+            db.execute("UPDATE executions SET result_binding=? WHERE id=?",(_json(receipt),execution_id))
+
+    def result_receipt(self, mission_id, execution_id, action_id, role):
+        """Read only a canonical, terminal receipt from the original anchored ledger."""
+        with self._tx() as db:
+            if self._connection is not None:
+                self._result_host_transaction(db)
+            elif not self.anchored:
+                raise SecurityDenied("result_anchor_required")
+            self._policy(db,allow_stopped=True)
+            if "result_binding" not in {r[1] for r in db.execute("PRAGMA table_info(executions)")}:
+                raise SecurityDenied("result_unconfirmed")
+            row=db.execute("SELECT * FROM executions WHERE id=?",(execution_id,)).fetchone()
+            if row is None or not row["result_binding"]:
+                raise SecurityDenied("result_unconfirmed")
+            try:
+                receipt=json.loads(row["result_binding"])
+                _validate_result_receipt(receipt)
+                if (row["result_binding"]!=_json(receipt) or row["mission"]!=mission_id
+                        or receipt["mission_id"]!=mission_id or receipt["execution_id"]!=execution_id
+                        or receipt["action_id"]!=action_id or receipt["role"]!=role
+                        or receipt["terminal_state"]!=row["state"] or receipt["kind"]!=row["action"]
+                        or receipt["binding"]!=row["binding"]
+                        or row["state"]=="succeeded" and row["cleanup"]!=1):
+                    raise ValueError()
+                return receipt
+            except (ValueError,TypeError,KeyError,RecursionError):
+                raise SecurityDenied("result_unconfirmed") from None
 
     def state(self, execution_id):
         with self._tx() as db:

@@ -215,18 +215,99 @@ def verify_file(root,row):
     except ValueError as exc:raise ValueError('Hash artefact diferit sau cale nesigură; oprește utilizarea dovezii') from exc
 
 
+def verified_record(m,item,role,root,*,control=None):
+    """Match the whole checkpoint record, exact role and anchored execution;
+    return the same checked byte snapshots the caller will actually consume."""
+    from security_control import result_record_digest
+    from safe_artifacts import read_snapshot, result_folder_identity
+    import autonomous_engine as ae
+    if Path(root)!=ae.workspace(m['id']):
+        raise SecurityDenied('result_workspace_denied')
+    if type(item) is not dict:
+        raise SecurityDenied('result_unconfirmed')
+    receipt=(control or authority.control()).result_receipt(m['id'],item.get('execution_id'),item.get('id'),role)
+    if result_record_digest(item)!=receipt['record_sha256']:
+        raise SecurityDenied('result_record_mismatch')
+    if role!='report' and role!='stop' and item.get('kind',receipt['kind'])!=receipt['kind']:
+        raise SecurityDenied('result_kind_mismatch')
+    entries=receipt['files']
+    rows=[{'path':r['path'],'bytes':r['size'],'sha256':r['sha256']} for r in entries]
+    if item.get('files')!=rows:
+        raise SecurityDenied('result_manifest_mismatch')
+    if role=='report':
+        expected='steps/'+item['id']+'/report.md'
+        if not any(r['path']==expected and all(item.get(k)==r[k] for k in ('path','bytes','sha256')) for r in rows):
+            raise SecurityDenied('result_report_mismatch')
+    folder='steps/'+receipt['action_id']
+    folder_identity=(receipt['folder_dev'],receipt['folder_ino'])
+    if result_folder_identity(root,folder)!=folder_identity:raise SecurityDenied('result_folder_mismatch')
+    snapshots={r['path']:read_snapshot(root,r['path'],MAX_FILE,size=r['size'],digest=r['sha256'],
+                                  identity=(r['dev'],r['ino'])) for r in entries}
+    if result_folder_identity(root,folder)!=folder_identity:raise SecurityDenied('result_folder_mismatch')
+    if role in ('review','report'):
+        evidence_rows(m,item['evidence'],root,control=control)
+    if role=='report' and item.get('review_id') is not None:
+        reviews=[r for r in m['reviews'] if r.get('id')==item['review_id']]
+        if len(reviews)!=1 or reviews[0]['verdict']!='pass':raise SecurityDenied('result_review_mismatch')
+        verified_record(m,reviews[0],'review',root,control=control)
+    return snapshots
+
+
+def evidence_rows(m,ids,root,*,control=None):
+    if len(m['evidence'])>120 or len(ids)>6 or len(set(ids))!=len(ids):
+        raise SecurityDenied('evidence_limit_or_duplicate')
+    by={}
+    for item in m['evidence']:
+        ident=item['id']
+        if ident in by:raise SecurityDenied('duplicate_evidence')
+        by[ident]=item
+    checked=set();visiting=set()
+    def visit(ident,want_bytes=False):
+        if ident in visiting or ident not in by:raise SecurityDenied('unconfirmed_evidence_ancestry')
+        if ident in checked and not want_bytes:return None
+        visiting.add(ident)
+        item=by[ident]
+        snapshots=verified_record(m,item,'evidence',root,control=control)
+        deps=set(item.get('evidence',()))|set(integrity.evidence_dependencies(item))
+        if len(deps)>120:raise SecurityDenied('evidence_limit')
+        # Don't retain snapshots of unselected ancestors across recursion.
+        if not want_bytes:snapshots=None
+        for parent in deps:visit(parent)
+        visiting.remove(ident);checked.add(ident)
+        return snapshots
+    return [(by[i],visit(i,True)) for i in ids]
+
+
+def qualified_records(m,role,root,*,control=None):
+    key={'evidence':'evidence','review':'reviews','diagnostic':'diagnostics'}[role]
+    result=[];seen=set()
+    if len(m.get(key,[]))>120:return []
+    for item in m.get(key,[]):
+        try:
+            if item['id'] in seen:raise SecurityDenied('duplicate_result')
+            seen.add(item['id'])
+            if role=='evidence':evidence_rows(m,[item['id']],root,control=control)
+            else:verified_record(m,item,role,root,control=control)
+            result.append(item)
+        except (SecurityDenied,ValueError,TypeError,KeyError,OSError):
+            continue
+    # Refuse both copies if an id appears more than once.
+    counts={}
+    for item in m.get(key,[]):
+        if type(item) is dict and type(item.get('id')) is str:counts[item['id']]=counts.get(item['id'],0)+1
+    return [x for x in result if counts[x['id']]==1]
+
+
 def evidence_bundle(m,ids,root,limit):
     """Keep the rendered excerpts and their delivery metadata aligned."""
-    by={x['id']:x for x in m['evidence']}
+    checked=evidence_rows(m,ids,root)
     parts=[];views=[]
     each=max(300,limit//max(1,len(ids)))
-    for ident in ids:
-        item=by[ident]
+    for item,snapshots in checked:
+        ident=item['id']
         summary=next((x for x in item['files'] if x['path'].endswith('/result.txt')),None)
         if summary is None:raise ValueError('Dovadă fără rezultat')
-        content=verify_file(root,summary).decode('utf-8')
-        for row in item['files']:
-            if row is not summary:verify_file(root,row)
+        content=snapshots[summary['path']].decode('utf-8')
         excerpt=content[:each]
         parts.append({'id':ident,'kind':item['kind'],'route':item.get('route'),'text':excerpt,
                       'excerpt':len(content)>each,'files':[x['path'].rsplit('/',1)[-1] for x in item['files']]})
@@ -255,6 +336,8 @@ def execute(m,action,root,folder):
     route=action.get('route') or {'research':'crossref','data':'nasa_power'}.get(action['kind'],'')
     with authority.scope(fresh['id'],f['security_execution'],action['kind'],route,f['security_seconds'],
                          args=action,local_model=fresh['local_model'] if route=='local' else '',refs=action['evidence']):
+        from safe_artifacts import bind_result_execution
+        bind_result_execution(fresh['id'],f['security_execution'],f['id'])
         return _execute_impl(fresh,action,root,folder)
 
 def _execute_impl(m,action,root,folder):
@@ -264,6 +347,8 @@ def _execute_impl(m,action,root,folder):
     if kind=='simulate' and restricted_policy.native_simulation_denied():
         raise SecurityDenied('restricted_native_simulation')
     context,views=evidence_bundle(m,ids,root,2500)
+    # Metadata ancestry/copy analysis must not consume unconfirmed records either.
+    m={**m,'evidence':qualified_records(m,'evidence',root)}
     origins=[];period=None;tool_version=None;runtime_id=None;copied=[];review_audit=None;dataset_hashes=None
     if kind=='calculate':
         value=arithmetic(args['expression'])
@@ -291,7 +376,7 @@ def _execute_impl(m,action,root,folder):
     elif kind=='inspect':
         item=next(x for x in m['evidence'] if x['id']==ids[0])
         row=next(x for x in item['files'] if x['path']==args['path'])
-        content=verify_file(root,row).decode('utf-8')
+        content=verified_record(m,item,'evidence',root)[row['path']].decode('utf-8')
         start=args['offset'];end=start+args['count']
         if start>=len(content):raise ValueError('Offset în afara artefactului')
         text=json.dumps({'path':row['path'],'sha256':row['sha256'],'offset':start,'length':len(content),'excerpt':content[start:end]},ensure_ascii=False)
@@ -306,10 +391,11 @@ def _execute_impl(m,action,root,folder):
         inputs=[]
         for item in m['evidence']:
             if item['id'] not in ids:continue
+            snapshots=verified_record(m,item,'evidence',root)
             for row in item['files']:
                 p=safe_path(root,row['path'])
                 if p.suffix.lower() not in python_lab.INPUT_EXT- {'.py'} or p.name in ('result.txt','action.json'):continue
-                raw=verify_file(root,row)
+                raw=snapshots[row['path']]
                 name=item['id'][:8]+'-'+p.name
                 if not python_lab.NAME.fullmatch(name):raise ValueError('Nume intrare laborator invalid')
                 inputs.append((name,raw))

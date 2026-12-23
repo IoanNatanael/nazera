@@ -178,3 +178,12 @@ Controale PROPOSED, fără mandat de implementare. Dovezi și limite în registr
 | 002/004 | PC la acceptare | Branch-only distinct de 40/40 artefacte verificate; zero livrare nu dovedește connector defect; reatribuire legitimă. |
 | 004 | Reviewer/evaluator | Verifică shortcut metadata/label, remedii, poziții/lexic, suport și split leakage; loader exact și gold separat; fără calificare model implicită. |
 | 004 | Executor înainte de suită | Schema/arity INSERT, campanii distincte, synthetic vs REAL; zero agregare artificială. |
+
+## Consolidare NZ-249 — Rev. 0.11, 24.12.2026
+PROPOSED exclusiv; fără aprobare de implementare sau schimbare roadmap.
+| PCR | Responsabil / etapă | Verificare minimă |
+|---|---|---|
+| 002/004 | PC/NEXUS înainte de reluare bridge | Autoritate curentă și report original corelate; evaluați defer atomic al stale ca propunere, fără fals ACK/replay; testați cele două ordini de sosire și restart; măsurați timpul de eliberare a canalului. |
+| 003/004 | Operator/evaluator la pilot local | Raportați attempted/valid/timeouts/errors/NOT_RUN, valid-only, cazuri comune și end-to-end; comparați numai profile timeout echivalente, hardware UNKNOWN dacă nemăsurat; respectați UNCERTAIN fără rerun. |
+| 003/004 | Reviewer la acceptarea unei constatări AI | Păstrați commit fixat, cod relevant, finding și confirmare independentă; distingeți contribuția punctuală de calificarea modelului și de accesul la tools. |
+Impact monetar și timp operațional nu au măsurători independente. Reutilizați mecanismele existente și păstrați recuperabilitatea, fără sistem nou implicit.

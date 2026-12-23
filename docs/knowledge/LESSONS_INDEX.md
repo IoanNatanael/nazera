@@ -109,3 +109,6 @@ LL-002-Rev0.9.md consolidează cele 15 lecții existente; Rev0.8 conservată. IN
 
 ## Index NZ-238 — Rev. 0.10, 23.12.2026
 LL-002-Rev0.10.md extinde A/M–Z existente (15 lecții, P1–P14 neschimbate). INC-006 refresh/rol/capabilitate; INC-007 referință fără cauză nouă; INC-008 dovadă livrare; INC-009 corpus/schema. Relocarea Git este probă pozitivă transversală M/N/W, nu incident nou. Registru Rev0.4, recomandări Rev0.10 PROPOSED. Reviziile anterioare conservate.
+
+## Index NZ-249 — Rev. 0.11, 24.12.2026
+LL-002-Rev0.11.md completează lecțiile existente fără ID-uri noi: INC-008 raport stale-authority și recuperare fără ACK (A/N/R/W), INC-009 pilot REAL cu acoperire parțială și comparație confundată de deadline (O/P/S/T/W), NZ246 contribuție punctuală Qwen confirmată static (S/T/W) fără incident nou. Registrul Rev.0.5, recomandările Rev.0.11 PROPOSED; 14 principii, 15 lecții și 9 incidente conservate. Istoricul Rev.0.10 rămâne accesibil.

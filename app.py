@@ -1,3 +1,4 @@
+import sys
 import json, os, re, secrets, socket, string, time, webbrowser, threading, traceback
 from email.message import Message
 from html import escape
@@ -131,6 +132,10 @@ def _stop_reply(request,deadline,status,body):
     _remaining(deadline)
 
 
+_stop_admission = threading.Lock()
+_closing = False
+
+
 def _stop_exchange(reader,prefix):
     """The only STOP parser on both slot classes; no route dispatch fallback."""
     status=400;body={'error':'STOP request rejected'}
@@ -172,9 +177,16 @@ def _stop_exchange(reader,prefix):
             def reject(value):raise ValueError('Invalid JSON constant')
             obj=json.loads(reader.body(count).decode('utf-8'),object_pairs_hook=unique,parse_constant=reject)
             if type(obj) is not dict or obj:raise ValueError('Empty STOP object required')
-            _remaining(reader.deadline)
-            body=authority.request_emergency_stop()
-            status=202
+            if not _stop_admission.acquire(timeout=_remaining(reader.deadline)):
+                raise TimeoutError
+            try:
+                if _closing:
+                    status,body=503,{'error':'Server closing'}
+                else:
+                    body=authority.request_emergency_stop()
+                    status=202
+            finally:
+                _stop_admission.release()
     except (TimeoutError,OSError):
         return
     except (ValueError,TypeError,UnicodeError,RecursionError):
@@ -469,6 +481,24 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as x:
             self.respond(400,{'error':export_guard.diagnostic(x)[:500],'version':VERSION})
     def log_message(self,*args): pass
+
+def close_server(server, done, watcher, timeout=2.0):
+    global _closing
+    deadline=time.monotonic()+timeout
+    fenced=_stop_admission.acquire(timeout=timeout)
+    _closing=True
+    if fenced:
+        _stop_admission.release()
+    try:
+        recorded=authority.finish_stop(done, watcher, max(0,deadline-time.monotonic()))
+        if not fenced or not recorded:
+            print('WARNING: STOP persistence UNCONFIRMED. Verify manually before restart. '
+                  'Termination unconfirmed.', file=sys.stderr, flush=True)
+            raise SystemExit(1)
+    finally:
+        server.server_close()
+
+
 if __name__=='__main__':
     print(f'{STARTUP_TITLE} · {RELEASE} · {AGENT_NAME}', flush=True)
     print(f'Folder: {e.ROOT}', flush=True)
@@ -484,5 +514,5 @@ if __name__=='__main__':
     watcher=threading.Thread(target=authority.watch_stop,args=(done,paths.workspace),daemon=True)
     watcher.start()
     try: server.serve_forever()
-    except KeyboardInterrupt:authority.emergency_stop()
-    finally:done.set();watcher.join(2);server.server_close()
+    except KeyboardInterrupt:authority.request_emergency_stop()
+    finally:close_server(server,done,watcher)

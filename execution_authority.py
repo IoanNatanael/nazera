@@ -28,6 +28,7 @@ _ACTIVE = ContextVar("nazera_execution", default=None)
 _STOP = threading.Event()
 _STOP_FLIGHT = threading.Lock()
 _STOP_RESULT = None
+_STOP_COMPLETE = threading.Event()
 _LIVE = {}
 _OPERATOR_OWNERS = set()
 # Pin the process policy at common-authority initialization, before any caller
@@ -372,12 +373,28 @@ def emergency_stop():
                       "persistence":"PERSISTENCE_RECORDED" if persisted and marker else "PERSISTENCE_UNCONFIRMED",
                       "pending":pending,"cleanup_errors":errors,
                       "note":"Remote in-flight effects may be uncertain; no automatic replay."}
+        _STOP_COMPLETE.set()
     return dict(_STOP_RESULT)
+
+
+def finish_stop(done, watcher, timeout=2.0):
+    """Wake the watcher. Only the flight owner signals completion."""
+    done.set()
+    if not _STOP.is_set():
+        watcher.join(timeout)
+        if not _STOP.is_set():
+            return not watcher.is_alive()
+    else:
+        _STOP_COMPLETE.wait(timeout)
+    return bool(_STOP_RESULT and _STOP_RESULT["persistence"] == "PERSISTENCE_RECORDED")
 
 
 def watch_stop(done,workspace):
     """Existing independent worker; also sees the fast authenticated latch."""
-    while not done.wait(.1):
+    while True:
+        closing=done.wait(.1)
+        if closing and not _STOP.is_set():
+            return
         try:
             requested=_STOP.is_set() or stop_signal.requested(workspace)
         except Exception:

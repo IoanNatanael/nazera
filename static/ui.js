@@ -2,7 +2,7 @@ const identity = document.documentElement.dataset;
 const $=id=>document.getElementById(id); const token=document.querySelector('meta[name=studio-token]').content; let selected=null, providers={}, polling=false;
 const labels={planning:'Planificare',approval:'Așteaptă aprobarea',running:'În execuție',done:'Finalizat',failed:'Eșuat',interrupted:'Întrerupt',pending:'În așteptare',waiting:'Așteaptă ChatGPT'};
 async function downloadFile(path,name){let r=await fetch(path,{headers:{'X-Studio-Token':token}});if(r.status===503)throw Error('Server local ocupat; reîncearcă manual.');if(!r.ok){let j=await r.json();throw Error(j.error||'Export blocat')}let blob=await r.blob();let href=URL.createObjectURL(blob);let a=document.createElement('a');a.href=href;a.download=name||'export';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),1000)}
-async function api(path,body){let r=await fetch(path,body===undefined?{headers:{'X-Studio-Token':token}}:{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Token':token},body:JSON.stringify(body)});if(r.status===503)throw Error('Server local ocupat; reîncearcă manual.');let j=await r.json();if(!r.ok)throw Error(j.error);return j}
+async function api(path,body,signal){let r=await fetch(path,body===undefined?{signal,headers:{'X-Studio-Token':token}}:{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Token':token},body:JSON.stringify(body)});if(r.status===503)throw Error('Server local ocupat; reîncearcă manual.');let j=await r.json();if(!r.ok)throw Error(j.error);return j}
 function err(e){$('error').textContent=e.message;$('error').hidden=false;setTimeout(()=>$('error').hidden=true,7000)}
 function el(tag,txt,cls){let a=document.createElement(tag);if(txt!==undefined)a.textContent=txt;if(cls)a.className=cls;return a}
 function entry(parent,title,sub,status){let r=el('div',undefined,'entry'),l=el('div');l.append(el('div',title));if(sub)l.append(el('small',sub));r.append(l);if(status)r.append(el('span',labels[status]||status,'state '+status));parent.append(r);return r}
@@ -363,8 +363,71 @@ agentMode();
 
 for(const link of document.querySelectorAll('a[href^="/api/intelligence/export/"]')){let path=link.getAttribute('href');link.onclick=ev=>{ev.preventDefault();downloadFile(path,'nazera-benchmark.'+(path.endsWith('/blind')?'blind.json':path.split('/').pop())).catch(err)}}
 
-async function securityState(){let s=await api('/api/security/status');$('security-state').textContent=s.state==='STOP_REQUESTED'?(s.persistence==='PERSISTENCE_RECORDED'?'STOP solicitat; persistență înregistrată; terminare neconfirmată':'STOP solicitat; persistență și terminare neconfirmate'):!s.available?'Autoritate indisponibilă':s.stopped?'Execuții blocate; terminare neconfirmată':'Execuție autorizabilă';$('emergency-stop').disabled=s.state==='STOP_REQUESTED'||(s.available&&s.stopped)}
-$('emergency-stop').onclick=async()=>{if(!confirm('Soliciți blocarea execuțiilor? Persistența și terminarea necesită confirmare.'))return;try{let r=await api('/api/security/emergency-stop',{});if(r.state!=='STOP_REQUESTED')throw Error('STOP neconfirmat');$('security-state').textContent='STOP solicitat; persistență și terminare neconfirmate';$('emergency-stop').disabled=true;await securityState()}catch(e){err(e)}};securityState().catch(err);
+// STOP status observation
+let observation, stopPending=false
+function cancelObservation(){
+  if(!observation)return
+  clearTimeout(observation.next)
+  clearTimeout(observation.deadline)
+  observation.controller.abort()
+  observation=null
+}
+function observeStop(accepted){
+  cancelObservation()
+  const run=observation={controller:new AbortController(),reads:0}
+  const label=$('security-state'), button=$('emergency-stop')
+  function uncertain(){
+    label.textContent='STOP solicitat; persistență și terminare neconfirmate'
+    button.disabled=true
+  }
+  function finishUnknown(){
+    if(run!==observation)return
+    if(accepted)uncertain()
+    else label.textContent='Autoritate indisponibilă'
+    cancelObservation()
+  }
+  async function read(){
+    if(run!==observation)return
+    try{
+      const s=await api('/api/security/status',undefined,run.controller.signal)
+      if(run!==observation)return
+      if(s.state==='STOP_REQUESTED'){
+        accepted=true
+        if(s.persistence==='PERSISTENCE_RECORDED'){
+          label.textContent='STOP solicitat; persistență înregistrată; terminare neconfirmată'
+          button.disabled=true
+          return cancelObservation()
+        }
+      }
+      if(accepted){
+        uncertain()
+        if(++run.reads>=10)return finishUnknown()
+        run.next=setTimeout(read,500)
+        return
+      }
+      label.textContent=!s.available?'Autoritate indisponibilă':s.stopped?'Execuții blocate; terminare neconfirmată':'Execuție autorizabilă'
+      button.disabled=!!(s.available&&s.stopped)
+      cancelObservation()
+    }catch{finishUnknown()}
+  }
+  if(accepted)uncertain()
+  run.deadline=setTimeout(finishUnknown,5000)
+  return read()
+}
+$('emergency-stop').onclick=async()=>{
+  const button=$('emergency-stop')
+  if(stopPending||button.disabled||!confirm('Soliciți blocarea execuțiilor? Persistența și terminarea necesită confirmare.'))return
+  cancelObservation()
+  stopPending=button.disabled=true
+  try{
+    const r=await api('/api/security/emergency-stop',{})
+    if(r.state!=='STOP_REQUESTED')throw Error('STOP neconfirmat')
+    await observeStop(true)
+  }catch(e){button.disabled=false;err(e)}
+  finally{stopPending=false}
+}
+observeStop(false)
+// End STOP status observation
 
 // Explicit operator approval of the text shown, not execution or a generic grant.
 $('crossref-approve-form').onsubmit=async ev=>{

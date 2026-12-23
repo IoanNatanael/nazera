@@ -59,6 +59,7 @@ class StopAdmission(unittest.TestCase):
         self.stubs=stubs
         for obj,key,val in ((storage_paths,'workspace_data',lambda:self.root),
                             (authority,'_STOP',threading.Event()),(authority,'_STOP_FLIGHT',threading.Lock()),
+                            (authority,'_STOP_COMPLETE',threading.Event()),
                             (authority,'_STOP_RESULT',None),(authority,'_LIVE',{}),(authority,'_OPERATOR_OWNERS',set())):
             p=patch.object(obj,key,val);p.start();self.addCleanup(p.stop)
         self.conn=conn
@@ -287,3 +288,59 @@ class StopAdmission(unittest.TestCase):
         result=authority.status()
         self.assertEqual(result['state'],'STOP_REQUESTED');self.assertEqual(result['cleanup'],'UNCONFIRMED')
         self.assertTrue(result['persisted']);self.assertEqual(result['cleanup_errors'],0)
+
+    def shutdown(self, watcher=None, timeout=2):
+        done=threading.Event()
+        if watcher is None:
+            watcher=threading.Thread(target=authority.watch_stop,args=(done,self.root),daemon=True)
+            done.set()  # deterministic first observation after shutdown notification
+            watcher.start()
+        self.app.close_server(Mock(),done,watcher,timeout)
+
+    def test_h02_17_shutdown_before_watch(self):
+        self.stop_status()
+        callback=Mock()
+        authority._LIVE['child']=('m','e',callback)
+        self.shutdown()
+        self.assertTrue(stop_signal.requested(self.root))
+        self.assertTrue(self.ledger().status()['stopped'])
+        callback.assert_called_once_with()
+
+    def assert_warning(self, **kwargs):
+        with patch('sys.stderr') as err, self.assertRaises(SystemExit) as caught:
+            self.shutdown(**kwargs)
+        self.assertEqual(caught.exception.code,1)
+        self.assertIn('persistence UNCONFIRMED',str(err.write.call_args_list))
+
+    def test_h02_18_shutdown_inflight_timeout(self):
+        entered=threading.Event()
+        release=threading.Event()
+        def block(root):
+            entered.set()
+            release.wait(3)
+            raise OSError()
+        with patch.object(stop_signal,'request',side_effect=block) as marker:
+            worker=threading.Thread(target=authority.emergency_stop,daemon=True)
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(1))
+                self.assert_warning(watcher=worker,timeout=.02)
+                self.assertFalse(authority._STOP_COMPLETE.is_set())
+            finally:
+                release.set()
+                worker.join(2)
+            self.assertFalse(worker.is_alive())
+            marker.assert_called_once()
+
+    def test_h02_19_shutdown_failed(self):
+        self.stop_status()
+        with patch.object(stop_signal,'request',side_effect=OSError()) as marker:
+            self.assert_warning()
+            marker.assert_called_once()
+        self.assertTrue(authority._STOP_COMPLETE.is_set())
+
+    def test_h02_20_shutdown_idle(self):
+        self.shutdown()
+        self.assertFalse(authority._STOP.is_set())
+        self.assertFalse(stop_signal.requested(self.root))
+        self.assertFalse(self.ledger().status()['stopped'])

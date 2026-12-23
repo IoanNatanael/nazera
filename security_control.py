@@ -1113,6 +1113,19 @@ class SecurityControl:
             except (ValueError,TypeError,KeyError,RecursionError):
                 raise SecurityDenied("classic_result_unconfirmed") from None
 
+    def check_latest_classic_review(self,mission_id,task_id,execution_id):
+        # Row order is not an anchored chronology. Ambiguous attempts,
+        # including unselected or diagnostic receipts, veto fallback.
+        with self._tx() as db:
+            self._result_host_transaction(db)
+            rows=db.execute("""SELECT result_binding FROM executions WHERE mission=?
+                AND id<>?
+                AND action IN ('delegate','local_model','review')""",
+                (mission_id,execution_id))
+            for row in rows:
+                if not row[0] or json.loads(row[0]).get('task_id')==task_id:
+                    raise SecurityDenied("classic_review_not_current")
+
     def select_classic_leaf(self,mission_id,task,execution_id):
         """One selected producer per attempt; called only with the task checkpoint write."""
         with self._tx() as db:

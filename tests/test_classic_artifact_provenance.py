@@ -300,7 +300,7 @@ class ClassicProvenance(unittest.TestCase):
 
     def test_b17_revise_without_selection_no_dependency_reopen_or_dispatch(self):
         a,b=self.m['tasks']
-        prior=self.leaf(a,'qualified dependency');self.select(a,prior)
+        prior=self.leaf(a,'qualified dependency',route='gemini:gemini-b');self.select(a,prior)
         b.update(kind='review',role='review',deps=['a'],status='pending')
         c=self.task('c',deps=['b']);c['status']='pending'
         self.m['tasks'].append(c)
@@ -895,3 +895,127 @@ class ClassicProvenance(unittest.TestCase):
         self.select(b,leaf)
         self.assertEqual(self.receipt(b,leaf)['source_binding'],binding)
         self.assertEqual(self.e.read_artifact(self.mid,leaf.path),b'result')
+
+    def _v_run(self,verdict='revise',child=False):
+        a,b=self.m['tasks']
+        self.select(a,self.leaf(a,'complete source'))
+        b.update(kind='review',role='review',deps=['a'],status='pending')
+        if child:
+            c=self.task('c',deps=['b']);c.update(status='pending')
+            self.m['tasks'].append(c)
+        self.m['status']='interrupted';self.e.save(self.m)
+        text=json.dumps(dict(verdict=verdict,findings=' exact finding '))
+        g=self._nz130_router(text)
+        with patch.object(self.e.threading,'Thread') as outer:
+            self.e.start(self.mid,retry=True)
+            run=outer.call_args.kwargs['target']
+        run()
+        g.generate.assert_called_once()
+        self.m=self.e.get(self.mid)
+        self.assertEqual(self.m['tasks'][0],a)
+        self.assertEqual(self.m['tasks'][1]['status'],'done')
+        self.assertEqual(self.e.read_result(self.m,'b',self.root),text)
+        self.assertEqual(self.e.public_mission(self.m)['tasks'][1]['review'],json.loads(text))
+        return g
+
+    def test_v01_pass_real_flow(self):
+        self._v_run('pass')
+        self.assertEqual(self.m['status'],'done')
+        self.assertIsNotNone(self.e.public_mission(self.m)['final_artifact'])
+        self.deny(lambda:self.e.classic_revision_proposal(self.m,'b'))
+
+    def test_v02_revise_read_only(self):
+        g=self._v_run()
+        self.assertEqual(self.m['aggregate_provenance'],'HOLD')
+        self.assertEqual(self.m['status'],'interrupted')
+        self.assertIsNone(self.e.public_mission(self.m)['final_artifact'])
+        b=self.m['tasks'][1]
+        b['review']={'verdict':'pass','findings':'forged'}
+        self.e.save(self.m)
+        rows=self._nz130_execution_rows()
+        proposal=self.e.classic_revision_proposal(self.m,'b')
+        self.assertEqual(proposal,self.e.classic_revision_proposal(self.m,'b'))
+        self.assertEqual(proposal['feedback'],' exact finding ')
+        self.assertEqual(proposal['target_id'],'a')
+        receipt=auth.control().classic_result_receipt(self.mid,b,b['classic_execution'])
+        self.assertEqual(proposal['receipt_sha256'],sc.result_record_digest(receipt))
+        self.assertEqual(proposal['source_binding'],receipt['source_binding'])
+        self.assertEqual(self.e.get(self.mid),self.m)
+        self.assertEqual(self._nz130_execution_rows(),rows)
+        self.assertIsNone(auth.control().activity())
+        g.generate.assert_called_once()
+
+    def test_v03_strict(self):
+        for bad in ('{}','[]','{"verdict":"pass","findings":"x","extra":0}',
+                    '{"verdict":"pass","verdict":"pass","findings":"ok"}',
+                    '{"verdict":"revise","findings":"x","findings":"y"}',
+                    'prefix {"verdict":"pass","findings":"ok"}',
+                    '{"verdict":"PASS","findings":"x"}','{"verdict":"pass","findings":true}',
+                    '{"verdict":"pass","findings":"   "}',json.dumps(dict(verdict='pass',findings='x'*4001))):
+            self.deny(lambda:self.e.check_review({},bad))
+        self.e.check_review({},json.dumps(dict(verdict='pass',findings='x'*4000)))
+
+    def test_v04_incomplete(self):
+        a,b=self.m['tasks']
+        self.select(a,self.leaf(a,'x'*6001))
+        b.update(kind='review',deps=['a']);self.e.save(self.m)
+        self._nz130_router('{"verdict":"pass","findings":"ok"}')
+        with self.assertRaisesRegex(sc.SecurityDenied,'classic_review_incomplete'):
+            self.e.execute_task(self.m,b)
+
+    def test_v05_input_only(self):
+        a,b=self._operator()
+        b.update(kind='review');self.e.save(self.m)
+        g=self._nz130_router('{"verdict":"pass","findings":"ok"}')
+        self.deny(lambda:self.e.execute_task(self.m,b))
+        g.generate.assert_not_called()
+
+    def test_v06_transitive_family(self):
+        a,b=self.m['tasks']
+        self.select(a,self.leaf(a,route='gemini:gemini-b'))
+        b.update(deps=['a']);self.e.save(self.m)
+        prompt,binding=self._nz132_prepare(b)
+        leaf=auth.classic_call(self.mid,'delegate',{'prompt':prompt,'settings':{}},lambda:'middle',
+            route='gemini:gemini-a',task=('b',b['classic_attempt']),source_binding=binding)
+        self.select(b,leaf)
+        c=self.task('c',deps=['b']);c.update(kind='review')
+        self.m['tasks'].append(c);self.e.save(self.m)
+        self._nz130_router('{"verdict":"pass","findings":"ok"}')
+        with self.assertRaisesRegex(sc.SecurityDenied,'classic_review_independence'):
+            self.e.execute_task(self.m,c)
+
+    def test_v07_stale_uncertain_and_drift(self):
+        self._v_run()
+        old=deepcopy(self.m)
+        a,b=self.m['tasks']
+        a['classic_uncertain']=True;self.e.save(self.m)
+        for snapshot in (old,self.m):
+            self.deny(lambda:self.e.classic_revision_proposal(snapshot,'b'))
+        self.deny(lambda:self.e.read_result(self.m,'b',self.root))
+        self.e.save(old)
+        (self.root/a['artifact']).write_bytes(b'drift')
+        self.deny(lambda:self.e.classic_revision_proposal(old,'b'))
+        self.assertNotIn('review',self.e.public_mission(old)['tasks'][1])
+
+    def test_v08_no_downstream(self):
+        self._v_run(child=True)
+        self.assertEqual(self.m['aggregate_provenance'],'HOLD')
+        c=self.m['tasks'][2]
+        self.assertEqual(c['status'],'pending')
+        self.assertFalse((self.root/'c'/'prompt.txt').exists())
+        self.deny(lambda:self._nz132_prepare(c))
+        self.assertEqual(len(self._nz130_execution_rows()),2)
+
+    def test_v09_newer_unselected(self):
+        self._v_run()
+        old=deepcopy(self.m)
+        b=self.m['tasks'][1]
+        self.m['status']='running'
+        b.update(status='running',classic_attempt=uuid.uuid4().hex,artifact=None)
+        b.pop('classic_execution')
+        self.e.save(self.m,admit=True)
+        prompt,binding=self._nz132_prepare(b)
+        self._nz132_invoke(b,prompt,binding,lambda:'invalid')
+        self.e.save(old)
+        self.deny(lambda:self.e.classic_revision_proposal(old,'b'))
+        self.deny(lambda:self.e.read_result(old,'b',self.root))

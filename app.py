@@ -188,10 +188,11 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts)>=3 and parts[:2]==['api','missions']:
                 m=e.get(parts[2]); mid=m['id']
                 if len(parts)==5 and parts[3]=='prompt': return self.respond(200,{'prompt':e.manual_prompt(mid,parts[4])})
-                if len(parts)==3: return self.respond(200,{**e.public_mission(m),'artifacts':e.artifacts(mid)})
+                if len(parts)==3: return self.respond(200,e.public_mission(m,include_artifacts=True))
                 if len(parts)==5 and parts[3]=='files':
-                    name=route.artifact;
-                    if name not in e.artifacts(mid): raise ValueError('Fișier indisponibil')
+                    name=route.artifact
+                    # read_artifact alone validates the current virtual identity
+                    # or selected leaf; do not authorize from a prior listing.
                     return self.download(e.read_artifact(mid,name),name)
             self.respond(404,{'error':'Rută necunoscută'})
         except Exception as x:

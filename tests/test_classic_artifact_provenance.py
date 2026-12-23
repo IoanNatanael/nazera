@@ -553,3 +553,172 @@ class ClassicProvenance(unittest.TestCase):
         self.assertTrue(self.e.get(self.mid)['tasks'][1]['classic_uncertain'])
         self.deny(lambda:self.receipt(proposed['tasks'][1],leaf))
         self.assertEqual(before,self._nz130_execution_rows())
+
+    def _nz142_complete(self):
+        a,b=self.m['tasks']
+        la=self.leaf(a,'first exact ă\n');self.select(a,la)
+        lb=self.leaf(b,'second exact output');self.select(b,lb)
+        return a,b,la,lb
+
+    def _nz142_report(self):
+        return self.e.public_mission(self.e.get(self.mid),include_artifacts=True)['final_artifact']
+
+    def _nz142_hold(self,name):
+        current=self.e.get(self.mid)
+        view=self.e.public_mission(current,include_artifacts=True)
+        self.assertIsNone(view['final_artifact'])
+        self.assertEqual(view['aggregate_provenance'],'HOLD')
+        self.assertNotIn(name,view['artifacts'])
+        self.assertNotIn(name,self.e.artifacts(self.mid))
+        self.deny(lambda:self.e.read_artifact(self.mid,name))
+        self.deny(lambda:self.e.read_result(current,name,self.root))
+
+    def test_r01_all_selected_report_and_terminal_runner(self):
+        a,b,la,lb=self._nz142_complete()
+        self.m['status']='interrupted';self.e.save(self.m)
+        with patch.object(self.e.threading,'Thread') as outer:
+            self.e.start(self.mid,retry=True)
+            run=outer.call_args.kwargs['target']
+        run()
+        raw=self.e.get(self.mid);self.assertEqual(raw['status'],'done')
+        view=self.e.public_mission(raw,include_artifacts=True);meta=view['final_artifact']
+        self.assertEqual(view['aggregate_provenance'],'DERIVED_CONFIRMED')
+        self.assertEqual(meta['source_count'],2)
+        self.assertEqual(meta['goal_freshness'],'ROOT_PROMPT_FRESHNESS_UNCONFIRMED')
+        self.assertEqual(view['artifacts'],sorted([la.path,lb.path,meta['name']]))
+        report=self.e.read_artifact(self.mid,meta['name'])
+        self.assertIn(la.text.encode(),report);self.assertIn(lb.text.encode(),report)
+        self.assertLess(report.index(la.text.encode()),report.index(lb.text.encode()))
+        self.assertIn(b'ROOT_PROMPT_FRESHNESS_UNCONFIRMED',report)
+        self.assertNotIn(raw['goal'].encode(),report)
+        self.assertFalse((self.root/'report.md').exists())
+
+    def test_r02_determinism_exact_bytes_and_provenance(self):
+        a,b,la,lb=self._nz142_complete();m=self.e.get(self.mid)
+        meta,raw,_=self.e._derive_classic_report(m)
+        again=self.e._derive_classic_report(m)
+        self.assertEqual((meta,raw),again[:2])
+        self.assertEqual(meta['digest'],hashlib.sha256(raw).hexdigest())
+        self.assertEqual(meta['size'],len(raw))
+        self.assertEqual(self.e.read_result(m,meta['name'],self.root).encode(),raw)
+        self.assertEqual(self.e.read_artifact(self.mid,meta['name']),raw)
+        for t,l in ((a,la),(b,lb)):
+            r=self.receipt(t,l)
+            self.assertIn(sc.result_record_digest(r).encode(),raw)
+            self.assertIn(l.execution_id.encode(),raw)
+            self.assertIn(l.attempt.encode(),raw)
+            self.assertIn(hashlib.sha256(l.text.encode()).hexdigest().encode(),raw)
+
+    def test_r03_stale_checkpoint_cannot_derive_or_read(self):
+        a,b,la,lb=self._nz142_complete();old=self.e.get(self.mid)
+        meta=self.e._derive_classic_report(old)[0]
+        self._nz132_new_attempt(a)
+        self.deny(lambda:self.e._derive_classic_report(old))
+        self.deny(lambda:self.e.read_result(old,meta['name'],self.root))
+        self.assertIsNone(self.e.public_mission(old)['final_artifact'])
+        self._nz142_hold(meta['name'])
+
+    def test_r04_same_bytes_reselection_rejects_old_identity(self):
+        a,b,la,lb=self._nz142_complete();old=self._nz142_report()
+        self._nz132_new_attempt(a)
+        new=self.leaf(a,la.text);self.select(a,new)
+        current=self._nz142_report()
+        self.assertNotEqual(new.execution_id,la.execution_id)
+        self.assertEqual(new.text,la.text)
+        self.assertNotEqual(old['name'],current['name'])
+        self.assertNotEqual(old['identity'],current['identity'])
+        self.deny(lambda:self.e.read_artifact(self.mid,old['name']))
+        self.assertIn(new.text.encode(),self.e.read_artifact(self.mid,current['name']))
+        self.assertNotIn(old['name'],self.e.artifacts(self.mid))
+
+    def test_r05_changed_or_replaced_primary_refuses_report(self):
+        a,b,la,lb=self._nz142_complete();meta=self._nz142_report()
+        p=self.root/la.path;raw=p.read_bytes()
+        p.write_bytes(b'changed');self._nz142_hold(meta['name'])
+        p.write_bytes(raw)
+        replacement=p.with_name('replacement');replacement.write_bytes(raw);replacement.replace(p)
+        self._nz142_hold(meta['name'])
+
+    def test_r06_legacy_failed_uncertain_or_unselected_refuse(self):
+        a,b,la,lb=self._nz142_complete();meta=self._nz142_report();saved=deepcopy(b)
+        for change in ({'status':'failed'},{'classic_uncertain':True},{'classic_execution':None},
+                       {'artifact':'legacy.md'}):
+            b.clear();b.update(saved);b.update(change);self.e.save(self.m)
+            self._nz142_hold(meta['name'])
+        b.clear();b.update(saved);self.e.save(self.m)
+        self.assertEqual(self._nz142_report()['name'],meta['name'])
+        self._nz132_new_attempt(b)
+        pending=self.leaf(b,lb.text)
+        b.update(status='done',artifact=pending.path,classic_execution=pending.execution_id)
+        self.e.save(self.m)
+        self._nz142_hold(meta['name'])
+
+    def test_r07_graph_order_duplicate_cycle_and_report_cap(self):
+        a,b,la,lb=self._nz142_complete();meta=self._nz142_report()
+        for deps in (['b'],['a','a'],['missing']):
+            b['deps']=deps;self.e.save(self.m);self._nz142_hold(meta['name'])
+        b['deps']=[];self.e.save(self.m)
+        with patch.object(safe,'MAX_TEXT',32):self._nz142_hold(meta['name'])
+        # Bound also the number of tasks, without manufacturing output receipts.
+        self.m['tasks'].extend(self.task('extra'+str(i)) for i in range(23))
+        self.e.save(self.m);self._nz142_hold(meta['name'])
+
+    def test_r08_manual_and_dataset_not_derived_source(self):
+        a,b,la,lb=self._nz142_complete();meta=self._nz142_report()
+        digest=safe.write_text(self.root,'datasets/user.csv','a,b')
+        self.m['datasets']={'user.csv':digest};self.e.save(self.m)
+        self._nz142_hold(meta['name'])
+        self.m.pop('datasets');self.e.save(self.m)
+        self._nz142_hold(meta['name'])  # unregistered input directory remains
+        (self.root/'datasets/user.csv').unlink();(self.root/'datasets').rmdir()
+        self.assertEqual(self._nz142_report()['name'],meta['name'])
+        b['manual_input_digest']=safe.write_text(self.root,'b/answer.txt','operator input')
+        self.e.save(self.m);self._nz142_hold(meta['name'])
+        self.deny(lambda:self.e.read_artifact(self.mid,'b/answer.txt'))
+
+    def test_r09_list_detail_download_share_virtual_identity(self):
+        import secrets
+        from urllib.parse import quote
+        from http_routes import parse
+        a,b,la,lb=self._nz142_complete()
+        # Compile exact real Handler.do_GET without importing effectful app.
+        tree=ast.parse((Path(__file__).resolve().parents[1]/'app.py').read_bytes())
+        cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='Handler')
+        method=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='do_GET')
+        ns=dict(e=self.e,secrets=secrets,TOKEN='synthetic',export_guard=self.stubs['export_guard'],VERSION='test',STATIC={})
+        exec(compile(ast.Module(body=[method],type_ignores=[]),'app.py','exec'),ns)
+        def get(target):
+            h=SimpleNamespace(validated_route=lambda:parse('GET',target),guard=Mock(),
+                              headers={'X-Studio-Token':'synthetic'},respond=Mock(),download=Mock())
+            ns['do_GET'](h)
+            return h
+        base='/api/missions/'+self.mid
+        listed=get('/api/missions').respond.call_args.args[1][0]['final_artifact']
+        detail=get(base).respond.call_args.args[1]
+        self.assertEqual(detail['final_artifact'],listed)
+        self.assertIn(listed['name'],detail['artifacts'])
+        url=base+'/files/'+quote(listed['name'],safe="!~*'()")
+        h=get(url);h.download.assert_called_once_with(self.e.read_artifact(self.mid,listed['name']),listed['name'])
+        self._nz132_new_attempt(a);self.select(a,self.leaf(a,la.text))
+        h=get(url);h.download.assert_not_called();self.assertEqual(h.respond.call_args.args[0],400)
+        self.assertNotEqual(get(base).respond.call_args.args[1]['final_artifact']['name'],listed['name'])
+
+    def test_r10_no_new_effect_receipt_or_report_file(self):
+        a,b,la,lb=self._nz142_complete();before=self._nz130_execution_rows()
+        files=sorted(str(p.relative_to(self.root)) for p in self.root.rglob('*') if p.is_file())
+        m=self.e.get(self.mid)
+        with patch.object(auth,'classic_call',side_effect=AssertionError('unexpected leaf')) as leaf, \
+             patch.object(sc.SecurityControl,'reserve',side_effect=AssertionError('unexpected reservation')) as reserve, \
+             patch.object(sc.SecurityControl,'finalize',side_effect=AssertionError('unexpected finalize')) as finalize, \
+             patch.object(safe,'write_snapshot',side_effect=AssertionError('unexpected report write')) as write:
+            meta,raw,_=self.e._derive_classic_report(m)
+            self.assertEqual(self.e.read_artifact(self.mid,meta['name']),raw)
+            self.assertEqual(self.e.read_result(m,meta['name'],self.root).encode(),raw)
+            self.assertIn(meta['name'],self.e.artifacts(self.mid))
+            self.assertEqual(self.e.public_mission(m)['final_artifact'],meta)
+            leaf.assert_not_called();reserve.assert_not_called();finalize.assert_not_called();write.assert_not_called()
+        self.assertEqual(self._nz130_execution_rows(),before)
+        self.assertEqual(self.e.get(self.mid),m)
+        self.assertEqual(files,sorted(str(p.relative_to(self.root)) for p in self.root.rglob('*') if p.is_file()))
+        self.deny(lambda:self.e.read_artifact(self.mid,'report.md'))
+        self.deny(lambda:self.e.read_artifact(self.mid,meta['name'].replace(self.mid,'f'*12)))

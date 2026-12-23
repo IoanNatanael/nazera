@@ -501,7 +501,97 @@ def _task_snapshots(m,t,base):
         return _current_classic_snapshots(fresh,current,base,SecurityControl.in_transaction(db),{},set(),[40*1024*1024])
 
 
+_DERIVED_PREFIX='derived-report/'
+_DERIVED_VERSION='classic_derived_v1'
+
+
+def _report_input_present(path):
+    try:path.lstat();return True
+    except FileNotFoundError:return False
+    except OSError:raise SecurityDenied('classic_report_input_unconfirmed') from None
+
+
+def _derive_classic_report(m,base=None):
+    """Virtual reconstruction only, checked once against an anchored snapshot.
+
+    No provider, leaf execution, report file, or authority record is created.
+    The returned cache is internal, never a public authorization token.
+    """
+    from security_control import result_record_digest
+    mid=m['id']
+    root=workspace(mid)
+    if base is not None and Path(base)!=root:
+        raise SecurityDenied('classic_report_workspace')
+    with conn() as db:
+        db.execute('BEGIN IMMEDIATE')
+        fresh=_classic_checkpoint(db,mid)
+        if fresh!=m:raise SecurityDenied('classic_report_stale_checkpoint')
+        ledger=SecurityControl.in_transaction(db)
+        tasks=fresh.get('tasks')
+        if (fresh.get('status') not in ('running','done','interrupted')
+                or fresh.get('mode')!='live'
+                or type(tasks) is not list or not 1<=len(tasks)<=24
+                or fresh.get('datasets') or _report_input_present(root/'datasets')):
+            raise SecurityDenied('classic_report_incomplete')
+        seen=set();cache={};budget=[40*1024*1024];sources=[]
+        out=bytearray(b'# Classic derived report\n\n'
+                      b'DERIVED_CONFIRMED: reconstruction of currently selected outputs only.\n'
+                      b'ROOT_PROMPT_FRESHNESS_UNCONFIRMED. No scientific truth, review coverage, '
+                      b'or correspondence to a modified mission goal is certified.\n'
+                      b'Each section contains exact primary UTF-8 bytes; source length and hash '
+                      b'delimit those bytes. Other captured files are verified but not reproduced.\n\n')
+        for task in tasks:
+            tid=task.get('id');deps=task.get('deps')
+            if (not isinstance(tid,str) or not re.fullmatch(r'[a-z0-9_-]{1,24}',tid) or tid in seen or type(deps) is not list
+                    or any(type(d) is not str or d not in seen for d in deps)
+                    or len(deps)!=len(set(deps)) or task.get('provider') in ('chatgpt','data','memory','lab','demo')
+                    or 'manual_input_digest' in task or 'manual_input' in task
+                    or _report_input_present(root/tid/'answer.txt')
+                    or task.get('status')!='done' or task.get('classic_uncertain')):
+                raise SecurityDenied('classic_report_incomplete')
+            receipt,snapshots=_current_classic_snapshots(fresh,task,root,ledger,cache,set(),budget)
+            raw=snapshots[task['artifact']]
+            # The export guard may deny text; no transformed bytes can qualify.
+            if export_guard.checked_text(raw.decode('utf-8')).encode('utf-8')!=raw:
+                raise SecurityDenied('classic_report_transform')
+            source={'task_id':tid,'attempt':receipt['attempt'],'execution_id':receipt['execution_id'],
+                    'receipt_sha256':result_record_digest(receipt),'path':task['artifact'],
+                    'size':len(raw),'sha256':_source_hash(raw)}
+            header=('\n## Selected source\n'+json.dumps(source,sort_keys=True,ensure_ascii=True,separators=(',',':'))+
+                    '\n\n').encode('ascii')
+            tail=b'\n\n-- end exact source bytes --\n'
+            if len(out)+len(header)+len(raw)+len(tail)>safe.MAX_TEXT:
+                raise SecurityDenied('classic_report_limit')
+            out.extend(header);out.extend(raw);out.extend(tail)
+            sources.append(source);seen.add(tid)
+        raw=bytes(out)
+        if export_guard.checked_text(raw.decode('utf-8')).encode('utf-8')!=raw:
+            raise SecurityDenied('classic_report_transform')
+        digest=_source_hash(raw)
+        identity=result_record_digest({'version':_DERIVED_VERSION,'mission_id':mid,
+                                      'report_sha256':digest,'sources':sources})
+        name=_DERIVED_PREFIX+mid+'/'+identity+'.md'
+        metadata={'name':name,'digest':digest,'identity':identity,'size':len(raw),
+                  'provenance':'DERIVED_CONFIRMED','source_count':len(sources),
+                  'goal_freshness':'ROOT_PROMPT_FRESHNESS_UNCONFIRMED'}
+        return metadata,raw,cache
+
+
+def _maybe_classic_report(m):
+    try:return _derive_classic_report(m)
+    except (SecurityDenied,ValueError,TypeError,KeyError,OSError,AttributeError,RecursionError):return None
+
+
+def _read_classic_report(m,name,base=None):
+    metadata,raw,_=_derive_classic_report(m,base)
+    if name!=metadata['name']:
+        raise SecurityDenied('classic_report_identity')
+    return raw
+
+
 def read_result(m,tid,base):
+    if isinstance(tid,str) and tid.startswith(_DERIVED_PREFIX):
+        return _read_classic_report(m,tid,base).decode('utf-8')
     matches=[x for x in m['tasks'] if x['id']==tid]
     if len(matches)!=1:raise ValueError('Classic result ambiguous')
     t=matches[0]
@@ -631,11 +721,14 @@ def start(mid,retry=False,resume=False):
                             # cannot authorize automatic revision of any dependency.
                             if t.get('review',{}).get('verdict')=='revise':
                                 log(m,'Revizuire automată HOLD: review fără output selectat.')
-            m['status']='done' if all(t['status']=='done' for t in m['tasks']) else 'waiting' if any(t['status']=='waiting' for t in m['tasks']) else 'failed'
-            if m['status']=='done':
-                # A synthesized multi-producer report has no leaf receipt.
-                # Preserve qualified task outputs; do not claim a positive aggregate.
-                m['status']='interrupted';m['aggregate_provenance']='HOLD'
+            if all(t['status']=='done' for t in m['tasks']):
+                # Check the persisted running checkpoint before its terminal
+                # transition. Do not store report bytes or a new receipt.
+                report=_maybe_classic_report(m)
+                m['status']='done' if report is not None else 'interrupted'
+                m['aggregate_provenance']='DERIVED_CONFIRMED' if report is not None else 'HOLD'
+            else:
+                m['status']='waiting' if any(t['status']=='waiting' for t in m['tasks']) else 'failed'
             log(m,'Stare finală: '+m['status'])
         except Exception as e: m['status']='failed'; log(m,'Eroare orchestrator: '+str(e)[:500])
         finally:
@@ -681,7 +774,11 @@ def _verified_outputs(m):
 
 
 def artifacts(mid):
-    return sorted(path for path,_ in _verified_outputs(get(mid)))
+    m=get(mid);report=_maybe_classic_report(m)
+    if report is not None:
+        meta,_,cache=report
+        return sorted([meta['name']]+[path for _,snapshots in cache.values() for path in snapshots])
+    return sorted(path for path,_ in _verified_outputs(m))
 
 
 def artifact_receipts(m):
@@ -689,18 +786,22 @@ def artifact_receipts(m):
 
 
 def read_artifact(mid,name):
-    matches=[raw for path,raw in _verified_outputs(get(mid)) if path==name]
+    m=get(mid)
+    if isinstance(name,str) and name.startswith(_DERIVED_PREFIX):
+        return _read_classic_report(m,name)
+    matches=[raw for path,raw in _verified_outputs(m) if path==name]
     if len(matches)!=1:raise ValueError('Classic artifact provenance UNCONFIRMED')
     return matches[0]
 
 
-def public_mission(m):
+def public_mission(m,*,include_artifacts=False):
     """Keep raw journal/history internally; positive UI fields require the selected receipt."""
     visible={k:m[k] for k in ('id','title','goal','mode','status','providers','profile','advisor','budget','models',
                              'external_routes','created') if k in m}
     if isinstance(m.get('datasets'),dict):visible['datasets']={name:None for name in m['datasets']}
     visible['historical']='HISTORICAL_UNCONFIRMED'
-    tasks=[];base=workspace(m['id'])
+    tasks=[];base=workspace(m['id']);report=_maybe_classic_report(m)
+    report_cache=report[2] if report is not None else {}
     for original in m.get('tasks',[]):
         t={k:original[k] for k in ('id','title','provider','deps','prompt','role','kind','params','status') if k in original}
         t['artifact']=original.get('artifact')
@@ -708,7 +809,7 @@ def public_mission(m):
         if original.get('manual_input_digest'):t['manual_input']='OPERATOR_INPUT_UNCONFIRMED'
         if original.get('status')=='done':
             try:
-                receipt,snapshots=_task_snapshots(m,original,base)
+                receipt,snapshots=(report_cache[original['id']] if report is not None else _task_snapshots(m,original,base))
                 t['provenance']='CONFIRMED'
                 t['actual_model']=receipt['route'] or None
                 if original.get('kind')=='review':
@@ -723,7 +824,11 @@ def public_mission(m):
     visible['tasks']=tasks
     visible['events']=[{'time':ev.get('time'),'text':'Historical event UNCONFIRMED'}
                        for ev in m.get('events',[]) if isinstance(ev,dict)]
-    visible['final_artifact']=None
-    if m.get('status')=='done':
-        visible.update(status='interrupted',aggregate_provenance='HOLD')
+    visible['final_artifact']=report[0] if report is not None else None
+    visible['aggregate_provenance']='DERIVED_CONFIRMED' if report is not None else 'HOLD'
+    if m.get('status')=='done' and report is None:visible['status']='interrupted'
+    if include_artifacts:
+        # Same derived metadata and same verified cache as the detail projection.
+        visible['artifacts']=(sorted([report[0]['name']]+[path for _,snapshots in report_cache.values() for path in snapshots])
+                              if report is not None else sorted(path for path,_ in _verified_outputs(m)))
     return visible

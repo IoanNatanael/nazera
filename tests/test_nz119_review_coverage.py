@@ -15,30 +15,46 @@ class Coverage(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.ids = ['a'*32]
         self.claim = 'synthetic claim'
-        self.route = 'groq:synthetic'
+        self.route = 'groq:openai/gpt-oss-20b'
         self.m = dict(id='b'*32, goal='private goal', director='local', local_model='qwen3:4b',
-                      evidence=[], reviews=[], require_review=True, title='test', uncertain=[], used={})
+                      evidence=[], reviews=[], require_review=True, title='test', uncertain=[], used={}, mode='live', attempts={}, status='running')
         self.source = self.folder(self.ids[0], 'calculate')
         self.record()
 
     def folder(self, ident, kind):
         folder = self.root/'steps'/ident
         folder.mkdir(parents=True)
-        (folder/'action.json').write_text(json.dumps(dict(kind=kind)))
         return folder
 
-    def record(self, text='private result', kind='calculate'):
-        (self.source/'result.txt').write_text(text, encoding='utf8')
-        files = tools.manifest(self.root, self.source)
-        digest = 'sha256:'+next(x['sha256'] for x in files if x['path'].endswith('/result.txt'))
-        meta = tools.integrity.build_evidence(kind, self.ids[0], [], [], [], digest)
-        self.item = dict(id=self.ids[0], kind=kind, files=files, evidence_metadata=meta)
+    def write_action(self, folder, action):
+        payload = dict(kind=action['kind'], args=action['args'], evidence=sorted(action['evidence']))
+        action['fingerprint'] = ae.hashlib.sha256(ae.dump(payload).encode()).hexdigest()
+        (folder/'action.json').write_bytes(ae.dump(ae.journal.action_summary(action)).encode())
+
+    def calculation(self, folder, expr, refs):
+        action = ae.validate(self.m, dict(kind='calculate', reason='synthetic',
+                            args=dict(expression=expr, unit='private result'), evidence=refs))
+        self.write_action(folder, action)
+        result = tools._execute_impl(self.m, action, self.root, folder)
+        return dict(id=folder.name, kind='calculate', route=None, evidence=refs,
+                    files=result['files'], evidence_metadata=result['evidence_metadata'])
+
+    def record(self, text=None, kind='calculate', expr='2+3'):
+        self.item = self.calculation(self.source, expr, [])
+        if text is not None or kind!='calculate':
+            if text is not None:
+                (self.source/'result.txt').write_bytes(text.encode())
+            files = tools.manifest(self.root, self.source)
+            digest = 'sha256:'+files[1]['sha256']
+            meta = tools.integrity.build_evidence(kind, self.ids[0], [], [], [], digest)
+            self.item.update(kind=kind, files=files, evidence_metadata=meta)
         self.m['evidence'] = [self.item]
 
     def review(self, verdict='pass'):
         ident = f"{len(self.m['reviews'])+1:032x}"
         folder = self.folder(ident, 'review')
         action = dict(kind='review', route=self.route, args=dict(claim=self.claim), evidence=self.ids[:])
+        self.write_action(folder, action)
         response = json.dumps(dict(verdict=verdict, findings='private findings'))
         with patch.object(tools, 'invoke', return_value=(response, {})) as invoke:
             result = tools._execute_impl(self.m, action, self.root, folder)
@@ -141,19 +157,116 @@ class Coverage(unittest.TestCase):
         self.assertIsNone(result['review'])
         ident = 'd'*32
         action = dict(kind='finish', fingerprint='fp', evidence=self.ids)
-        self.m.update(inflight=dict(id=ident, phase='action', action=action, security_execution='mock'),
+        self.m.update(inflight=dict(id=ident, phase='action', step=2, action=action, security_execution='mock'),
                       attempts={'fp':['running']})
         with (patch.object(ae, 'change', lambda mid, op: op(None, self.m)),
               patch.object(ae, '_security_finalize', return_value='succeeded'),
-              patch.object(ae.journal, 'terminal', return_value={'usage':{}}),
               patch.object(ae, 'event'), patch('cle_budget.record_action')):
             ae.finish_action(self.m['id'], ident, result)
         self.assertEqual(self.m['status'], 'completed_unreviewed')
 
     def test_export(self):
         row = self.review()
+        self.assertNotIn(row['coverage_binding'], json.dumps(ae._public_mission(self.m)))
         meta = ae.export_evidence(row)
         self.assertEqual(meta['access_class'], 'metadata_only')
         self.assertEqual(meta['epistemic_status'], 'uncertain')
         for value in ('private', self.claim, row['coverage_binding'], 'scientific'):
             self.assertNotIn(value, json.dumps(meta))
+
+    def test_o17_missing_dependency(self):
+        self.review()
+        self.assertIsNotNone(self.match())
+        self.item['evidence_metadata']['dependency_evidence_ids'] = ['c'*32]
+        self.assertIsNone(self.match())
+
+    def corrupt_action(self, transform):
+        path = self.source/'action.json'
+        path.write_bytes(transform(path.read_text()).encode())
+        self.item['files'] = tools.manifest(self.root, self.source)
+        self.review()
+        self.assertIsNone(self.match())
+
+    def test_o18_probative(self):
+        self.review()
+        self.assertIsNotNone(self.match())
+        self.assertNotIn('fingerprint', self.prompt)
+        for change in (dict(extra='hidden'), dict(args=dict(expression='5')),
+                       dict(omitted_args=[]), dict(fingerprint='0'*64),
+                       dict(route=self.route), dict(evidence=['c'*32]), dict(kind='isa')):
+            with self.subTest(change=change):
+                self.record()
+                self.corrupt_action(lambda raw: ae.dump({**json.loads(raw), **change}))
+
+    def test_o19_order_and_duplicate(self):
+        second = 'c'*32
+        self.m['evidence'].append(self.calculation(self.folder(second,'calculate'),'6+1',self.ids[:]))
+        self.ids.append(second)
+        row = self.review()
+        self.assertIs(self.match(), row)
+        self.ids.reverse()
+        self.assertIsNone(self.match())
+        self.ids.reverse()
+        self.ids.append(second)
+        self.assertIsNone(self.match())
+        self.ids.pop()
+        self.m['evidence'].append(dict(self.item))
+        self.assertIsNone(self.match())
+
+    def test_o20_old_binding(self):
+        row = self.review()
+        self.record(expr='3+4')
+        self.assertIsNone(self.match())
+        fresh = self.review()
+        self.assertIs(self.match(), fresh)
+        fresh['coverage_binding'] = row['coverage_binding']
+        self.assertIsNone(self.match())
+
+    def test_o22_duplicate_and_extra(self):
+        self.corrupt_action(lambda raw: '{"kind": "calculate", '+raw[1:])
+        self.record()
+        text = (self.source/'result.txt').read_text()
+        for bad in ('{"value": 5.0, '+text[1:], text+' extra',
+                    text.replace('5.0','6.0'), text.replace('private result','other'),
+                    text.replace('Numeric','Unsupported')):
+            self.record(bad)
+            self.review()
+            self.assertIsNone(self.match())
+
+    def test_cycle(self):
+        self.review()
+        self.item['evidence_metadata']['dependency_evidence_ids'] = self.ids[:]
+        self.assertIsNone(self.match())
+
+    def test_unknown_route(self):
+        self.review()
+        self.item.pop('route')
+        self.assertIsNone(self.match())
+        self.item['route'] = 'unknown:model'
+        self.assertIsNone(self.match())
+
+    def test_review_summary_extra(self):
+        original = self.write_action
+
+        def extended(folder, action):
+            original(folder, action)
+            path = folder/'action.json'
+            path.write_bytes(ae.dump(dict(json.loads(path.read_bytes()), extra='hidden')).encode())
+
+        with patch.object(self, 'write_action', extended):
+            self.review()
+        self.assertNotIn('hidden', self.prompt)
+        self.assertIsNone(self.match())
+
+    def test_family(self):
+        self.m['director'] = self.route
+        self.review()
+        self.assertIsNone(self.match())
+
+    def test_deep_missing(self):
+        second = 'c'*32
+        self.m['evidence'].append(self.calculation(self.folder(second,'calculate'),'6+1',self.ids[:]))
+        self.ids[:] = [second]
+        self.item['evidence_metadata']['dependency_evidence_ids'] = ['e'*32]
+        self.review()
+        self.assertIsNone(self.match())

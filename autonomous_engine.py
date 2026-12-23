@@ -96,6 +96,11 @@ def list_missions():
 def brief(m):
     return {k:m[k] for k in ('id','title','mode','status','director','limits','used','created','updated','pause_requested')}
 
+def _public_mission(m):
+    return {**m,'reviews':[{k:v for k,v in row.items() if k!='coverage_binding'}
+                           for row in m['reviews']]}
+
+
 def detail(mid):
     with db() as c:
         m=load(c,mid)
@@ -107,7 +112,7 @@ def detail(mid):
         action=payload.pop('action',None)
         if action:payload['fingerprint']=action['fingerprint']
         events.append({'seq':s,'created':ts,'kind':k,'detail':payload})
-    return {**m,'events':events}
+    return {**_public_mission(m),'events':events}
 
 def create(goal,mode='live',limits=None,routes=None,director='local',cloud_confirmed=False,public_network=False,lab=False,require_review=False,engineering=False):
     if mode not in ('demo','live'):raise ValueError('Mod agent invalid')
@@ -194,14 +199,14 @@ def start(mid,acknowledge=False):
             ACTIVE.discard(mid)
             terminate(mid,'paused','Workerul nu a pornit')
             raise
-        return m
+        return _public_mission(m)
 
 def pause(mid):
     def op(c,m):
         if m['status']!='running':raise ValueError('Misiunea nu rulează')
         m['pause_requested']=True
         event(c,m,'pause_requested')
-    return change(mid,op)
+    return _public_mission(change(mid,op))
 
 def terminate(mid,status,reason):
     def op(c,m):
@@ -443,6 +448,80 @@ def _text_result(root,item):
     return tools.verify_file(root,files[1]).decode('utf-8')
 
 
+def _review_graph(m,ids):
+    # Inspect raw references before any lossy export filtering.
+    if (not isinstance(ids,list) or not 1<=len(ids)<=6
+            or len(m['evidence'])>256 or len(m['reviews'])>256):
+        raise ValueError('Invalid review bounds')
+    by={x['id']:x for x in m['evidence']}
+    all_ids=list(by)+[r['id'] for r in m['reviews']]
+    if len(set(all_ids))!=len(m['evidence'])+len(m['reviews']):
+        raise ValueError('Ambiguous action')
+    active=set()
+    done=set()
+    routes={m['director']}
+
+    def visit(key):
+        if key in active or not re.fullmatch('[0-9a-f]{32}',key):
+            raise ValueError('Invalid ancestry')
+        if key in done:return
+        active.add(key)
+        item=by[key]
+        meta=item['evidence_metadata']
+        kind=item['kind']
+        route=item['route']
+        producer=meta['producer']
+        if (meta['evidence_id']!=key or kind=='review'
+                or tools.integrity.PROFILES[kind][:2]!=(meta['evidence_kind'],producer['tool'])):
+            raise ValueError('Unknown producer')
+        if kind=='delegate':
+            if not route or journal.public_route(route)!=route:
+                raise ValueError('Unknown model')
+            routes.add(route)
+            expected=('ollama',m['local_model']) if route=='local' else tuple(route.split(':',1))
+        else:
+            if route is not None or meta['provenance_status']!='observed':
+                raise ValueError('Unknown provenance')
+            expected=(None,None)
+        if expected!=(producer['provider'],producer['model']):
+            raise ValueError('Conflicting producer')
+        for refs in (item['evidence'],meta['dependency_evidence_ids'],meta['observed_reuse_evidence_ids']):
+            if not isinstance(refs,list) or len(refs)>256 or len(set(refs))!=len(refs):
+                raise ValueError('Invalid dependencies')
+            for ref in refs:visit(ref)
+        active.remove(key)
+        done.add(key)
+
+    for key in ids:visit(key)
+    if done!=set(ids):
+        raise ValueError('Uncovered ancestry')
+    return routes
+
+
+def _check_action(root,item,kind,args):
+    refs=item['evidence']
+    payload={'kind':kind,'args':args,'evidence':sorted(refs)}
+    fingerprint=hashlib.sha256(dump(payload).encode()).hexdigest()
+    expected=journal.action_summary(dict(payload,evidence=refs,route=item['route'],fingerprint=fingerprint))
+    if kind=='calculate' and expected['omitted_args']!=['unit']:
+        return False
+    # Compare the writer's exact serialization, including duplicate-key rejection.
+    return tools.verify_file(root,item['files'][0])==dump(expected).encode()
+
+
+def _calculation(root,item,text):
+    data=json.loads(text)
+    expr=text_arg(data['expression'],400)
+    unit=text_arg(data['unit_label'],80)
+    expected={'expression':expr,'value':tools.arithmetic(expr),'unit_label':unit,
+              'limitation':'Numeric inputs and unit label supplied by agent; dimensional validity not checked.'}
+    meta=item['evidence_metadata']
+    return (text==json.dumps(expected,ensure_ascii=False)
+            and meta['dependency_evidence_ids']==sorted(item['evidence'])
+            and not meta['observed_reuse_evidence_ids']
+            and _check_action(root,item,'calculate',{'expression':expr,'unit':unit}))
+
+
 def _covered(m,r,claim,ids,root):
     if not ids or r['evidence']!=ids or len(set(ids))!=len(ids):
         return False
@@ -452,7 +531,9 @@ def _covered(m,r,claim,ids,root):
     context,views=tools.evidence_bundle(m,ids,root,2500)
     for ident,part,view in zip(ids,json.loads(context),views,strict=True):
         item=by[ident]
-        if (item['kind'] not in ('calculate','isa','delegate') or part['id']!=ident
+        if (item['kind']!='calculate' or part['id']!=ident
+                or part['kind']!=item['kind'] or part['route'] is not None
+                or not _calculation(root,item,part['text'])
                 or view['evidence_id']!=ident or view['verified_files']!=2
                 or view['integrity_digest']!=item['evidence_metadata']['integrity_digest']
                 or not 0<len(part['text'])==view['result_chars']==view['included_chars']
@@ -462,10 +543,23 @@ def _covered(m,r,claim,ids,root):
     if r['context_audit']!=audit or r['evidence_metadata']['review_context']!=audit:
         return False
     response=_text_result(root,r)
-    if il.parse(response)!={'verdict':'pass','findings':r['findings']}:
+    meta=r['evidence_metadata']
+    producer=meta['producer']
+    expected=('ollama',m['local_model']) if r['route']=='local' else tuple(r['route'].split(':',1))
+    if (expected!=(producer['provider'],producer['model']) or producer['tool']!='model_adapter'
+            or meta['dependency_evidence_ids']!=sorted(ids)
+            or not _check_action(root,r,'review',{'claim':claim})):
+        return False
+    if json.loads(response,object_pairs_hook=_unique_fields)!={'verdict':'pass','findings':r['findings']}:
         return False
     prompt=tools.routed_prompt(m,'review',{'claim':claim},context)
     return r['coverage_binding']==tools.review_binding(m,r,r['id'],prompt,response,r['files'])
+
+
+def _unique_fields(pairs):
+    result=dict(pairs)
+    if len(result)!=len(pairs):raise ValueError('Duplicate field')
+    return result
 
 
 def matching_review(m,claim,ids,root=None):
@@ -473,11 +567,15 @@ def matching_review(m,claim,ids,root=None):
     try:
         for r in reversed(m['reviews']):
             if r['claim']==claim and set(r['evidence'])==set(ids):
-                excluded={tools.family(x,m['local_model']) for x in producer_routes(m,ids)|{m['director']}}
+                routes=_review_graph(m,ids)
+                if ('local' in routes|{r['route']} and not tools.integrity.PUBLIC_MODEL.fullmatch(m['local_model'])
+                        or any(not x or journal.public_route(x)!=x for x in routes|{r['route']})):
+                    return None
+                excluded={tools.family(x,m['local_model']) for x in routes}
                 if r['verdict']!='pass' or tools.family(r['route'],m['local_model']) in excluded:
                     return None
                 return r if _covered(m,r,claim,ids,root or workspace(m['id'])) else None
-    except (KeyError,TypeError,ValueError,AttributeError,OSError,RuntimeError):
+    except (KeyError,TypeError,ValueError,AttributeError,OSError,RuntimeError,ArithmeticError,SyntaxError,IndexError):
         return None
     return None
 

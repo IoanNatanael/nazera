@@ -549,10 +549,10 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts)==5 and parts[3]=='prompt': return self.respond(200,{'prompt':e.manual_prompt(mid,parts[4])})
                 if len(parts)==3: return self.respond(200,e.public_mission(m,include_artifacts=True))
                 if len(parts)==5 and parts[3]=='files':
-                    name=route.artifact
-                    # read_artifact alone validates the current virtual identity
-                    # or selected leaf; do not authorize from a prior listing.
-                    return self.download(e.read_artifact(mid,name),name)
+                    # The handle is an identifier, not authority. Rebuild the
+                    # exact current verified selection; return its captured bytes.
+                    raw,name=e.read_public_artifact(mid,route.artifact)
+                    return self.download(raw,name)
             self.respond(404,{'error':'Rută necunoscută'})
         except Exception as x:
             self.respond(400,{'error':export_guard.diagnostic(x)[:500],'version':VERSION})

@@ -421,7 +421,11 @@ class ClassicProvenance(unittest.TestCase):
             self.assertNotIn(word,encoded)
         self.assertEqual(view['historical'],'HISTORICAL_UNCONFIRMED')
         self.assertEqual(view['goal'],raw['goal'])
-        self.assertEqual(view['tasks'][0]['artifact'],leaf.path)
+        handle=view['tasks'][0]['artifact']
+        self.assertRegex(handle,r'^artifact-v1-[0-9a-f]{64}$')
+        self.assertEqual(self.e.read_public_artifact(self.mid,handle),(leaf.text.encode(),'result.md'))
+        self.assertEqual(self.e.get(self.mid)['tasks'][0]['artifact'],leaf.path)
+        for private in (leaf.path,leaf.attempt,leaf.execution_id):self.assertNotIn(private,encoded)
         self.assertEqual(self.e.get(self.mid),raw)
 
     def test_c04_fragment_request_and_current_source_checked_at_boundaries(self):
@@ -561,7 +565,12 @@ class ClassicProvenance(unittest.TestCase):
         return a,b,la,lb
 
     def _nz142_report(self):
-        return self.e.public_mission(self.e.get(self.mid),include_artifacts=True)['final_artifact']
+        m=self.e.get(self.mid)
+        meta=self.e.public_mission(m,include_artifacts=True)['final_artifact']
+        if meta is not None:
+            internal=self.e._derive_classic_report(m)[0]
+            self.__dict__.setdefault('_public_to_internal',{})[meta['name']]=internal['name']
+        return meta
 
     def _nz142_hold(self,name):
         current=self.e.get(self.mid)
@@ -569,9 +578,12 @@ class ClassicProvenance(unittest.TestCase):
         self.assertIsNone(view['final_artifact'])
         self.assertEqual(view['aggregate_provenance'],'HOLD')
         self.assertNotIn(name,view['artifacts'])
-        self.assertNotIn(name,self.e.artifacts(self.mid))
-        self.deny(lambda:self.e.read_artifact(self.mid,name))
-        self.deny(lambda:self.e.read_result(current,name,self.root))
+        internal=getattr(self,'_public_to_internal',{}).get(name,name)
+        self.assertNotIn(internal,self.e.artifacts(self.mid))
+        self.deny(lambda:self.e.read_artifact(self.mid,internal))
+        self.deny(lambda:self.e.read_result(current,internal,self.root))
+        if name.startswith('artifact-v1-'):
+            self.deny(lambda:self.e.read_public_artifact(self.mid,name))
 
     def test_r01_all_selected_report_and_terminal_runner(self):
         a,b,la,lb=self._nz142_complete()
@@ -585,8 +597,13 @@ class ClassicProvenance(unittest.TestCase):
         self.assertEqual(view['aggregate_provenance'],'DERIVED_CONFIRMED')
         self.assertEqual(meta['source_count'],2)
         self.assertEqual(meta['goal_freshness'],'ROOT_PROMPT_FRESHNESS_UNCONFIRMED')
-        self.assertEqual(view['artifacts'],sorted([la.path,lb.path,meta['name']]))
-        report=self.e.read_artifact(self.mid,meta['name'])
+        handles=[t['artifact'] for t in view['tasks']]
+        self.assertEqual(view['artifacts'],sorted(handles+[meta['name']]))
+        self.assertEqual(len(set(handles+[meta['name']])),3)
+        self.assertEqual(self.e.artifacts(self.mid),sorted([la.path,lb.path,self.e._derive_classic_report(raw)[0]['name']]))
+        report,name=self.e.read_public_artifact(self.mid,meta['name'])
+        self.assertEqual(name,'report.md')
+        self.assertEqual(report,self.e._derive_classic_report(raw)[1])
         self.assertIn(la.text.encode(),report);self.assertIn(lb.text.encode(),report)
         self.assertLess(report.index(la.text.encode()),report.index(lb.text.encode()))
         self.assertIn(b'ROOT_PROMPT_FRESHNESS_UNCONFIRMED',report)
@@ -627,9 +644,12 @@ class ClassicProvenance(unittest.TestCase):
         self.assertEqual(new.text,la.text)
         self.assertNotEqual(old['name'],current['name'])
         self.assertNotEqual(old['identity'],current['identity'])
-        self.deny(lambda:self.e.read_artifact(self.mid,old['name']))
-        self.assertIn(new.text.encode(),self.e.read_artifact(self.mid,current['name']))
-        self.assertNotIn(old['name'],self.e.artifacts(self.mid))
+        self.deny(lambda:self.e.read_public_artifact(self.mid,old['name']))
+        self.assertIn(new.text.encode(),self.e.read_public_artifact(self.mid,current['name'])[0])
+        internal_old=self._public_to_internal[old['name']]
+        self.deny(lambda:self.e.read_artifact(self.mid,internal_old))
+        self.assertIn(new.text.encode(),self.e.read_artifact(self.mid,self._public_to_internal[current['name']]))
+        self.assertNotIn(internal_old,self.e.artifacts(self.mid))
 
     def test_r05_changed_or_replaced_primary_refuses_report(self):
         a,b,la,lb=self._nz142_complete();meta=self._nz142_report()
@@ -703,7 +723,7 @@ class ClassicProvenance(unittest.TestCase):
         self.assertEqual(detail['final_artifact'],listed)
         self.assertIn(listed['name'],detail['artifacts'])
         url=base+'/files/'+quote(listed['name'],safe="!~*'()")
-        h=get(url);h.download.assert_called_once_with(self.e.read_artifact(self.mid,listed['name']),listed['name'])
+        h=get(url);h.download.assert_called_once_with(self.e._derive_classic_report(self.e.get(self.mid))[1],'report.md')
         self._nz132_new_attempt(a);self.select(a,self.leaf(a,la.text))
         h=get(url);h.download.assert_not_called();self.assertEqual(h.respond.call_args.args[0],400)
         self.assertNotEqual(get(base).respond.call_args.args[1]['final_artifact']['name'],listed['name'])
@@ -720,13 +740,115 @@ class ClassicProvenance(unittest.TestCase):
             self.assertEqual(self.e.read_artifact(self.mid,meta['name']),raw)
             self.assertEqual(self.e.read_result(m,meta['name'],self.root).encode(),raw)
             self.assertIn(meta['name'],self.e.artifacts(self.mid))
-            self.assertEqual(self.e.public_mission(m)['final_artifact'],meta)
+            public=self.e.public_mission(m)['final_artifact']
+            self.assertEqual(public,dict(meta,name=self.e._public_report_handle(self.mid,meta,raw)))
+            self.assertEqual(self.e.read_public_artifact(self.mid,public['name']),(raw,'report.md'))
             leaf.assert_not_called();reserve.assert_not_called();finalize.assert_not_called();write.assert_not_called()
         self.assertEqual(self._nz130_execution_rows(),before)
         self.assertEqual(self.e.get(self.mid),m)
         self.assertEqual(files,sorted(str(p.relative_to(self.root)) for p in self.root.rglob('*') if p.is_file()))
         self.deny(lambda:self.e.read_artifact(self.mid,'report.md'))
         self.deny(lambda:self.e.read_artifact(self.mid,meta['name'].replace(self.mid,'f'*12)))
+
+    def _public_handle(self,tid='a'):
+        view=self.e.public_mission(self.e.get(self.mid),include_artifacts=True)
+        handle=next(t['artifact'] for t in view['tasks'] if t['id']==tid)
+        self.assertRegex(handle,r'^artifact-v1-[0-9a-f]{64}$')
+        self.assertEqual(view['artifacts'].count(handle),1)
+        return handle
+
+    def test_a01_stable_handle_exact_bytes_and_safe_name_single_capture(self):
+        a,b=self.m['tasks'];leaf=self.leaf(a,'exact ă');self.select(a,leaf)
+        handle=self._public_handle()
+        receipt=self.receipt(a,leaf)
+        fields={'domain':'nazera.classic.artifact.v1','mission_id':self.mid,'task_id':'a',
+                'attempt':leaf.attempt,'execution_id':leaf.execution_id,
+                'receipt_sha256':sc.result_record_digest(receipt),'path':leaf.path,
+                'sha256':hashlib.sha256(leaf.text.encode()).hexdigest()}
+        expected='artifact-v1-'+hashlib.sha256(json.dumps(fields,sort_keys=True,ensure_ascii=True,separators=(',',':')).encode('ascii')).hexdigest()
+        self.assertEqual(handle,expected)
+        self.assertEqual(handle,self._public_handle())
+        with patch.object(safe,'classic_snapshots',wraps=safe.classic_snapshots) as read:
+            self.assertEqual(self.e.read_public_artifact(self.mid,handle),(leaf.text.encode(),'result.md'))
+            read.assert_called_once()
+        self.assertEqual(self.e.artifacts(self.mid),[leaf.path])
+        self.assertEqual(self.e.read_result(self.e.get(self.mid),'a',self.root),leaf.text)
+
+    def test_a02_same_bytes_reselection_changes_identity(self):
+        a,b=self.m['tasks'];first=self.leaf(a,'same');self.select(a,first)
+        old=self._public_handle()
+        self._nz132_new_attempt(a);second=self.leaf(a,'same');self.select(a,second)
+        new=self._public_handle();self.assertNotEqual(old,new)
+        self.deny(lambda:self.e.read_public_artifact(self.mid,old))
+        self.assertEqual(self.e.read_public_artifact(self.mid,new),(b'same','result.md'))
+
+    def test_a03_unselected_new_attempt_denies_old(self):
+        a,b=self.m['tasks'];first=self.leaf(a);self.select(a,first)
+        old=self._public_handle();previous=deepcopy(a)
+        self._nz132_new_attempt(a)
+        # New checkpoint alone denies old handle even before reserve supersedes it.
+        self.assertFalse(self.receipt(previous,first)['superseded'])
+        self.deny(lambda:self.e.read_public_artifact(self.mid,old))
+        pending=self.leaf(a,'unselected')
+        self.assertFalse(self.receipt(a,pending,selected=False)['selected'])
+        self.deny(lambda:self.receipt(previous,first))
+        self.deny(lambda:self.e.read_public_artifact(self.mid,old))
+        self.assertIsNone(self.e.public_mission(self.e.get(self.mid))['tasks'][0]['artifact'])
+
+    def test_a04_changed_bytes_and_replacement_identity(self):
+        a,b=self.m['tasks'];leaf=self.leaf(a);self.select(a,leaf)
+        handle=self._public_handle();path=self.root/leaf.path
+        path.write_bytes(b'changed')
+        self.deny(lambda:self.e.read_public_artifact(self.mid,handle))
+        other=path.with_name('replacement');other.write_bytes(leaf.text.encode());other.replace(path)
+        self.deny(lambda:self.e.read_public_artifact(self.mid,handle))
+
+    def test_a05_unknown_cross_mission_and_ambiguous_handles(self):
+        a,b,la,lb=self._nz142_complete();handle=self._public_handle()
+        self.deny(lambda:self.e.read_public_artifact(self.mid,'artifact-v1-'+'0'*64))
+        self.deny(lambda:self.e.read_public_artifact('f'*12,handle))
+        # Directly force the otherwise computationally infeasible collision.
+        with patch.object(self.e,'_public_leaf_handle',return_value=handle):
+            self.deny(lambda:self.e.read_public_artifact(self.mid,handle))
+            view=self.e.public_mission(self.e.get(self.mid),include_artifacts=True)
+            self.assertEqual(view['artifacts'],[])
+            self.assertTrue(all(t['artifact'] is None for t in view['tasks']))
+        # A separate, positively selected mission in the same anchored store
+        # must not resolve the first mission's handle even for identical bytes.
+        original_mid=self.mid
+        self.m['status']='interrupted';self.e.save(self.m)
+        self.mid=uuid.uuid4().hex[:12]
+        self.m=dict(self.m,id=self.mid,status='running',events=[],
+                    tasks=[self.task('a'),self.task('b')])
+        self.m.pop('security_granted',None)
+        self.e.save(self.m,admit=True)
+        other=self.leaf(self.m['tasks'][0],la.text);self.select(self.m['tasks'][0],other)
+        self.assertNotEqual(handle,self._public_handle())
+        self.deny(lambda:self.e.read_public_artifact(self.mid,handle))
+        self.assertEqual(self.e.read_public_artifact(original_mid,handle),(la.text.encode(),'result.md'))
+
+    def test_a06_raw_path_and_wrong_version_no_fallback(self):
+        a,b=self.m['tasks'];leaf=self.leaf(a);self.select(a,leaf)
+        handle=self._public_handle()
+        for bad in (leaf.path,handle.replace('v1','v2'),handle.upper(),handle+'0','../'+handle):
+            self.deny(lambda:self.e.read_public_artifact(self.mid,bad))
+        self.assertEqual(self.e.read_artifact(self.mid,leaf.path),leaf.text.encode())
+
+    def test_a07_derived_handle_current_snapshot_and_stale_denial(self):
+        a,b,la,lb=self._nz142_complete();m=self.e.get(self.mid)
+        meta,expected,_=self.e._derive_classic_report(m)
+        public=self._nz142_report()
+        self.assertNotEqual(public['name'],meta['name'])
+        fields={'domain':'nazera.classic.derived-report.v1','mission_id':self.mid,
+                'identity':meta['identity'],'sha256':hashlib.sha256(expected).hexdigest()}
+        self.assertEqual(public['name'],'artifact-v1-'+sc.result_record_digest(fields))
+        with patch.object(safe,'classic_snapshots',wraps=safe.classic_snapshots) as read:
+            self.assertEqual(self.e.read_public_artifact(self.mid,public['name']),(expected,'report.md'))
+            self.assertEqual(read.call_count,2)
+        self.deny(lambda:self.e.read_public_artifact(self.mid,meta['name']))
+        self._nz132_new_attempt(a);self.select(a,self.leaf(a,la.text))
+        self.deny(lambda:self.e.read_public_artifact(self.mid,public['name']))
+        self.assertNotEqual(public['name'],self._nz142_report()['name'])
 
     def _operator(self,text='manual data',admit=True):
         a=self.replace_task('a','chatgpt')

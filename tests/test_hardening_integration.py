@@ -33,8 +33,8 @@ class HardeningIntegration(unittest.TestCase):
         c.select(task, c.leaf(task))
         path = '/api/missions/' + c.mid
 
-        def get(token):
-            wire = p.wire(b'', method=b'GET', path=path.encode(), token=token.encode())
+        def get(token,target=path):
+            wire = p.wire(b'', method=b'GET', path=target.encode(), token=token.encode())
             return p.handler(wire)[1].split(b'\r\n\r\n', 1)
 
         with patch.object(p.app, 'e', c.e):
@@ -42,9 +42,27 @@ class HardeningIntegration(unittest.TestCase):
             self.assertIn(b'200 OK', head)
             view = json.loads(body)
             self.assertEqual(view, c.e.public_mission(c.e.get(c.mid), include_artifacts=True))
-            self.assertIn(task['artifact'], view['artifacts'])
-            self.assertNotIn(task['classic_attempt'].encode(), body)
-            p.paired(pairing.OTHER, pairing.NEW)
+            handle=view['tasks'][0]['artifact']
+            self.assertEqual(view['tasks'][0]['provenance'],'CONFIRMED')
+            self.assertRegex(handle,r'^artifact-v1-[0-9a-f]{64}$')
+            self.assertEqual(view['artifacts'].count(handle),1)
+            self.assertEqual(view['artifact_names'][handle],'result.md')
+            for private in (task['artifact'],task['classic_attempt'],task['classic_execution']):
+                self.assertNotIn(private.encode(),body)
+            download=path+'/files/'+handle
+            # The existing export policy is a separate boundary; use its
+            # synthetic permit fixture, while exercising real HTTP/auth.
+            with patch.object(p.app.export_guard,'downloadable',create=True,return_value=True):
+                head,raw=get(pairing.SESSION,download)
+                self.assertIn(b'200 OK',head)
+                self.assertIn(b'filename="result.md"',head)
+                self.assertEqual(raw,b'selected output')
+                p.paired(pairing.OTHER, pairing.NEW)
+                head,raw=get(pairing.SESSION,download)
+                self.assertIn(b'403',head)
+                self.assertNotIn(b'selected output',raw)
+                self.assertEqual(get(pairing.NEW,download)[1],b'selected output')
+            # Keep original detail rotation/denial/equality assertions.
             head, body = get(pairing.SESSION)
             self.assertIn(b'403', head)
             self.assertNotIn(c.mid.encode(), body)

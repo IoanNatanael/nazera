@@ -401,6 +401,101 @@ class ProvenanceTests(unittest.TestCase):
             self.perform(action)
         return self.ae.get(self.mid)['reviews'][-1]
 
+
+    def _publication_fixture(self,mode):
+        # Actual trusted ledger, admitted calculate action and checkpoint;
+        # only project the already rechecked live lease as a synthetic
+        # simulation port for publication. Never grant or execute simulate.
+        from test_engineering_publication_contract import fixture_noreplace,staged
+        a=self.action(args={'expression':'2+3' if mode=='ok' else '3+7' if mode=='lost' else '4+8',
+                            'unit':'m'})
+        if mode=='stop_before':a=self.action(args={'expression':'9+2','unit':'m'})
+        ident,m=self.pending(a)
+        error=None
+        with safe.capture_result(self.root,self.mid,ident) as cap:
+            folder=self.root/cap.prefix
+            safe.write_text(folder,'action.json',self.ae.dump(self.ae.journal.action_summary(a)),exclusive=True)
+            result=self.tools.execute(m,a,self.root,folder)
+            f=self.ae.get(self.mid)['inflight'];execution=f['security_execution']
+            with auth.scope(self.mid,execution,'calculate',seconds=f['security_seconds'],args=a,refs=a['evidence']):
+                real_recheck=auth.recheck
+                def publication_lease():
+                    active=real_recheck()
+                    self.assertEqual((active.mission_id,active.execution_id,active.action),(self.mid,execution,'calculate'))
+                    return SimpleNamespace(mission_id=active.mission_id,execution_id=active.execution_id,
+                                           action='simulate',route='',effect_used=True)
+                real_checkpoint=safe._publication_checkpoint
+                def publication_checkpoint(mid):
+                    current=real_checkpoint(mid)
+                    self.assertEqual((current['inflight']['id'],current['inflight']['security_execution']), (ident,execution))
+                    return {**current,'inflight':{**current['inflight'],
+                         'action':{**current['inflight']['action'],'kind':'simulate'}}}
+                def effect(parent,stage,stage_fd,identity,target):
+                    fixture_noreplace(parent,stage,stage_fd,identity,target)
+                    if mode=='lost':raise OSError('synthetic post-effect loss')
+                    if mode=='stop':auth.is_stopped.return_value=True
+                try:
+                    with patch.object(auth,'recheck',side_effect=publication_lease), \
+                         patch.object(safe,'_publication_checkpoint',side_effect=publication_checkpoint), \
+                         patch.object(safe,'_engineering_noreplace_port',return_value=effect):
+                        with safe.engineering_publication(folder) as pub:
+                            rows=staged(pub)
+                            if mode=='stop_before':auth.is_stopped.return_value=True
+                            pub.commit(rows)
+                except (OSError,ValueError,sc.SecurityDenied) as exc:
+                    error=exc
+            if error is None:result['files']=self.tools.manifest(self.root,folder)
+        return ident,execution,result,cap,error
+
+    def test_h07_p01_exact_publication_receipt_and_consumer(self):
+        ident,execution,result,cap,error=self._publication_fixture('ok')
+        self.assertIsNone(error);self.assertFalse(cap.invalid)
+        self.ae.finish_action(self.mid,ident,result=result,capture=cap)
+        receipt=auth.control().result_receipt(self.mid,execution,ident,'evidence')
+        self.assertEqual(receipt['terminal_state'],'succeeded')
+        key=cap.prefix+'/artifacts/nested/result.bin'
+        row=next(x for x in receipt['files'] if x['path']==key)
+        actual=(self.root/key).stat()
+        self.assertEqual((row['dev'],row['ino']),(actual.st_dev,actual.st_ino))
+        self.assertEqual(self.tools.verified_record(self.ae.get(self.mid),self.item(),'evidence',self.root)[key],b'captured data')
+        self.assertTrue(self.ae.download(self.mid,key))
+        self.assertFalse(any('.artifact-stage-' in r['path'] for r in receipt['files']))
+
+    def test_h07_p02_uncertain_publication_and_crash_no_receipt(self):
+        ident,execution,result,cap,error=self._publication_fixture('lost')
+        self.assertIsNotNone(error);self.assertTrue(cap.invalid)
+        key=cap.prefix+'/artifacts/nested/result.bin'
+        self.assertEqual((self.root/key).read_bytes(),b'captured data')
+        self.ae.finish_action(self.mid,ident,error='synthetic publication unconfirmed',capture=cap)
+        self.assertEqual(auth.control().state(execution),'uncertain')
+        for role in ('evidence','diagnostic'):
+            self.denies(lambda:auth.control().result_receipt(self.mid,execution,ident,role))
+        self.denies(lambda:self.ae.download(self.mid,key))
+        # A separate successful synthetic publication crashed before terminal seal.
+        ident,execution,result,cap,error=self._publication_fixture('ok')
+        self.assertIsNone(error)
+        self.denies(lambda:auth.control().result_receipt(self.mid,execution,ident,'evidence'))
+        self.ae.interrupt(self.mid)
+        self.denies(lambda:auth.control().result_receipt(self.mid,execution,ident,'evidence'))
+        self.denies(lambda:self.ae.download(self.mid,cap.prefix+'/artifacts/nested/result.bin'))
+        with self.assertRaises((OSError,ValueError)):
+            with safe.capture_result(self.root,self.mid,ident):pass
+
+    def test_h07_p03_stop_before_and_after_possible_publication_no_receipt(self):
+        for mode in ('stop_before','stop'):
+            auth.is_stopped.return_value=False
+            ident,execution,result,cap,error=self._publication_fixture(mode)
+            self.assertIsNotNone(error);self.assertTrue(cap.invalid)
+            key=cap.prefix+'/artifacts/nested/result.bin'
+            if mode=='stop_before':self.assertFalse((self.root/key).exists())
+            else:self.assertEqual((self.root/key).read_bytes(),b'captured data')
+            self.ae.finish_action(self.mid,ident,error='synthetic stop boundary',capture=cap)
+            self.assertEqual(auth.control().state(execution),'uncertain')
+            for role in ('evidence','diagnostic'):
+                self.denies(lambda:auth.control().result_receipt(self.mid,execution,ident,role))
+            self.denies(lambda:self.ae.download(self.mid,key))
+            self.assertEqual(self.ae.get(self.mid)['evidence'],[])
+
     def test_o21_a_anchored_complete_ancestry_and_finish(self):
         first,_,_,_=self.perform()
         second,_,_,_=self.perform(self.action(args={'expression':'6+1','unit':'m'},refs=[first]))

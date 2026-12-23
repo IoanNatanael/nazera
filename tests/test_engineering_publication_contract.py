@@ -1,5 +1,7 @@
 """Offline contract checks: isolated directories, no providers or simulator runs."""
 import hashlib
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
 import tempfile
 import unittest
@@ -18,6 +20,7 @@ class EngineeringPublicationContract(unittest.TestCase):
         self.output = root / "output"
         self.scratch.mkdir()
         self.output.mkdir()
+        self.base_output=self.output
         self.source = self.scratch / "case" / "result.txt"
         self.source.parent.mkdir()
         self.source.write_bytes(b"synthetic result\n")
@@ -26,9 +29,33 @@ class EngineeringPublicationContract(unittest.TestCase):
         scanner.start()
         self.addCleanup(scanner.stop)
 
+
+    @contextmanager
+    def bound_capture(self,primitive=None):
+        import execution_authority as authority
+        mid=uuid.uuid4().hex;action=uuid.uuid4().hex;execution_id=uuid.uuid4().hex
+        root=self.base_output/mid;root.mkdir()
+        with safe_artifacts.capture_result(root,mid,action) as capture:
+            safe_artifacts.bind_result_execution(mid,execution_id,action)
+            folder=root/capture.prefix;self.output=folder
+            active=SimpleNamespace(mission_id=mid,execution_id=execution_id,
+                                   action='simulate',route='',effect_used=True)
+            pending={'id':mid,'status':'running','pause_requested':False,
+                     'inflight':{'phase':'action','id':action,'security_execution':execution_id,
+                                 'action':{'kind':'simulate'}}}
+            with patch.object(authority,'recheck',return_value=active), \
+                 patch.object(safe_artifacts,'_publication_checkpoint',return_value=pending), \
+                 patch.object(safe_artifacts,'_engineering_noreplace_port',
+                              return_value=fixture_noreplace if primitive is None else primitive):
+                yield capture,folder
+
+    def publish(self,files):
+        with self.bound_capture():
+            return execution.publish(files,self.scratch,self.output)
+
     def test_published_bytes_and_receipt_match(self):
         raw = self.source.read_bytes()
-        manifest = execution.publish([self.source], self.scratch, self.output)
+        manifest = self.publish([self.source])
         self.assertEqual(len(manifest), 1)
         self.assertEqual(manifest[0], {
             "path": "artifacts/case/result.txt",
@@ -46,14 +73,14 @@ class EngineeringPublicationContract(unittest.TestCase):
     def test_reader_refusal_has_no_publication(self):
         with patch("safe_artifacts.open_source", side_effect=ValueError("source rejected")):
             with self.assertRaises(execution.runtime.EngineeringFailure) as error:
-                execution.publish([self.source], self.scratch, self.output)
+                self.publish([self.source])
         self.assertEqual(error.exception.code, "output")
         self.assertFalse((self.output / "artifacts").exists())
 
     def test_size_limit_has_no_publication(self):
         with patch.object(execution, "MAX_ARTIFACT", 4):
             with self.assertRaises(execution.runtime.EngineeringFailure) as error:
-                execution.publish([self.source], self.scratch, self.output)
+                self.publish([self.source])
         self.assertEqual(error.exception.code, "resource")
         self.assertFalse((self.output / "artifacts").exists())
 
@@ -63,11 +90,29 @@ class EngineeringPublicationContract(unittest.TestCase):
 import os
 import stat
 import sys
-from contextlib import contextmanager
 from io import BytesIO
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
+
+
+def fixture_noreplace(parent,stage,stage_fd,identity,target):
+    """SYNTHETIC ONLY: deterministic private fixture effect under controlled
+    schedule. Not atomic OS no-replace and never installed in product.
+    """
+    assert target=='artifacts' and stage.startswith('.artifact-stage-')
+    assert (os.fstat(stage_fd).st_dev,os.fstat(stage_fd).st_ino)==identity
+    st=os.stat(stage,dir_fd=parent,follow_symlinks=False)
+    assert (st.st_dev,st.st_ino)==identity and stat.S_ISDIR(st.st_mode)
+    try:os.stat(target,dir_fd=parent,follow_symlinks=False)
+    except FileNotFoundError:pass
+    else:raise FileExistsError('synthetic competing target')
+    os.rename(stage,target,src_dir_fd=parent,dst_dir_fd=parent)
+
+def staged(pub,raw=b'captured data'):
+    path='nested/result.bin'
+    digest=safe_artifacts.write_snapshot(pub.stage,path,raw,exclusive=True)
+    return [{'path':'artifacts/'+path,'bytes':len(raw),'sha256':digest}]
 
 class _OSProxy:
     def __init__(self,**overrides):
@@ -198,17 +243,17 @@ class ExtendedPublicationContract(EngineeringPublicationContract):
             after=dict(fields);after[field]+=1
             fake=Mock(side_effect=[SimpleNamespace(**fields),SimpleNamespace(**after)])
             with patch.object(execution,'os',_OSProxy(fstat=fake)),self.assertRaises(execution.runtime.EngineeringFailure) as error:
-                execution.publish([self.source],self.scratch,self.output)
+                self.publish([self.source])
             self.assertEqual(error.exception.code,'output');self.assert_no_publication()
 
     def test_h03_10_hardlink_nonregular_denied(self):
         other=self.scratch/'link.txt';os.link(self.source,other)
         with self.assertRaises(execution.runtime.EngineeringFailure) as error:
-            execution.publish([self.source],self.scratch,self.output)
+            self.publish([self.source])
         self.assertEqual(error.exception.code,'output');self.assert_no_publication()
         other.unlink()
         with patch.object(execution,'os',_OSProxy(fstat=Mock(return_value=SimpleNamespace(st_mode=stat.S_IFIFO,st_nlink=1)))),self.assertRaises(execution.runtime.EngineeringFailure) as error:
-            execution.publish([self.source],self.scratch,self.output)
+            self.publish([self.source])
         self.assertEqual(error.exception.code,'output');self.assert_no_publication()
 
     def test_h03_11_growth_aggregate_bounds(self):
@@ -219,12 +264,12 @@ class ExtendedPublicationContract(EngineeringPublicationContract):
         st=SimpleNamespace(st_size=4,st_mode=orig.st_mode,st_nlink=1)
         with patch.object(execution,'open_artifact',source),patch.object(execution,'MAX_ARTIFACT',8), \
              patch.object(execution,'os',_OSProxy(fstat=Mock(return_value=st))),self.assertRaises(execution.runtime.EngineeringFailure) as error:
-            execution.publish([self.source],self.scratch,self.output)
+            self.publish([self.source])
         f.read.assert_called_once_with(9)
         self.assertEqual(error.exception.code,'resource');self.assert_no_publication()
         second=self.source.parent/'second.txt';second.write_bytes(b'xx')
         with patch.object(execution,'MAX_PUBLISHED',orig.st_size+1),self.assertRaises(execution.runtime.EngineeringFailure) as error:
-            execution.publish([self.source,second],self.scratch,self.output)
+            self.publish([self.source,second])
         self.assertEqual(error.exception.code,'resource');self.assert_no_publication()
 
     def test_h03_12_second_file_refusal_no_partial_final(self):
@@ -234,7 +279,7 @@ class ExtendedPublicationContract(EngineeringPublicationContract):
             if name.endswith('second.txt'):raise ValueError('synthetic second refusal')
             return real(root,name)
         with patch.object(safe_artifacts,'open_source',side_effect=source) as reader,self.assertRaises(execution.runtime.EngineeringFailure):
-            execution.publish([self.source,second],self.scratch,self.output)
+            self.publish([self.source,second])
         self.assertEqual(reader.call_count,2);self.assert_no_publication()
 
     def test_h03_13_fdopen_failure_single_close_posix(self):
@@ -280,14 +325,23 @@ class ExtendedPublicationContract(EngineeringPublicationContract):
             safe_artifacts.read_snapshot(self.scratch,'case/result.txt',1024,identity=(st.st_dev,st.st_ino))
         self.assertEqual(safe_artifacts.read_snapshot(self.scratch,'case/result.txt',1024,identity=(st.st_dev,st.st_ino),digest=hashlib.sha256(raw).hexdigest()),raw)
 
-    def test_h03_16_staging_capture_remains_unqualified(self):
-        mid='a'*32;action='b'*32;root=self.output/mid;root.mkdir()
-        with safe_artifacts.capture_result(root,mid,action) as capture:
-            safe_artifacts.bind_result_execution(mid,'c'*32,action)
-            folder=root/capture.prefix
+    def test_h03_16_verified_staging_rekeys_capture(self):
+        with self.bound_capture() as (capture,folder):
             manifest=execution.publish([self.source],self.scratch,folder)
             self.assertEqual((folder/manifest[0]['path']).read_bytes(),self.source.read_bytes())
-        # Stage-relative captured entries are not final inventory paths.
+        self.assertFalse(any('.artifact-stage-' in p for p in capture.entries))
+        row,=capture.rows('evidence')
+        self.assertEqual(row['path'],capture.prefix+'/'+manifest[0]['path'])
+        self.assertEqual(row['sha256'],manifest[0]['sha256'])
+        self.assertEqual((row['dev'],row['ino']),((folder/manifest[0]['path']).stat().st_dev,(folder/manifest[0]['path']).stat().st_ino))
+
+    def test_h03_16b_raw_rename_still_unattributed(self):
+        # Original negative preserved independently, without using the new port.
+        with self.bound_capture() as (capture,folder):
+            stage=folder/'.artifact-stage-legacy'
+            safe_artifacts.write_snapshot(stage,'case/result.txt',self.source.read_bytes(),exclusive=True)
+            stage.rename(folder/'artifacts')
+            self.assertEqual((folder/'artifacts/case/result.txt').read_bytes(),self.source.read_bytes())
         self.assertTrue(any('.artifact-stage-' in p for p in capture.entries))
         with self.assertRaisesRegex(ValueError,'Unattributed result file'):
             capture.rows('evidence')
@@ -302,3 +356,140 @@ class ExtendedPublicationContract(EngineeringPublicationContract):
                     fn({},self.output)
             simulator.assert_not_called();sink.assert_not_called()
         self.assert_no_publication()
+
+    def test_h03_18_competing_target_not_replaced(self):
+        def competitor(parent,stage,fd,identity,target):
+            os.mkdir(target,dir_fd=parent)
+            (self.output/target/'competitor.txt').write_bytes(b'other')
+            fixture_noreplace(parent,stage,fd,identity,target)
+        with self.bound_capture(competitor) as (cap,folder):
+            with self.assertRaises(execution.runtime.EngineeringFailure):
+                execution.publish([self.source],self.scratch,folder)
+            self.assertEqual((folder/'artifacts/competitor.txt').read_bytes(),b'other')
+            self.assertTrue(cap.invalid)
+            self.assertTrue(any(folder.glob('.artifact-stage-*')))
+        with self.assertRaises(ValueError):cap.rows('evidence')
+
+    def test_h03_19_uncaptured_extra_missing_and_empty_dir(self):
+        for kind in ('uncaptured','extra','missing','empty'):
+            with self.bound_capture() as (cap,folder):
+                with self.assertRaises(ValueError):
+                    with safe_artifacts.engineering_publication(folder) as pub:
+                        rows=staged(pub)
+                        if kind=='uncaptured':
+                            (pub.stage/'raw.bin').write_bytes(b'x')
+                            rows.append({'path':'artifacts/raw.bin','bytes':1,'sha256':hashlib.sha256(b'x').hexdigest()})
+                        elif kind=='extra':(pub.stage/'raw.bin').write_bytes(b'x')
+                        elif kind=='missing':(pub.stage/'nested/result.bin').unlink()
+                        elif kind=='empty':(pub.stage/'empty').mkdir()
+                        pub.commit(rows)
+                self.assertFalse((folder/'artifacts').exists())
+                self.assertTrue(cap.invalid)
+
+    def test_h03_20_same_byte_replacement_inode_denied(self):
+        with self.bound_capture() as (cap,folder):
+            with self.assertRaises(ValueError):
+                with safe_artifacts.engineering_publication(folder) as pub:
+                    rows=staged(pub);leaf=pub.stage/'nested/result.bin'
+                    old=leaf.stat().st_ino
+                    new=pub.stage/'replacement'
+                    new.write_bytes(leaf.read_bytes())
+                    new.replace(leaf);self.assertNotEqual(leaf.stat().st_ino,old)
+                    pub.commit(rows)
+            self.assertTrue(cap.invalid);self.assertFalse((folder/'artifacts').exists())
+        # A nonregular replacement is denied before attempting a leaf open.
+        with self.bound_capture() as (cap,folder):
+            with self.assertRaises(ValueError):
+                with safe_artifacts.engineering_publication(folder) as pub:
+                    rows=staged(pub);leaf=pub.stage/'nested/result.bin'
+                    leaf.unlink();leaf.mkdir()
+                    real_open=os.open
+                    def opening(name,*args,**kw):
+                        if name=='result.bin':self.fail('nonregular leaf opened')
+                        return real_open(name,*args,**kw)
+                    with patch.object(safe_artifacts,'os',_OSProxy(open=opening)):
+                        pub.commit(rows)
+            self.assertTrue(cap.invalid);self.assertFalse((folder/'artifacts').exists())
+
+    def test_h03_21_drift_before_and_after_effect(self):
+        for after in (False,True):
+            def drift(parent,stage,fd,identity,target):
+                fixture_noreplace(parent,stage,fd,identity,target)
+                (self.output/target/'nested/result.bin').write_bytes(b'changed')
+            with self.bound_capture(drift if after else None) as (cap,folder):
+                with self.assertRaises(ValueError):
+                    with safe_artifacts.engineering_publication(folder) as pub:
+                        rows=staged(pub)
+                        if not after:(pub.stage/'nested/result.bin').write_bytes(b'changed')
+                        pub.commit(rows)
+                self.assertTrue(cap.invalid)
+                self.assertEqual((folder/'artifacts').exists(),after)
+                self.assertFalse(any('/artifacts/' in p for p in cap.entries))
+
+    def test_h03_22_parent_and_final_directory_substitution(self):
+        for kind in ('parent','final'):
+            def substitute(parent,stage,fd,identity,target):
+                fixture_noreplace(parent,stage,fd,identity,target)
+                if kind=='parent':
+                    moved=self.output.with_name('old-action')
+                    self.output.rename(moved);self.output.mkdir()
+                else:
+                    moved=self.output/'previous'
+                    (self.output/target).rename(moved);(self.output/target).mkdir()
+            with self.bound_capture(substitute) as (cap,folder):
+                with self.assertRaises(execution.runtime.EngineeringFailure):
+                    execution.publish([self.source],self.scratch,folder)
+                self.assertTrue(cap.invalid)
+                self.assertFalse(any('/artifacts/' in p for p in cap.entries))
+                if kind=='parent':self.assertTrue((folder.with_name('old-action')/'artifacts/case/result.txt').is_file())
+                else:self.assertTrue((folder/'previous/case/result.txt').is_file())
+
+    def test_h03_23_failure_after_effect_retains_output_and_no_replay(self):
+        calls=[]
+        def lost(parent,stage,fd,identity,target):
+            calls.append(1)
+            fixture_noreplace(parent,stage,fd,identity,target)
+            raise OSError('synthetic uncertain publication')
+        with self.bound_capture(lost) as (cap,folder):
+            for _ in range(2):
+                with self.assertRaises(execution.runtime.EngineeringFailure):
+                    execution.publish([self.source],self.scratch,folder)
+            self.assertEqual(calls,[1])
+            self.assertTrue(cap.invalid)
+            self.assertEqual((folder/'artifacts/case/result.txt').read_bytes(),self.source.read_bytes())
+            self.assertTrue(any('.artifact-stage-' in p for p in cap.entries))
+        with self.assertRaises(ValueError):cap.rows('evidence')
+
+    def test_h03_24_scope_mismatch_platform_refusal_and_replay(self):
+        import execution_authority as authority
+        calls=Mock(side_effect=fixture_noreplace)
+        with self.bound_capture(calls) as (cap,folder):
+            with patch.object(authority,'recheck',return_value=SimpleNamespace(
+                    mission_id=cap.mission,execution_id='f'*32,action='simulate',route='',effect_used=True)):
+                with self.assertRaises(execution.runtime.EngineeringFailure):
+                    execution.publish([self.source],self.scratch,folder)
+            with self.assertRaises(execution.runtime.EngineeringFailure):
+                execution.publish([self.source],self.scratch,self.base_output)
+            # Same mission and execution lease, different live action checkpoint.
+            with patch.object(safe_artifacts,'_publication_checkpoint',return_value={
+                    'id':cap.mission,'status':'running','inflight':{'phase':'action','id':'e'*32,
+                    'security_execution':cap.execution,'action':{'kind':'simulate'}}}):
+                with self.assertRaises(execution.runtime.EngineeringFailure):
+                    execution.publish([self.source],self.scratch,folder)
+            with patch.object(safe_artifacts,'_engineering_noreplace_port',return_value=None):
+                with self.assertRaises(execution.runtime.EngineeringFailure):
+                    execution.publish([self.source],self.scratch,folder)
+                import restricted_policy
+                # Explicit test of a hypothetical nonrestricted operator policy;
+                # no real policy changes or simulator effect.
+                with patch.object(restricted_policy,'native_simulation_denied',return_value=False), \
+                     patch.object(authority,'tool_sink') as sink,patch.object(execution.runtime,'discover') as discover:
+                    for fn in (execution.run,execution._run_impl):
+                        with self.assertRaises(execution.runtime.EngineeringFailure):fn({},folder)
+                    sink.assert_not_called();discover.assert_not_called()
+            calls.assert_not_called();self.assertFalse((folder/'artifacts').exists())
+            execution.publish([self.source],self.scratch,folder)
+            with self.assertRaises(execution.runtime.EngineeringFailure):
+                execution.publish([self.source],self.scratch,folder)
+            calls.assert_called_once();self.assertTrue(cap.invalid)
+        with self.assertRaises(ValueError):cap.rows('evidence')

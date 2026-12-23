@@ -92,11 +92,10 @@ def open_artifact(scratch,relative):
 def publish(files,scratch,folder):
     published=folder/'artifacts'
     manifest=[];seen=set();total=0
-    from safe_artifacts import ensure_directory,write_snapshot
+    from safe_artifacts import engineering_publication,write_snapshot
     try:
-        ensure_directory(folder)
-        with tempfile.TemporaryDirectory(prefix='.artifact-stage-',dir=folder) as temp:
-            stage=Path(temp)/'artifacts'
+        with engineering_publication(folder) as publication:
+            stage=publication.stage
             for path in files:
                 relative=Path(path).relative_to(scratch)
                 if (not relative.parts or relative in seen
@@ -122,7 +121,7 @@ def publish(files,scratch,folder):
                 manifest.append({'path':(published/relative).relative_to(folder).as_posix(),
                                  'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()})
                 total+=len(raw)
-            if manifest:stage.rename(published)
+            if manifest:publication.commit(manifest)
     except (OSError,ValueError) as exc:
         raise runtime.EngineeringFailure('output') from exc
     return manifest
@@ -146,6 +145,8 @@ def run(action,folder,seconds=480):
     if restricted_policy.native_simulation_denied():
         import execution_authority as authority
         raise authority.SecurityDenied('restricted_native_simulation')
+    from safe_artifacts import engineering_publication_available
+    if not engineering_publication_available():raise runtime.EngineeringFailure('output')
     import execution_authority as authority
     normalized=validate(action)
     active=authority.tool_sink('simulate','',normalized)
@@ -158,6 +159,8 @@ def _run_impl(action,folder,seconds=480,checked=False):
     if restricted_policy.native_simulation_denied():
         import execution_authority as authority
         raise authority.SecurityDenied('restricted_native_simulation')
+    from safe_artifacts import engineering_publication_available
+    if not engineering_publication_available():raise runtime.EngineeringFailure('output')
     a=validate(action);model=a['model'];params=a['parameters'];folder=Path(folder)
     if not folder.is_dir() or folder.is_symlink() or (folder/'engineering.json').exists() or (folder/'artifacts').exists() or (folder/'logs').exists():
         raise ValueError('Director de simulare invalid sau reutilizat')

@@ -492,7 +492,8 @@ def close_server(server, done, watcher, timeout=2.0):
     try:
         recorded=authority.finish_stop(done, watcher, max(0,deadline-time.monotonic()))
         if not fenced or not recorded:
-            print('WARNING: STOP persistence UNCONFIRMED. Verify manually before restart. '
+            print('WARNING: RECONCILIATION_UNCONFIRMED. STOP persistence or completion '
+                  'was not confirmed; verify marker and ledger manually before restart. '
                   'Termination unconfirmed.', file=sys.stderr, flush=True)
             raise SystemExit(1)
     finally:

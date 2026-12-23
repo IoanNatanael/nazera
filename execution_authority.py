@@ -378,29 +378,31 @@ def emergency_stop():
 
 
 def finish_stop(done, watcher, timeout=2.0):
-    """Wake the watcher. Only the flight owner signals completion."""
+    """Wake the watcher and report only an observed completed flight."""
     done.set()
     if not _STOP.is_set():
         watcher.join(timeout)
         if not _STOP.is_set():
             return not watcher.is_alive()
     else:
-        _STOP_COMPLETE.wait(timeout)
-    return bool(_STOP_RESULT and _STOP_RESULT["persistence"] == "PERSISTENCE_RECORDED")
+        if not _STOP_COMPLETE.wait(timeout):
+            return False
+    return bool(_STOP_COMPLETE.is_set() and _STOP_RESULT and
+                _STOP_RESULT["persistence"] == "PERSISTENCE_RECORDED")
 
 
 def watch_stop(done,workspace):
     """Existing independent worker; also sees the fast authenticated latch."""
     while True:
         closing=done.wait(.1)
-        if closing and not _STOP.is_set():
-            return
         try:
             requested=_STOP.is_set() or stop_signal.requested(workspace)
         except Exception:
             requested=True
         if requested:
             emergency_stop()
+            return
+        if closing:
             return
 
 

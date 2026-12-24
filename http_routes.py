@@ -36,7 +36,7 @@ _DYNAMIC_GET=(
     r'/api/missions/[a-f0-9]{12}/prompt/[a-z0-9_-]{1,24}',
 )
 _DYNAMIC_POST=(
-    r'/api/missions/[a-f0-9]{12}/(config|dataset|start|retry)',
+    r'/api/missions/[a-f0-9]{12}/(config|dataset|start|retry|revision-preview|revision-prepare|revision-start)',
     r'/api/missions/[a-f0-9]{12}/(params|answer)/[a-z0-9_-]{1,24}',
     r'/api/autonomous/[a-f0-9]{32}/(start|pause)',
     r'/api/external/(groq|nvidia|cohere|openrouter|cloudflare)/(config|bulk|forget|discover|authorize|probe)',

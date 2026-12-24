@@ -30,6 +30,120 @@ def anchor_path(path):
     path=Path(path)
     return path.parent/RELATED.get(path.name,(ANCHOR,TABLES,None))[0]
 
+# Strict optional B+ relation. It is included only in the common host anchor.
+REVISION_TABLE='classic_revision_edges'
+REVISION_SCHEMA="""CREATE TABLE classic_revision_edges (
+    revision_id TEXT PRIMARY KEY NOT NULL,
+    predecessor TEXT NOT NULL UNIQUE,
+    successor TEXT NOT NULL UNIQUE,
+    proposal_sha256 TEXT NOT NULL UNIQUE,
+    decision_id TEXT NOT NULL UNIQUE,
+    payload TEXT NOT NULL,
+    CHECK(predecessor<>successor)
+)"""
+REVISION_LIMIT=256*1024
+
+def revision_json(value):
+    return json.dumps(value,ensure_ascii=True,sort_keys=True,allow_nan=False,separators=(',',':'))
+
+def revision_digest(value):
+    raw=revision_json(value).encode('ascii')
+    if len(raw)>REVISION_LIMIT:raise deny()
+    return hashlib.sha256(raw).hexdigest()
+
+def _hex(value,size):
+    return type(value) is str and len(value)==size and all(c in '0123456789abcdef' for c in value)
+
+def revision_exists(db):
+    schema=db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?",(REVISION_TABLE,)).fetchone()
+    if schema is not None:
+        if schema[0]!=REVISION_SCHEMA:raise deny()
+        # Reject any extra index/trigger or changed uniqueness definition.
+        indexes=db.execute("PRAGMA index_list(classic_revision_edges)").fetchall()
+        cols=set()
+        for row in indexes:
+            if row[2]!=1 or row[3] not in ('u','pk') or row[4]!=0:raise deny()
+            expected=db.execute("SELECT name FROM pragma_index_info(?)",(row[1],)).fetchall()
+            if len(expected)!=1:raise deny()
+            cols.add(expected[0][0])
+        if len(indexes)!=5 or cols!={'revision_id','predecessor','successor','proposal_sha256','decision_id'}:
+            raise deny()
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND tbl_name=?",(REVISION_TABLE,)).fetchone():raise deny()
+    return schema is not None
+
+def revision_payload(row):
+    rid,old,new,proposal,decision,raw=tuple(row)
+    if not (_hex(rid,32) and _hex(old,12) and _hex(new,12) and old!=new
+            and _hex(proposal,64) and _hex(decision,32) and type(raw) is str and len(raw)<=REVISION_LIMIT):
+        raise deny()
+    try:
+        v=json.loads(raw)
+        if (type(v) is not dict or set(v)!={'version','revision_id','predecessor','successor','proposal_sha256','decision_id','proposal'}
+                or v['version']!='classic_revision_bplus_v1' or revision_json(v)!=raw
+                or (v['revision_id'],v['predecessor'],v['successor'],v['proposal_sha256'],v['decision_id'])!=(rid,old,new,proposal,decision)
+                or revision_digest(v['proposal'])!=proposal
+                or v['proposal']['predecessor']!=old or v['proposal']['successor']!=new):
+            raise deny()
+        p=v['proposal']
+        if set(p)!={'predecessor','successor','checkpoint_sha256','receipts','historical_families','new_families','routes','limits','grant','quota_links','plan'} or not _hex(p['checkpoint_sha256'],64):
+            raise deny()
+        from security_control import _validate_classic_receipt
+        if type(p['receipts']) is not list or len(p['receipts'])!=2:raise deny()
+        for r in p['receipts']:
+            _validate_classic_receipt(r)
+            if r['mission_id']!=old or r['version']!='classic_v1' or r['kind']!='delegate' or not r['selected'] or r['superseded'] or r['terminal_state']!='succeeded':
+                raise deny()
+        if (type(p['historical_families']) is not list or len(p['historical_families'])!=2
+                or any(type(f) is not str or not 1<=len(f)<=160 for f in p['historical_families'])
+                or p['historical_families'][0]==p['historical_families'][1]
+                or type(p['routes']) is not list or len(p['routes'])!=2 or len(set(p['routes']))!=2
+                or any(type(r) is not str or not r.startswith('gemini:') or not 8<=len(r)<=160 for r in p['routes'])):raise deny()
+        families=p['new_families']
+        if type(families) is not list or len(families)!=2 or any(type(f) is not str or not 1<=len(f)<=160 for f in families) or families[1] in (*p['historical_families'],families[0]):raise deny()
+        links=p['quota_links']
+        if type(links) is not list or len(links)!=2:raise deny()
+        for link,receipt in zip(links,p['receipts']):
+            if (set(link)!={'execution_id','model','row_id'} or link['execution_id']!=receipt['execution_id'] or link['model']!=receipt['route'][7:]
+                    or type(link['row_id']) is not int or not 0<link['row_id']<10**18):raise deny()
+        if links[0]['row_id']==links[1]['row_id']:raise deny()
+        g=p['grant'];limits=p['limits'];plan=p['plan']
+        dims={'actions','calls','tokens','seconds','deadline'}
+        if set(limits)!=dims or set(g)!=dims|{'policy','revoked','capabilities','routes','cloud_data'} or g['revoked']!=0:
+            raise deny()
+        if any(type(limits[k]) is not int or not 0<limits[k]<=g[k] for k in dims-{'deadline'}) or limits['deadline']!=g['deadline']:
+            raise deny()
+        if not set(p['routes'])<=set(json.loads(g['routes'])) or 'delegate' not in json.loads(g['capabilities']) or 'LOCAL' not in json.loads(g['cloud_data']):
+            raise deny()
+        if (set(plan)!={'id','goal','title','mode','providers','models','external_routes','profile','budget','security_deadline','advisor','tasks'}
+                or plan['id']!=new or plan['mode']!='live' or plan['providers']!=['gemini'] or plan['models']!=sorted(r[7:] for r in p['routes'])
+                or plan['external_routes']!=[] or plan['advisor'] is not False or plan['budget']!=limits['calls']
+                or plan['security_deadline']!=limits['deadline'] or type(plan['tasks']) is not list or len(plan['tasks'])!=2):
+            raise deny()
+        for task,kind in zip(plan['tasks'],('work','review')):
+            if (set(task)!={'id','kind','attempt','digest'} or task['kind']!=kind
+                    or type(task['id']) is not str or not task['id'].startswith('r') or not _hex(task['id'][1:],20)
+                    or not _hex(task['attempt'],32) or not _hex(task['digest'],64)):
+                raise deny()
+        if plan['tasks'][0]['id']==plan['tasks'][1]['id'] or plan['tasks'][0]['attempt']==plan['tasks'][1]['attempt']:raise deny()
+        return v
+    except (ValueError,TypeError,KeyError,RecursionError):raise deny() from None
+
+def revision_for(db,mid):
+    if not revision_exists(db):return None
+    if not getattr(db,'_checked',False) or not db.in_transaction:raise deny()
+    rows=db.execute("SELECT * FROM classic_revision_edges WHERE predecessor=? OR successor=?",(mid,mid)).fetchall()
+    if len(rows)>1:raise deny()
+    return revision_payload(rows[0]) if rows else None
+
+def append_revision(db,value):
+    if not getattr(db,'_checked',False) or not db.in_transaction or not db._before:raise deny()
+    if not revision_exists(db):db.execute(REVISION_SCHEMA)
+    old,new=value['predecessor'],value['successor']
+    if revision_for(db,old) or revision_for(db,new):raise deny()
+    row=(value['revision_id'],old,new,value['proposal_sha256'],value['decision_id'],revision_json(value))
+    revision_payload(row)
+    db.execute("INSERT INTO classic_revision_edges VALUES(?,?,?,?,?,?)",row)
+
 def snapshot(db):
     found={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     _,tables,activation=RELATED.get(db.host_path.name,(ANCHOR,TABLES,None))
@@ -54,6 +168,15 @@ def snapshot(db):
             if active_present!=set(active) or cle_present!=set(CLE_TABLES) or 'cle_shadow_profile' in found:
                 raise deny()
             tables=(*tables,*active)
+        if REVISION_TABLE in found:
+            if not set(TABLES)<=found or not revision_exists(db):raise deny()
+            ids=set()
+            for row in db.execute("SELECT * FROM classic_revision_edges ORDER BY revision_id"):
+                e=revision_payload(row)
+                pair={e['predecessor'],e['successor']}
+                if ids & pair:raise deny()
+                ids.update(pair)
+            tables=(*tables,REVISION_TABLE)
     present=set(tables)&found
     if not present or activation is not None and activation not in found:return None
     if present!=set(tables):raise deny()

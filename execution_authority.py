@@ -149,6 +149,28 @@ def recheck(active=None):
             references=active.references,data_class='LOCAL',calls=int(model),tokens=MAX_OPERATION_TOKENS if model else 0,
             seconds=active.seconds)
     ledger.check_running(active.execution_id,active.mission_id,binding=req.binding)
+    # Check successor lineage/plan, exact prompt and selected source bytes at
+    # every effect-side recheck. This read ends before quota-store acquisition.
+    if len(active.mission_id)==12:
+        from security_state import read_transaction,revision_for
+        with read_transaction(storage_paths.workspace_data()/'studio.sqlite') as db:
+            edge=revision_for(db,active.mission_id)
+            if edge:
+                import engine
+                m=engine._classic_checkpoint(db,active.mission_id)
+                joined=SecurityControl.in_transaction(db)
+                engine._revision_edge(joined,m)
+                engine._revision_route_check(edge)
+                row=db.execute('SELECT result_binding FROM executions WHERE id=?',(active.execution_id,)).fetchone()
+                pending=json.loads(row[0]) if row and row[0] else {}
+                t=engine._classic_task(m,pending.get('task_id'))
+                from security_control import classic_task_digest
+                if (m['status']!='running' or t['status']!='running' or pending.get('version')!='classic_v2'
+                        or pending.get('task_sha256')!=classic_task_digest(t)
+                        or active.route!=edge['proposal']['routes'][int(t['kind']=='review')]
+                        or pending['source_binding']['prompt_sha256']!=hashlib.sha256(active.arguments['prompt'].encode('utf-8')).hexdigest()):
+                    raise SecurityDenied('classic_revision_effect')
+                engine.check_classic_sources(m,t,joined,pending['source_binding'])
     if active.route=='local' and active.action in ('director','delegate','review','local_model'):
         expected=active.arguments.get('model')
         if expected is None and not active.mission_id.startswith('operator:') and len(active.mission_id)==32:
@@ -232,6 +254,22 @@ def provider_reservation(route):
     if active.route!=route or not active.effect_used or active.transport_claimed:
         raise SecurityDenied("quota_binding_denied")
     return active.execution_id
+
+def quota_lineage(mission,execution_id,model,cap):
+    from security_state import read_transaction,revision_for,anchor_path
+    path=storage_paths.workspace_data()/'studio.sqlite'
+    if not mission or not path.exists() and not anchor_path(path).exists():return (mission,),cap,()
+    with read_transaction(path) as db:
+        edge=revision_for(db,mission)
+        if not edge:return (mission,),cap,()
+    active=current()
+    if (edge['successor']!=mission or active is None or active.execution_id!=execution_id
+            or active.mission_id!=mission or active.route!='gemini:'+model or not active.effect_used or active.transport_claimed):
+        raise SecurityDenied('classic_revision_quota')
+    recheck(active)
+    if cap!=edge['proposal']['limits']['calls']:raise SecurityDenied('classic_revision_quota')
+    return (edge['predecessor'],edge['successor']),cap,tuple(edge['proposal']['quota_links'])
+
 
 def validate_quota(active,receipt):
     if not isinstance(receipt,str) or ':' not in receipt or ':' not in active.route:
@@ -476,6 +514,8 @@ def classic_grant(m):
 
 def claim_classic(db,m):
     if is_stopped():raise SecurityDenied('emergency_stop')
+    from security_state import revision_for
+    if revision_for(db,m['id']) or m.get('revision_id'):raise SecurityDenied('classic_revision_explicit_start')
     ledger=install_for_mission(db,m)
     if m.get("security_granted"):
         if not ledger.grant_exists(m["id"]):
@@ -517,6 +557,7 @@ def _classic_call_legacy(mid,kind,args,callback,route=""):
             raise SecurityDenied("classic_mission_not_authorized")
         m=json.loads(row[0])
         ledger=SecurityControl.in_transaction(db)
+        if engine._revision_edge(ledger,m):raise SecurityDenied('classic_revision_legacy_call')
         if (m["status"] not in ("running","planning") or not m.get("security_granted")
                 or ledger.activity()!=(mid,"classic")):
             raise SecurityDenied("classic_mission_not_authorized")
@@ -581,6 +622,14 @@ def classic_call(mid,kind,args,callback,route="",*,task=None,source_binding=None
         if "manual_input" in saved or "manual_input_digest" in saved:
             raise SecurityDenied("classic_input_not_leaf")
         provider=saved["provider"]
+        edge=engine._revision_edge(ledger,m)
+        if edge:
+            engine._revision_route_check(edge)
+            chosen=edge['proposal']['routes'][int(saved['kind']=='review')]
+            if kind!='delegate' or route!=chosen:
+                raise SecurityDenied('classic_revision_route')
+            if db.execute("SELECT 1 FROM executions WHERE mission=? AND result_binding IS NOT NULL AND json_extract(result_binding,'$.task_id')=?",(mid,task_id)).fetchone():
+                raise SecurityDenied('classic_revision_no_retry')
         if not ((provider=="ollama" and kind=="local_model" and route=="local")
                 or (provider=="gemini" and kind=="delegate" and route.startswith("gemini:"))
                 or (provider=="external_ai" and kind=="delegate" and route in m.get("external_routes",[]))

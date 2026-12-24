@@ -356,6 +356,13 @@ def validate_classic_input(row):
 
 def validate_classic_sources(binding):
     """Bounded exact ordered direct-source witness, not a standalone grant."""
+    if type(binding) is dict and set(binding)=={"sources","prompt_sha256","revision"}:
+        rev=binding["revision"]
+        if (type(rev) is not dict or set(rev)!={"revision_id","edge_sha256","role"}
+                or not _result_hex(rev["revision_id"],32) or not _result_hex(rev["edge_sha256"],64)
+                or rev["role"] not in ("work","review") or not _result_hex(binding["prompt_sha256"],64)):
+            raise SecurityDenied("classic_source_binding")
+        binding={k:v for k,v in binding.items() if k!="revision"}
     if (type(binding) is not dict or set(binding)!={"sources","prompt_sha256"}
             or binding["prompt_sha256"] is not None and not _result_hex(binding["prompt_sha256"],64)
             or type(binding["sources"]) is not list or len(binding["sources"])>23):
@@ -391,13 +398,15 @@ def validate_classic_sources(binding):
 def _validate_classic_receipt(r):
     if (type(r) is not dict or set(r)!={"version","mission_id","task_id","attempt","execution_id",
             "kind","route","binding","task_sha256","terminal_state","role","files","folder_dev",
-            "folder_ino","text_sha256","selected","superseded","source_binding"} or r["version"]!="classic_v1"
+            "folder_ino","text_sha256","selected","superseded","source_binding"} or r["version"] not in ("classic_v1","classic_v2")
             or not _result_hex(r["mission_id"],12) or not _result_hex(r["binding"],64)
             or not _result_hex(r["task_sha256"],64) or not _identifier(r["kind"])
             or type(r["route"]) is not str or (r["route"] and not _identifier(r["route"]))
             or type(r["selected"]) is not bool or type(r["superseded"]) is not bool):
         raise SecurityDenied("classic_result_identity")
     validate_classic_sources(r["source_binding"])
+    if ("revision" in r["source_binding"])!=(r["version"]=="classic_v2"):
+        raise SecurityDenied("classic_result_identity")
     prefix=classic_prefix(r["task_id"],r["attempt"],r["execution_id"])+"/"
     state=r["terminal_state"];success=state=="succeeded"
     if state not in ("succeeded","failed","uncertain") or r["role"]!=("output" if success else "diagnostic"):
@@ -721,6 +730,19 @@ class SecurityControl:
         if request.destination=="crossref":
             query=_crossref_query(request)
             if check_budget:self._crossref_check(db,request.mission_id,query)
+        from security_state import revision_for
+        edge=revision_for(db,request.mission_id)
+        if edge:
+            if edge['successor']!=request.mission_id or request.action!='delegate':
+                raise SecurityDenied('classic_revision_authority')
+            p=edge['proposal']
+            if request.destination not in p['routes'] or grant['deadline']!=p['limits']['deadline']:
+                raise SecurityDenied('classic_revision_authority')
+            if check_budget:
+                used=db.execute("SELECT COUNT(*),COALESCE(SUM(calls),0),COALESCE(SUM(tokens),0),COALESCE(SUM(seconds),0) FROM executions WHERE mission IN (?,?)",
+                    (edge['predecessor'],edge['successor'])).fetchone()
+                if any(a+b>p['limits'][key] for a,b,key in zip(used,(1,request.calls,request.tokens,request.seconds),('actions','calls','tokens','seconds'))):
+                    raise SecurityDenied('classic_revision_budget')
         if check_budget:
             # Expired reservations never reached dispatch; safe to revoke.
             db.execute("UPDATE executions SET state='revoked' WHERE state='reserved' AND expiry<=?", (now,))
@@ -1028,6 +1050,20 @@ class SecurityControl:
             except (ValueError,TypeError,KeyError,RecursionError):
                 raise SecurityDenied("result_unconfirmed") from None
 
+    def _classic_revision_receipt(self,db,mission_id,task,source_binding,route):
+        from security_state import revision_for,revision_digest
+        edge=revision_for(db,mission_id)
+        if edge and edge['predecessor']==mission_id:
+            if 'revision' in source_binding:raise SecurityDenied('classic_revision_receipt')
+            return
+        if edge is None:
+            if 'revision' in source_binding:raise SecurityDenied('classic_revision_receipt')
+            return
+        i=int(task.get('kind')=='review');p=edge['proposal']
+        if (p['plan']['tasks'][i]!=dict(id=task['id'],kind=task['kind'],attempt=task['classic_attempt'],digest=classic_task_digest(task))
+                or route!=p['routes'][i] or source_binding.get('revision')!=dict(revision_id=edge['revision_id'],edge_sha256=revision_digest(edge),role=task['kind'])):
+            raise SecurityDenied('classic_revision_receipt')
+
     def bind_classic_leaf(self,execution_id,mission_id,task,request,source_binding):
         validate_classic_sources(source_binding)
         if [r["task_id"] for r in source_binding["sources"]]!=task.get("deps"):
@@ -1038,6 +1074,7 @@ class SecurityControl:
         with self._tx() as db:
             self._result_host_transaction(db)
             self._policy(db)
+            self._classic_revision_receipt(db,mission_id,task,source_binding,request.destination)
             if self.activity()!=(mission_id,"classic"):
                 raise SecurityDenied("classic_result_identity")
             if "result_binding" not in {r[1] for r in db.execute("PRAGMA table_info(executions)")}:
@@ -1051,7 +1088,7 @@ class SecurityControl:
             previous=[]
             for old_id,status,raw in db.execute("SELECT id,state,result_binding FROM executions WHERE mission=? AND result_binding IS NOT NULL",(mission_id,)):
                 prior=json.loads(raw)
-                if prior.get("version")=="classic_v1" and prior.get("task_id")==task["id"]:
+                if prior.get("version") in ("classic_v1","classic_v2") and prior.get("task_id")==task["id"]:
                     previous.append((old_id,status,prior))
             selected_attempts={prior["attempt"] for _,status,prior in previous if status=="succeeded" and prior.get("selected") is True}
             if (task["classic_attempt"] in selected_attempts or any(prior["attempt"]==task["classic_attempt"] and prior.get("superseded") for _,_,prior in previous) or any(
@@ -1063,7 +1100,7 @@ class SecurityControl:
                 if prior["attempt"]!=task["classic_attempt"] and not prior.get("superseded"):
                     prior["superseded"]=True
                     db.execute("UPDATE executions SET result_binding=? WHERE id=?",(_json(prior),old_id))
-            pending={"version":"classic_v1","mission_id":mission_id,"task_id":task["id"],
+            pending={"version":"classic_v2" if "revision" in source_binding else "classic_v1","mission_id":mission_id,"task_id":task["id"],
                      "attempt":task["classic_attempt"],"execution_id":execution_id,"kind":request.action,
                      "route":request.destination,"binding":request.binding,"task_sha256":classic_task_digest(task),
                      "terminal_state":"started","superseded":False,"source_binding":source_binding}
@@ -1099,6 +1136,7 @@ class SecurityControl:
             try:
                 receipt=json.loads(row["result_binding"])
                 _validate_classic_receipt(receipt)
+                self._classic_revision_receipt(db,mission_id,task,receipt["source_binding"],receipt["route"])
                 if (row["result_binding"]!=_json(receipt) or row["mission"]!=mission_id
                         or receipt["mission_id"]!=mission_id or receipt["execution_id"]!=execution_id
                         or receipt["task_id"]!=task["id"] or receipt["attempt"]!=task["classic_attempt"]
@@ -1135,7 +1173,7 @@ class SecurityControl:
             receipt=self.classic_result_receipt(mission_id,task,execution_id,selected=False)
             for raw, in db.execute("SELECT result_binding FROM executions WHERE mission=? AND result_binding IS NOT NULL",(mission_id,)):
                 prev=json.loads(raw)
-                if (prev.get("version")=="classic_v1" and prev.get("task_id")==task["id"]
+                if (prev.get("version") in ("classic_v1","classic_v2") and prev.get("task_id")==task["id"]
                         and prev.get("attempt")==task["classic_attempt"] and prev.get("selected") is True):
                     raise SecurityDenied("classic_result_already_selected")
             receipt["selected"]=True

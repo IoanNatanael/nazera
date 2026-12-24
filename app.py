@@ -543,7 +543,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts)==5 and parts[:2]==['api','autonomous'] and parts[3]=='files':
                 name=route.artifact;raw=ae.download(parts[2],name)
                 return self.download(raw,name)
-            if path=='/api/missions': return self.respond(200,[e.public_mission(m) for m in e.all_missions()])
+            if path=='/api/missions': return self.respond(200,e.public_missions())
             if len(parts)>=3 and parts[:2]==['api','missions']:
                 m=e.get(parts[2]); mid=m['id']
                 if len(parts)==5 and parts[3]=='prompt': return self.respond(200,{'prompt':e.manual_prompt(mid,parts[4])})
@@ -603,6 +603,16 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/ecosystem/data/verify':return self.respond(200,de.verify(body.get('id')))
             if path=='/api/ecosystem/data/attach':
                 return self.respond(200,e.public_mission(e.attach_nasa_dataset(body.get('mission'),body.get('id'))))
+            if len(parts)==4 and parts[:2]==['api','missions'] and parts[3] in ('revision-preview','revision-prepare','revision-start'):
+                action=parts[3]
+                if action=='revision-preview':
+                    if body:raise ValueError('Exact empty body required')
+                    return self.respond(200,e.revision_preview(parts[2]))
+                if set(body)!={'approval'}:raise ValueError('Exact approval required')
+                with MISSION_GATE:
+                    check_agent_idle()
+                    result=e.prepare_revision(parts[2],body['approval']) if action=='revision-prepare' else e.start_revision(parts[2],body['approval'])
+                    return self.respond(200,e.public_mission(result))
             if len(parts)==4 and parts[:2]==['api','missions'] and parts[3]=='config': return self.respond(200,e.public_mission(e.configure_mission(parts[2],body.get('profile'),body.get('budget'),body.get('use_current_models',False))))
             if len(parts)==4 and parts[:2]==['api','missions'] and parts[3]=='dataset': return self.respond(200,e.public_mission(e.upload_dataset(parts[2],body.get('name'),body.get('content'))))
             if len(parts)==4 and parts[:2]==['api','external']:

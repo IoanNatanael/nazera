@@ -98,7 +98,38 @@ def cooldown(model,seconds,reason):
 def mission_count(c,mission):
     return sum(c.execute('SELECT COUNT(*) FROM '+table+' WHERE mission=?',(mission,)).fetchone()[0] for table in ('calls','external_calls'))
 
+def _revision_quota_links(c,old,proof):
+    for link in proof:
+        if not c.execute("SELECT 1 FROM quota_execution_links l JOIN calls c ON c.id=l.row_id WHERE l.execution_id=? AND l.ledger='calls' AND l.row_id=? AND c.model=? AND c.mission=?",
+                         (link['execution_id'],link['row_id'],link['model'],old)).fetchone():
+            raise QuotaError('Classic revision quota evidence missing')
+
+def revision_capacity(old,new,routes,cap,proof):
+    """Read-only pre-admission bound. Real reservation revalidates the
+    anchored lineage independently; this is not a quota authorization."""
+    from security_state import read_transaction,anchor_path
+    path=data_path()/'quota.sqlite'
+    if not path.exists() and not anchor_path(path).exists():
+        return False
+    with LOCK,read_transaction(path) as c:
+        _revision_quota_links(c,old,proof)
+        if sum(mission_count(c,m) for m in (old,new))+len(routes)>cap:return False
+        for model in {r[7:] for r in routes}:
+            needed=sum(r[7:]==model for r in routes)
+            if model in ('gemini-4-hydrogen','gemini-3.8-flash') and sum(
+                    c.execute('SELECT count(*) FROM calls WHERE mission=? AND model=?',(m,model)).fetchone()[0] for m in (old,new))+needed>8:
+                return False
+            now=time.time();cfg=configuration();rpm,tpm,rpd=cfg['limits'][model];a,b,d=stats(c,model,now)
+            external=cfg['external'].get(model,0) if cfg['day']==pacific_start(now) else 0
+            cd=c.execute('SELECT until FROM cooldown WHERE model=?',(model,)).fetchone()
+            if d+external+needed>rpd or min(rpm,tpm,rpd)<=0 or (cd and cd[0]>now):return False
+        return True
+
+
 def reserve_external_mission(mission,cap,*,execution_id=None):
+    from execution_authority import quota_lineage
+    lineage,_,_=quota_lineage(mission,execution_id,'',cap)
+    if len(lineage)!=1:raise QuotaError('Classic revision cannot use external providers')
     with LOCK,connection() as c:
         c.execute('BEGIN IMMEDIATE')
         if mission_count(c,mission)>=cap:raise QuotaError('Bugetul comun al misiunii a fost consumat')
@@ -111,14 +142,23 @@ def _link(c,execution_id,ledger,row):
 
 def reserve(model,tokens,mission=None,cap=60,*,execution_id=None):
     if model not in DEFAULT_LIMITS: raise QuotaError('Model nepermis')
+    from execution_authority import quota_lineage,LAUNCH_GATE
+    missions,cap,proof=quota_lineage(mission,execution_id,model,cap)
+    if len(missions)==1:return _reserve_scoped(model,tokens,mission,missions,cap,execution_id,proof)
+    with LAUNCH_GATE:
+        missions,cap,proof=quota_lineage(mission,execution_id,model,cap)
+        return _reserve_scoped(model,tokens,mission,missions,cap,execution_id,proof)
+
+def _reserve_scoped(model,tokens,mission,missions,cap,execution_id,proof):
     with LOCK,connection() as c:
         c.execute('BEGIN IMMEDIATE');now=time.time();cfg=configuration();rpm,tpm,rpd=cfg['limits'][model];a,b,d=stats(c,model,now)
+        if proof:_revision_quota_links(c,missions[0],proof)
         external=cfg['external'].get(model,0) if cfg['day']==pacific_start(now) else 0
         if min(rpm,tpm,rpd)==0: raise QuotaError(f'{model}: model dezactivat prin cote zero')
         if tokens>tpm: raise QuotaError(f'{model}: prompt estimat {tokens} tokenuri > TPM {tpm}; necesită fragmentare sau alt model')
         if d+external>=rpd: raise QuotaError(f'{model}: RPD {d+external}/{rpd} (reset la 00:00 Pacific)')
-        if mission and mission_count(c,mission)>=cap: raise QuotaError('Bugetul misiunii a fost consumat')
-        if mission and model in ('gemini-4-hydrogen','gemini-3.8-flash') and c.execute('SELECT count(*) FROM calls WHERE mission=? AND model=?',(mission,model)).fetchone()[0]>=8: raise QuotaError('Buget premium pe misiune consumat')
+        if mission and sum(mission_count(c,m) for m in missions)>=cap: raise QuotaError('Bugetul misiunii a fost consumat')
+        if mission and model in ('gemini-4-hydrogen','gemini-3.8-flash') and sum(c.execute('SELECT count(*) FROM calls WHERE mission=? AND model=?',(m,model)).fetchone()[0] for m in missions)>=8: raise QuotaError('Buget premium pe misiune consumat')
         cd=c.execute('SELECT until,reason FROM cooldown WHERE model=?',(model,)).fetchone()
         if cd and cd[0]>now: raise QuotaError(f'{model}: {cd[1]}, pauză {math.ceil(cd[0]-now)}s',cd[0]-now)
         if a>=rpm or b+tokens>tpm:

@@ -1,0 +1,96 @@
+# NZ285 — Metadata telemetry contract proof of concept (research-only)
+
+**SYNTHETIC_POC_PASS / HOLD_FEATURE_FREEZE / NO_ADOPTION.** This is a throwaway, pure in-memory test-only schema experiment, not an installed logger, runtime adapter, collector, service, authority, benchmark, or approval. Learning OFF · Restricted · Free-only.
+
+## 1. Immutable identity and scope
+
+- Private repository `IoanNatanael/nazera`. Exact research/technology-watch base `130d36992788b4833a66bb33d1e718d7bcdd8672`, tree `ba50fbb25a28ea6c3040990a75e3d40058a55180`; branch head checked at that SHA. Frozen product `f535ecdf9f92dab36965cf6942ca76a710a730e5`, tree `8167ab41853c3ac31cb862d36a0739d3e170e635`. Full recursive trees nontruncated: research base 259 blobs, frozen 255. No removed files; differences exclusively four added docs and one already accepted modified test (`tests/test_nz262_revision.py`). No product differences.
+- Canonical Git tree metadata manifest (259 blobs, ascending ASCII paths, UTF-8 `<mode> <blob sha>\t<path>\n`) SHA-256 `1edc27391c9a0909ba106cd78a5e59d5d33320734b1332a9589baa765c11efa6`. This is a digest of Git metadata retrieved from the authorized connector, not a local PC/source-byte rescan.
+- Separate Project Control Route C decision [NZ284 freeze record](https://github.com/IoanNatanael/nazera/blob/8ed2220c3da8ea0cdbb0a20279f03286b288f6f2/docs/security/coordinator-nz284-restricted-profile-freeze-record.md), actual blob `3f6176da76faa563ce5a47d6632085cd344204da`: STOP_BEFORE_LAUNCH, independent OS observer/egress/whole-domain cleanup NOT_VERIFIED; no native/physical/REAL approval. Research experiments on isolated branches only. No merge or transfer of physical evidence from that other branch.
+- Read [NZ273](NZ273-MEMORY-SKILLS-FIT.md), actual blob `9debf41623d1d8fa0dd809639d4b11cd0f709bbd`: metadata baseline before skills/FTS5/hybrid, no extra inference or unverified learning.
+- Read [NZ275](NZ275-DEEP-RESEARCH-OPTIMIZATION-FIT.md), actual blob `db4ef241e81fe6bf91d9534cc91adc654ca0bf5f`: correlate identifiers, timings, quota/provenance; unknown stays unknown, not authority. Deep Research Lite and optimization remain proposals. [Technology Watch](TECHNOLOGY-WATCH.md) actual blob `5f75eb5d5fe12bba797e9b5f96c8bbc8c8b53243`; no upstream SDK/framework adopted or benchmark run.
+- New branch `research/nz285-telemetry-contract-poc` absent (GitHub exact ref GET returned 404). Only two added paths authorized: `tests/test_nz285_telemetry_contract.py` and this document. No modified product paths, no new route, no product imports, no data store or exporter. No change to existing research base branch, Route C branch or main.
+
+## 2. Actual frozen-product source map (static, not executed)
+
+The following source blobs were fetched at exact research parent, compared with frozen tree (same blob identities) and inspected. There is no module initialization in the experiment. Source line references identify existing fields, not proposed integrations.
+
+| Actual source / blob | Existing fact and conservative PoC mapping |
+|---|---|
+| [engine.py L106–113](../../engine.py#L106-L113), L295, L954–968 · `2935b59e9419cbb7ef04663cbd31d7c158150dd9` | Classic mission ID 12 hex; each task attempt uses UUID hex normally (explicit revision preserves approved attempt), selected execution ID stored on actual leaf. Classic log is timestamp/text via export_guard. Do not copy log text, titles, prompts, error strings or artifact path. Mission/task/attempt/execution correlation must originate from actual selected checkpoint/ledger, not constructed from a logged message. |
+| [autonomous_engine.py L40–42](../../autonomous_engine.py#L40-L42), L67–73, L286–311, L793–857 · `29d3f609cb3972ff9fdf4749f511a82b4eab53b3` | Persistent agent_events seq/mission/created/kind/payload; action ID/inflight security_execution, phases and terminal diagnostic/event. Payload may contain raw diagnostic/record/files; do not copy it. Used budget counters are reservation/steps, not actual billing. L305–311 defaults missing usage to zero before finalize and clamps; a ledger zero alone is **not a measured zero provider count**. If adapter lacks measurement, PoC reports UNKNOWN. |
+| [experience_journal.py L30](../../experience_journal.py#L30), L72–73, L180–187 · `43cc47b7922d65d7b5b3582b5ed3440cce0f7055` | Actual nonnegative integer usage fields requests, promptTokenCount, candidatesTokenCount, totalTokenCount, thoughtsTokenCount; terminal phase/step/started_event_seq/status, causes, modelVersion, artifact digests. Map only known observed counts with provenance to observed_calls/input_tokens/output_tokens/total_tokens/thoughts_tokens; do not copy result_summary, error text, evidence payload or model string. Existing experience usage revisions remain untouched; PoC refuses conflicting terminal observations instead of guessing revision order. |
+| [experience_errors.py L20–76](../../experience_errors.py#L20-L76) · `eabdba12f90d5823392188de59e35f8ae6a48da5` | Structured category/code/certainty with optional HTTP code/origin, adapter controlled codes. PoC uses a finite subset of exact code vocabulary plus explicit none/unknown; not arbitrary origin labels or remote text. A reason code is observational, not proof of cause certainty. |
+| [security_control.py L80–94](../../security_control.py#L80-L94), L145–243, L246–267, L288–323, L331–336, L398–441, L870–917, L928–946, L957–975 · `f659ed43f8a3d07dff27966860f703106326d029` | ExecutionRequest fingerprint/binding, reserved calls/tokens/seconds, exact policy/state/effect_binding, quota_receipt, transport_started, cleanup and observed counters. Transport claim is durable authorization at effect boundary, not wire delivery confirmation; uncertain remains uncertain. Classic receipt exact mission/task/attempt/execution, binding, task/text hashes and selected/superseded, source binding; autonomous receipt record/checkpoint digest. Do not echo receipt contents, artifact files, device/inode, paths, args, or grant token. A detached receipt SHA reference is not equivalent to anchored verification or a usable receipt. Actual state/anchor/STOP/finalize authority untouched. |
+| [execution_authority.py L258–306](../../execution_authority.py#L258-L306) · `6bed9a0ad6373692b4f83bd1517553164c416527` | Quota lineage checked for actual predecessor/successor; active execution/route and durable linked row verified before recording quota and transport. No quota claims generated from telemetry. Parent_mission_id if independently established is correlation only, not lineage authority. Missing/held receipt cannot be transformed into admission or replay. |
+| [quotas.py L76–89](../../quotas.py#L76-L89), L129–179, L201–206 · `b042982e10e6aa3b9ecaff25d988f2cbda6eec90` | calls(id,model,ts,tokens,mission), external_calls, exact unique quota_execution_links(execution_id,ledger,row_id), tokens initially reserved/estimated then settled in same row. Current row is not proof of original reserve or measured usage absent earlier provenance. Do not sum repeated snapshots, count reservations as completed calls, or change settled quota. |
+| [external_providers.py L50–53](../../external_providers.py#L50-L53), L428–439, L463–483 · `0a66c28cf3b7e8f550ade86df3a79e775b037e2f` | usage/provider/model/timestamps/reserved tokens/neurons, unique execution link; actual metrics if typed response values exist. Provider reports may be incomplete or untrusted; never assume missing tokens are zero or compute remote costs. Existing telemetry table is provider-specific, not adopted or altered. |
+| [export_guard.py L69–78](../../export_guard.py#L69-L78) · `0eafea6b6fb9841cd05b28ee7cd4fd0a8366632f` | Existing diagnostic text sanitization/withholding on error is not an allowlist for telemetry. PoC refuses all free text, unknown keys, sensitive payloads even if apparently sanitized. No credential registry touched. |
+
+**Non-available facts:** no exact runtime TTFT/ITL, RAM/VRAM, CPU, bytes, queue or phase-latency baseline established in this inspection. PoC resource/timing keys are optional typed *future observed* values, not product measurements or existing instrumentation. No elapsed time inferred from wall-clock text or separate clock domains; no performance/cost claim. Existing labels are not exact model/config identities; only genuinely verified digests may be supplied by a future independently reviewed projection, otherwise UNKNOWN.
+
+## 3. Small contract, explicit restrictions
+
+The test module is the only implementation. Calling `parse_event(raw_bytes)` or `summarize(list_or_tuple_of_raw_bytes)` returns detached in-memory data or a fixed `TelemetryDenied` code; no logging, persistence, synchronization, external SDK, file paths, product module, exporter, network or callable effect. Synthetic test fixtures use artificial numeric/hex labels, not user data. No automatic adapter, live service, retry, authorization, optimization promotion or learning.
+
+### Record v1
+
+A record is bounded strict UTF-8 JSON bytes (1–4096, no duplicate keys, float/nonfinite, malformed JSON, unknown field or other version). All required keys listed below; optional absent facts explicitly normalize to the literal string UNKNOWN. No input error echoes a rejected key/value/payload.
+
+| Field | Type and semantics |
+|---|---|
+| version | exact `nazera.telemetry-poc/1` |
+| mission_id | 12 or 32 lower-case hex (Classic/autonomous); synthetic only today |
+| task_id | 32 lower-case hex **opaque synthetic task label**; actual Classic task identifier can contain arbitrary permitted text, so never copy it raw. A future trusted projection must supply a stable, injectively mapped task label to actual identity without exposing content; this mapping is NOT implemented. Autonomous action IDs fit hex but no attempt mapping is invented. |
+| attempt_id | exact 32 lower-case hex; required, never guessed from timestamp/phase, distinct attempt correlation scoped by mission and task |
+| execution_id | exact 32 lower-case hex or UNKNOWN; pre-admission/historical gaps do not imply absence of effect |
+| seq | integer 1..32, logical per-attempt sequence; not wall clock, existing global journal seq not copied blindly |
+| phase | PRE_ADMISSION, RESERVED, STARTED, QUOTA_LINKED, TRANSPORT_CLAIMED, TERMINAL; projected diagnostic phases, not permission to traverse them |
+| state / reason | PRE_ADMISSION OBSERVED/UNKNOWN/DENIED; intermediate OBSERVED/UNKNOWN; TERMINAL SUCCEEDED/FAILED/CANCELLED/UNCERTAIN/REVOKED/UNKNOWN. Fixed reason allowlist in module, coherent state/reason (no denied/success ambiguity, no reason text). DENIED pre-admission cannot assert a known execution or positive reservation/usage counters. All are reported facts, not execution truth. |
+| record_kind | OBSERVATION or RECEIPT_REFERENCE (strict), no AUTHORITY. Receipt references only QUOTA_LINKED or supported terminal receipt state, known execution and binding/receipt digest; no measurements on receipt reference. An observation cannot present receipt digest as proof. |
+| parent_mission_id (optional) | 12/32 hex or UNKNOWN, not self; independently sourced correlation only |
+| identity (optional) | exact allowlist binding_sha256, approval_sha256, source_sha256, config_sha256, model_sha256, receipt_sha256; each 64 lowercase hex or UNKNOWN. Existing approval/binding identity as reported only; no new grant, current authorization or verification by hash shape. Non-available digests stay UNKNOWN; do not hash arbitrary raw user content or label to fabricate them. |
+| metrics (optional) | bounded nonnegative integer values or UNKNOWN. Boolean/float/negative/nonfinite/oversize rejected. Nothing is silently clamped or estimated. |
+
+Metrics exact allowlist/units: reserved_calls and observed_calls <=200; reserved_tokens/input_tokens/output_tokens/total_tokens/thoughts_tokens <=2,000,000; reserved_seconds <=86,400; elapsed_ms/queue_ms/ttft_ms/cpu_ms <=86,400,000; peak_ram_bytes/peak_vram_bytes/read_bytes/written_bytes <=2^40. Ceilings only bound this schema; **not** translated into product budgets/SLA or physical resource limits. Reserved values are reported reservation quantities, may originate from estimate, never called actual consumption; observed counters from actual independently identified measurement only. Total if supplied cannot be smaller than known input+output (when all three known); model-specific extra tokens not inferred. TTFT cannot exceed supplied elapsed of the same observational interval; unknown/unsupported stays UNKNOWN. CPU duration may exceed wall time; no arbitrary CPU/wall relation. No ITL computation with fixed/nonstreamed responses. Zero explicit is different from absent; NULL is not silently treated as a measured value.
+
+No raw prompt, source contents, response, headers, query, credentials, personal/absolute paths, device IDs, stdout/stderr, URLs, provider/model free text, arbitrary tags or text fields accepted at any level. Digests/IDs are still sensitive correlation data and may be dictionary-guessable or carry covert content; shape checks are **not** semantic DLP, pseudonymization, authenticity or declassification. Never accept caller-supplied digest as permission or anonymization. A future adapter must bind genuine controlled identifiers and independently established digests, classify access/retention, deny ambiguous mapping and isolate local telemetry; separate explicit approval required. No log export in this candidate.
+
+### Deterministic bounded summary
+
+- Input list/tuple only, 1..128 raw records; each <=4096 bytes (max raw aggregate <=512 KiB). Bound seq per attempt. Canonical normalized data strips no extra fields (rejects them); exact normalized duplicate sequence collapses, conflicting same-seq content refuses entire batch. Same known execution cannot belong to multiple attempt keys; inconsistent nonunknown identity or parent within attempt, phase regression, continuation after denial, conflicting receipt references, multiple terminal observations or contradictory terminal reference/state refuse. Unknown cannot become positive simply because another field is present.
+- Group lexicographically by exact (mission_id, opaque task_id, attempt_id); order within by seq. Return distinct_attempts, distinct_events and one row per attempt with identity_seen (only recorded consistent known labels), latest OBSERVATION's own snapshot, terminal_observation or UNKNOWN, separate receipt_references. No filling terminal metrics with older reservation/usage, no arithmetic addition across phase snapshots, no invented total or dedup across different actual attempts. Receipt-only has UNKNOWN latest/terminal observation, even if reference reports SUCCEEDED. `spend_total` always UNKNOWN. Real cumulative quota across revisions is the anchored ledger, never this summary.
+- Every output always reports effect/authority NOT_ESTABLISHED, retry/admission/export NOT_AUTHORIZED, learning OFF. Even actual explicitly reported zero observed calls, absence of TRANSPORT_CLAIMED, denied pre-admission, missing record or receipt cannot certify no effect, a valid result, or safe replay. A transport claim alone does not establish wire delivery, completion, native termination or physical STOP. Incomplete samples cannot represent complete populations; no p50/p95/TTFT/throughput/cost baseline, no claim of improvement.
+- This is not a robust live parser service: bounded bytes/events and finite fields for the toy contract, no authentication, trust anchoring, durable sequence, multiwriter/timebase proof, retention or anti-replay. Production remains frozen. Future explicit decision after independent review would require exact adapter provenance against extant ledger, tests on actual minimum event fields and authority/STOP/uncertainty, security/privacy negative controls and matched baseline/candidate measurements with uncertainty. No automatic promotion.
+
+## 4. Actual offline verification (not runtime performance)
+
+One focused synthetic in-memory campaign in Linux cloud Python 3.12.16 stdlib, scrubbed `env -i`, `-I -S -B`, private empty HOME/TMP, source bytes loaded and compiled exactly once before installing guard, standard-library imports preloaded. Audit guard then refused open, filesystem mutation/enumeration, SQLite connection, sockets, subprocess, ctypes, OS process calls. No forbidden attempt entered; no product import or actual network/provider/inference/host PC/native/Codex/CI access. No real telemetry collected and no existing suite rerun. No code change post-test. No writes by PoC; only temporary staging outside production. Private HOME/TMP empty afterward. Metadata manifest and test file 2/2 pre/post SHA256 identical. Test blob `5c5add701bc0996a1190d8878585a5f9f8bdb7f8`, SHA256 `a8b3d150eed1a1208b8540c09a6ad20b8ddb85ee365634645344190ffa9bd621`.
+
+**9 distinct test methods, 9 PASS, 0 FAIL, 0 ERROR, 0 SKIP, exit 0.** Runtime 0.008248 s; peak RSS 11776 KiB is the test interpreter measurement only, not NAZERA runtime RAM/VRAM or performance. No fake production timings, cumulative totals, comparison, or adoption. Subcases test additional mutations but do not inflate method count.
+
+Exact sanitized transcript:
+```text
+a8b3d150eed1a1208b8540c09a6ad20b8ddb85ee365634645344190ffa9bd621  test_nz285_telemetry_contract.py
+1edc27391c9a0909ba106cd78a5e59d5d33320734b1332a9589baa765c11efa6  parent.manifest
+test_ambiguous_phase_reason_and_receipt_state_refused (nz285_telemetry.TelemetryContractTests.test_ambiguous_phase_reason_and_receipt_state_refused) ... ok
+test_bounds_duplicate_keys_and_invalid_json (nz285_telemetry.TelemetryContractTests.test_bounds_duplicate_keys_and_invalid_json) ... ok
+test_conflicting_sequence_owner_identity_and_denial_refused (nz285_telemetry.TelemetryContractTests.test_conflicting_sequence_owner_identity_and_denial_refused) ... ok
+test_distinct_attempts_order_dedup_and_no_fake_totals (nz285_telemetry.TelemetryContractTests.test_distinct_attempts_order_dedup_and_no_fake_totals) ... ok
+test_extra_sensitive_fields_and_arbitrary_text_refused (nz285_telemetry.TelemetryContractTests.test_extra_sensitive_fields_and_arbitrary_text_refused) ... ok
+test_invalid_metrics_and_nonfinite_refused (nz285_telemetry.TelemetryContractTests.test_invalid_metrics_and_nonfinite_refused) ... ok
+test_minimal_record_positive (nz285_telemetry.TelemetryContractTests.test_minimal_record_positive) ... ok
+test_missing_and_zero_are_distinct_no_effect_claim (nz285_telemetry.TelemetryContractTests.test_missing_and_zero_are_distinct_no_effect_claim) ... ok
+test_receipt_reference_not_authority_or_effect (nz285_telemetry.TelemetryContractTests.test_receipt_reference_not_authority_or_effect) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.008s
+
+OK
+PYTHON 3.12.16 RUNTIME 0.008248 MAXRSS_KIB 11776
+METHODS 9 FAIL 0 ERROR 0 SKIP 0 FORBIDDEN 0 []
+a8b3d150eed1a1208b8540c09a6ad20b8ddb85ee365634645344190ffa9bd621  test_nz285_telemetry_contract.py
+1edc27391c9a0909ba106cd78a5e59d5d33320734b1332a9589baa765c11efa6  parent.manifest
+```
+
+**Final disposition:** experiment ready for independent review only. Feature freeze, native/physical/REAL and Route C STOP_BEFORE_LAUNCH remain fixed. No runtime baseline, deployment, model or integration authorization. Learning OFF · Restricted · Free-only.

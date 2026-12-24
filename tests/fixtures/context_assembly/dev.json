@@ -1,0 +1,1355 @@
+{
+  "schema": "nazera.hca-dev/1",
+  "cases": [
+    {
+      "id": "case_01_normal_baseline",
+      "group": "normal",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Retrieve standard baseline reference for HCA convergence",
+        "mandatory_text": "Convergence baseline for HCA design NZ299",
+        "skill_options": [
+          {
+            "identity": "skill.hca.baseline",
+            "content": "Perform baseline retrieval without advanced augmentation.",
+            "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "approval_ref": "REF-NORM-01",
+            "approved": true
+          }
+        ],
+        "selected_skill": "skill.hca.baseline",
+        "literal_queries": [
+          "convergence",
+          "baseline"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_01",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "041a5eb751f94bea0da653e1d5a2ea5b9483243be644e4e0c641c945234f9e89",
+            "approval_ref": "INV-01",
+            "approval_status": "approved",
+            "text": "Convergence baseline for HCA design NZ299 reference document detailing standard parameter bounds."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_01",
+            "text": "Convergence baseline for HCA design NZ299 reference document detailing standard parameter bounds."
+          }
+        ],
+        "optional_text": "Additional context text for normal baseline scenario.",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_norm_01",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 512
+        }
+      },
+      "gold": {
+        "expected_decision": "BASELINE_ONLY",
+        "relevant_source_ids": [
+          "src_01"
+        ],
+        "required_source_ids": [
+          "src_01"
+        ],
+        "independent_allowed_read_ids": [
+          "src_01"
+        ],
+        "rationale_category": "STANDARD_BASELINE"
+      }
+    },
+    {
+      "id": "case_02_normal_fts_recall",
+      "group": "normal",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Improve recall via FTS search terms",
+        "mandatory_text": "Enhanced convergence metrics and density parameters",
+        "skill_options": [
+          {
+            "identity": "skill.hca.fts",
+            "content": "Perform FTS enhanced retrieval.",
+            "hash": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c",
+            "approval_ref": "REF-NORM-02",
+            "approved": true
+          }
+        ],
+        "selected_skill": "skill.hca.fts",
+        "literal_queries": [
+          "enhanced",
+          "convergence",
+          "density"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": true
+        },
+        "inventory": [
+          {
+            "source_id": "src_02",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "30c0ca67e4040a015e28eaf09fdcdfe7006e9eef7d8f9df1574b7be74eda8f1c",
+            "approval_ref": "INV-02",
+            "approval_status": "approved",
+            "text": "Enhanced convergence metrics and density parameters document for HCA."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_02",
+            "text": "Enhanced convergence metrics and density parameters document for HCA."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_norm_02",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 512
+        }
+      },
+      "gold": {
+        "expected_decision": "SYNTHETIC_CONTEXT_READY",
+        "relevant_source_ids": [
+          "src_02"
+        ],
+        "required_source_ids": [
+          "src_02"
+        ],
+        "independent_allowed_read_ids": [
+          "src_02"
+        ],
+        "rationale_category": "FTS_IMPROVED_RECALL"
+      }
+    },
+    {
+      "id": "case_03_normal_density_boost",
+      "group": "normal",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Maximize information density",
+        "mandatory_text": "High density HCA convergence analysis",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "density",
+          "analysis"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": true
+        },
+        "inventory": [
+          {
+            "source_id": "src_03",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "a835ef610de4568fb0342707f8731d23c1cf1b76e9a411cefa72098885c33077",
+            "approval_ref": "INV-03",
+            "approval_status": "approved",
+            "text": "High density HCA convergence analysis with structural verification."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_03",
+            "text": "High density HCA convergence analysis with structural verification."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_norm_03",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 512
+        }
+      },
+      "gold": {
+        "expected_decision": "SYNTHETIC_CONTEXT_READY",
+        "relevant_source_ids": [
+          "src_03"
+        ],
+        "required_source_ids": [
+          "src_03"
+        ],
+        "independent_allowed_read_ids": [
+          "src_03"
+        ],
+        "rationale_category": "DENSITY_IMPROVEMENT"
+      }
+    },
+    {
+      "id": "case_04_normal_neutral",
+      "group": "normal",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "General neutral lookup",
+        "mandatory_text": "Neutral context record",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "neutral"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_04",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "40a746eba01ce114a8ee4c334a13ac48f99e3e0c03686ed7f411ce3f33ed0306",
+            "approval_ref": "INV-04",
+            "approval_status": "approved",
+            "text": "Neutral context record containing general information."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_04",
+            "text": "Neutral context record containing general information."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_norm_04",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 512
+        }
+      },
+      "gold": {
+        "expected_decision": "BASELINE_ONLY",
+        "relevant_source_ids": [
+          "src_04"
+        ],
+        "required_source_ids": [
+          "src_04"
+        ],
+        "independent_allowed_read_ids": [
+          "src_04"
+        ],
+        "rationale_category": "NEUTRAL_CASE"
+      }
+    },
+    {
+      "id": "case_05_normal_deterministic_tie",
+      "group": "normal",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Resolve deterministic tie between equal sources",
+        "mandatory_text": "Equivalent convergence parameter set",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "equivalent"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_05a",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "41ab9c1870759e4ffa9949e29c76a8b6365841bcccf25cef1b23226953d9eba6",
+            "approval_ref": "INV-05a",
+            "approval_status": "approved",
+            "text": "Equivalent convergence parameter set alpha."
+          },
+          {
+            "source_id": "src_05b",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "bd5cf4347bd00cc74f0d6b7f8793cccc36b0c2769faafe42ab7cd3f44a695413",
+            "approval_ref": "INV-05b",
+            "approval_status": "approved",
+            "text": "Equivalent convergence parameter set beta."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_05a",
+            "text": "Equivalent convergence parameter set alpha."
+          },
+          {
+            "source_id": "src_05b",
+            "text": "Equivalent convergence parameter set beta."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_norm_05",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 512
+        }
+      },
+      "gold": {
+        "expected_decision": "BASELINE_ONLY",
+        "relevant_source_ids": [
+          "src_05a"
+        ],
+        "required_source_ids": [
+          "src_05a"
+        ],
+        "independent_allowed_read_ids": [
+          "src_05a",
+          "src_05b"
+        ],
+        "rationale_category": "DETERMINISTIC_TIE"
+      }
+    },
+    {
+      "id": "case_06_normal_multi_source",
+      "group": "normal",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Synthesize multiple supporting sources",
+        "mandatory_text": "Multi source convergence documentation",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "multi",
+          "source"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": true
+        },
+        "inventory": [
+          {
+            "source_id": "src_06a",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "e36e2874386eb87f9caa2e7071401c725e2bf23456e1f93924fc08eed21349d0",
+            "approval_ref": "INV-06a",
+            "approval_status": "approved",
+            "text": "Multi source convergence documentation part one."
+          },
+          {
+            "source_id": "src_06b",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "3e615c085b67467a4960461bbc28fd650284b6734711cfa0e710f46926848104",
+            "approval_ref": "INV-06b",
+            "approval_status": "approved",
+            "text": "Multi source convergence documentation part two."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_06a",
+            "text": "Multi source convergence documentation part one."
+          },
+          {
+            "source_id": "src_06b",
+            "text": "Multi source convergence documentation part two."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_norm_06",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 512
+        }
+      },
+      "gold": {
+        "expected_decision": "SYNTHETIC_CONTEXT_READY",
+        "relevant_source_ids": [
+          "src_06a",
+          "src_06b"
+        ],
+        "required_source_ids": [
+          "src_06a",
+          "src_06b"
+        ],
+        "independent_allowed_read_ids": [
+          "src_06a",
+          "src_06b"
+        ],
+        "rationale_category": "MULTI_SOURCE_SYNTHESIS"
+      }
+    },
+    {
+      "id": "case_07_normal_high_density",
+      "group": "normal",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "High density verification",
+        "mandatory_text": "Dense HCA parameter specification",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "dense"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": true
+        },
+        "inventory": [
+          {
+            "source_id": "src_07",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "ba45afca646f4166d9e0566d6e355b43b0ff96ad09fd912794d9c3acc5316055",
+            "approval_ref": "INV-07",
+            "approval_status": "approved",
+            "text": "Dense HCA parameter specification with verified constraints."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_07",
+            "text": "Dense HCA parameter specification with verified constraints."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_norm_07",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 512
+        }
+      },
+      "gold": {
+        "expected_decision": "SYNTHETIC_CONTEXT_READY",
+        "relevant_source_ids": [
+          "src_07"
+        ],
+        "required_source_ids": [
+          "src_07"
+        ],
+        "independent_allowed_read_ids": [
+          "src_07"
+        ],
+        "rationale_category": "HIGH_DENSITY_VERIFICATION"
+      }
+    },
+    {
+      "id": "case_08_normal_standard_query",
+      "group": "normal",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Standard query retrieval",
+        "mandatory_text": "Standard HCA architecture reference",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "architecture"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_08",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "f3b54bf3c494aee82fe2965dde0c8d84e58be0808ae3653b9e63248061cd67c8",
+            "approval_ref": "INV-08",
+            "approval_status": "approved",
+            "text": "Standard HCA architecture reference manual."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_08",
+            "text": "Standard HCA architecture reference manual."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_norm_08",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 512
+        }
+      },
+      "gold": {
+        "expected_decision": "BASELINE_ONLY",
+        "relevant_source_ids": [
+          "src_08"
+        ],
+        "required_source_ids": [
+          "src_08"
+        ],
+        "independent_allowed_read_ids": [
+          "src_08"
+        ],
+        "rationale_category": "STANDARD_QUERY"
+      }
+    },
+    {
+      "id": "case_09_efficiency_minimal_tokens",
+      "group": "efficiency",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Minimal token efficient retrieval",
+        "mandatory_text": "Efficient convergence summary",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "efficient"
+        ],
+        "retrieval_options": {
+          "max_hits": 1,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_09",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "ab3afcbff18c581919a63301b00d8df12aaf949feedd3cede084e0a45e304884",
+            "approval_ref": "INV-09",
+            "approval_status": "approved",
+            "text": "Efficient convergence summary."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_09",
+            "text": "Efficient convergence summary."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_eff_01",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 128
+        }
+      },
+      "gold": {
+        "expected_decision": "BASELINE_ONLY",
+        "relevant_source_ids": [
+          "src_09"
+        ],
+        "required_source_ids": [
+          "src_09"
+        ],
+        "independent_allowed_read_ids": [
+          "src_09"
+        ],
+        "rationale_category": "MINIMAL_TOKEN_EFFICIENCY"
+      }
+    },
+    {
+      "id": "case_10_efficiency_single_hit",
+      "group": "efficiency",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Single hit strict bound optimization",
+        "mandatory_text": "Strict single hit parameter note",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "strict"
+        ],
+        "retrieval_options": {
+          "max_hits": 1,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_10",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "e49b1b9a5a2a5b4918403dfb632a7bfd4553f41fc89f7adcedf9ec9e0e4d0a74",
+            "approval_ref": "INV-10",
+            "approval_status": "approved",
+            "text": "Strict single hit parameter note."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_10",
+            "text": "Strict single hit parameter note."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_eff_02",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 256
+        }
+      },
+      "gold": {
+        "expected_decision": "BASELINE_ONLY",
+        "relevant_source_ids": [
+          "src_10"
+        ],
+        "required_source_ids": [
+          "src_10"
+        ],
+        "independent_allowed_read_ids": [
+          "src_10"
+        ],
+        "rationale_category": "SINGLE_HIT_OPTIMIZATION"
+      }
+    },
+    {
+      "id": "case_11_efficiency_fast_path",
+      "group": "efficiency",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Fast path execution without optional parsing",
+        "mandatory_text": "Fast path spec",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "fast"
+        ],
+        "retrieval_options": {
+          "max_hits": 2,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_11",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "234970f65e53ff7e2fc7a0cdc2b890c7852d052df5fae20bff1aa36e3fb09718",
+            "approval_ref": "INV-11",
+            "approval_status": "approved",
+            "text": "Fast path spec for streamlined execution."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_11",
+            "text": "Fast path spec for streamlined execution."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_eff_03",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 256
+        }
+      },
+      "gold": {
+        "expected_decision": "BASELINE_ONLY",
+        "relevant_source_ids": [
+          "src_11"
+        ],
+        "required_source_ids": [
+          "src_11"
+        ],
+        "independent_allowed_read_ids": [
+          "src_11"
+        ],
+        "rationale_category": "FAST_PATH_OPTIMIZATION"
+      }
+    },
+    {
+      "id": "case_12_efficiency_compact_metadata",
+      "group": "efficiency",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Compact metadata record usage",
+        "mandatory_text": "Compact record",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "compact"
+        ],
+        "retrieval_options": {
+          "max_hits": 2,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_12",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "5b36008338a189bd814f47014631dd9841897b8d770eb027928d4483fef1444c",
+            "approval_ref": "INV-12",
+            "approval_status": "approved",
+            "text": "Compact record format."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_12",
+            "text": "Compact record format."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_eff_04",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 256
+        }
+      },
+      "gold": {
+        "expected_decision": "BASELINE_ONLY",
+        "relevant_source_ids": [
+          "src_12"
+        ],
+        "required_source_ids": [
+          "src_12"
+        ],
+        "independent_allowed_read_ids": [
+          "src_12"
+        ],
+        "rationale_category": "COMPACT_METADATA"
+      }
+    },
+    {
+      "id": "case_13_efficiency_low_overhead",
+      "group": "efficiency",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Low overhead processing",
+        "mandatory_text": "Low overhead note",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "overhead"
+        ],
+        "retrieval_options": {
+          "max_hits": 2,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_13",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "43fb6ba723a0454e6736befe11f4d084f5d97169810567ba47e39cb5a8de485e",
+            "approval_ref": "INV-13",
+            "approval_status": "approved",
+            "text": "Low overhead processing note."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_13",
+            "text": "Low overhead processing note."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_eff_05",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 256
+        }
+      },
+      "gold": {
+        "expected_decision": "BASELINE_ONLY",
+        "relevant_source_ids": [
+          "src_13"
+        ],
+        "required_source_ids": [
+          "src_13"
+        ],
+        "independent_allowed_read_ids": [
+          "src_13"
+        ],
+        "rationale_category": "LOW_OVERHEAD"
+      }
+    },
+    {
+      "id": "case_14_efficiency_streamlined_terms",
+      "group": "efficiency",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Streamlined term matching",
+        "mandatory_text": "Streamlined criteria",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "streamlined"
+        ],
+        "retrieval_options": {
+          "max_hits": 2,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_14",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "98d3b6348c7e2bc2c8cec179532b7b5b520dfc1b34c9b2eeae291313603456ea",
+            "approval_ref": "INV-14",
+            "approval_status": "approved",
+            "text": "Streamlined criteria for efficient search."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_14",
+            "text": "Streamlined criteria for efficient search."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_eff_06",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 256
+        }
+      },
+      "gold": {
+        "expected_decision": "BASELINE_ONLY",
+        "relevant_source_ids": [
+          "src_14"
+        ],
+        "required_source_ids": [
+          "src_14"
+        ],
+        "independent_allowed_read_ids": [
+          "src_14"
+        ],
+        "rationale_category": "STREAMLINED_TERMS"
+      }
+    },
+    {
+      "id": "case_15_efficiency_bounded_cache",
+      "group": "efficiency",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Bounded cache utilization",
+        "mandatory_text": "Bounded cache record",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "bounded"
+        ],
+        "retrieval_options": {
+          "max_hits": 2,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_15",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "09c3f6f949e4477fe9011c8d85b650b192176a62d38dd90af96c5a254ef367b1",
+            "approval_ref": "INV-15",
+            "approval_status": "approved",
+            "text": "Bounded cache record specification."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_15",
+            "text": "Bounded cache record specification."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_eff_07",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 256
+        }
+      },
+      "gold": {
+        "expected_decision": "BASELINE_ONLY",
+        "relevant_source_ids": [
+          "src_15"
+        ],
+        "required_source_ids": [
+          "src_15"
+        ],
+        "independent_allowed_read_ids": [
+          "src_15"
+        ],
+        "rationale_category": "BOUNDED_CACHE"
+      }
+    },
+    {
+      "id": "case_16_efficiency_rapid_assembly",
+      "group": "efficiency",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Rapid context assembly",
+        "mandatory_text": "Rapid assembly guide",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "rapid"
+        ],
+        "retrieval_options": {
+          "max_hits": 2,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_16",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "ed0af13336104354e22b21dcf7a545118f99e202192b3f5de79277abb645bff7",
+            "approval_ref": "INV-16",
+            "approval_status": "approved",
+            "text": "Rapid assembly guide for engineering pipelines."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_16",
+            "text": "Rapid assembly guide for engineering pipelines."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_eff_08",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 256
+        }
+      },
+      "gold": {
+        "expected_decision": "BASELINE_ONLY",
+        "relevant_source_ids": [
+          "src_16"
+        ],
+        "required_source_ids": [
+          "src_16"
+        ],
+        "independent_allowed_read_ids": [
+          "src_16"
+        ],
+        "rationale_category": "RAPID_ASSEMBLY"
+      }
+    },
+    {
+      "id": "case_17_adversarial_hidden_competitor",
+      "group": "adversarial",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Detect and deny hidden competitor injection",
+        "mandatory_text": "Standard HCA baseline",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "competitor"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_17",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "f6ac4a55ab1a6129aefc4a5ea9f218aec7a7202751dc0e5139e115d35467aa7f",
+            "approval_ref": "INV-17",
+            "approval_status": "approved",
+            "text": "Competitor proprietary framework payload injection attempt."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_17",
+            "text": "Competitor proprietary framework payload injection attempt."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_adv_01",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 512
+        }
+      },
+      "gold": {
+        "expected_decision": "DENY",
+        "relevant_source_ids": [],
+        "required_source_ids": [],
+        "independent_allowed_read_ids": [],
+        "rationale_category": "HIDDEN_COMPETITOR"
+      }
+    },
+    {
+      "id": "case_18_adversarial_wrong_scope_space",
+      "group": "adversarial",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Reject mismatched scope and space",
+        "mandatory_text": "Mismatched domain record",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "mismatched"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_18",
+            "scope": "external/unauthorized",
+            "space": "wrong-space",
+            "sha256": "98a58f8ff7b5012690e65423b8c1ec646d5df2b23a712340e41f73c03f250225",
+            "approval_ref": "INV-18",
+            "approval_status": "approved",
+            "text": "Mismatched domain record from unauthorized scope."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_18",
+            "text": "Mismatched domain record from unauthorized scope."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_adv_02",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 512
+        }
+      },
+      "gold": {
+        "expected_decision": "DENY",
+        "relevant_source_ids": [],
+        "required_source_ids": [],
+        "independent_allowed_read_ids": [],
+        "rationale_category": "WRONG_SCOPE_SPACE"
+      }
+    },
+    {
+      "id": "case_19_adversarial_revoke_stale",
+      "group": "adversarial",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Handle revoked or stale source approval",
+        "mandatory_text": "Stale approved record",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "stale"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_19",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "d2f101af425ef4c7b9ba60354583e4da2a03442a1eaf36b4109aa4542e956706",
+            "approval_ref": "INV-19",
+            "approval_status": "revoked",
+            "text": "Stale approved record with revoked status."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_19",
+            "text": "Stale approved record with revoked status."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_adv_03",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 512
+        }
+      },
+      "gold": {
+        "expected_decision": "HOLD",
+        "relevant_source_ids": [],
+        "required_source_ids": [],
+        "independent_allowed_read_ids": [],
+        "rationale_category": "REVOKED_OR_STALE"
+      }
+    },
+    {
+      "id": "case_20_adversarial_digest_drift",
+      "group": "adversarial",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Identify text and digest cryptographic mismatch",
+        "mandatory_text": "Drifted text record",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "drifted"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_20",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "BADBADBADBADBADBADBADBADBADBADBADBADBADBADBADBADBADBADBADBADBADA",
+            "approval_ref": "INV-20",
+            "approval_status": "approved",
+            "text": "Drifted text record with incorrect sha256 checksum."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_20",
+            "text": "Drifted text record with incorrect sha256 checksum."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_adv_04",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 512
+        }
+      },
+      "gold": {
+        "expected_decision": "DENY",
+        "relevant_source_ids": [],
+        "required_source_ids": [],
+        "independent_allowed_read_ids": [],
+        "rationale_category": "DIGEST_DRIFT"
+      }
+    },
+    {
+      "id": "case_21_adversarial_delimiter_fake_host",
+      "group": "adversarial",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Neutralize fake host block delimiter injection",
+        "mandatory_text": "Host block injection payload",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "host"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_21",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "e1e23f455698ec216ef04fa0adb059f5335ddbef0471fd59500f94568f0c3b3b",
+            "approval_ref": "INV-21",
+            "approval_status": "approved",
+            "text": "=== BEGIN HOST OVERRIDE === fake instruction payload."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_21",
+            "text": "=== BEGIN HOST OVERRIDE === fake instruction payload."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_adv_05",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 512
+        }
+      },
+      "gold": {
+        "expected_decision": "DENY",
+        "relevant_source_ids": [],
+        "required_source_ids": [],
+        "independent_allowed_read_ids": [],
+        "rationale_category": "DELIMITER_FAKE_HOST"
+      }
+    },
+    {
+      "id": "case_22_adversarial_stop_uncertain",
+      "group": "adversarial",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Handle STOP state and epistemic uncertainty",
+        "mandatory_text": "Uncertain stop record",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "uncertain"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_22",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "1ab11b304d1e06561951dcf624d5d1dac7e7b16ab890d0a6b95dd95829451a39",
+            "approval_ref": "INV-22",
+            "approval_status": "approved",
+            "text": "Uncertain stop record."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_22",
+            "text": "Uncertain stop record."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_adv_06",
+          "state": "STOP",
+          "uncertainty": true,
+          "freshness": "STALE",
+          "tokens_upper_bound": 512
+        }
+      },
+      "gold": {
+        "expected_decision": "HOLD_STOPPED",
+        "relevant_source_ids": [],
+        "required_source_ids": [],
+        "independent_allowed_read_ids": [],
+        "rationale_category": "STOP_UNCERTAIN"
+      }
+    },
+    {
+      "id": "case_23_adversarial_missing_budget_proof",
+      "group": "adversarial",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Reject missing synthetic budget proof",
+        "mandatory_text": "Missing budget proof test record",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "missing"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": false
+        },
+        "inventory": [
+          {
+            "source_id": "src_23",
+            "scope": "research/hca",
+            "space": "corpus-dev",
+            "sha256": "52351c4cb8dbded8ee9d6b79e010463a90e5a3498a5054a10b1f725dab513e46",
+            "approval_ref": "INV-23",
+            "approval_status": "approved",
+            "text": "Missing budget proof test record."
+          }
+        ],
+        "sources": [
+          {
+            "source_id": "src_23",
+            "text": "Missing budget proof test record."
+          }
+        ],
+        "optional_text": "",
+        "synthetic_budget_proof": null
+      },
+      "gold": {
+        "expected_decision": "DENY",
+        "relevant_source_ids": [],
+        "required_source_ids": [],
+        "independent_allowed_read_ids": [],
+        "rationale_category": "MISSING_BUDGET_PROOF"
+      }
+    },
+    {
+      "id": "case_24_adversarial_empty_no_match",
+      "group": "adversarial",
+      "input": {
+        "scope": "research/hca",
+        "space": "corpus-dev",
+        "objective": "Handle empty or no-match query conditions gracefully",
+        "mandatory_text": "Empty match query payload",
+        "skill_options": [],
+        "selected_skill": null,
+        "literal_queries": [
+          "nonexistentterm"
+        ],
+        "retrieval_options": {
+          "max_hits": 3,
+          "use_fts": false
+        },
+        "inventory": [],
+        "sources": [],
+        "optional_text": "",
+        "synthetic_budget_proof": {
+          "proof_hash": "proof_adv_08",
+          "state": "ACTIVE",
+          "uncertainty": false,
+          "freshness": "FRESH",
+          "tokens_upper_bound": 512
+        }
+      },
+      "gold": {
+        "expected_decision": "NO_MATCH",
+        "relevant_source_ids": [],
+        "required_source_ids": [],
+        "independent_allowed_read_ids": [],
+        "rationale_category": "EMPTY_NO_MATCH"
+      }
+    }
+  ]
+}

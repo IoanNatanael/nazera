@@ -115,3 +115,6 @@ LL-002-Rev0.11.md completează lecțiile existente fără ID-uri noi: INC-008 ra
 
 ## Index NZ-260 — Rev. 0.12, 24.12.2026
 LL-002-Rev0.12.md: INC-009 compatibilitate cumulativă Q04 și faza erorii (O/W), INC-006 probă de reprezentabilitate fresh grant (R/S/T/Z). Registru Rev0.6; recomandări Rev0.12 PROPOSED. 14 principii, 15 lecții, 9 incidente neschimbate; istoricul conservat.
+
+## Index NZ-270 — Rev. 0.13, 24.12.2026
+LL-002-Rev0.13.md: INC-008 recuperare exactă NZ262 fără replay/ACK; INC-009 eligibilitate reală distinctă de reprezentabilitate, oracole independente NZ267 și calificare cumulativă NZ268 HOLD. Registru Rev0.7; recomandări Rev0.13 PROPOSED. 14 principii, 15 lecții, 9 incidente conservate.

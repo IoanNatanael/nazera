@@ -194,3 +194,11 @@ PROPOSED, fără mandat de implementare.
 |---|---|---|
 | 004 | Integrator/evaluator | Transfer exact și oracole originale pe cumulativ; diagnostic separat; trasă caller și fază efect; teste lock pre-admitere, commit incert și cleanup; fără SLA fizic dedus din busy timeout. |
 | 003/006 | Arhitect/PC înainte de implementare | Verifică reprezentabilitatea autorității în schema și consumatorii reali, conservarea istoricului/contabilității; HOLD înainte de pregătire ireversibilă dacă prerequisite absent; review independent al alternativei. |
+
+## Consolidare NZ-270 — Rev. 0.13, 24.12.2026
+PROPOSED, fără mandat de implementare.
+| PCR | Responsabil / etapă | Verificare minimă |
+|---|---|---|
+| 002/004 | PC la recuperare | Artefact exact și confirmare destinatar distincte; fără replay din stare-only UNCERTAIN. |
+| 003/004/006 | Arhitect/evaluator | Eligibilitate reală pozitivă înainte de efect; oracle cu motiv exact și premise neconfundate; expected independent din bytes fixați. |
+| 004 | Integrator | Preflight launcher, corpuri intrate, grupuri curate versus PASS observat; denials și cauze neconfirmate conservate; fără relaxare guard sau verdict NZ269 anticipat. |

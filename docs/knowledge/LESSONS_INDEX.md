@@ -118,3 +118,6 @@ LL-002-Rev0.12.md: INC-009 compatibilitate cumulativă Q04 și faza erorii (O/W)
 
 ## Index NZ-270 — Rev. 0.13, 24.12.2026
 LL-002-Rev0.13.md: INC-008 recuperare exactă NZ262 fără replay/ACK; INC-009 eligibilitate reală distinctă de reprezentabilitate, oracole independente NZ267 și calificare cumulativă NZ268 HOLD. Registru Rev0.7; recomandări Rev0.13 PROPOSED. 14 principii, 15 lecții, 9 incidente conservate.
+
+## Index NZ-277 — Rev. 0.14, 24.12.2026
+LL-002-Rev0.14.md: INC-007 timeout Windows UNCERTAIN și cleanup neconfirmat; INC-006 broker GIT pre-effect BLOCKED; INC-009 inventar Q0 distinct de calificare. INC-008 OPEN neschimbat. Registru Rev0.8, recomandări Rev0.14 PROPOSED; 14 principii, 15 lecții, 9 incidente conservate.

@@ -202,3 +202,11 @@ PROPOSED, fără mandat de implementare.
 | 002/004 | PC la recuperare | Artefact exact și confirmare destinatar distincte; fără replay din stare-only UNCERTAIN. |
 | 003/004/006 | Arhitect/evaluator | Eligibilitate reală pozitivă înainte de efect; oracle cu motiv exact și premise neconfundate; expected independent din bytes fixați. |
 | 004 | Integrator | Preflight launcher, corpuri intrate, grupuri curate versus PASS observat; denials și cauze neconfirmate conservate; fără relaxare guard sau verdict NZ269 anticipat. |
+
+## Consolidare NZ-277 — Rev. 0.14, 24.12.2026
+PROPOSED, fără mandat de implementare.
+| PCR | Responsabil / etapă | Verificare minimă |
+|---|---|---|
+| 002/003/006 | PC pre-dispatch | Rută ordinary vs engineering, broker scoped pentru GIT și refresh separat; refuz pre-effect fără bypass. |
+| 004/006 | PC la timeout | Reconciliere quota/efect, identitate proces și descendenți, terminare/drain pozitiv; calls=0 și snapshot nume insuficiente; fără replay. |
+| 004 | Evaluator Q0 | Obiect Git frozen exact, status workspace, metadata OS/tool; izolare/egress/runtime verificate separat sau HOLD. |

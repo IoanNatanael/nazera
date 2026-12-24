@@ -2,6 +2,7 @@
 
 No server, OS credential access, persistent state, or provider imports.
 """
+from contextlib import closing,contextmanager
 from copy import deepcopy
 from email.message import Message
 from hashlib import sha256
@@ -11,10 +12,13 @@ import json
 from pathlib import Path
 import re
 import sys
+import tempfile
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 from security_control import result_record_digest as _fixture_result_digest
+import security_control as _fixture_security_control
+import security_state as _fixture_security_state
 
 ROOT=Path(__file__).resolve().parents[1]
 GOAL="Obiectiv sintetic pentru planificare"
@@ -85,7 +89,40 @@ class ConsentTests(unittest.TestCase):
             self.assertEqual(self.app._consume_pair(CODE,self.app.time.monotonic()+1),SESSION)
         return SESSION
 
+    def _api_store(self):
+        # Only the historical API test uses post(). Its planning stubs remain
+        # inert, but the current public projection must see a real anchored
+        # private host store and the exact synthetic persisted checkpoints.
+        if hasattr(self,"api_path"):return
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.api_path=Path(tmp.name)/"studio.sqlite"
+        with patch.dict(sys.modules,{"security_control":_fixture_security_control}):
+            with closing(_fixture_security_state.connect(self.api_path)) as db:
+                db.execute("BEGIN IMMEDIATE")
+                _fixture_security_control.SecurityControl.in_transaction(db,install=True)
+                db.execute("CREATE TABLE missions(id TEXT PRIMARY KEY,payload TEXT NOT NULL)")
+                db.commit()
+            self.assertTrue(_fixture_security_state.anchor_path(self.api_path).is_file())
+            with _fixture_security_state.read_transaction(self.api_path) as db:
+                self.assertTrue(db._checked and db._before)
+        self.e.workspace_data=Mock(return_value=self.api_path.parent)
+        sys.modules["storage_paths"].workspace_data=self.e.workspace_data
+        old_save=self.e.save.side_effect
+        def persist(m,**kwargs):
+            # Preserve the original planning-only mock and its call assertions;
+            # persist its exact local checkpoint in the actual anchored store.
+            # No real grants, executions, runner or provider are created here.
+            with patch.dict(sys.modules,{"security_control":_fixture_security_control}):
+                with closing(_fixture_security_state.connect(self.api_path)) as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    db.execute("INSERT OR REPLACE INTO missions VALUES(?,?)",(m["id"],json.dumps(m)))
+                    db.commit()
+            return old_save(m,**kwargs)
+        self.e.save.side_effect=persist
+
     def post(self,body,authenticated=True):
+        self._api_store()
         raw=json.dumps(body).encode()
         h=self.app.Handler.__new__(self.app.Handler)
         h.path="/api/missions";h.command="POST";h.requestline="POST /api/missions HTTP/1.1"
@@ -95,11 +132,40 @@ class ConsentTests(unittest.TestCase):
         h.headers["Content-Length"]=str(len(raw))
         h.headers["X-Studio-Token"]=self.pair_session() if authenticated else "invalid-fixture"
         h.rfile=BytesIO(raw);h.respond=Mock()
-        # Planning-only fixture has no artifact ledger. Model unavailable ledger
-        # as a denial, not a successful report or bypass of public_mission.
+        # Observe both actual public lineage/checkpoint read transactions.
+        # The wrapper calls the unmodified reader; no return/exception override.
+        real_read=_fixture_security_state.read_transaction
+        reads=[]
+        @contextmanager
+        def observed_read(path,*args,**kwargs):
+            self.assertEqual(Path(path),self.api_path)
+            with patch.dict(sys.modules,{"security_control":_fixture_security_control}):
+                with real_read(path,*args,**kwargs) as db:
+                    self.assertTrue(db._checked and db._before)
+                    self.assertEqual(db.execute("PRAGMA query_only").fetchone(),(1,))
+                    reads.append(db.host_path)
+                    yield db
         sys.modules["security_control"].result_record_digest=_fixture_result_digest
-        with patch.object(self.e.threading,"Thread"),patch.object(self.e,"conn",side_effect=Denied("fixture_no_result_ledger")):
+        with patch.object(self.e.threading,"Thread"),patch.object(_fixture_security_state,"read_transaction",observed_read):
             h.do_POST()
+        status,response=h.respond.call_args.args
+        if status==201:
+            self.assertEqual(reads,[self.api_path,self.api_path])
+            with patch.dict(sys.modules,{"security_control":_fixture_security_control}):
+                with real_read(self.api_path) as db:
+                    row=db.execute("SELECT payload FROM missions WHERE id=?",(response["id"],)).fetchone()
+                    self.assertEqual(json.loads(row[0]),self.persisted[response["id"]])
+                    self.assertIsNone(_fixture_security_state.revision_for(db,response["id"]))
+                    self.assertEqual(db.execute("SELECT count(*) FROM grants").fetchone(),(0,))
+                    self.assertEqual(db.execute("SELECT count(*) FROM executions").fetchone(),(0,))
+            self.assertIsNone(response["final_artifact"])
+            self.assertNotIn("revision",response)
+            print("H05_STATUS_BODY",status,{"advisor":response["advisor"],"advisor_consent_exposed":"advisor_consent" in response,
+                  "final_artifact":response["final_artifact"],"anchored_reads":len(reads)},flush=True)
+        else:
+            error=response.get("error")
+            allowed={"Token invalid","Consilierul Gemini necesită acord explicit separat","storage forbidden","fixture_no_result_ledger"}
+            print("H05_STATUS_BODY",status,{"error":error if error in allowed else "<redacted>","anchored_reads":len(reads)},flush=True)
         return h.respond.call_args.args
 
     def test_default_off_with_gemini_configured(self):

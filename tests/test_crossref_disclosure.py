@@ -1,4 +1,5 @@
 """NZ-108 isolated ledger, real authority/adapters, mock socket and HTTP handler only."""
+import ast
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, closing
 from copy import deepcopy
@@ -20,6 +21,7 @@ import security_control as sc
 import security_state
 import execution_authority as auth
 import secure_http as net
+import storage_paths
 from identity import USER_AGENT
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -47,6 +49,15 @@ class DisclosureTests(unittest.TestCase):
         # patch lifetimes are per method (no actual host storage or network).
         p=patch.object(auth,"control",return_value=self.ledger);p.start();self.addCleanup(p.stop)
         p=patch.object(auth,"is_stopped",return_value=False);p.start();self.addCleanup(p.stop)
+        # Recheck now opens the real lineage reader in addition to the ledger
+        # object. Both must identify this exact private, anchored studio.sqlite.
+        p=patch.object(storage_paths,"workspace_data",return_value=self.path.parent)
+        p.start();self.addCleanup(p.stop)
+        self.assertIs(auth.storage_paths,storage_paths)
+        self.assertEqual(auth.storage_paths.workspace_data()/"studio.sqlite",self.path)
+        with security_state.read_transaction(self.path) as db:
+            self.assertTrue(db._checked and db._before)
+            self.assertEqual(db.host_path,self.path)
         self.guard=ModuleType("export_guard")
         self.guard.permitted=Mock(return_value=True)
         self.guard.checked_text=lambda x:x
@@ -66,6 +77,21 @@ class DisclosureTests(unittest.TestCase):
         p=patch.dict(sys.modules,modules);p.start();self.addCleanup(p.stop)
         self.engine=modules["engine"]
         self.engine.conn=self.conn
+        # H04-10 calls the original legacy authority entry. Load the exact
+        # production lineage functions, not a favorable stub or real provider.
+        path=ROOT/"engine.py"
+        tree=ast.parse(path.read_bytes(),filename=str(path))
+        names={"_revision_edge","_revision_plan"}
+        functions=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names]
+        self.assertEqual({n.name for n in functions},names)
+        self.engine.SecurityDenied=sc.SecurityDenied
+        exec(compile(ast.Module(body=functions,type_ignores=[]),str(path),"exec"),self.engine.__dict__)
+        # Negative control: the same real function rejects an orphan rather
+        # than returning None for every input. The DB/anchor are real.
+        with security_state.read_transaction(self.path) as db:
+            ledger=sc.SecurityControl.in_transaction(db)
+            with self.assertRaisesRegex(sc.SecurityDenied,"^classic_revision_orphan$"):
+                self.engine._revision_edge(ledger,{"id":MID,"revision_id":"fixture orphan"})
         self.opener=Mock()
         p=patch.object(net,"_build_opener",return_value=self.opener);p.start();self.addCleanup(p.stop)
         for target in ('socket.create_connection','socket.getaddrinfo'):

@@ -210,3 +210,11 @@ PROPOSED, fără mandat de implementare.
 | 002/003/006 | PC pre-dispatch | Rută ordinary vs engineering, broker scoped pentru GIT și refresh separat; refuz pre-effect fără bypass. |
 | 004/006 | PC la timeout | Reconciliere quota/efect, identitate proces și descendenți, terminare/drain pozitiv; calls=0 și snapshot nume insuficiente; fără replay. |
 | 004 | Evaluator Q0 | Obiect Git frozen exact, status workspace, metadata OS/tool; izolare/egress/runtime verificate separat sau HOLD. |
+
+## Consolidare NZ-295 — Rev. 0.15, 24.12.2026
+PROPOSED, fără mandat de implementare.
+| PCR | Responsabil / etapă | Verificare minimă |
+|---|---|---|
+| 003/006 | PC pre-dispatch și contabilitate | Model exact în readiness, cap local/remote separat, tentative vs rezervări, estimator/pacing fără garanție TPM. |
+| 002/004 | PC la supersedes | CLOSED live cu proveniență, UNCERTAIN istoric intact, ACK/import/execuție separate, fără replay. |
+| 004 | Reviewer la acceptare engineering | Diff/readback exact, API contractual, metode distincte, transcript și exit separat, calificare independentă; fără generalizare din pilot. |

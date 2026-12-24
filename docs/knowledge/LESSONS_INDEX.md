@@ -121,3 +121,6 @@ LL-002-Rev0.13.md: INC-008 recuperare exactă NZ262 fără replay/ACK; INC-009 e
 
 ## Index NZ-277 — Rev. 0.14, 24.12.2026
 LL-002-Rev0.14.md: INC-007 timeout Windows UNCERTAIN și cleanup neconfirmat; INC-006 broker GIT pre-effect BLOCKED; INC-009 inventar Q0 distinct de calificare. INC-008 OPEN neschimbat. Registru Rev0.8, recomandări Rev0.14 PROPOSED; 14 principii, 15 lecții, 9 incidente conservate.
+
+## Index NZ-295 — Rev. 0.15, 24.12.2026
+LL-002-Rev0.15.md: INC-007 readiness/model/cap local și tentative vs rezervări; INC-008 supersedes live fără rescriere UNCERTAIN; INC-009 progres engineering scoped NZ290/291/293. Registru Rev0.9, recomandări Rev0.15 PROPOSED; 14 principii, 15 lecții, 9 incidente conservate.

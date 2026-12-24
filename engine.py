@@ -677,24 +677,73 @@ def read_result(m,tid,base):
     return export_guard.checked_text(snapshots[t['artifact']].decode('utf-8'))
 
 
-def upload_dataset(mid,name,content):
+def _operator_mutation_stop():
+    if authority.is_stopped():raise SecurityDenied('emergency_stop')
+
+
+def _operator_classic_configuration(callback):
+    # The existing operator session and LAUNCH_GATE precede LOCK and DB.
+    # Recheck the independent fast STOP latch after waiting for LOCK.
+    def guarded():
+        with LOCK:
+            _operator_mutation_stop()
+            return callback()
+    return authority.operator_configuration(guarded)
+
+
+def _dataset_upload_bytes(name,content):
     import base64
     if not isinstance(name,str) or not python_lab.NAME.fullmatch(name) or Path(name).suffix.lower() not in python_lab.EXT-{'.png','.pdf','.md'}: raise ValueError('Nume/extensie invalidă: CSV, JSON, TXT, XLSX, NPZ, Parquet, NC')
     if not isinstance(content,str) or len(content)>12*1024*1024: raise ValueError('Fișier prea mare')
-    raw=base64.b64decode(content,validate=True)
-    with LOCK:
-        m=get(mid)
-        if mid in ACTIVE or m['status'] not in ('approval','failed','interrupted'): raise ValueError('Atașează date înainte de execuție')
-        if Path(name).suffix.lower() not in ('.csv','.json','.txt'):
-            raise ValueError('Opaque datasets withheld pending content-aware qualification')
-        raw.decode('utf-8',errors='strict')
-        d=safe.ensure_directory(workspace(mid),'datasets')
-        old=safe.list_files(d,depth=0)
-        if len(raw)+sum(len(safe.read_snapshot(d,x,python_lab.MAX_INPUT)) for x in old)>python_lab.MAX_INPUT:
-            raise ValueError('Maximum 8 MiB de date per misiune')
-        digest=safe.write_snapshot(d,name,raw,exclusive=True,limit=python_lab.MAX_INPUT)
-        m.setdefault('datasets',{})[name]=digest
-        log(m,'Date atașate de utilizator: '+name);return m
+    return base64.b64decode(content,validate=True)
+
+
+def _dataset_target(mid):
+    m=get(mid)
+    if mid in ACTIVE or m['status'] not in ('approval','failed','interrupted'): raise ValueError('Atașează date înainte de execuție')
+    return m
+
+
+def _store_operator_dataset(m,name,raw):
+    # Only called within the authorized operator callback and LOCK.
+    if Path(name).suffix.lower() not in ('.csv','.json','.txt'):
+        raise ValueError('Opaque datasets withheld pending content-aware qualification')
+    raw.decode('utf-8',errors='strict')
+    if len(raw)>python_lab.MAX_INPUT:raise ValueError('Maximum 8 MiB de date per misiune')
+    _operator_mutation_stop()
+    d=safe.ensure_directory(workspace(m['id']),'datasets')
+    old=safe.list_files(d,depth=0)
+    if len(raw)+sum(len(safe.read_snapshot(d,x,python_lab.MAX_INPUT)) for x in old)>python_lab.MAX_INPUT:
+        raise ValueError('Maximum 8 MiB de date per misiune')
+    _operator_mutation_stop()
+    digest=safe.write_snapshot(d,name,raw,exclusive=True,limit=python_lab.MAX_INPUT)
+    # Once publication has begun, retain the original checkpoint/log completion.
+    # A concurrent STOP is not a physical rollback of an admitted mutation.
+    m.setdefault('datasets',{})[name]=digest
+    log(m,'Date atașate de utilizator: '+name);return m
+
+
+def upload_dataset(mid,name,content):
+    raw=_dataset_upload_bytes(name,content)
+    return _operator_classic_configuration(lambda:_store_operator_dataset(_dataset_target(mid),name,raw))
+
+
+def attach_nasa_dataset(mid,ident):
+    # verified_snapshot calls data_engine.root(), which can mkdir. Cover the
+    # source read/verification and mission publication with ONE operator session.
+    import base64
+    def mutate():
+        m=_dataset_target(mid)
+        _operator_mutation_stop()
+        library=workspace_data()/'datasets_library'
+        if library.is_symlink() or not library.is_dir():
+            raise ValueError('Dataset library unavailable')
+        _,snapshots=de.verified_snapshot(ident)
+        name='nasa-'+ident[:12]+'.csv'
+        raw=_dataset_upload_bytes(name,base64.b64encode(snapshots['data.csv']).decode())
+        return _store_operator_dataset(m,name,raw)
+    return _operator_classic_configuration(mutate)
+
 
 def lab_inputs(m,t):
     b=workspace(m['id']);inputs=[]
@@ -821,7 +870,7 @@ def _classic_ready(m,t):
 
 def configure_mission(mid,profile,budget,use_current_models):
     if profile not in ('eco','balanced','max') or type(budget) is not int or not 1<=budget<=200 or type(use_current_models) is not bool: raise ValueError('Configurație misiune invalidă')
-    with LOCK:
+    def mutate():
         m=get(mid)
         if mid in ACTIVE or m['status'] not in ('approval','failed','interrupted','waiting'): raise ValueError('Configurarea este permisă numai când misiunea nu rulează')
         if m.get('security_granted') and (budget!=m.get('budget',60) or use_current_models):
@@ -830,16 +879,21 @@ def configure_mission(mid,profile,budget,use_current_models):
             gs=gemini_api.status()
             if not gs['configured']: raise ValueError('Configurează mai întâi Gemini')
             m['models']=gs['enabled']
+        _operator_mutation_stop()
         m.update(profile=profile,budget=budget);log(m,'Configurație misiune actualizată; rezultatele finalizate păstrate.');return m
+    return _operator_classic_configuration(mutate)
 
 def edit_task(mid,tid,params):
-    with LOCK:
+    def mutate():
         m=get(mid)
         if mid in ACTIVE or m['status'] not in ('approval','failed','interrupted'): raise ValueError('Oprește execuția înainte de editare')
         t=next((x for x in m['tasks'] if x['id']==tid and x['provider']=='python' and x['status']!='done'),None)
         if t is None: raise ValueError('Sarcina Python nu poate fi editată')
-        t['params']=research_tools.validate_wind(params);t.update(status='pending',error=None)
+        validated=research_tools.validate_wind(params)
+        _operator_mutation_stop()
+        t['params']=validated;t.update(status='pending',error=None)
         log(m,'Parametri validați manual: '+t['title']);return m
+    return _operator_classic_configuration(mutate)
 
 def start(mid,retry=False,resume=False):
     with LOCK:

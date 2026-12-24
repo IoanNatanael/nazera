@@ -187,3 +187,10 @@ PROPOSED exclusiv; fără aprobare de implementare sau schimbare roadmap.
 | 003/004 | Operator/evaluator la pilot local | Raportați attempted/valid/timeouts/errors/NOT_RUN, valid-only, cazuri comune și end-to-end; comparați numai profile timeout echivalente, hardware UNKNOWN dacă nemăsurat; respectați UNCERTAIN fără rerun. |
 | 003/004 | Reviewer la acceptarea unei constatări AI | Păstrați commit fixat, cod relevant, finding și confirmare independentă; distingeți contribuția punctuală de calificarea modelului și de accesul la tools. |
 Impact monetar și timp operațional nu au măsurători independente. Reutilizați mecanismele existente și păstrați recuperabilitatea, fără sistem nou implicit.
+
+## Consolidare NZ-260 — Rev. 0.12, 24.12.2026
+PROPOSED, fără mandat de implementare.
+| PCR | Responsabil / etapă | Verificare minimă |
+|---|---|---|
+| 004 | Integrator/evaluator | Transfer exact și oracole originale pe cumulativ; diagnostic separat; trasă caller și fază efect; teste lock pre-admitere, commit incert și cleanup; fără SLA fizic dedus din busy timeout. |
+| 003/006 | Arhitect/PC înainte de implementare | Verifică reprezentabilitatea autorității în schema și consumatorii reali, conservarea istoricului/contabilității; HOLD înainte de pregătire ireversibilă dacă prerequisite absent; review independent al alternativei. |

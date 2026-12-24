@@ -112,3 +112,6 @@ LL-002-Rev0.10.md extinde A/M–Z existente (15 lecții, P1–P14 neschimbate). 
 
 ## Index NZ-249 — Rev. 0.11, 24.12.2026
 LL-002-Rev0.11.md completează lecțiile existente fără ID-uri noi: INC-008 raport stale-authority și recuperare fără ACK (A/N/R/W), INC-009 pilot REAL cu acoperire parțială și comparație confundată de deadline (O/P/S/T/W), NZ246 contribuție punctuală Qwen confirmată static (S/T/W) fără incident nou. Registrul Rev.0.5, recomandările Rev.0.11 PROPOSED; 14 principii, 15 lecții și 9 incidente conservate. Istoricul Rev.0.10 rămâne accesibil.
+
+## Index NZ-260 — Rev. 0.12, 24.12.2026
+LL-002-Rev0.12.md: INC-009 compatibilitate cumulativă Q04 și faza erorii (O/W), INC-006 probă de reprezentabilitate fresh grant (R/S/T/Z). Registru Rev0.6; recomandări Rev0.12 PROPOSED. 14 principii, 15 lecții, 9 incidente neschimbate; istoricul conservat.

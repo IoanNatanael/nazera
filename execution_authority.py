@@ -684,9 +684,11 @@ def operator_session(capabilities,routes,actions,calls):
     if is_stopped():raise SecurityDenied('emergency_stop')
     mid="operator:"+uuid.uuid4().hex
     deadline=time.time()+7200
+    from security_state import operator_admission
     with LAUNCH_GATE:
-        with engine.conn() as db:
-            db.execute("BEGIN IMMEDIATE")
+        if is_stopped():raise SecurityDenied('emergency_stop')
+        with operator_admission(storage_paths.workspace_data()/"studio.sqlite") as db:
+            if is_stopped():raise SecurityDenied('emergency_stop')
             ledger=install_for_mission(db,{"id":mid})
             if ledger.activity() is not None:
                 raise SecurityDenied("activity_busy")

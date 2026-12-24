@@ -15,6 +15,8 @@ import tempfile
 
 TABLES=('control','grants','executions','execution_activity')
 ANCHOR='.nazera-security-state.json'
+_OPERATOR_BUSY_MS=100
+_DEFAULT_BUSY_MS=20000
 RELATED={
     'quota.sqlite':('.nazera-quota-state.json',('calls','external_calls','quota_execution_links','cooldown'),'quota_execution_links'),
     'providers.sqlite':('.nazera-provider-state.json',('config','usage','usage_execution_links','telemetry'),'usage_execution_links'),
@@ -100,21 +102,51 @@ def write_anchor(path,digest):
     finally:
         if temp is not None:temp.unlink(missing_ok=True)
 
+def _sqlite_writer_busy(exc):
+    # SQLite's primary code is the low byte of an extended error code.
+    # Do not infer contention from localized messages or an arbitrary error.
+    code=getattr(exc,'sqlite_errorcode',None)
+    return (isinstance(exc,sqlite3.OperationalError) and type(code) is int
+            and code & 0xff in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED))
+
 class HostConnection(sqlite3.Connection):
     """SQLite transaction owner. Only explicit BEGIN IMMEDIATE may change authority."""
     _checked=False
     _before=None
 
+    def _begin_immediate(self,sql,parameters,*,operator_existing=None):
+        # Only the actual SQLite writer reservation in the explicitly scoped
+        # operator path gets the short busy wait and typed contention refusal.
+        if operator_existing is not None:
+            super().execute(f'PRAGMA busy_timeout={_OPERATOR_BUSY_MS}')
+        try:
+            cursor=super().execute(sql,parameters)
+        except sqlite3.OperationalError as exc:
+            if (operator_existing is True and _sqlite_writer_busy(exc)
+                    and not self.in_transaction and not self._checked and self._before is None):
+                from security_control import SecurityDenied
+                raise SecurityDenied('operator_admission_busy') from None
+            raise
+        try:
+            # Once reservation succeeded, restore the normal writer timeout
+            # before anchor verification, DDL, subsequent writes or commit.
+            if operator_existing is not None:
+                super().execute(f'PRAGMA busy_timeout={_DEFAULT_BUSY_MS}')
+            self._before=validate(self,self.host_path)
+            self._checked=True
+        except BaseException:
+            super().rollback()
+            raise
+        return cursor
+
+    def begin_operator_admission(self,*,existing):
+        if type(existing) is not bool or self.in_transaction or self._checked or self._before is not None:
+            raise deny()
+        return self._begin_immediate('BEGIN IMMEDIATE',(),operator_existing=existing)
+
     def execute(self,sql,parameters=()):
         if sql.strip().upper()=='BEGIN IMMEDIATE':
-            cursor=super().execute(sql,parameters)
-            try:
-                self._before=validate(self,self.host_path)
-                self._checked=True
-            except BaseException:
-                super().rollback()
-                raise
-            return cursor
+            return self._begin_immediate(sql,parameters)
         self._start_write(sql)
         return super().execute(sql,parameters)
 
@@ -154,7 +186,9 @@ class HostConnection(sqlite3.Connection):
         else:self.rollback()
         return False
 
-def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False):
+def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_operator_existing=None):
+    if _operator_existing is not None and (type(_operator_existing) is not bool or _operator_existing!=must_exist):
+        raise deny()
     path=Path(path).absolute()
     marker=anchor_path(path)
     if path.is_symlink() or marker.is_symlink() or ((must_exist or marker.exists()) and not path.is_file()):
@@ -164,12 +198,37 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False):
     db.host_path=path
     try:
         # Validate before any DDL, using the same serialized snapshot.
-        db.execute('BEGIN IMMEDIATE')
+        if _operator_existing is None:db.execute('BEGIN IMMEDIATE')
+        else:db.begin_operator_admission(existing=_operator_existing)
         db.rollback()
         return db
     except BaseException:
         db.close()
         raise
+
+@contextmanager
+def operator_admission(path):
+    """Existing operator admission only: short SQLite writer acquisition.
+
+    Preserve anchor preflight and first transaction, but do not perform any
+    schema write between them. For a first-use store, creation itself may
+    have effects; do not describe a contention exception as no-effect.
+    No timeout change to the generic connection or post-admission cleanup.
+    """
+    path=Path(path).absolute()
+    existing=path.is_file()
+    db=connect(path,timeout=_OPERATOR_BUSY_MS/1000,must_exist=existing,
+               _operator_existing=existing)
+    try:
+        db.execute('PRAGMA foreign_keys=ON')
+        with db:
+            db.begin_operator_admission(existing=existing)
+            # Same legitimate first-use table, now inside the acquired and
+            # validated transaction, never before the actual reservation.
+            db.execute('CREATE TABLE IF NOT EXISTS missions (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
+            yield db
+    finally:
+        db.close()
 
 @contextmanager
 def read_transaction(path,*,timeout=0.1):

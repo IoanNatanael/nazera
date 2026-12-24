@@ -245,3 +245,12 @@ class Q0EvidenceTests(unittest.TestCase):
         p = self.setup_records()
         p[1]["egress"] = "VIOLATION"
         self.check(p, "FAIL_REPORTED")
+
+    def test_sentinel_rejects_noncanonical_values(self):
+        with self.assertRaises(ValueError):
+            sentinel('A'*64, 'INPUT')
+        with self.assertRaises(ValueError):
+            sentinel('a'*63, 'INPUT')
+        with self.assertRaises(ValueError):
+            sentinel('a'*64, 'OTHER')
+        self.assertEqual(sentinel('a'*64, 'INPUT'), b'NZ280-Q0:INPUT:' + ('a'*64).encode('ascii') + b'\n')

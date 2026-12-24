@@ -1,0 +1,7 @@
+# Project Control — NZ282 Q0 preparation scoped acceptance
+
+2026-12-24 · GO_STATIC_PREPARATION_SCOPED. Exact candidate 5f63319f7d0137a724dd8f2a385c4610e599d820, parent dcd808f6972506366648aa1f02c63e09b166fb02, frozen product f535ecdf9f92dab36965cf6942ca76a710a730e5. PC exact compare two test/docs paths: tests/test_nz280_q0_evidence.py, docs/security/nz280-q0-evidence-preparation.md. Independent SECURITY NZ282 REP-7055b9ab8c5e4efd92bd49a9d9312f0a: 247-line pure in-memory validator and all 11 oracles reviewed, 0 material findings, 11/11 offline PASS_REPORTED, 2/2 pre/post hashes reported, no real execution or independent rerun.
+
+The verifier binds exact canonical plan and host/guest/raw bytes, rejects malformed/unknown, reports protected mutation/violation or HOLD. Coherent synthetic evidence cannot prove actual identity, isolation, freshness, anti-replay, physical egress or watchdog enforcement. No branch enables physical_q0, physical_egress or native admission. Independent host observer, protected authority and controller lifetime remain required; policy-only observation is not physical egress proof.
+
+**Decision:** accept preparation only, no repeated validator sprint. Q0 actual existing boundary inventory (read-only, no launch/installation) next; if independent observer/watchdog/preflight missing, HOLD before any benign launch. NZ279 checkout exact parent remains untouched; fixture separately pinned. Q1–Q6/native/physical/REAL/main/deployment HOLD. Learning OFF Restricted Free-only, feature freeze. 

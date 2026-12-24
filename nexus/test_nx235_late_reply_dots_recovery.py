@@ -720,6 +720,151 @@ process.stdout.write(JSON.stringify({
         self.assertFalse(self.store.get_setting('report_reply:' + rep['id']))
         self.assertTrue(self.store.get_setting('deferred_report:' + rep['id']))
 
+    def test_10_dots_right_sidebar_and_custom_dot_name_never_supersede(self):
+        script = r"""
+"use strict";
+const fs = require("node:fs");
+const vm = require("node:vm");
+const { jsPath, coordUrl } = JSON.parse(fs.readFileSync(0, "utf8"));
+const src = fs.readFileSync(jsPath, "utf8").replace(
+  "  setTimeout(createBar, 1500);",
+  "  globalThis.testHooks = { messageRole, allMessages, allUserMessages, deliverySuperseded };"
+);
+
+const byId = new Map();
+function makeEl(tag, attrs = {}, inner = "", children = []) {
+  const n = {
+    tagName: tag.toUpperCase(),
+    nodeType: 1,
+    innerText: inner,
+    textContent: inner,
+    style: {},
+    parentElement: null,
+    children: [],
+    classList: { contains: (c) => String(attrs.class || "").split(/\s+/).includes(c) },
+    getAttribute: (k) => (Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null),
+    matches(sel) {
+      return sel.split(",").map((s) => s.trim()).some((part) => {
+        if (part === "aside" || part === "nav" || part === "dialog" || part === "main") return this.tagName.toLowerCase() === part;
+        if (part === '[role="complementary"]') return this.getAttribute("role") === "complementary";
+        if (part === '[data-testid*="sidebar"]') return String(this.getAttribute("data-testid") || "").includes("sidebar");
+        if (part === '.message-body[data-message-id]') return this.classList.contains("message-body") && Boolean(this.getAttribute("data-message-id"));
+        if (part === '[data-dot-selectable-message="true"]') return this.getAttribute("data-dot-selectable-message") === "true";
+        if (part === '[data-markdown-text-style="user-message"]') return this.getAttribute("data-markdown-text-style") === "user-message";
+        if (part === '[data-markdown-text-style="assistant-message"]') return this.getAttribute("data-markdown-text-style") === "assistant-message";
+        return false;
+      });
+    },
+    closest(sel) {
+      let c = this;
+      while (c) {
+        if (c.matches(sel)) return c;
+        c = c.parentElement;
+      }
+      return null;
+    },
+    contains(other) {
+      if (other === this) return true;
+      return this.children.some((c) => c === other || c.contains(other));
+    },
+    querySelector(sel) {
+      return this.querySelectorAll(sel)[0] || null;
+    },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (el) => {
+        for (const c of el.children) {
+          if (c.matches(sel)) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    },
+  };
+  for (const c of children) {
+    c.parentElement = n;
+    n.children.push(c);
+  }
+  if (attrs.id) byId.set(attrs.id, n);
+  return n;
+}
+
+const dotSenderLabel = makeEl("span", { id: "sender-dot-custom" }, "Audit de securitate NAZERA");
+const userSenderLabel = makeEl("span", { id: "sender-user" }, "Tu");
+
+// User turn in main chat column
+const userInner = makeEl("div", { "data-dot-selectable-message": "true" }, "GO NZ-262\n\n[NEXUS delivery: NZ-262-ATT-1]");
+const userTurn = makeEl("div", { class: "message-body", "data-message-id": "m-u-262", "aria-describedby": "sender-user" }, userInner.innerText, [userInner]);
+
+// Intermediate bubble from custom-named Dot ("Audit de securitate NAZERA") WITHOUT assistant-message style, WITH data-dot-selectable-message
+const dotInner = makeEl("div", { "data-dot-selectable-message": "true" }, "Lucrez la calificarea sintetică NZ-262...");
+const customDotBubble = makeEl("div", { class: "message-body", "data-message-id": "m-dot-262", "aria-describedby": "sender-dot-custom" }, dotInner.innerText, [dotInner]);
+
+const composer = makeEl("div", { id: "prompt-textarea", contenteditable: "true" }, "");
+const composerWrap = makeEl("form", {}, "", [composer]);
+const chatColumn = makeEl("div", { class: "dot-chat-column" }, "", [userTurn, customDotBubble, composerWrap]);
+
+// Right-hand "Progres" sidebar drawer opened AFTER chatColumn in DOM (plain <div>, NOT <aside>)
+const sidebarInner = makeEl("div", { "data-dot-selectable-message": "true" }, "NZ262: implementare contract B+");
+const sidebarFakeMsg = makeEl("div", { class: "message-body", "data-message-id": "m-sidebar-progress" }, sidebarInner.innerText, [sidebarInner]);
+const rightProgressSidebar = makeEl("div", { class: "dot-progress-panel" }, "", [sidebarFakeMsg]);
+
+const mainEl = makeEl("main", {}, "", [chatColumn, rightProgressSidebar]);
+const bodyEl = makeEl("body", {}, "", [dotSenderLabel, userSenderLabel, mainEl]);
+
+const doc = {
+  body: bodyEl,
+  documentElement: makeEl("html", {}, "", [bodyEl]),
+  createElement: (t) => makeEl(t),
+  addEventListener: () => {},
+  getElementById: (id) => byId.get(id) || null,
+  querySelector: (sel) => (sel === "#prompt-textarea" ? composer : bodyEl.querySelector(sel)),
+  querySelectorAll: (sel) => bodyEl.querySelectorAll(sel),
+};
+
+const env = {
+  document: doc,
+  window: { addEventListener: () => {} },
+  location: new URL(coordUrl),
+  localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  performance: { now: () => 1000 },
+  setTimeout: () => 0,
+  clearTimeout: () => {},
+  setInterval: () => 0,
+  fetch: async () => ({ json: async () => ({}) }),
+};
+vm.runInNewContext(src, env);
+const h = env.testHooks;
+
+const customRole = h.messageRole(customDotBubble);
+const supersededWithSidebar = h.deliverySuperseded("NZ-262-ATT-1");
+const msgCount = h.allMessages().length;
+const userCount = h.allUserMessages().length;
+
+// Now append a genuine second user message inside chatColumn -> MUST detect superseded
+const nextUserInner = makeEl("div", { "data-dot-selectable-message": "true" }, "Mesaj nou de la operator");
+const nextUserTurn = makeEl("div", { class: "message-body", "data-message-id": "m-u-next", "aria-describedby": "sender-user" }, nextUserInner.innerText, [nextUserInner]);
+nextUserTurn.parentElement = chatColumn;
+chatColumn.children.push(nextUserTurn);
+const supersededAfterRealUser = h.deliverySuperseded("NZ-262-ATT-1");
+
+process.stdout.write(JSON.stringify({
+  customRole,
+  supersededWithSidebar,
+  msgCount,
+  userCount,
+  supersededAfterRealUser,
+}));
+"""
+        out = _run_node(script, {'coordUrl': self.coord_url})
+        self.assertEqual(out['customRole'], 'assistant')
+        self.assertFalse(out['supersededWithSidebar'])
+        self.assertEqual(out['msgCount'], 2)
+        self.assertEqual(out['userCount'], 1)
+        self.assertTrue(out['supersededAfterRealUser'])
+
 
 if __name__ == '__main__':
     unittest.main()

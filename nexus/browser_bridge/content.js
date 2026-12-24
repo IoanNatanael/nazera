@@ -55,9 +55,9 @@
       const descEl = descId && typeof document?.getElementById === "function" ? document.getElementById(descId) : null;
       const sender = (descEl?.innerText || descEl?.textContent || "").trim().toLowerCase();
       if (/^(?:tu|you)\b/.test(sender)) return "user";
-      if (sender && /\b(dot|nazir|chatgpt|assistant)\b/.test(sender)) return "assistant";
       if (node.querySelector?.('[data-markdown-text-style="user-message"]')) return "user";
       if (node.querySelector?.('[data-markdown-text-style="assistant-message"]')) return "assistant";
+      if (sender) return "assistant";
       if (node.querySelector?.('[data-dot-selectable-message="true"], [data-content-search-unit-key]')) return "user";
     }
     if (
@@ -76,7 +76,7 @@
     for (const node of nodes) {
       const role = messageRole(node);
       if (!role) continue;
-      if (node.closest?.("nav, aside, #nexus-v09-bar")) continue;
+      if (node.closest?.('nav, aside, [role="complementary"], [role="navigation"], [role="dialog"], dialog, [data-testid*="sidebar"], [data-testid*="drawer"], #nexus-v09-bar')) continue;
       const nestedInSameRole = filtered.some((prev) =>
         prev !== node && messageRole(prev) === role && typeof prev.contains === "function" && prev.contains(node)
       );
@@ -85,11 +85,30 @@
     return filtered;
   }
 
+  function dotConversationScope(selector) {
+    if (typeof document === "undefined") return null;
+    const composer = typeof findComposer === "function" ? findComposer() : null;
+    let cur = composer?.parentElement || null;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (typeof cur.querySelector === "function" && cur.querySelector(selector)) {
+        return cur;
+      }
+      cur = cur.parentElement || null;
+    }
+    const main = typeof document.querySelector === "function" ? document.querySelector("main") : null;
+    if (main && typeof main.querySelector === "function" && main.querySelector(selector)) {
+      return main;
+    }
+    return document;
+  }
+
   function allMessages() {
     const legacy = [...document.querySelectorAll(LEGACY_MSG_SELECTOR)];
     if (legacy.length) return legacy;
     if (isDotPage()) {
-      const dotMsgs = [...document.querySelectorAll('.message-body[data-message-id]')];
+      const dotSel = '.message-body[data-message-id]';
+      const scope = dotConversationScope(dotSel) || document;
+      const dotMsgs = [...(scope.querySelectorAll?.(dotSel) || [])];
       if (dotMsgs.length) return collapseNestedMessages(dotMsgs);
     }
     const modern = [...document.querySelectorAll(MODERN_MSG_SELECTOR)];
@@ -1688,9 +1707,11 @@
   }
 
   function deliverySuperseded(deliveryId) {
-    const users = allUserMessages();
+    const users = allUserMessages().filter(visible);
     const tag = `[NEXUS delivery: ${deliveryId}]`;
-    return users.slice(0, -1).some(n => normalizePrompt(extractMessageText(n)).endsWith(tag));
+    const idx = users.findIndex((n) => normalizePrompt(extractMessageText(n)).endsWith(tag));
+    if (idx === -1 || idx >= users.length - 1) return false;
+    return users.slice(idx + 1).some((n) => Boolean(normalizePrompt(extractMessageText(n))));
   }
 
   function findNotSentRetryButton(deliveryId) {

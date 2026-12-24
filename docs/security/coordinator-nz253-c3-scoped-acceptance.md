@@ -1,0 +1,7 @@
+# NZ253 — Project Control C3 scoped acceptance
+
+**GO_STATIC_SYNTHETIC_SCOPED / HOLD_PHYSICAL_STOP_PERSISTENCE.** Exact candidate `ee3a6fd0045eef10bf776f9e7a14f7075c10fc83`, base `9385e0b78f879e57ff9eb41f74e4527b13c818b9`. PC verified exact compare (one commit/four paths), actual product diff and report summary. Independent SECURITY NZ253-ATT-1, delivery REP-612d1628bdfa421c8b4081dfb3c17684, accepts C3 with zero new P0/P1/P2. Final 10 distinct C3 tests PASS_REPORTED, 22/22 hashes, 13 expected negative guard controls, zero unexpected; initial ten bodies also passed before test-only refinement. Not 20 distinct or independently rerun.
+
+All four routes now use existing global operator session before engine.LOCK, including NASA source-root verification before possible mkdir; preserve idle legitimate editing, target state/grant restrictions, bounded exclusive uploads and no new target grant/tool execution. STOP latch recheck after lock wait, admitted publication metadata completion honest, orphan retained on failed checkpoint with no replay, owner cleanup. No general lock/deadlock/physical rollback/persistence guarantees. NZ246-C3 and NASA pre-authority effect CLOSED_STATIC_SCOPED. H03 native and R3B implementation remain separate. No main/merge into main/release/deployment or new execution authorization. H03+C3 candidate integration and scoped regression gate next.
+
+Learning OFF · Restricted · Free-only. Documentation only.

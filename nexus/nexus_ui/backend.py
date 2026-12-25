@@ -56,9 +56,22 @@ from nexus_ui.quota_display import quota_rows
 from nexus_ui.agent_presentation import visible_missions, nemotron_display
 
 BROWSER_MODES = (
+    "Brave + Chrome (DOT-WORKER în Chrome)",
     "Brave izolat (RAM redus)",
     "Chrome izolat (RAM redus)",
     "Browser normal",
+)
+SPLIT_BROWSER_MODE = BROWSER_MODES[0]
+CHROME_SPLIT_ROLES = frozenset({"DOT-WORKER"})
+BRAVE_TAB_ORDER = (
+    "WORKER_GPT_I",
+    "WORKER_GPT_II",
+    "SECURITY",
+    "ARHITECT_I",
+    "ARHITECT_II",
+    "DESIGNER",
+    "KNOWLEDGE",
+    "COORDONATOR",
 )
 BROWSER_TAB_READY_TIMEOUT_SECONDS = 75.0
 
@@ -2668,12 +2681,25 @@ class BackendAdapter(QObject):
             return legacy_prof
         return (Path(self.store.root).resolve().parent / f"browser-profile-{kind}").resolve()
 
-    def ensure_browser_connected_gently(self) -> bool:
-        """Launch isolated browser only if not already running; restore existing sessions without mass-reloading."""
-        mode = self.browser_mode()
-        if not (mode.startswith("Brave izolat") or mode.startswith("Chrome izolat")):
-            return False
-        kind = "brave" if mode.startswith("Brave") else "chrome"
+    def _split_browser_urls(self) -> tuple[list[str], list[str]]:
+        mapping = self.desk.mapping()
+        brave_pairs: list[tuple[str, str]] = []
+        chrome_urls: list[str] = []
+        for role, raw_url in mapping.items():
+            if role.startswith("CODEX") or not raw_url:
+                continue
+            url = valid_url(raw_url)
+            if not url:
+                continue
+            if role in CHROME_SPLIT_ROLES:
+                chrome_urls.append(url)
+            else:
+                brave_pairs.append((role, url))
+        order_idx = {r: i for i, r in enumerate(BRAVE_TAB_ORDER)}
+        brave_pairs.sort(key=lambda item: (order_idx.get(item[0], len(order_idx)), item[0]))
+        return [u for _, u in brave_pairs], chrome_urls
+
+    def _launch_isolated_gently(self, kind: str, urls: list[str]) -> bool:
         exe = find_browser_exe(kind)
         if not exe:
             return False
@@ -2704,8 +2730,6 @@ class BackendAdapter(QObject):
             subprocess.Popen(cmd, close_fds=True)
             msg = f"Deschis {kind.title()} izolat cu sesiunile salvate (fără reîncărcare forțată)."
         else:
-            mapping = self.desk.mapping()
-            urls = [valid_url(u) for r, u in mapping.items() if not r.startswith("CODEX") and u]
             if not urls:
                 return False
             cmd.extend(["--new-window", *urls])
@@ -2714,6 +2738,55 @@ class BackendAdapter(QObject):
         self._emit_console_event(msg, "info", "Browser")
         self.status_message.emit(msg)
         return True
+
+    def _open_isolated_urls(self, kind: str, urls: list[str], *, only_if_closed: bool = False) -> bool:
+        if not urls:
+            return False
+        exe = find_browser_exe(kind)
+        if not exe:
+            self.status_message.emit(f"Nu am găsit executabilul {kind}.")
+            return False
+        prof_dir = self._resolve_isolated_prof_dir(kind)
+        prof_dir.mkdir(parents=True, exist_ok=True)
+        if only_if_closed and is_isolated_browser_running(kind, prof_dir):
+            return False
+        close_isolated_browser(kind, prof_dir)
+        ext_dir = (self.base_dir / "browser_bridge").resolve()
+        cmd = [
+            exe,
+            f"--user-data-dir={prof_dir}",
+            f"--load-extension={ext_dir}",
+            "--process-per-site",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-session-crashed-bubble",
+            "--hide-crash-restore-bubble",
+            "--new-window",
+            *urls,
+        ]
+        subprocess.Popen(cmd, close_fds=True)
+        msg = f"Deschis {kind.title()} izolat ({len(urls)} taburi, extensie încărcată)."
+        self._emit_console_event(msg, "info", "Browser")
+        self.status_message.emit(msg)
+        return True
+
+    def ensure_browser_connected_gently(self) -> bool:
+        """Launch isolated browser(s) only if not already running; restore existing sessions without mass-reloading."""
+        mode = self.browser_mode()
+        if mode.startswith("Brave + Chrome"):
+            brave_urls, chrome_urls = self._split_browser_urls()
+            launched = False
+            if brave_urls:
+                launched = self._launch_isolated_gently("brave", brave_urls) or launched
+            if chrome_urls:
+                launched = self._launch_isolated_gently("chrome", chrome_urls) or launched
+            return launched
+        if not (mode.startswith("Brave izolat") or mode.startswith("Chrome izolat")):
+            return False
+        kind = "brave" if mode.startswith("Brave") else "chrome"
+        mapping = self.desk.mapping()
+        urls = [valid_url(u) for r, u in mapping.items() if not r.startswith("CODEX") and u]
+        return self._launch_isolated_gently(kind, urls)
 
     def open_all_chats(self, only_if_closed: bool = False) -> None:
         mapping = self.desk.mapping()
@@ -2728,34 +2801,18 @@ class BackendAdapter(QObject):
             if recent_poll:
                 return
         mode = self.browser_mode()
-        ext_dir = (self.base_dir / "browser_bridge").resolve()
+        if mode.startswith("Brave + Chrome"):
+            brave_urls, chrome_urls = self._split_browser_urls()
+            opened_b = self._open_isolated_urls("brave", brave_urls, only_if_closed=only_if_closed)
+            opened_c = self._open_isolated_urls("chrome", chrome_urls, only_if_closed=only_if_closed)
+            if opened_b or opened_c:
+                msg = f"Deschis Brave ({len(brave_urls)} taburi ChatGPT) + Chrome ({len(chrome_urls)} tab DOT-WORKER)."
+                self._emit_console_event(msg, "info", "Browser")
+                self.status_message.emit(msg)
+            return
         if mode.startswith("Brave izolat") or mode.startswith("Chrome izolat"):
             kind = "brave" if mode.startswith("Brave") else "chrome"
-            exe = find_browser_exe(kind)
-            if not exe:
-                self.status_message.emit(f"Nu am găsit executabilul {kind}.")
-                return
-            prof_dir = self._resolve_isolated_prof_dir(kind)
-            prof_dir.mkdir(parents=True, exist_ok=True)
-            if only_if_closed and is_isolated_browser_running(kind, prof_dir):
-                return
-            close_isolated_browser(kind, prof_dir)
-            cmd = [
-                exe,
-                f"--user-data-dir={prof_dir}",
-                f"--load-extension={ext_dir}",
-                "--process-per-site",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-session-crashed-bubble",
-                "--hide-crash-restore-bubble",
-                "--new-window",
-                *urls,
-            ]
-            subprocess.Popen(cmd, close_fds=True)
-            msg = f"Deschis {kind.title()} izolat ({len(urls)} taburi, extensie încărcată)."
-            self._emit_console_event(msg, "info", "Browser")
-            self.status_message.emit(msg)
+            self._open_isolated_urls(kind, urls, only_if_closed=only_if_closed)
             return
         for u in urls:
             webbrowser.open(u)

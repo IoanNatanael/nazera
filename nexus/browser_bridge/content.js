@@ -145,7 +145,11 @@
     if (!s) return false;
     if (((s.match(/```/g) || []).length % 2) === 1) return true;
     if (/^\s*[\}\]]/.test(s) || /^\s*"[A-Za-z0-9_.-]{1,48}"\s*:/.test(s)) return true;
-    const blocks = [...s.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map((m) => m[1]);
+    // Only treat fenced blocks explicitly tagged `json` or untagged fences starting with JSON syntax as JSON.
+    // Never parse ```python, ```diff, ```bash, ```text, etc. as JSON.
+    const blocks = [...s.matchAll(/```(json)?[ \t]*\r?\n([\s\S]*?)```/gi)]
+      .filter((m) => Boolean(m[1]) || /^\s*[\{\}\[\]"]/.test(m[2]))
+      .map((m) => m[2]);
     const hasJsonSignal = (
       blocks.length > 0 ||
       /(?:^|\n)\s*\{/.test(s) ||
@@ -638,7 +642,10 @@
     const feedback = feedbackCount >= 1;
     const composer = findComposer();
     const ready = Boolean(composer && enabled(composer));
-    const partialJson = Boolean(assistant && looksLikePartialJson(extractMessageText(assistant)));
+    // Partial-JSON wait applies strictly to Coordinator JSON reception (reception=true),
+    // never to free-form worker reports (SECURITY, ARHITECT_*, WORKER_GPT_*, etc.) which
+    // routinely contain Markdown code blocks, diffs, or quoted JSON snippets.
+    const partialJson = Boolean(reception && assistant && looksLikePartialJson(extractMessageText(assistant)));
     const signals = { active, generating, reasoning, dialog, hasCopy, copyCount, feedback, feedbackCount, ready, partialJson };
     return { ...signals, ...decideCompletion(signals) };
   }
@@ -1473,15 +1480,17 @@
       const href = el.tagName === "A" ? (el.getAttribute("href") || "") : "";
       const dlAttr = el.tagName === "A" ? el.getAttribute("download") : "";
       const txt = (el.innerText || el.textContent || "").trim();
-      const isArtifactHref =
+      const isGithubWebLink = !dlAttr && /^https:\/\/(?:www\.|gist\.)?github\.com\//i.test(href);
+      const isArtifactHref = !isGithubWebLink && (
         Boolean(dlAttr) || (historical && /\.(pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|txt|md)(?:$|[?#])/i.test(href)) ||
         href.startsWith("blob:") ||
         href.startsWith("sandbox:") ||
         href.includes("oaiusercontent") ||
         href.includes("/estuary/content") ||
-        /\.(zip|tar\.gz|tgz|json|patch|diff)$/i.test(href);
+        /\.(zip|tar\.gz|tgz|json|patch|diff)$/i.test(href)
+      );
       const isDownloadBtn = /^(?:descarc\S*|download)(?=\s|$)/iu.test(txt);
-      const isNamedZip = el.tagName === "A" && /[\w.-]+\.zip\b/iu.test(txt);
+      const isNamedZip = !isGithubWebLink && el.tagName === "A" && /[\w.-]+\.zip\b/iu.test(txt);
       if (isArtifactHref || isDownloadBtn || isNamedZip) {
         seenEl.add(el);
         candidates.push({ el, href, dlAttr, txt });
@@ -2050,7 +2059,8 @@
       const curMsgId = messageId(turn?.reply);
       const prevMsgId = turn?.previousId || "";
       const generating = isGenerating();
-      const evidence = completionEvidence(turn?.reply || null);
+      const isCoordinatorTurn = missionId === deliveryId;
+      const evidence = completionEvidence(turn?.reply || null, isCoordinatorTurn);
       const hasCopy = evidence.hasCopy;
       const reconnectingOrReasoning = isReconnectingOrReasoning();
       const isNewTurn = Boolean(messageRole(turn?.reply) === "assistant" && (!curMsgId || curMsgId !== prevMsgId));

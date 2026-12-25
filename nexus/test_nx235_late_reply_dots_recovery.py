@@ -865,6 +865,133 @@ process.stdout.write(JSON.stringify({
         self.assertEqual(out['userCount'], 1)
         self.assertTrue(out['supersededAfterRealUser'])
 
+    def test_11_worker_markdown_code_and_diff_never_blocked_by_partial_json(self):
+        script = r"""
+"use strict";
+const fs = require("node:fs");
+const vm = require("node:vm");
+const { jsPath } = JSON.parse(fs.readFileSync(0, "utf8"));
+const src = fs.readFileSync(jsPath, "utf8").replace(
+  "  setTimeout(createBar, 1500);",
+  "  globalThis.testHooks = { looksLikePartialJson, completionEvidence };"
+);
+
+function makeEl(tag, attrs = {}, inner = "", children = []) {
+  const n = {
+    tagName: tag.toUpperCase(),
+    nodeType: 1,
+    innerText: inner,
+    textContent: inner,
+    style: {},
+    disabled: false,
+    hidden: false,
+    parentElement: null,
+    children: [],
+    classList: { contains: (c) => String(attrs.class || "").split(/\s+/).includes(c) },
+    getAttribute: (k) => (Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null),
+    matches(sel) {
+      return sel.split(",").map((s) => s.trim()).some((part) => {
+        if (part === "article") return this.tagName === "ARTICLE";
+        if (part === '[data-message-author-role="assistant"]') return this.getAttribute("data-message-author-role") === "assistant";
+        if (part === '[data-message-author-role]') return Boolean(this.getAttribute("data-message-author-role"));
+        if (part === 'button[data-testid*="copy-turn-action"]') return this.tagName === "BUTTON" && String(this.getAttribute("data-testid") || "").includes("copy-turn-action");
+        return false;
+      });
+    },
+    closest(sel) {
+      let c = this;
+      while (c) {
+        if (c.matches(sel)) return c;
+        c = c.parentElement;
+      }
+      return null;
+    },
+    contains(other) {
+      if (other === this) return true;
+      return this.children.some((c) => c === other || c.contains(other));
+    },
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (el) => {
+        for (const c of el.children) {
+          if (c.matches(sel)) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    },
+  };
+  for (const c of children) {
+    c.parentElement = n;
+    n.children.push(c);
+  }
+  return n;
+}
+
+const workerReport = [
+  "NAZERA SECURITY — NZ-325-ATT-2",
+  "Verdict: GO_STATIC_SCOPED, P04 remediat, 0 defecte P0/P1/P2.",
+  "```diff",
+  "+ if (plan_sha256) {",
+  "+   # verify canonical plan before read (\"status\": \"GO_STATIC_SCOPED\")",
+  "```",
+  'Excerpt: "status": "GO_STATIC_SCOPED" [ref 1',
+].join("\n");
+
+const copyBtn = makeEl("button", { "data-testid": "copy-turn-action-button", "aria-label": "Copy" }, "");
+const assistantMsg = makeEl("div", { "data-message-author-role": "assistant", "data-message-id": "sec-nz325" }, workerReport);
+const turnArticle = makeEl("article", { "data-testid": "conversation-turn-42" }, "", [assistantMsg, copyBtn]);
+const composer = makeEl("div", { id: "prompt-textarea", contenteditable: "true" }, "");
+
+const env = {
+  document: {
+    body: makeEl("body", {}, "", [turnArticle, composer]),
+    createElement: (t) => makeEl(t),
+    addEventListener: () => {},
+    getElementById: () => null,
+    querySelector: (sel) => (sel === "#prompt-textarea" ? composer : null),
+    querySelectorAll: () => [],
+  },
+  window: { addEventListener: () => {} },
+  location: new URL("https://chatgpt.com/g/g-p-6b10ab8052fc8191bbec35ee44005f85-nazera/c/6b26e59b-5570-83ed-838a-5467d4daf334"),
+  localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  performance: { now: () => 1000 },
+  setTimeout: () => 0,
+  clearTimeout: () => {},
+  setInterval: () => 0,
+  fetch: async () => ({ json: async () => ({}) }),
+};
+vm.runInNewContext(src, env);
+const h = env.testHooks;
+
+// 1) Normal worker tab (reception=false) MUST complete via VERIFY_COPY immediately, never PARTIAL_JSON_WAIT
+const workerEv = h.completionEvidence(assistantMsg, false);
+
+// 2) Python/diff fenced code blocks must NOT falsely trigger looksLikePartialJson
+const diffOnly = "Review:\n```diff\n+ if (x) {\n```\nDone.";
+const pyOnly = "Review:\n```python\ndef f():\n    return \"unclosed_example\n```\nDone.";
+const badJsonFence = "```json\n{\"missions\": [\n```";
+
+process.stdout.write(JSON.stringify({
+  workerState: workerEv.state,
+  workerComplete: workerEv.complete,
+  workerHasCopy: workerEv.hasCopy,
+  diffPartial: h.looksLikePartialJson(diffOnly),
+  pyPartial: h.looksLikePartialJson(pyOnly),
+  badJsonFencePartial: h.looksLikePartialJson(badJsonFence),
+}));
+"""
+        out = _run_node(script, {})
+        self.assertEqual(out['workerState'], 'VERIFY_COPY')
+        self.assertTrue(out['workerComplete'])
+        self.assertTrue(out['workerHasCopy'])
+        self.assertFalse(out['diffPartial'])
+        self.assertFalse(out['pyPartial'])
+        self.assertTrue(out['badJsonFencePartial'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -17,16 +17,18 @@ from tools.restricted_demo import run_demo as kit
 class Boundary(unittest.TestCase):
     def test_isolated_session(self):
         with tempfile.TemporaryDirectory(dir=kit.ROOT.parent) as tmp:
-            proposal = kit.plan(Path(tmp), [])
+            root = kit.plan(Path(tmp), [])
+            proposal, owned = kit.fresh_profile(root, kit.reserve(root))
             profile = proposal[0]
-            owned = kit.reserve(proposal)
+            output = Mock(isatty=lambda: True)
+            pin = "a"*40
             with patch.dict(os.environ, kit.child_env(os.environ["SystemRoot"], profile), clear=True):
                 import restricted_policy as policy
                 self.assertFalse(policy.OFFLINE_DEMO)
                 for tty, line in ((False, "CONFIRM OFFLINE\n"), (True, ""), (True, "yes\n")):
                     with self.assertRaises(kit.Hold):
                         policy.arm_offline_demo(proposal, owned, Mock(
-                            isatty=lambda: tty, readline=lambda: line))
+                            isatty=lambda: tty, readline=lambda: line), output, pin)
                 self.assertFalse(policy.OFFLINE_DEMO)
                 outbound = []
                 def observe(event, args):
@@ -35,17 +37,6 @@ class Boundary(unittest.TestCase):
                     except PermissionError:
                         outbound.append(event)
                 sys.addaudithook(observe)
-                policy.arm_offline_demo(proposal, owned, Mock(
-                    isatty=lambda: True, readline=lambda: "CONFIRM OFFLINE\n"))
-                self.assertTrue(policy.RESTRICTED_SESSION)
-                with self.assertRaises(RuntimeError):
-                    policy.arm_offline_demo(proposal, owned, None)
-                for event in ("socket.connect", "socket.sendto", "socket.getaddrinfo",
-                              "subprocess.Popen", "os.startfile", "urllib.Request"):
-                    with self.assertRaises(PermissionError):
-                        sys.audit(event)
-                self.assertEqual(len(outbound), 6)
-                outbound.clear()
                 seen = []
                 forbidden = set("gemini_api credentials external_providers python_lab "
                                 "model_registry autonomous_tools engineering_execution "
@@ -62,6 +53,20 @@ class Boundary(unittest.TestCase):
 
                 sys.setprofile(spy)
                 try:
+                    with patch.object(kit.secrets, "token_hex", return_value="1"*16):
+                        policy.arm_offline_demo(proposal, owned, Mock(
+                            isatty=lambda: True, readline=lambda: "CONFIRM OFFLINE "+"1"*16+"\n"),
+                            output, pin)
+                    self.assertTrue(policy.RESTRICTED_SESSION)
+                    with self.assertRaises(RuntimeError):
+                        policy.arm_offline_demo(proposal, owned, None, output, pin)
+                    self.assertEqual(outbound, [])
+                    for event in ("socket.connect", "socket.sendto", "socket.getaddrinfo",
+                                  "subprocess.Popen", "os.startfile", "urllib.Request"):
+                        with self.assertRaises(PermissionError):
+                            sys.audit(event)
+                    self.assertEqual(len(outbound), 6)
+                    outbound.clear()
                     import storage_paths
                     paths = storage_paths.session_paths()
                     self.assertEqual((paths.workspace, paths.profile), (profile, profile))
@@ -72,7 +77,8 @@ class Boundary(unittest.TestCase):
                     app.authority.startup_recover()
                     self.assertIn('data-offline-demo="1"', app.render_index())
                     self.routes(app)
-                    self.assertEqual(list(Path(tmp).iterdir()), [profile])
+                    self.assertEqual(list(Path(tmp).iterdir()), [profile.parent])
+                    self.assertEqual(list(profile.parent.iterdir()), [profile])
                 finally:
                     sys.setprofile(None)
                 self.assertEqual(seen, [])
@@ -96,6 +102,27 @@ class Boundary(unittest.TestCase):
         server.socket.bind.side_effect = None
         server.server_bind()
         self.assertEqual((server.server_name, server.server_port), addr)
+
+        # Exercise only server_bind, never construct a listener or call listen/connect.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as first, \
+                socket.socket(socket.AF_INET, socket.SOCK_STREAM) as second:
+            server.socket = first
+            server.server_address = ("127.0.0.1", 0)
+            with patch.object(app, "PORT", 0):
+                server.server_bind()
+            endpoint = first.getsockname()
+            self.assertEqual(endpoint[0], "127.0.0.1")
+            self.assertNotIn(endpoint[1], (0, app.PORT))
+            self.assertEqual(first.getsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE), 1)
+            self.assertEqual(first.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN), 0)
+            server.socket = second
+            server.server_address = endpoint
+            with patch.object(app, "PORT", endpoint[1]), self.assertRaises(OSError) as exc:
+                server.server_bind()
+            self.assertIn(exc.exception.winerror, (10013, 10048))
+            self.assertEqual(second.getsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE), 1)
+            self.assertEqual(first.getsockname(), endpoint)
+            print("Exclusive IPv4 loopback, non-listening, collision", exc.exception.winerror)
 
     def routes(self, app):
         import http_routes

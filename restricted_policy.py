@@ -19,7 +19,7 @@ def _deny_outbound(event, args):
         raise PermissionError('Offline demo')
 
 
-def arm_offline_demo(proposal, owned_id, console):
+def arm_offline_demo(proposal, owned_id, console, output, pin):
     """Internal, one way, before application imports. No HTTP or environment switch."""
     global OFFLINE_DEMO
     from tools.restricted_demo import run_demo
@@ -30,7 +30,7 @@ def arm_offline_demo(proposal, owned_id, console):
             or any(name in sys.modules for name in
                    ('app', 'engine', 'storage_paths', 'gemini_api', 'quotas', 'export_guard'))):
         raise RuntimeError('Offline startup refused')
-    run_demo.confirm_handoff(profile, parent_id, owned_id, console)
+    run_demo.confirm_handoff(profile, parent_id, owned_id, console, output, pin)
     sys.addaudithook(_deny_outbound)
     OFFLINE_DEMO = True
 

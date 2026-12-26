@@ -1,4 +1,4 @@
-"""NZ-372 offline preflight. No product launch path."""
+"""NZ-374 offline preflight. No product launch path."""
 import argparse
 import hashlib
 import os
@@ -9,16 +9,15 @@ import stat
 import subprocess
 import sys
 
-FROZEN = "f535ecdf9f92dab36965cf6942ca76a710a730e5"
-FROZEN_TREE = "8167ab41853c3ac31cb862d36a0739d3e170e635"
-BASE = "46fbbd74def81fea76244700235c02600f0b5af7"
-TREE = "5fe5e521498f7001ddd1c4d15e7b596596db5f59"
-BRANCH = "candidate/nz372-offline-startup-boundary"
+FROZEN = "46fbbd74def81fea76244700235c02600f0b5af7"
+FROZEN_TREE = "5fe5e521498f7001ddd1c4d15e7b596596db5f59"
+BASE = "6d9c85985fecb4e1577dc1bed7298d94c29dc734"
+TREE = "3b9224b4a6fb4c66bebb0b0865ba7b8a6f7dd9f0"
+BRANCH = "candidate/nz374-restricted-operator-handoff"
 FILES = {"tools/restricted_demo/" + name for name in
-         ("run_demo.py", "test_run_demo.py", "RUNME.md")}
-FILES.update({"app.py", "engine.py", "export_guard.py", "gemini_api.py",
-              "quotas.py", "restricted_policy.py", "static/ui.js"})
-ADDED = {"tools/restricted_demo/test_boundary.py", "tools/restricted_demo/test_ui.js"}
+         ("run_demo.py", "test_boundary.py", "RUNME.md")}
+FILES.update({"restricted_policy.py", "storage_paths.py", "tests/test_operator_pairing.py"})
+ADDED = {"tools/restricted_demo/native.py", "tools/restricted_demo/test_native.py"}
 ROOT = Path(__file__).absolute().parents[2]
 
 
@@ -45,7 +44,7 @@ def directory_id(path):
 
 def plan(home, blocked):
     parent_id = directory_id(home)
-    child = home / ("NZ372-" + secrets.token_hex(16))
+    child = home / ("NZ374-" + secrets.token_hex(16))
     for other in blocked:
         require(other.is_absolute() and ".." not in other.parts and
                 not (child == other or child in other.parents or other in child.parents),
@@ -63,8 +62,14 @@ def reserve(proposal):
     """Synthetic tests only. Never adopt, migrate, or clear an existing directory."""
     path, parent_id = proposal
     require(directory_id(path.parent) == parent_id, "parent changed")
-    path.mkdir(mode=0o700, exist_ok=False)
+    if __package__:
+        from . import native
+    else:
+        import native
+    native.mkdir(path)
     owned_id = directory_id(path)
+    with native.locked(path) as handle:
+        require(native.private(handle), "owner or DACL")
     verify_empty(path, parent_id, owned_id)
     return owned_id
 
@@ -74,12 +79,45 @@ def child_env(system, profile):
     return {"SystemRoot": str(system), "RSA_DATA": str(profile)}
 
 
-def confirm_handoff(path, parent_id, owned_id, console):
-    """Only exercised by isolated fixtures. Never called by the check."""
-    require(console.isatty() and console.readline() == "CONFIRM OFFLINE\n",
-            "explicit offline confirmation required")
-    require(re.fullmatch(r"NZ372-[0-9a-f]{32}", path.name), "profile name")
-    verify_empty(path, parent_id, owned_id)
+def fresh_profile(root_plan, root_id):
+    from . import native
+    root = root_plan[0]
+    with native.locked(root) as handle:
+        verify_empty(*root_plan, root_id)
+        require(native.private(handle), "root owner or DACL")
+        proposal = plan(root, [])
+        require(proposal[1] == root_id, "root changed")
+        return proposal, reserve(proposal)
+
+
+def confirm_handoff(path, parent_id, owned_id, console, output, pin):
+    """Keep both directories pinned through the real session singleton acquisition."""
+    from . import native
+    root = path.parent
+    require(all(re.fullmatch(r"NZ374-[0-9a-f]{32}", p.name) for p in (root, path))
+            and re.fullmatch("[0-9a-f]{40}", pin), "handoff identity")
+    require(console.isatty() and output.isatty(), "interactive console required")
+    expected_env = {key.upper(): value for key, value in
+                    child_env(os.environ["SystemRoot"], path).items()}
+    with native.locked(root) as outer, native.locked(path) as inner:
+        def verify():
+            require(dict(os.environ) == expected_env, "environment changed")
+            verify_empty(path, parent_id, owned_id)
+            require(list(root.iterdir()) == [path], "unexpected root contents")
+            require(native.private(outer) and native.private(inner), "owner or DACL")
+
+        verify()
+        challenge = secrets.token_hex(8)
+        print(f"Acquisition only | Offline Restricted | Free-only | Learning OFF | {pin}\n"
+              f"{path} | {parent_id} | {owned_id} | 127.0.0.1:8773\n"
+              f"Type CONFIRM OFFLINE {challenge}", file=output, flush=True)
+        require(console.readline() == f"CONFIRM OFFLINE {challenge}\n", "consent refused")
+        verify()
+        import storage_paths
+        verify()
+        paths = storage_paths.session_paths(verify_fresh=verify)
+        require(paths.profile == paths.workspace == path, "session mismatch")
+        verify()
 
 
 def command(executable, args, env):
@@ -165,20 +203,52 @@ def check(pin):
     print("CHECK PASS (dry run only) |", sys.version.split()[0], "|", pin)
     print("Base", BASE, "| Frozen", FROZEN, "| Learning OFF | Restricted | Free-only")
     print("No profile created. TCP 8773 snapshot only. No capabilities qualified.")
-    print("START HOLD: fixture evidence only. See RUNME.md.")
+    print("START HOLD: fixture evidence only. See RUNME.md.", flush=True)
+
+
+def rehearse(pin):
+    """Only after checkout verification. Process exits without importing app."""
+    from . import native
+    require(native.console_pair(sys.stdin, sys.stdout), "Windows console required")
+    root = plan(ROOT.parent, [ROOT])
+    root_id = reserve(root)
+    proposal, owned = fresh_profile(root, root_id)
+    profile = proposal[0]
+    env = child_env(os.environ["SystemRoot"], profile)
+    os.environ.clear()
+    os.environ.update(env)
+    import restricted_policy
+    try:
+        restricted_policy.arm_offline_demo(proposal, owned, sys.stdin, sys.stdout, pin)
+    finally:
+        # Never recursively clean unexpected contents or adopt replacement directories.
+        verify_empty(*proposal, owned)
+        profile.rmdir()
+        verify_empty(*root, root_id)
+        root[0].rmdir()
+    print("Rehearsal complete. START HOLD. No product started.")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--check", action="store_true", help="dry run (default)")
-    parser.add_argument("--commit", required=True, help="trusted NZ-372 delivery SHA")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check", action="store_true", help="dry run (default)")
+    modes.add_argument("--rehearse", action="store_true", help="operator acquisition only")
+    parser.add_argument("--commit", required=True, help="trusted NZ-374 delivery SHA")
     args = parser.parse_args(argv)
     try:
         check(args.commit)
+        if args.rehearse:
+            sys.path.insert(0, str(ROOT))
+            from tools.restricted_demo import run_demo as kit
+            try:
+                kit.rehearse(args.commit)
+            except kit.Hold as exc:
+                raise Hold(str(exc)) from None
     except Hold as exc:
         print("HOLD:", exc)
         return 1
-    except (OSError, KeyError, ValueError, RuntimeError):
+    except (OSError, KeyError, ValueError, RuntimeError, ImportError):
         print("HOLD: cannot verify local prerequisites")
         return 1
     return 0

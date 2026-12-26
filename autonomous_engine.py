@@ -1014,3 +1014,305 @@ def download(mid,name):
 
 def options():
     return {'routes':tools.available_routes(),'local_model':tools.engine.MODEL,'limits':LIMITS,'max_goal':MAX_GOAL,'capabilities':tools.CAPABILITIES,'engineering':tools.engineering.catalog()}
+
+# NZ426 Slice A — explicitly separate inert fixture entry. The normal change,
+# _admit and run_loop above never invoke this path. This cannot open a live
+# workspace, call a provider, dispatch an OS effect or qualify continuation.
+from dataclasses import dataclass as _continuation_dataclass
+from contextlib import closing as _continuation_closing
+import math as _continuation_math
+
+
+@_continuation_dataclass(frozen=True,slots=True)
+class _ContinuationApproval:
+    approval_id:str
+    mission_id:str
+    checkpoint_sha256:str
+    journal_sha256:str
+    grant_sha256:str
+    cap_sha256:str
+    role:str
+    work_id:str|None
+    ordinal:int|None
+    decision_execution_id:str|None
+    payload_sha256:str
+    request_binding_sha256:str
+    expires_at:int
+
+
+def _continuation_event_sha(c,mid,seq):
+    from security_state import _continuation_event_sha as checked_event
+    return checked_event(c,mid,seq)
+
+
+def _continuation_observed(c,mid,seq=None):
+    """Use native actual grant projection, not a second accounting ledger."""
+    import adaptive_budget_snapshot as native
+    from security_control import _continuation_deny
+    row=c.execute("SELECT payload FROM agent_missions WHERE id=?",(mid,)).fetchone()
+    if row is None or type(row[0]) is not str or len(row[0].encode("utf8"))>native.MAX_CHECKPOINT:raise _continuation_deny()
+    m=json.loads(row[0],object_pairs_hook=native._pairs)
+    if (m.get("id")!=mid or m.get("schema")!=SCHEMA or m.get("mode")!="live" or m.get("security_granted") is not True
+        or m.get("public_network") is not False or m.get("lab") is not False or m.get("engineering_models")!=[]
+        or type(m.get("limits")) is not dict or set(m["limits"])!=set(LIMITS)
+        or not all(type(m["limits"][k]) is int and LIMITS[k][0]<=m["limits"][k]<=LIMITS[k][1] for k in LIMITS)
+        or type(m.get("used")) is not dict or set(m["used"])!={"steps","local","cloud","tool"}
+        or not all(type(n) is int and 0<=n<=m["limits"][k] for k,n in m["used"].items())):raise _continuation_deny()
+    limits=native.budget.MissionLimits(**m["limits"])
+    approved=tuple(m["routes"])+(("local",) if limits.local else ())
+    g=native._grant(c,mid,m,limits,approved)
+    if g.revoked:raise _continuation_deny()
+    cap={"mission":m["limits"],"grant":{"actions":g.actions,"calls":g.calls,"tokens":g.tokens,"seconds":g.seconds},"deadline":m["deadline"]}
+    return m,hashlib.sha256(row[0].encode("utf8")).hexdigest(),_continuation_event_sha(c,mid,seq) if seq is not None else None,g.grant_sha256,cap
+
+
+def _continuation_pins(c,mid):
+    import adaptive_budget_snapshot as native
+    from security_control import _continuation_deny
+    row=c.execute("SELECT CAST(payload AS BLOB) FROM agent_missions WHERE id=?",(mid,)).fetchone()
+    if row is None or native._sha(row[0]) is None:raise _continuation_deny()
+    rows=c.execute("SELECT seq,kind,created,CAST(payload AS BLOB) FROM agent_events WHERE mission=? ORDER BY seq LIMIT 513",(mid,)).fetchall()
+    if len(rows)>512 or sum(len(r[3]) for r in rows)>native.MAX_EVENT_TOTAL:raise _continuation_deny()
+    events=[{"seq":i,"kind":k,"created":float(t),"payload_sha256":native._sha(raw)} for i,k,t,raw in rows]
+    if any(e["payload_sha256"] is None for e in events):raise _continuation_deny()
+    return native._sha(row[0]),native.digest(events)
+
+
+def _continuation_event(c,m,kind,detail,now):
+    # Fixed typed fixture metadata only. Never invoke export_guard (which
+    # consults actual credential registries), tools or provider adapters.
+    return c.execute("INSERT INTO agent_events(mission,created,kind,payload) VALUES(?,?,?,?)",
+        (m["id"],float(now),kind,dump(detail))).lastrowid
+
+
+def _continuation_save(c,m,now):
+    m["updated"]=float(now)
+    raw=dump(m)
+    if len(raw.encode("utf8"))>1024*1024:raise SecurityDenied("continuation_fixture_hold")
+    c.execute("UPDATE agent_missions SET payload=? WHERE id=?",(raw,m["id"]))
+
+
+def _continuation_action(value):
+    """Validate bounded *already approved* inert fixture action shape.
+    Not production route selection or an alternative to live validate()."""
+    from security_control import _continuation_deny,_result_hex
+    if (type(value) is not dict or set(value)!={"kind","args","evidence","route","reason","fingerprint"}
+        or value["kind"] not in ("delegate","calculate","isa","inspect","finish","stop","review")
+        or type(value["args"]) is not dict or type(value["evidence"]) is not list or value["evidence"]!=[]
+        or type(value["reason"]) is not str or len(value["reason"])>500
+        or value["route"]!=("local" if value["kind"] in ("delegate","review") else None)
+        or not _result_hex(value["fingerprint"],64) or len(dump(value).encode("utf8"))>32768):raise _continuation_deny()
+    args=value["args"];kind=value["kind"]
+    def text(v,n):return type(v) is str and 0<len(v)<=n
+    if kind=="delegate":
+        if set(args)!={"task","role"} or not text(args["task"],2200) or args["role"] not in tools.ROLES:raise _continuation_deny()
+    elif kind=="calculate":
+        if set(args)!={"expression","unit"} or not text(args["expression"],400) or not text(args["unit"],80):raise _continuation_deny()
+    elif kind=="stop":
+        if set(args)!={"message"} or not text(args["message"],1000):raise _continuation_deny()
+    else:
+        # Other real tools require dataset/artifact/route qualification not
+        # available to this offline fixture. No synthetic favorable authority.
+        raise _continuation_deny()
+    expected=hashlib.sha256(dump({"kind":value["kind"],"args":value["args"],"evidence":sorted(value["evidence"])}).encode()).hexdigest()
+    if expected!=value["fingerprint"]:raise _continuation_deny()
+    return _action_binding(value)
+
+
+def _continuation_approval_check(approval,permit,request,grant,cap):
+    from dataclasses import asdict
+    from security_control import _continuation_hash,_continuation_deny,_result_hex,_integer
+    if (type(approval) is not _ContinuationApproval or not _result_hex(approval.approval_id,32)
+        or approval.mission_id!=permit.identity.mission_id or request.mission_id!=approval.mission_id
+        or approval.checkpoint_sha256!=permit.checkpoint_sha256 or approval.journal_sha256!=permit.journal_sha256
+        or approval.grant_sha256!=grant or approval.cap_sha256!=_continuation_hash(cap)
+        or approval.role!=request.action or approval.request_binding_sha256!=request.binding
+        or approval.payload_sha256!=hashlib.sha256(request.arguments.encode("ascii")).hexdigest()
+        or not _integer(approval.expires_at,permit.now+1,permit.now+7200)
+        or permit.now+request.seconds>=approval.expires_at or approval.expires_at>cap["deadline"]):raise _continuation_deny()
+    return _continuation_hash(asdict(approval))
+
+
+def _continuation_admit_in_writer(c,permit,approval,request):
+    from security_control import _continuation_hash,_continuation_deny,_continuation_record,_result_hex,ExecutionRequest
+    from security_state import _continuation_rows
+    if type(request) is not ExecutionRequest:raise _continuation_deny()
+    request.validate()
+    mid=permit.identity.mission_id
+    m,_,_,grant,cap=_continuation_observed(c,mid)
+    pin=_continuation_approval_check(approval,permit,request,grant,cap)
+    control=SecurityControl.in_transaction(c,clock=lambda:permit.now)
+    if control.status()["stopped"]:raise _continuation_deny()
+    if (m["status"]!="running" or m["pause_requested"] is not False or m["inflight"] is not None
+        or control.activity()!=(mid,"autonomous") or request.data_class!="LOCAL"
+        or request.references or request.destination not in ("","local")):raise _continuation_deny()
+    records=_continuation_rows(c)
+    if len(records)>=256 or any(v["terminal"] is None or v["terminal"]["state"] in ("uncertain","revoked") for v in records.values()):raise _continuation_deny()
+    # Full all-state liabilities include revoked/failed. No re-allocation.
+    if any(v["admission"]["fingerprint"]==request.fingerprint or v["admission"]["approval_sha256"]==pin for v in records.values()):raise _continuation_deny()
+    for v in records.values():
+        a=v["admission"]
+        if a["original_hard_cap"]!=cap or a["grant_sha256"]!=grant:raise _continuation_deny()
+    used=[len(records),sum(v["admission"]["reservation"]["calls"] for v in records.values()),
+          sum(v["admission"]["reservation"]["tokens"] for v in records.values())]
+    if any(x+y>cap["grant"][k] for x,y,k in zip(used,(1,request.calls,request.tokens),("actions","calls","tokens"))):raise _continuation_deny()
+    actual=json.loads(request.arguments)
+    aid=uuid.uuid4().hex;role=request.action
+    if role=="director":
+        if (approval.work_id is not None or approval.ordinal is not None or approval.decision_execution_id is not None
+            or request.destination!=m["director"] or set(actual)!={"prompt","structured"} or actual["structured"] is not True
+            or type(actual["prompt"]) is not str or len(actual["prompt"].encode("utf8"))>32768):raise _continuation_deny()
+        reserve(c,m,"steps");reserve(c,m,"local")
+        decision=aid;parent=None;action_sha=None
+        detail={"phase":"decision","step":m["used"]["steps"],"route":m["director"],"id":aid}
+        f={"phase":"decision","step":m["used"]["steps"],"route":m["director"],"id":aid}
+    else:
+        action_sha=_continuation_action(actual)
+        if actual["kind"]!=role:raise _continuation_deny()
+        parent=approval.decision_execution_id
+        old=records.get(parent);a0=old["admission"] if old else {};t0=old["terminal"] if old else None
+        if (a0.get("mission_id")!=mid or a0.get("role")!="director" or a0.get("step")!=m["used"]["steps"]
+            or t0 is None or t0["state"]!="succeeded" or t0["cleanup"]!=1 or t0["result_sha256"]!=action_sha
+            or t0["terminal_event_seq"] is None or db_event_kind(c,mid,t0["terminal_event_seq"])!="decision_accepted"
+            or any(v["admission"]["decision_execution_id"]==parent for v in records.values())
+            or request.destination!=(actual["route"] or "")):raise _continuation_deny()
+        decision=a0["decision_id"]
+        if role=="delegate":
+            if not _result_hex(approval.work_id,32) or type(approval.ordinal) is not int or not 1<=approval.ordinal<=4:
+                raise SecurityDenied("continuation_ordinal_denied")
+            if approval.ordinal in (3,4):raise SecurityDenied("continuation_qualification_hold")
+            prior=[v["admission"]["ordinal"] for v in records.values() if v["admission"]["role"]=="delegate" and v["admission"]["work_id"]==approval.work_id]
+            if sorted(prior)!=list(range(1,approval.ordinal)):raise _continuation_deny()
+            reserve(c,m,"local")
+        elif role=="review":raise SecurityDenied("continuation_qualification_hold")
+        else:
+            if approval.work_id is not None or approval.ordinal is not None:raise _continuation_deny()
+            if role not in ("finish","stop"):reserve(c,m,"tool")
+        if actual["fingerprint"] in m["attempts"]:raise _continuation_deny()
+        m["attempts"][actual["fingerprint"]]=["running"]
+        summary={k:actual[k] for k in ("kind","route","evidence","fingerprint")}
+        detail={"id":aid,"step":m["used"]["steps"],"kind":role,"route":actual["route"],"action_sha256":action_sha}
+        f={"phase":"action","step":m["used"]["steps"],"id":aid,"action":summary,"security_action_binding":action_sha}
+    seq=_continuation_event(c,m,"decision_started" if role=="director" else "action_started",detail,permit.now)
+    f["started_event_seq"]=seq;f["decision_id"]=decision;f["decision_execution_id"]=parent
+    m["inflight"]=f;_continuation_save(c,m,permit.now)
+    _,checkpoint,event_hash,grant2,cap2=_continuation_observed(c,mid,seq)
+    if grant2!=grant or cap2!=cap:raise _continuation_deny()
+    # Existing common reserve, binding BEFORE dispatch, then exact existing
+    # result-binding hook. No transport/check_running or producer execution.
+    lease=control.reserve(request)
+    admission={"version":"continuation_v1","mission_id":mid,"execution_id":lease.execution_id,"action_id":aid,
+        "decision_id":decision,"decision_execution_id":parent,"role":role,"work_id":approval.work_id,"ordinal":approval.ordinal,
+        "step":m["used"]["steps"],"started_event_seq":seq,"started_event_sha256":event_hash,"payload_sha256":approval.payload_sha256,
+        "action_sha256":action_sha,"fingerprint":request.fingerprint,"request_binding_sha256":request.binding,
+        "destination":request.destination,"data_class":request.data_class,"references_sha256":_continuation_hash(list(request.references)),
+        "grant_sha256":grant,"policy_sha256":__import__("security_control").POLICY.identity,"original_deadline":m["deadline"],
+        "original_hard_cap":cap,"reservation":{"calls":request.calls,"tokens":request.tokens,"seconds":request.seconds},
+        "checkpoint_sha256":checkpoint,"approval_sha256":pin}
+    control.bind_continuation_reserved(lease,request,admission)
+    control.dispatch(lease,request)
+    if role!="director":control.bind_autonomous_action(lease.execution_id,mid,aid,role,request.binding,f["action"])
+    f["security_execution"]=lease.execution_id;f["security_seconds"]=request.seconds
+    _continuation_save(c,m,permit.now)
+    return lease.execution_id
+
+
+def db_event_kind(c,mid,seq):
+    row=c.execute("SELECT kind FROM agent_events WHERE seq=? AND mission=?",(seq,mid)).fetchone()
+    return row[0] if row else None
+
+
+def _continuation_terminal_in_writer(c,permit,eid,outcome,accepted_action,receipt,metrics):
+    from security_control import _continuation_deny,_continuation_record,_continuation_hash,ExecutionOutcome
+    from security_state import _continuation_rows
+    mid=permit.identity.mission_id
+    # Revocation/STOP may make normal grant projection invalid. Read the
+    # already independently pinned checkpoint, never create new authority.
+    m=load(c,mid);f=m.get("inflight");v=_continuation_rows(c).get(eid)
+    if (type(outcome) is not ExecutionOutcome or v is None or v["terminal"] is not None or
+            not f or f.get("security_execution")!=eid or f.get("id")!=v["admission"]["action_id"]):raise _continuation_deny()
+    control=SecurityControl.in_transaction(c,clock=lambda:permit.now)
+    a=v["admission"];role=a["role"];result_digest=None;receipt_digest=None
+    stopped=control.status()["stopped"] or authority._STOP.is_set() or c.execute("SELECT revoked FROM grants WHERE mission=?",(mid,)).fetchone()[0]!=0
+    if _continuation_event_sha(c,mid,a["started_event_seq"])!=a["started_event_sha256"]:raise _continuation_deny()
+    if f.get("decision_id")!=a["decision_id"] or f.get("decision_execution_id")!=a["decision_execution_id"]:raise _continuation_deny()
+    import stop_signal
+    stopped=stopped or stop_signal.requested(c.host_path.parent)
+    if not stopped:
+        try:
+            _,_,_,current_grant,current_cap=_continuation_observed(c,mid)
+            if current_grant!=a["grant_sha256"] or current_cap!=a["original_hard_cap"]:stopped=True
+        except (SecurityDenied,ValueError,TypeError,KeyError):stopped=True
+    if stopped or permit.now>=a["original_deadline"] or permit.now>=c.execute("SELECT operation_deadline FROM executions WHERE id=?",(eid,)).fetchone()[0]:outcome=ExecutionOutcome("uncertain",False,True)
+    complete=(type(metrics) is dict and set(metrics)=={"requests","totalTokenCount"}
+              and type(metrics["requests"]) is int and type(metrics["totalTokenCount"]) is int
+              and 0<=metrics["requests"]<=a["reservation"]["calls"] and 0<=metrics["totalTokenCount"]<=a["reservation"]["tokens"])
+    if complete:outcome=ExecutionOutcome(outcome.state,outcome.cleanup_verified,outcome.effects_uncertain,metrics["requests"],metrics["totalTokenCount"])
+    else:outcome=ExecutionOutcome(outcome.state,outcome.cleanup_verified,outcome.effects_uncertain)
+    if outcome.state=="succeeded":
+        if role=="director":
+            if accepted_action is None or receipt is not None:raise _continuation_deny()
+            result_digest=_continuation_action(accepted_action)
+        elif receipt is None:outcome=ExecutionOutcome("uncertain",False,True)
+        elif accepted_action is not None:raise _continuation_deny()
+    state=control.finalize(eid,outcome)
+    if state=="succeeded" and role!="director":
+        if type(receipt) is not tuple or len(receipt)!=3:raise _continuation_deny()
+        record,entries,folder=receipt
+        if (role not in ("delegate","calculate") or type(record) is not dict
+            or set(record)!={"id","execution_id","kind","route","evidence","summary","files","usage"}
+            or record["kind"]!=role or record["route"]!=f["action"]["route"] or record["evidence"]!=f["action"]["evidence"]
+            or type(record["summary"]) is not str or len(record["summary"].encode("utf8"))>32768
+            or type(record["usage"]) is not dict or record["usage"]!=(metrics or {})):raise _continuation_deny()
+        control.seal_autonomous_result(mid,eid,a["action_id"],role,state,{"finish":"report","review":"review","stop":"stop"}.get(role,"evidence"),record,entries,folder,f["action"])
+        raw=c.execute("SELECT result_binding FROM executions WHERE id=?",(eid,)).fetchone()[0]
+        r=json.loads(raw);result_digest=r["record_sha256"];receipt_digest=_continuation_hash(r)
+        m["evidence"].append(record)
+    if state!="succeeded":result_digest=None;receipt_digest=None
+    if role!="director":m["attempts"][f["action"]["fingerprint"]][-1]="success" if state=="succeeded" else state
+    m["inflight"]=None
+    kind=("decision_accepted" if state=="succeeded" else "decision_rejected") if role=="director" else ("action_finished" if state=="succeeded" else "uncertain" if state=="uncertain" else "action_failed")
+    seq=_continuation_event(c,m,kind,{"id":a["action_id"],"execution_id":eid,"state":state,"result_sha256":result_digest},permit.now)
+    control._continuation_seal(eid,seq,result_digest,receipt_digest,complete)
+    _continuation_save(c,m,permit.now)
+    return state
+
+
+def _continuation_fixture_operation(owner,permit,operation,*,approval=None,request=None,eid=None,outcome=None,
+                                    accepted_action=None,receipt=None,metrics=None):
+    """Trusted independent disposable fixture owner only; fixed operations,
+    no arbitrary callback and no normal runtime scope. Positive readback is
+    mandatory; failure after commit never replays or repairs."""
+    import adaptive_budget_snapshot as native
+    import security_state as host
+    import stop_signal
+    from security_control import _continuation_deny
+    if operation not in ("enable","admit","terminal") or type(permit) is not native.FixturePermit:raise _continuation_deny()
+    try:
+        path=native._owner(owner,permit.identity)
+        with LAUNCH_GATE,_continuation_closing(host.connect(path,must_exist=True,timeout=.1)) as c:
+            c.execute("PRAGMA foreign_keys=ON");c.execute("BEGIN IMMEDIATE")
+            try:
+                mid=host._continuation_fixture_check(c,owner,permit,enabled=operation!="enable")
+                if operation!="terminal" and (authority._STOP.is_set() or stop_signal.requested(path.parent)):raise _continuation_deny()
+                if operation=="enable":
+                    host._enable_continuation_fixture(c,owner,permit);result="ENABLED_FIXTURE_ONLY"
+                else:
+                    c._continuation_private=host._ContinuationWriterScope(c,owner,permit)
+                    if operation=="admit":result=_continuation_admit_in_writer(c,permit,approval,request)
+                    else:result=_continuation_terminal_in_writer(c,permit,eid,outcome,accepted_action,receipt,metrics)
+                if operation!="terminal" and (authority._STOP.is_set() or stop_signal.requested(path.parent)):raise _continuation_deny()
+                if operation=="terminal" and result=="succeeded" and (authority._STOP.is_set() or stop_signal.requested(path.parent)):raise _continuation_deny()
+                native._owner(owner,permit.identity)
+                expected=host.snapshot(c);pins=_continuation_pins(c,mid)
+                c.commit()
+            except BaseException:
+                if c.in_transaction:c.rollback()
+                raise
+            with host.read_transaction(path) as read:
+                if host.snapshot(read)!=expected or _continuation_pins(read,mid)!=pins:raise _continuation_deny()
+            native._owner(owner,permit.identity)
+            if (operation!="terminal" or result=="succeeded") and (authority._STOP.is_set() or stop_signal.requested(path.parent)):raise _continuation_deny()
+            return result
+    except (SecurityDenied,):raise
+    except Exception:raise _continuation_deny() from None

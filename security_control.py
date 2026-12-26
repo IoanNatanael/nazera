@@ -441,6 +441,110 @@ def _validate_classic_receipt(r):
         raise SecurityDenied("classic_result_manifest")
 
 
+# NZ426 isolated identity fixture. No qualification writer or live admission.
+_CONT_ADMISSION={"version","mission_id","execution_id","action_id","decision_id","decision_execution_id",
+    "role","work_id","ordinal","step","started_event_seq","started_event_sha256","payload_sha256","action_sha256",
+    "fingerprint","request_binding_sha256","destination","data_class","references_sha256","grant_sha256",
+    "policy_sha256","original_deadline","original_hard_cap","reservation","checkpoint_sha256","approval_sha256"}
+_CONT_TERMINAL={"state","cleanup","observed_calls","observed_tokens","metrics_complete","result_sha256",
+    "result_receipt_sha256","terminal_event_seq","terminal_event_sha256"}
+
+
+def _continuation_hash(v):
+    return hashlib.sha256(_json(v).encode("ascii")).hexdigest()
+
+
+def _continuation_deny():
+    return SecurityDenied("continuation_fixture_hold")
+
+
+def _continuation_record(raw,row=None):
+    """Canonical exact schema; qualification is permanently null in Slice A."""
+    try:
+        if type(raw) is not str or len(raw)>32768 or not raw.isascii():raise ValueError()
+        v=json.loads(raw)
+        if type(v) is not dict or set(v)!={"admission","terminal","qualification"} or _json(v)!=raw or v["qualification"] is not None:raise ValueError()
+        a=v["admission"];t=v["terminal"]
+        if type(a) is not dict or set(a)!=_CONT_ADMISSION or a["version"]!="continuation_v1":raise ValueError()
+        if not all(_result_hex(a[k],32) for k in ("mission_id","execution_id","action_id","decision_id")):raise ValueError()
+        if not all(_result_hex(a[k],64) for k in ("started_event_sha256","payload_sha256","fingerprint",
+            "request_binding_sha256","references_sha256","grant_sha256","policy_sha256","checkpoint_sha256","approval_sha256")):raise ValueError()
+        if a["policy_sha256"]!=POLICY.identity or not _integer(a["step"],1,40) or not _integer(a["started_event_seq"],1,2**63-1):raise ValueError()
+        if a["role"] not in POLICY.capabilities or type(a["destination"]) is not str or len(a["destination"])>160 or a["data_class"] not in CLASSES:raise ValueError()
+        if a["role"]=="director":
+            if a["decision_id"]!=a["action_id"] or any(a[k] is not None for k in ("decision_execution_id","action_sha256","work_id","ordinal")):raise ValueError()
+        else:
+            if a["decision_id"]==a["action_id"] or not _result_hex(a["decision_execution_id"],32) or not _result_hex(a["action_sha256"],64):raise ValueError()
+            if a["role"] in ("delegate","review"):
+                if not _result_hex(a["work_id"],32) or not _integer(a["ordinal"],1,4):raise ValueError()
+            elif a["work_id"] is not None or a["ordinal"] is not None:raise ValueError()
+        cap=a["original_hard_cap"];res=a["reservation"]
+        if (type(cap) is not dict or set(cap)!={"mission","grant","deadline"} or
+            type(cap["mission"]) is not dict or set(cap["mission"])!={"steps","local","cloud","tool","seconds"} or
+            type(cap["grant"]) is not dict or set(cap["grant"])!={"actions","calls","tokens","seconds"} or
+            not all(_integer(n,0,MAX_TOKENS) for n in (*cap["mission"].values(),*cap["grant"].values())) or
+            not _number(a["original_deadline"]) or a["original_deadline"]<=0 or type(cap["deadline"]) not in (int,float) or cap["deadline"]!=a["original_deadline"] or
+            type(res) is not dict or set(res)!={"calls","tokens","seconds"} or
+            not _integer(res["calls"],0,1) or not _integer(res["tokens"],0,MAX_OPERATION_TOKENS) or not _integer(res["seconds"],1,MAX_OPERATION_SECONDS)):raise ValueError()
+        if t is not None:
+            if type(t) is not dict or set(t)!=_CONT_TERMINAL or t["state"] not in ("succeeded","failed","cancelled","uncertain","revoked") or type(t["metrics_complete"]) is not bool:raise ValueError()
+            if t["cleanup"] is not None and not _integer(t["cleanup"],0,1):raise ValueError()
+            for k,lim in (("observed_calls",MAX_CALLS),("observed_tokens",MAX_TOKENS)):
+                if t[k] is not None and not _integer(t[k],0,lim):raise ValueError()
+            if t["metrics_complete"]!=(t["observed_calls"] is not None and t["observed_tokens"] is not None):raise ValueError()
+            for k in ("result_sha256","result_receipt_sha256","terminal_event_sha256"):
+                if t[k] is not None and not _result_hex(t[k],64):raise ValueError()
+            if (t["terminal_event_seq"] is None)!=(t["terminal_event_sha256"] is None) or t["terminal_event_seq"] is not None and not _integer(t["terminal_event_seq"],a["started_event_seq"]+1,2**63-1):raise ValueError()
+            if t["state"]!="succeeded" and (t["result_sha256"] is not None or t["result_receipt_sha256"] is not None):raise ValueError()
+            if t["state"]=="succeeded" and (t["cleanup"]!=1 or t["result_sha256"] is None or t["terminal_event_seq"] is None or (t["result_receipt_sha256"] is None)!=(a["role"]=="director")):raise ValueError()
+        if row is not None:
+            if (tuple(row[k] for k in ("id","mission","policy","fingerprint","binding","action","destination","calls","tokens","seconds"))!=
+                (a["execution_id"],a["mission_id"],a["policy_sha256"],a["fingerprint"],a["request_binding_sha256"],a["role"],a["destination"],res["calls"],res["tokens"],res["seconds"])):raise ValueError()
+            if (row["effect_binding"] is not None or row["effect_identity"] is not None or row["quota_receipt"] is not None
+                or type(row["transport_started"]) is not int or row["transport_started"]!=0
+                or not _number(row["expiry"]) or row["expiry"]>a["original_deadline"]
+                or row["operation_deadline"] is not None and (not _number(row["operation_deadline"]) or row["operation_deadline"]>a["original_deadline"])):raise ValueError()
+            if row["state"] in ("reserved","started","cancel_requested"):
+                if t is not None:raise ValueError()
+            elif t is None or any(t[k]!=row[k] for k in ("state","cleanup","observed_calls","observed_tokens")):raise ValueError()
+            if t and t["result_receipt_sha256"] is not None:
+                receipt=json.loads(row["result_binding"]);_validate_result_receipt(receipt)
+                if _continuation_hash(receipt)!=t["result_receipt_sha256"] or receipt["record_sha256"]!=t["result_sha256"]:raise ValueError()
+        return v
+    except (ValueError,TypeError,KeyError,IndexError,RecursionError,OverflowError,SecurityDenied):raise _continuation_deny() from None
+
+
+def _continuation_enabled(db):
+    from security_state import _continuation_schema
+    return _continuation_schema(db)
+
+
+def _continuation_generic_deny(db):
+    if _continuation_enabled(db):raise _continuation_deny()
+
+
+def _continuation_private_required(db):
+    from security_state import HostConnection,_continuation_scope
+    if (type(db) is not HostConnection or not db._checked or db._before is None or not db.in_transaction
+        or db.execute("PRAGMA query_only").fetchone()[0]!=0
+        or not _continuation_enabled(db)):raise _continuation_deny()
+    _continuation_scope(db,getattr(db,"_continuation_private",None))
+
+
+def _continuation_terminal_conservative(db):
+    """Common STOP/revoke/recover: only newly terminal bound records; no
+    invented result, cleanup, event or observed usage."""
+    if not _continuation_enabled(db):return
+    rows=db.execute("SELECT id,continuation_binding,state,cleanup,observed_calls,observed_tokens FROM executions LIMIT 257").fetchall()
+    if len(rows)>256:raise _continuation_deny()
+    for eid,raw,state,cleanup,calls,tokens in rows:
+        v=_continuation_record(raw)
+        if state in ("revoked","uncertain") and v["terminal"] is None:
+            v["terminal"]={"state":state,"cleanup":cleanup,"observed_calls":calls,"observed_tokens":tokens,
+                "metrics_complete":calls is not None and tokens is not None,"result_sha256":None,"result_receipt_sha256":None,
+                "terminal_event_seq":None,"terminal_event_sha256":None}
+            db.execute("UPDATE executions SET continuation_binding=? WHERE id=?",(_json(v),eid))
+
 class SecurityControl:
     """SQLite ledger. Creation is explicit; opening an absent ledger fails closed.
 
@@ -569,6 +673,7 @@ class SecurityControl:
         if not _identifier(owner) or kind not in ("autonomous", "classic", "shadow", "operator"):
             raise SecurityDenied("invalid_activity")
         with self._tx() as db:
+            _continuation_generic_deny(db)
             self._policy(db)
             if db.execute("SELECT 1 FROM execution_activity").fetchone():
                 raise SecurityDenied("activity_busy")
@@ -612,6 +717,7 @@ class SecurityControl:
                 or not _number(grant.deadline) or not now < grant.deadline <= now + POLICY.max_seconds):
             raise SecurityDenied("invalid_grant")
         with self._tx() as db:
+            _continuation_generic_deny(db)
             self._policy(db)
             if db.execute("SELECT 1 FROM grants WHERE mission=?", (grant.mission_id,)).fetchone():
                 raise SecurityDenied("grant_exists")
@@ -662,6 +768,7 @@ class SecurityControl:
         if not isinstance(mission,str) or len(mission) not in (12,32) or any(c not in "0123456789abcdef" for c in mission):
             raise SecurityDenied("crossref_mission_denied")
         with self._tx() as db:
+            _continuation_generic_deny(db)
             self._policy(db)
             grant=db.execute("SELECT * FROM grants WHERE mission=?",(mission,)).fetchone()
             if (grant is None or grant["revoked"] or grant["policy"]!=POLICY.identity
@@ -696,6 +803,7 @@ class SecurityControl:
     def check_crossref(self, execution_id, mission, query):
         """Recheck bound approval + exact effect while transport has not begun."""
         with self._tx() as db:
+            _continuation_generic_deny(db)
             self._policy(db)
             row=db.execute("SELECT * FROM executions WHERE id=?",(execution_id,)).fetchone()
             if (row is None or row["mission"]!=mission or row["action"]!="research"
@@ -710,6 +818,7 @@ class SecurityControl:
         if type(request) is not ExecutionRequest:
             raise SecurityDenied("invalid_request")
         request.validate()
+        if _continuation_enabled(db):_continuation_private_required(db)
         self._policy(db)
         now = self._now()
         grant = db.execute("SELECT * FROM grants WHERE mission=?", (request.mission_id,)).fetchone()
@@ -746,6 +855,7 @@ class SecurityControl:
         if check_budget:
             # Expired reservations never reached dispatch; safe to revoke.
             db.execute("UPDATE executions SET state='revoked' WHERE state='reserved' AND expiry<=?", (now,))
+            _continuation_terminal_conservative(db)
             replay_states=("reserved","started","cancel_requested","uncertain")
             if request.action in MODEL_CALLS | EXTERNAL:
                 replay_states+=("succeeded",)
@@ -808,6 +918,8 @@ class SecurityControl:
                     or row["binding"] != request.binding or row["binding"] != lease.binding
                     or row["expiry"] != lease.expires_at or row["expiry"] <= self._now()):
                 raise SecurityDenied("invalid_or_consumed_lease")
+            if _continuation_enabled(db):
+                self._continuation_dispatch_check(db,lease,request,row)
             if request.destination=="crossref":
                 self._crossref_check(db,request.mission_id,_crossref_query(request),lease.execution_id)
             cle_budget.check_execution(db,lease.execution_id,request,self._now())
@@ -818,6 +930,7 @@ class SecurityControl:
     def check_running(self, execution_id, mission_id, *, binding=None):
         """Recheck the live grant immediately before each subsidiary launch."""
         with self._tx() as db:
+            _continuation_generic_deny(db)
             self._policy(db)
             row = db.execute("SELECT e.state,e.mission,e.binding,e.operation_deadline,g.revoked,g.deadline,g.policy "
                              "FROM executions e JOIN grants g ON e.mission=g.mission WHERE e.id=?",
@@ -836,6 +949,7 @@ class SecurityControl:
         binding=hashlib.sha256(_json(effect).encode("ascii")).hexdigest()
         identity=hashlib.sha256(_json(effect if identity is None else identity).encode("ascii")).hexdigest()
         with self._tx() as db:
+            _continuation_generic_deny(db)
             self._policy(db)
             row=db.execute("SELECT e.*,g.revoked,g.deadline AS mission_deadline,g.policy AS grant_policy "
                            "FROM executions e JOIN grants g ON e.mission=g.mission WHERE e.id=?",(execution_id,)).fetchone()
@@ -863,6 +977,7 @@ class SecurityControl:
     def verify_effect(self,execution_id,effect):
         binding=hashlib.sha256(_json(effect).encode('ascii')).hexdigest()
         with self._tx() as db:
+            _continuation_generic_deny(db)
             self._policy(db)
             row=db.execute('SELECT effect_binding FROM executions WHERE id=?',(execution_id,)).fetchone()
             if row is None or row[0]!=binding:raise SecurityDenied('effect_binding_mismatch')
@@ -871,6 +986,7 @@ class SecurityControl:
         if not _identifier(receipt):
             raise SecurityDenied("invalid_quota_receipt")
         with self._tx() as db:
+            _continuation_generic_deny(db)
             self._policy(db)
             row=db.execute("SELECT mission,state,effect_binding,quota_receipt,transport_started FROM executions WHERE id=?",(execution_id,)).fetchone()
             if (row is None or row["mission"]!=mission_id or row["state"]!="started"
@@ -880,6 +996,7 @@ class SecurityControl:
 
     def quota_receipt(self,execution_id):
         with self._tx() as db:
+            _continuation_generic_deny(db)
             self._policy(db)
             row=db.execute('SELECT quota_receipt FROM executions WHERE id=?',(execution_id,)).fetchone()
             if row is None:raise SecurityDenied('quota_binding_denied')
@@ -888,6 +1005,7 @@ class SecurityControl:
     def begin_transport(self, execution_id, mission_id, destination, quota_required, *, crossref_query=None):
         """One irreversible transport claim. Called under LAUNCH_GATE at first send."""
         with self._tx() as db:
+            _continuation_generic_deny(db)
             self._policy(db)
             row=db.execute("SELECT e.*,g.revoked,g.deadline AS mission_deadline,g.policy AS grant_policy "
                            "FROM executions e JOIN grants g ON e.mission=g.mission WHERE e.id=?",(execution_id,)).fetchone()
@@ -914,6 +1032,7 @@ class SecurityControl:
             self._policy(db, allow_stopped=True)
             db.execute("UPDATE executions SET state='revoked' WHERE mission=? AND state='reserved'", (mission_id,))
             db.execute("UPDATE executions SET state='uncertain',cleanup=0 WHERE mission=? AND state IN ('started','cancel_requested')", (mission_id,))
+            _continuation_terminal_conservative(db)
 
     def cancel(self, execution_id):
         with self._tx() as db:
@@ -923,6 +1042,7 @@ class SecurityControl:
                 raise SecurityDenied("unknown_execution")
             state = {"reserved":"revoked","started":"cancel_requested"}.get(row[0], row[0])
             db.execute("UPDATE executions SET state=? WHERE id=?", (state,execution_id))
+            _continuation_terminal_conservative(db)
             return state
 
     def finalize(self, execution_id, outcome):
@@ -932,6 +1052,7 @@ class SecurityControl:
                 or not _integer(outcome.observed_tokens,0,MAX_TOKENS)):
             raise SecurityDenied("invalid_outcome")
         with self._tx() as db:
+            if _continuation_enabled(db):_continuation_private_required(db)
             self._policy(db, allow_stopped=True)
             row = db.execute("SELECT state,calls,tokens FROM executions WHERE id=?", (execution_id,)).fetchone()
             if row is None or row["state"] not in ACTIVE:
@@ -952,6 +1073,7 @@ class SecurityControl:
             db.execute("UPDATE grants SET revoked=1 WHERE mission=?", (mission_id,))
             db.execute("UPDATE executions SET state='revoked' WHERE mission=? AND state='reserved'", (mission_id,))
             db.execute("UPDATE executions SET state='cancel_requested' WHERE mission=? AND state='started'", (mission_id,))
+            _continuation_terminal_conservative(db)
             return tuple(row[0] for row in db.execute("SELECT id FROM executions WHERE mission=? AND state='cancel_requested'", (mission_id,)))
 
     def emergency_stop(self):
@@ -963,6 +1085,7 @@ class SecurityControl:
             db.execute("UPDATE grants SET revoked=1")
             db.execute("UPDATE executions SET state='revoked' WHERE state='reserved'")
             db.execute("UPDATE executions SET state='cancel_requested' WHERE state='started'")
+            _continuation_terminal_conservative(db)
             return tuple(row[0] for row in db.execute("SELECT id FROM executions WHERE state='cancel_requested'"))
 
     def recover(self):
@@ -973,6 +1096,53 @@ class SecurityControl:
             db.execute("UPDATE executions SET state='uncertain',cleanup=0 WHERE state IN ('started','cancel_requested')")
             cle_budget.recover(db)
             db.execute("DELETE FROM execution_activity")
+            _continuation_terminal_conservative(db)
+
+
+    def _continuation_dispatch_check(self,db,lease,request,row):
+        _continuation_private_required(db)
+        v=_continuation_record(row["continuation_binding"],dict(row));a=v["admission"]
+        from autonomous_engine import _continuation_observed
+        m,checkpoint,event,grant,cap=_continuation_observed(db,request.mission_id,a["started_event_seq"])
+        if (v["terminal"] is not None or a["checkpoint_sha256"]!=checkpoint or a["started_event_sha256"]!=event
+                or a["grant_sha256"]!=grant or a["original_hard_cap"]!=cap or a["original_deadline"]!=m["deadline"]
+                or self.activity()!=(request.mission_id,"autonomous")
+                or a["payload_sha256"]!=hashlib.sha256(request.arguments.encode("ascii")).hexdigest()
+                or a["data_class"]!=request.data_class or a["references_sha256"]!=_continuation_hash(list(request.references))):
+            raise _continuation_deny()
+
+    def bind_continuation_reserved(self,lease,request,admission):
+        """Private checked inert fixture transaction only; precedes dispatch."""
+        with self._tx() as db:
+            _continuation_private_required(db)
+            row=db.execute("SELECT * FROM executions WHERE id=?",(lease.execution_id,)).fetchone()
+            if (type(lease) is not ExecutionLease or type(request) is not ExecutionRequest or row is None
+                or row["state"]!="reserved" or row["continuation_binding"] is not None
+                or row["mission"]!=lease.mission_id or row["binding"]!=lease.binding
+                or row["expiry"]!=lease.expires_at or request.binding!=lease.binding):raise _continuation_deny()
+            v={"admission":admission,"terminal":None,"qualification":None}
+            raw=_json(v);_continuation_record(raw,dict(row))
+            # Validate exact stored pre-admission checkpoint, event and grant.
+            db.execute("UPDATE executions SET continuation_binding=? WHERE id=?",(raw,lease.execution_id))
+            self._continuation_dispatch_check(db,lease,request,db.execute("SELECT * FROM executions WHERE id=?",(lease.execution_id,)).fetchone())
+
+    def _continuation_seal(self,eid,event_seq,result_digest,receipt_digest,metrics_complete):
+        with self._tx() as db:
+            _continuation_private_required(db)
+            row=db.execute("SELECT * FROM executions WHERE id=?",(eid,)).fetchone()
+            if row is None:raise _continuation_deny()
+            v=_continuation_record(row["continuation_binding"])
+            if v["terminal"] is not None:raise _continuation_deny()
+            from autonomous_engine import _continuation_event_sha
+            ev=_continuation_event_sha(db,row["mission"],event_seq) if event_seq is not None else None
+            if not metrics_complete:
+                db.execute("UPDATE executions SET observed_calls=NULL,observed_tokens=NULL WHERE id=?",(eid,))
+            row=db.execute("SELECT * FROM executions WHERE id=?",(eid,)).fetchone()
+            v["terminal"]={"state":row["state"],"cleanup":row["cleanup"],"observed_calls":row["observed_calls"],
+                "observed_tokens":row["observed_tokens"],"metrics_complete":metrics_complete,"result_sha256":result_digest,
+                "result_receipt_sha256":receipt_digest,"terminal_event_seq":event_seq,"terminal_event_sha256":ev}
+            raw=_json(v);_continuation_record(raw,dict(row))
+            db.execute("UPDATE executions SET continuation_binding=? WHERE id=?",(raw,eid))
 
     def _result_host_transaction(self, db):
         from security_state import HostConnection, RELATED
@@ -985,6 +1155,7 @@ class SecurityControl:
         if not all(_result_hex(v,32) for v in (execution_id,mission_id,action_id)) or not _result_hex(binding,64):
             raise SecurityDenied("result_identity_denied")
         with self._tx() as db:
+            if _continuation_enabled(db):_continuation_private_required(db)
             self._result_host_transaction(db)
             self._policy(db)
             if self.activity()!=(mission_id,"autonomous"):
@@ -1006,6 +1177,7 @@ class SecurityControl:
     def seal_autonomous_result(self, mission_id, execution_id, action_id, kind, state, role, record, entries, folder_identity, checkpoint):
         """Only in the existing anchored finalization/checkpoint transaction."""
         with self._tx() as db:
+            if _continuation_enabled(db):_continuation_private_required(db)
             self._result_host_transaction(db)
             self._policy(db,allow_stopped=True)
             row=db.execute("SELECT * FROM executions WHERE id=?",(execution_id,)).fetchone()
@@ -1072,6 +1244,7 @@ class SecurityControl:
         if not _result_hex(mission_id,12) or type(request) is not ExecutionRequest:
             raise SecurityDenied("classic_result_identity")
         with self._tx() as db:
+            _continuation_generic_deny(db)
             self._result_host_transaction(db)
             self._policy(db)
             self._classic_revision_receipt(db,mission_id,task,source_binding,request.destination)
@@ -1109,6 +1282,7 @@ class SecurityControl:
 
     def seal_classic_leaf(self,pending,state,entries,folder_identity,text_sha256):
         with self._tx() as db:
+            _continuation_generic_deny(db)
             self._result_host_transaction(db)
             self._policy(db,allow_stopped=True)
             ident=pending["execution_id"]
@@ -1167,6 +1341,7 @@ class SecurityControl:
     def select_classic_leaf(self,mission_id,task,execution_id):
         """One selected producer per attempt; called only with the task checkpoint write."""
         with self._tx() as db:
+            _continuation_generic_deny(db)
             self._result_host_transaction(db)
             self._policy(db)
             if self.activity()!=(mission_id,"classic"):raise SecurityDenied("classic_result_identity")

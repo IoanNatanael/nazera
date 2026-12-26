@@ -506,8 +506,11 @@ def _inventory(s):
         tools=sum(e.role in TOOL_ROLES and e.role not in ("finish","stop") for e in es)
         need(local<=used.local and cloud<=used.cloud and steps<=used.steps and tools<=used.tool,"INVENTORY")
         need(all(e.step<=used.steps for e in es),"INVENTORY")
+        # Each validated model execution covers one counter, including a
+        # revoked no-start. Only counters without a row need extra coverage.
+        missing_calls=(used.local-local)+(used.cloud-cloud)
         per[mid]=(len(charged),sum(e.reserved_calls for e in charged),
-                  sum(e.reserved_tokens for e in charged))
+                  sum(e.reserved_tokens for e in charged),missing_calls)
     return missions,tuple(rows.values()),per
 
 
@@ -529,12 +532,13 @@ def _residual(s,missions,per):
         and integer(p.actions,1,32000) and integer(p.calls,0,6400)
         and integer(p.tokens,0,64000000) and integer(p.seconds,1,86400)
         and p.deadline>0,"LIMIT")
-    ga,gc,gt=per[s.mission_id]
+    ga,gc,gt,_=per[s.mission_id]
     # Mission counters may be consumed prior to SecurityControl reserve.
     # Count the larger view per mission, never add two views of one invocation.
     pa=sum(max(per[mid][0],u.local+u.cloud+u.tool) for mid,u in missions.items())
     pc=sum(max(per[mid][1],u.local+u.cloud) for mid,u in missions.items())
-    pt=sum(v[2] for v in per.values())
+    pt=sum(tokens+missing_calls*MAX_TOKEN_RESERVATION
+           for _,_,tokens,missing_calls in per.values())
     sums=[sum(getattr(u,k) for u in missions.values()) for k in ("steps","local","cloud","tool")]
     need(p.deadline>s.now,"DEADLINE")
     values=(l.steps-u.steps,l.local-u.local,l.cloud-u.cloud,l.tool-u.tool,

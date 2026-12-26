@@ -299,6 +299,53 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(d.hard_remaining.project_actions,117)
         self.assertEqual(d.hard_remaining.grant_calls,19)
 
+    def test_F01_exact_project_token_boundary_before_and_after_reserve(self):
+        director=execution("director",1,"prior director",LOCAL,1)
+        review=execution("review",1,"prior review",GEM)
+        used=b.Counters(1,1,1,0)
+        for rows in ((director,),(director,review)):
+            with self.subTest(reserved=len(rows)==2):
+                s,p=fixture(rows,role="director",requested=LOCAL,used=used)
+                limit=replace(s.project_limit,tokens=3*32768)
+                self.assert_hold(replace(s,project_limit=replace(limit,tokens=limit.tokens-1)),p,"HARD_CAP")
+                d=self.assert_advisory(replace(s,project_limit=limit),p,LOCAL)
+                self.assertEqual(d.hard_remaining.project_tokens,32768)
+                self.assertEqual(d.hard_remaining.grant_tokens,(20-len(rows))*32768)
+
+    def test_F01_multiple_missions_local_and_cloud_gaps(self):
+        rows=(execution("director",1,"current",LOCAL,1),
+              execution("director",1,"other",GEM,1,OTHER))
+        s,p=fixture(rows,role="director",requested=LOCAL,used=b.Counters(1,2,0,0))
+        missions=(s.missions[0],replace(s.missions[1],used=b.Counters(1,0,3,0)))
+        inv=inventory_pin(missions,rows)
+        s,p=approved(replace(s,missions=missions,inventory_sha256=inv),p,inventory_sha256=inv)
+        d=self.assert_advisory(s,p,LOCAL)
+        self.assertEqual(d.hard_remaining.project_calls,95)
+        self.assertEqual(d.hard_remaining.project_tokens,95*32768)
+        self.assertEqual(d.hard_remaining.grant_tokens,19*32768)
+
+    def test_F01_revoked_identity_covers_only_its_own_counter(self):
+        director=execution("director",1,"current",LOCAL,1)
+        revoked=replace(execution("review",1,"no start",GEM,state="revoked"),
+                        observed_calls=None,observed_tokens=None,metrics_complete=False)
+        for rows,charged in (((director,revoked),2),((director,),3)):
+            with self.subTest(revoked_present=len(rows)==2):
+                s,p=fixture(rows,role="director",requested=LOCAL,used=b.Counters(1,1,2,0))
+                d=self.assert_advisory(s,p,LOCAL)
+                self.assertEqual(d.hard_remaining.project_calls,97)
+                self.assertEqual(d.hard_remaining.project_tokens,(100-charged)*32768)
+                self.assertEqual(d.hard_remaining.grant_tokens,19*32768)
+                self.assert_hold(replace(s,inventory_complete=False),p,"INVENTORY")
+
+    def test_F01_aligned_charges_and_tool_do_not_add_model_liability(self):
+        rows=(execution("director",1,"current",LOCAL,1),
+              execution("review",1,"review",GEM),
+              execution("calculate",1,"tool"))
+        s,p=fixture(rows,role="director",requested=LOCAL)
+        d=self.assert_advisory(s,p,LOCAL)
+        self.assertEqual(d.hard_remaining.project_actions,117)
+        self.assertEqual(d.hard_remaining.project_tokens,98*32768)
+
     def test_G3_deadline_per_operation_not_sum_of_timeout_reservations(self):
         rows=(execution("director",1,"d1",LOCAL,1),execution("delegate",1,"a1",GEM,1),
               execution("director",2,"d2",LOCAL,2))

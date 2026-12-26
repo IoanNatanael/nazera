@@ -112,6 +112,12 @@ class _ConsolePort:
         # nor console write has a physical hard-deadline guarantee.
         if os.name=='nt':
             import msvcrt
+            # kbhit alone cannot distinguish an invalid console from idle.
+            import ctypes
+            count=ctypes.c_ulong()
+            handle=ctypes.c_void_p(msvcrt.get_osfhandle(self.input))
+            if not ctypes.windll.kernel32.GetNumberOfConsoleInputEvents(handle,ctypes.byref(count)):
+                raise OSError
             if not msvcrt.kbhit():return None
             char=msvcrt.getwch()
             if char=='\r':return b'\n'
@@ -120,33 +126,46 @@ class _ConsolePort:
         if not select.select([self.input],[],[],.1)[0]:return None
         return os.read(self.input,1)
 
-    def publish(self,code):
-        raw=('Pairing code (120s, single use): '+code+'\n').encode('ascii')
+    def write(self,raw):
         if os.write(self.output,raw)!=len(raw):raise OSError
 
+    def prompt(self):
+        self.write(b'Asociere: tasteaza pair apoi Enter in aceasta consola. '
+                   b'Pe Windows tastele nu se afiseaza. Nu introduce codul aici.\n')
 
-def _console_pair_reader(port,done):
-    """One daemon, bounded command memory, never joined.
-    Raw terminal I/O may stall; no lock is held during it. Late reads are inert.
-    """
+    def publish(self,code):
+        self.write(('Pairing code (120s, single use): '+code+'\n').encode('ascii'))
+
+
+def _console_pair_reader(port,done,startup=None):
+    """First poll and prompt precede rendezvous. No console I/O under locks."""
     global _pair_pending
     try:
         if not port.interactive():return
-        line=bytearray();overlong=False
+        matched=0
+        first=True
         while not done.is_set() and not _closing:
             part=port.read()
             if done.is_set() or _closing:return
+            if part is not None and (type(part) is not bytes or len(part)!=1):return
+            if first:
+                if startup is not None and startup.broken:return
+                port.prompt()
+                if startup is not None:startup.wait(timeout=2)
+                first=False
             if part is None:
                 done.wait(.1);continue
-            if not part:return
-            if type(part) is not bytes or len(part)!=1:return
             if part!=b'\n':
-                if len(line)<5:line.extend(part)
-                else:overlong=True
+                # Store only progress through the exact command. Reject to EOL.
+                if matched>=0:
+                    matched=matched+1 if b'pair\r'[matched:matched+1]==part else -1
                 continue
-            command=not overlong and bytes(line) in (b'pair',b'pair\r')
-            line.clear();overlong=False
-            if not command:continue
+            command=matched in (4,5)
+            matched=0
+            if not command:
+                port.write(b'Comanda nerecunoscuta.\n')
+                port.prompt()
+                continue
             if not port.interactive():return
             code=_issue_pair()
             if code is None:return
@@ -160,14 +179,25 @@ def _console_pair_reader(port,done):
     except Exception:
         # Never reflect terminal contents or exception arguments.
         return
+    finally:
+        if startup is not None and not done.is_set() and not _closing:
+            startup.abort()
+            with _pair_lock:_pair_pending=None
+            try:
+                port.write(b'HOLD: consola de asociere indisponibila. Ctrl+C pentru oprire.\n')
+            except Exception:
+                try:os.write(2,b'HOLD: pairing console unavailable. Ctrl+C to stop.\n')
+                except OSError:pass
 
 
 def start_pair_console(stdin,stdout,done):
     try:
         port=_ConsolePort(stdin,stdout)
         if not port.interactive():return False
-        threading.Thread(target=_console_pair_reader,args=(port,done),daemon=True).start()
-        return True
+        startup=threading.Barrier(2)
+        threading.Thread(target=_console_pair_reader,args=(port,done,startup),daemon=True).start()
+        startup.wait(timeout=2)
+        return not done.is_set() and not _closing
     except Exception:return False
 
 MISSION_GATE=threading.RLock()

@@ -71,13 +71,19 @@ def _check_mutex(key, handle):
 
 
 class _Lease:
-    def __init__(self, paths):
+    def __init__(self, paths, *, _metadata_policy=None):
+        require(_metadata_policy in (None,host.PROJECT_METADATA_BOUNDS_V1),"HOLD_DENIED")
+        self._metadata_policy = _metadata_policy
         self.paths = paths
         self.db = paths.workspace / "studio.sqlite"
         self.pid = os.getpid()
         self.locks = {}
         self.failed = False
         self.integrity = None  # Explicit NZ381 legacy fixture; never auto-adopt.
+
+    @property
+    def metadata_policy(self):
+        return self._metadata_policy
 
     def check(self):
         with profile_guard._LOCK:
@@ -100,7 +106,8 @@ class _Lease:
         profile,workspace=self.paths.profile,self.paths.workspace
         return host.FixtureIdentity(str(profile),str(workspace),str(self.db),
                                     self.locks[profile][0],self.locks[workspace][0],
-                                    self.db_id,tuple((str(p),*self.locks[p]) for p in (profile,workspace)))
+                                    self.db_id,tuple((str(p),*self.locks[p]) for p in (profile,workspace)),
+                                    self.metadata_policy)
 
     def enable_integrity(self, approval, authority):
         """One explicit, independently approved empty fixture transition.
@@ -110,10 +117,15 @@ class _Lease:
         explicitly legacy unless this entry point is called. No populated
         metadata adoption, no live paths, and no retry on failed enable.
         """
-        require(self.integrity is None and type(approval) is host.EnableApproval,
+        require(type(approval) is host.EnableApproval and type(approval.identity) is host.FixtureIdentity,
                 "HOLD_DENIED")
         self.check()
-        self.integrity=host.FixturePin(approval.identity,1,self.integrity_identity)
+        if self.metadata_policy is None:
+            require(self.integrity is None and approval.identity.metadata_policy is None,"HOLD_DENIED")
+            self.integrity=host.FixturePin(approval.identity,1,self.integrity_identity)
+        else:
+            require(type(self.integrity) is host.FixturePin and self.integrity.mode==1
+                    and self.integrity.identity==approval.identity,"HOLD_DENIED")
         try:
             enable_fixture(self.integrity,approval,authority)
             self.check()
@@ -146,38 +158,62 @@ def enable_fixture(pin, approval, authority):
         raise ScopeError("STORE_ERROR") from None
 
 
-@contextmanager
 def temporary_fixture():
-    """Only provisioning entry. No path, session or caller connection input."""
+    """Original unselected Windows fixture, unchanged historical policy."""
+    return _temporary_fixture(None)
+
+
+def bounded_temporary_fixture():
+    """New explicit bounded Windows fixture construction only (not a flag).
+    Native tests/latency still require separately authorized host execution."""
+    return _temporary_fixture(host.PROJECT_METADATA_BOUNDS_V1)
+
+
+@contextmanager
+def _temporary_fixture(policy):
     require(os.name == "nt", "HOLD_UNSUPPORTED")
-    with tempfile.TemporaryDirectory(prefix="nz381-") as root:
-        profile = Path(root).resolve() / "profile"
-        workspace = profile / "workspace"
-        lease = _Lease(StoragePaths(profile, workspace))
-        try:
-            for path in (profile, workspace):
-                path.mkdir()
-                key = os.path.normcase(str(path))
-                with profile_guard._LOCK:
-                    require(key not in profile_guard._HANDLES, "HOLD_DENIED")
-                    profile_guard.acquire(path)
-                    lease.locks[path] = (_identity(path, True), profile_guard._HANDLES[key])
-            with closing(host.connect(lease.db)) as db, db:
-                db.execute("PRAGMA foreign_keys=ON")
-                db.execute("BEGIN IMMEDIATE")
-                db.execute(LEGACY_TABLES["missions"])
-                security_control.SecurityControl.in_transaction(db, install=True)
-            lease.db_id = _identity(lease.db)
-            lease.check()
-            yield lease
-        finally:
-            lease.failed = True
-            with profile_guard._LOCK:
-                for path, (_, handle) in lease.locks.items():
+    lease=None
+    try:
+        with tempfile.TemporaryDirectory(prefix="nz381-") as root:
+            profile = Path(root).resolve() / "profile"
+            workspace = profile / "workspace"
+            lease = _Lease(StoragePaths(profile, workspace),_metadata_policy=policy)
+            try:
+                for path in (profile, workspace):
+                    path.mkdir()
                     key = os.path.normcase(str(path))
-                    if profile_guard._HANDLES.get(key) == handle:
-                        del profile_guard._HANDLES[key]
-                        _close(handle)
+                    with profile_guard._LOCK:
+                        require(key not in profile_guard._HANDLES, "HOLD_DENIED")
+                        profile_guard.acquire(path)
+                        lease.locks[path] = (_identity(path, True), profile_guard._HANDLES[key])
+                with closing(host.connect(lease.db)) as db, db:
+                    db.execute("PRAGMA foreign_keys=ON")
+                    db.execute("BEGIN IMMEDIATE")
+                    db.execute(LEGACY_TABLES["missions"])
+                    security_control.SecurityControl.in_transaction(db, install=True)
+                lease.db_id = _identity(lease.db)
+                lease.check()
+                if policy is not None:
+                    # Pin before handing the new fixture to any owner. No
+                    # existing schema2 state is adopted and no STOP source
+                    # is fabricated; native latch binding remains separate.
+                    lease.integrity=host.FixturePin(lease.integrity_identity(),1,
+                                                    lease.integrity_identity)
+                yield lease
+            finally:
+                lease.failed = True
+                if lease.integrity is not None and policy is not None:lease.integrity.poison()
+                with profile_guard._LOCK:
+                    for path, (_, handle) in lease.locks.items():
+                        key = os.path.normcase(str(path))
+                        if profile_guard._HANDLES.get(key) == handle:
+                            del profile_guard._HANDLES[key]
+                            _close(handle)
+    finally:
+        if lease is not None and policy is not None and lease.integrity is not None:
+            # Remove only after successful disposable DB deletion. If cleanup
+            # was ambiguous the pin stays poisoned and unavailable.
+            host.retire_bounded_fixture(lease.integrity)
 
 
 class _FixtureStore(Store):
@@ -213,12 +249,36 @@ class _FixtureStore(Store):
                 == [(1,)], "HOLD_UNSUPPORTED")
         return True
 
+    def _reject_capacity(self, db, lease, before, raw):
+        """Expected LIMIT only after positive rollback + unchanged readback.
+        Any ambiguous rollback or concurrent change is HOLD/poison; never
+        rewrite the prior expectation or retry a mutation."""
+        try:
+            require(type(before) is host.SnapshotPair and raw is not None,"HOLD_CHANGED")
+            db.rollback()
+            require(not db.in_transaction and not db._checked and db._before is None,
+                    "HOLD_CHANGED")
+            lease.check()
+            require(host._anchor_bytes(lease.db)==raw,"HOLD_CHANGED")
+            with host.read_transaction(lease.db,fixture=lease.integrity,
+                                       reference=before,require_reference=True) as reader:
+                require(reader._before==before,"HOLD_CHANGED")
+            lease.check()
+            require(host._anchor_bytes(lease.db)==raw,"HOLD_CHANGED")
+        except BaseException:
+            lease.failed=True
+            raise ScopeError("STORE_ERROR") from None
+        raise ScopeError("HOLD_DENIED" if lease.integrity.metadata_stop_observed() else "LIMIT") from None
+
     @contextmanager
     def _transaction(self, write=False, init=False):
         require(self._busy.acquire(False), "HOLD_DENIED")
         lease = self._lease
         try:
             lease.check()
+            bounded=lease.integrity is not None and lease.integrity.metadata_policy==host.PROJECT_METADATA_BOUNDS_V1
+            if bounded:
+                require(lease.integrity.mode==2,"HOLD_DENIED")
             if not write:
                 # The host opens mode=ro and begins before yielding. FK enforcement
                 # cannot be enabled mid-read. Check integrity in that snapshot.
@@ -237,6 +297,7 @@ class _FixtureStore(Store):
                 self._conn = db
                 db.execute("PRAGMA foreign_keys=ON")
                 db.execute("BEGIN IMMEDIATE")
+                before,raw=db._before,db._anchor_before
                 try:
                     require(db.execute("PRAGMA foreign_keys").fetchone() == (1,), "HOLD_DENIED")
                     yield self._schema(empty_ok=init)
@@ -249,12 +310,34 @@ class _FixtureStore(Store):
                                 and host.ledger_v1(db)==db._before.ledger_sha256,
                                 "HOLD_CHANGED")
                     lease.check()
+                    if bounded:
+                        require(not lease.integrity.metadata_stop_observed(),"HOLD_DENIED")
+                        try:host.metadata_digest(db)
+                        except host._MetadataCapacity:raise
+                        except BaseException:
+                            lease.failed=True
+                            raise
+                        require(not lease.integrity.metadata_stop_observed(),"HOLD_DENIED")
                     try:
                         db.commit()
                         lease.check()
                     except BaseException:
                         lease.failed = True
                         raise
+                except host._MetadataCapacity:
+                    if bounded and not lease.failed:
+                        self._reject_capacity(db,lease,before,raw)
+                    lease.failed=True
+                    db.rollback()
+                    raise ScopeError("STORE_ERROR") from None
+                except ScopeError as error:
+                    if bounded and error.code=="LIMIT" and not lease.failed:
+                        self._reject_capacity(db,lease,before,raw)
+                    try:db.rollback()
+                    except BaseException:
+                        lease.failed=True
+                        raise
+                    raise
                 except BaseException:
                     try:
                         db.rollback()

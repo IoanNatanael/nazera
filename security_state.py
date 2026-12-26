@@ -213,6 +213,40 @@ class FixtureIdentity:
     workspace_identity: tuple
     database_identity: tuple
     lock_identities: tuple
+    # Assigned once by fixture construction and freshly observed by its owner.
+    metadata_policy: str | None = None
+
+
+PROJECT_METADATA_BOUNDS_V1 = 'PROJECT_METADATA_BOUNDS_V1'
+_BOUNDS_TEXT_CAP = 4194304
+_BOUNDS_STREAM_CAP = 4812154
+_BOUNDS_CONVERSATIONS = 16
+_BOUNDS_MESSAGES = 4096
+# In-process lifetime identity of newly constructed bounded fixtures. Uses
+# the existing fixture ownership lock only at registration/retirement;
+# no persistent state, no new lock, no lookup lock in any transaction.
+_BOUNDED_FIXTURES = {}
+
+
+def _require_policy_owner(path,pin):
+    if pin is not None and type(pin) is not FixturePin:raise deny()
+    selected=_BOUNDED_FIXTURES.get(str(path))
+    if selected is not None:
+        if pin is not selected or pin.metadata_policy!=PROJECT_METADATA_BOUNDS_V1:raise deny()
+    elif pin is not None and pin.metadata_policy is not None:
+        raise deny()
+
+
+def retire_bounded_fixture(pin):
+    """Trusted teardown only, after the disposable DB has actually gone."""
+    import profile_guard
+    if type(pin) is not FixturePin or not pin._failed:raise deny()
+    path=Path(pin.identity.database)
+    with profile_guard._LOCK:
+        if _BOUNDED_FIXTURES.get(str(path)) is not pin:raise deny()
+        try:path.lstat()
+        except FileNotFoundError:del _BOUNDED_FIXTURES[str(path)]
+        else:raise deny()
 
 
 class FixturePin:
@@ -222,16 +256,59 @@ class FixturePin:
     locks/identity again on every use. No caller/model input or native proof.
     A poisoned lease may not be reopened, repaired, or reused.
     """
-    def __init__(self, identity, expected_mode, observe):
+    def __init__(self, identity, expected_mode, observe, *, stop_latch=None):
         if (type(identity) is not FixtureIdentity or type(expected_mode) is not int
                 or expected_mode not in (1, 2) or not callable(observe)):
             raise deny()
-        self.identity = identity
+        # Historical fixtures retain the original constructor behavior.
+        # Bounded selection comes from the independently observed immutable
+        # fixture identity, never from Store/connect or a caller mode flag.
+        if (identity.metadata_policy is not None and
+                (type(identity.metadata_policy) is not str or identity.metadata_policy!=PROJECT_METADATA_BOUNDS_V1
+                 or expected_mode!=1)):
+            raise deny()
+        if stop_latch is not None and (identity.metadata_policy!=PROJECT_METADATA_BOUNDS_V1
+                                       or type(stop_latch) is not threading.Event):
+            raise deny()
+        self._identity = identity
+        self._stop_latch = stop_latch
+        self._stop_seen = False
         self._mode = expected_mode
         self._observe = observe
         self._failed = False
         self._enable_spent = False
         self._enable_lock = threading.Lock()
+        if identity.metadata_policy==PROJECT_METADATA_BOUNDS_V1:
+            import profile_guard
+            path=Path(identity.database)
+            try:
+                with profile_guard._LOCK:
+                    if str(path) in _BOUNDED_FIXTURES or path.name!='studio.sqlite':
+                        raise deny()
+                    fresh=observe()
+                    if type(fresh) is not FixtureIdentity or fresh!=identity:raise deny()
+                    # Never adopt an existing schema2 state. Exact empty classic
+                    # catalog and old anchor validate again under enable writer.
+                    raw=_anchor_bytes(path)
+                    if raw is None or type(_decode_anchor(raw)) is not str:raise deny()
+                    _BOUNDED_FIXTURES[str(path)]=self
+            except Exception:
+                raise deny() from None
+
+    @property
+    def identity(self):
+        return self._identity
+
+    @property
+    def metadata_policy(self):
+        return self._identity.metadata_policy
+
+    def metadata_stop_observed(self):
+        # Optional already-owned in-memory fixture latch, not a new STOP
+        # dependency. No marker IO or lock, no reset, never used by ledger.
+        if self._stop_latch is not None and self._stop_latch.is_set():
+            self._stop_seen=True
+        return self._stop_seen
 
     @property
     def mode(self):
@@ -242,6 +319,7 @@ class FixturePin:
 
     def check(self, path):
         try:
+            _require_policy_owner(path,self)
             if (self._failed or str(path) != self.identity.database
                     or Path(path).name != 'studio.sqlite'
                     or type(self.identity.lock_identities) is not tuple
@@ -276,6 +354,12 @@ _METADATA_STREAM_CAP = 1024**3
 _METADATA_TEXT_CAP = 128*1024**2
 
 
+class _MetadataCapacity(ValueError):
+    """Only overflow of the trusted bounded fixture envelope, internal."""
+    def __init__(self):
+        super().__init__('LIMIT')
+
+
 def _catalog(db, expected):
     # Bound before materializing schema strings, including unexpected objects.
     fields = ('type', 'name', 'tbl_name', 'sql')
@@ -295,7 +379,7 @@ def _catalog(db, expected):
         raise deny()
 
 
-def _bounded_rows(db, table, columns, order, maximum):
+def _bounded_rows(db, table, columns, order, maximum, *, capacity=False):
     # No unbounded text or BLOB is materialized in Python. Storage-class
     # mismatches and byte cap violations become NULL, which is never allowed.
     items = []
@@ -307,7 +391,7 @@ def _bounded_rows(db, table, columns, order, maximum):
                          (field,field,cap,field))
     for n,row in enumerate(db.execute("SELECT "+','.join(items)+" FROM main."+table+
                                       " ORDER BY "+order+" LIMIT ?", (maximum+1,)),1):
-        if n>maximum or any(v is None for v in row):
+        if any(v is None for v in row) or (n>maximum and not capacity):
             raise deny()
         yield row
 
@@ -320,6 +404,16 @@ def metadata_digest(db):
                                MAX_PROJECTS, MAX_CONVERSATIONS, MAX_MESSAGES,
                                MAX_TEXT, MAX_PROJECT_TEXT)
     try:
+        pin=getattr(db,'_fixture',None)
+        _require_policy_owner(db.host_path,pin)
+        bounded=pin is not None and pin.metadata_policy==PROJECT_METADATA_BOUNDS_V1
+        stream_cap=_BOUNDS_STREAM_CAP if bounded else _METADATA_STREAM_CAP
+        text_cap=_BOUNDS_TEXT_CAP if bounded else _METADATA_TEXT_CAP
+        conv_cap=_BOUNDS_CONVERSATIONS if bounded else MAX_PROJECTS*MAX_CONVERSATIONS
+        msg_cap=_BOUNDS_MESSAGES if bounded else MAX_PROJECTS*MAX_CONVERSATIONS*MAX_MESSAGES
+        def overflow():
+            if bounded:raise _MetadataCapacity()
+            raise deny()
         _catalog(db,_FULL)
         h=hashlib.sha256(_METADATA_PREFIX)
         size=len(_METADATA_PREFIX)
@@ -330,7 +424,7 @@ def metadata_digest(db):
             raw=json.dumps([kind,table,values],ensure_ascii=True,allow_nan=False,
                            separators=(',',':')).encode('ascii')+b'\n'
             size+=len(raw)
-            if size>_METADATA_STREAM_CAP:raise deny()
+            if size>stream_cap:overflow()
             h.update(raw)
         for row in sorted(PROJECT_CATALOG,key=lambda r:r[:3]):
             record('schema',row[2],row)
@@ -341,10 +435,11 @@ def metadata_digest(db):
         root_keys=set()
         root_ids=set()
         for row in _bounded_rows(db,'projects',(('id',32),('name',320),('root_path',4096),
-                                    ('root_key',4096),('root_identity',256)), 'id COLLATE BINARY',MAX_PROJECTS):
+                                    ('root_key',4096),('root_identity',256)), 'id COLLATE BINARY',MAX_PROJECTS,capacity=bounded):
             Store._stored_project(row)
             pid,_,_,key,oid=row
             if pid in projects or key in root_keys or oid in root_ids:raise deny()
+            if bounded and len(projects)>=MAX_PROJECTS:overflow()
             root_keys.add(key);root_ids.add(oid)
             projects[pid]=[0,0]
             record('row','projects',row)
@@ -354,7 +449,7 @@ def metadata_digest(db):
         total=0
         for row in _bounded_rows(db,'conversations',(('id',32),('project_id',32),('name',320),
                                      ('name_key',1280),('revision',None),('draft',MAX_TEXT)),
-                                     'project_id COLLATE BINARY,id COLLATE BINARY',MAX_PROJECTS*MAX_CONVERSATIONS):
+                                     'project_id COLLATE BINARY,id COLLATE BINARY',conv_cap,capacity=bounded):
             cid,pid,name,key,rev,draft=row
             Store._stored_summary((cid,pid,name,rev,key))
             n=_text(draft)
@@ -363,13 +458,15 @@ def metadata_digest(db):
             projects[pid][0]+=1
             projects[pid][1]+=n
             total+=n
-            if (projects[pid][0]>MAX_CONVERSATIONS or projects[pid][1]>MAX_PROJECT_TEXT
-                    or total>_METADATA_TEXT_CAP):raise deny()
+            if projects[pid][0]>MAX_CONVERSATIONS or projects[pid][1]>MAX_PROJECT_TEXT:raise deny()
+            if total>text_cap:overflow()
+            if bounded and len(conversations)>=conv_cap:overflow()
             conversations[(pid,cid)]=[rev,0]
             record('row','conversations',row)
+        messages=0
         for row in _bounded_rows(db,'conversation_messages',(('project_id',32),('conversation_id',32),
                    ('seq',None),('text',MAX_TEXT)), 'project_id COLLATE BINARY,conversation_id COLLATE BINARY,seq',
-                   MAX_PROJECTS*MAX_CONVERSATIONS*MAX_MESSAGES):
+                   msg_cap,capacity=bounded):
             pid,cid,seq,body=row
             _id(pid);_id(cid)
             n=_text(body,True)
@@ -378,10 +475,15 @@ def metadata_digest(db):
             conv[1]=seq
             projects[pid][1]+=n
             total+=n
-            if projects[pid][1]>MAX_PROJECT_TEXT or total>_METADATA_TEXT_CAP:raise deny()
+            if projects[pid][1]>MAX_PROJECT_TEXT:raise deny()
+            if total>text_cap:overflow()
+            messages+=1
+            if bounded and messages>msg_cap:overflow()
             record('row','conversation_messages',row)
         if db.execute("PRAGMA foreign_key_check").fetchone() is not None:raise deny()
         return h.hexdigest()
+    except _MetadataCapacity:
+        raise
     except Exception:
         raise deny() from None
 
@@ -418,6 +520,7 @@ def _decode_anchor(raw):
 
 def _fixture_mode(db, path):
     pin=getattr(db,'_fixture',None)
+    _require_policy_owner(path,pin)
     if pin is None:return 1
     if type(pin) is not FixturePin:raise deny()
     pin.check(path)
@@ -666,6 +769,8 @@ class HostConnection(sqlite3.Connection):
             else:raise deny()
             pin.check(self.host_path)
             if _anchor_bytes(self.host_path)!=self._anchor_before:raise deny()
+            if (pin.metadata_policy==PROJECT_METADATA_BOUNDS_V1 and self._component=='metadata'
+                    and pin.metadata_stop_observed()):raise deny()
             if after!=before:
                 write_anchor(self.host_path,after)
             # Never restore the anchor if the following commit or readback
@@ -711,6 +816,7 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_opera
         raise deny()
     path=Path(path).absolute()
     marker=anchor_path(path)
+    _require_policy_owner(path,fixture)
     if fixture is not None:
         if (type(fixture) is not FixturePin or not must_exist or _operator_existing is not None
                 or (fixture.mode==1 and component!='enable')
@@ -768,6 +874,7 @@ def read_transaction(path,*,timeout=0.1,fixture=None,reference=None,require_refe
     """
     path=Path(path).absolute()
     marker=anchor_path(path)
+    _require_policy_owner(path,fixture)
     if type(require_reference) is not bool:raise deny()
     if fixture is not None:
         if type(fixture) is not FixturePin or fixture.mode!=2:raise deny()

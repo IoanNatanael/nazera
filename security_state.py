@@ -189,23 +189,307 @@ def snapshot(db):
             h.update(json.dumps(tuple(row),ensure_ascii=True,allow_nan=False,separators=(',',':')).encode()+b'\n')
     return h.hexdigest()
 
-def validate(db,path):
-    marker=anchor_path(path)
-    try:
-        if marker.is_symlink():raise deny()
-        current=snapshot(db)
-        if marker.exists():
-            if marker.stat().st_size>1024:raise deny()
-            record=json.loads(marker.read_text(encoding='ascii'))
-            if (not isinstance(record,dict) or record.get('schema')!=1
-                    or current is None or record!={'schema':1,'sha256':current}):
-                raise deny()
-        elif current is not None:
-            # Existing unanchored draft ledgers cannot be silently adopted.
+# NZ393 fixture-only protected mode. Legacy snapshot is deliberately untouched.
+ledger_v1 = snapshot
+
+from dataclasses import dataclass
+import time
+import threading
+
+
+@dataclass(frozen=True)
+class SnapshotPair:
+    ledger_sha256: str
+    metadata_sha256: str
+
+
+@dataclass(frozen=True)
+class FixtureIdentity:
+    # Trusted fixture owner's independent observations. Not native attestation.
+    profile: str
+    workspace: str
+    database: str
+    profile_identity: tuple
+    workspace_identity: tuple
+    database_identity: tuple
+    lock_identities: tuple
+
+
+class FixturePin:
+    """Internal, cooperating fixture owner capability. No ambient authority.
+
+    The owner supplies a separately pinned identity and observes real fixture
+    locks/identity again on every use. No caller/model input or native proof.
+    A poisoned lease may not be reopened, repaired, or reused.
+    """
+    def __init__(self, identity, expected_mode, observe):
+        if (type(identity) is not FixtureIdentity or type(expected_mode) is not int
+                or expected_mode not in (1, 2) or not callable(observe)):
             raise deny()
-        return current
-    except (OSError,ValueError,TypeError,sqlite3.Error) as exc:
+        self.identity = identity
+        self._mode = expected_mode
+        self._observe = observe
+        self._failed = False
+        self._enable_spent = False
+        self._enable_lock = threading.Lock()
+
+    @property
+    def mode(self):
+        return self._mode
+
+    def poison(self):
+        self._failed = True
+
+    def check(self, path):
+        try:
+            if (self._failed or str(path) != self.identity.database
+                    or Path(path).name != 'studio.sqlite'
+                    or type(self.identity.lock_identities) is not tuple
+                    or len(self.identity.lock_identities) != 2):
+                raise deny()
+            fresh = self._observe()
+            if type(fresh) is not FixtureIdentity or fresh != self.identity:
+                raise deny()
+        except Exception:
+            self.poison()
+            raise deny() from None
+
+
+@dataclass(frozen=True)
+class EnableApproval:
+    approval_id: str
+    identity: FixtureIdentity
+    old_anchor_sha256: str
+    ledger_sha256: str
+    metadata: str
+    expires_ns: int
+
+
+@dataclass(frozen=True)
+class EnableReceipt:
+    approval: EnableApproval
+    disposition: str
+
+
+_METADATA_PREFIX = b'NAZERA/project-metadata/1\n'
+_METADATA_STREAM_CAP = 1024**3
+_METADATA_TEXT_CAP = 128*1024**2
+
+
+def _catalog(db, expected):
+    # Bound before materializing schema strings, including unexpected objects.
+    fields = ('type', 'name', 'tbl_name', 'sql')
+    expr = ','.join("CASE WHEN %s IS NULL OR length(CAST(%s AS BLOB))<=8192 THEN %s ELSE '__oversize__' END"%(f,f,f)
+                    for f in fields)
+    rows = db.execute("SELECT "+expr+" FROM main.sqlite_schema LIMIT ?",
+                      (len(expected)+1,)).fetchall()
+    if len(rows) != len(expected) or frozenset(rows) != expected:
+        raise deny()
+    dbs = db.execute("PRAGMA database_list").fetchall()
+    if ([r[1] for r in dbs] not in (['main'], ['main','temp'])
+            or Path(dbs[0][2]) != db.host_path
+            or db.execute("SELECT 1 FROM temp.sqlite_schema LIMIT 1").fetchone()
+            or db.execute("PRAGMA journal_mode").fetchone() != ('delete',)
+            or db.execute("PRAGMA encoding").fetchone() != ('UTF-8',)
+            or db.row_factory is not None or db.text_factory is not str):
+        raise deny()
+
+
+def _bounded_rows(db, table, columns, order, maximum):
+    # No unbounded text or BLOB is materialized in Python. Storage-class
+    # mismatches and byte cap violations become NULL, which is never allowed.
+    items = []
+    for field, cap in columns:
+        if cap is None:
+            items.append("CASE WHEN typeof(%s)='integer' THEN %s END"%(field,field))
+        else:
+            items.append("CASE WHEN typeof(%s)='text' AND length(CAST(%s AS BLOB))<=%d THEN %s END"%
+                         (field,field,cap,field))
+    for n,row in enumerate(db.execute("SELECT "+','.join(items)+" FROM main."+table+
+                                      " ORDER BY "+order+" LIMIT ?", (maximum+1,)),1):
+        if n>maximum or any(v is None for v in row):
+            raise deny()
+        yield row
+
+
+def metadata_digest(db):
+    """Exact classic metadata catalog; bounded typed canonical row stream."""
+    from project_native_transaction_owner import _FULL
+    from project_scope_adapter import PROJECT_CATALOG
+    from project_scope import (Store, _id, _text,
+                               MAX_PROJECTS, MAX_CONVERSATIONS, MAX_MESSAGES,
+                               MAX_TEXT, MAX_PROJECT_TEXT)
+    try:
+        _catalog(db,_FULL)
+        h=hashlib.sha256(_METADATA_PREFIX)
+        size=len(_METADATA_PREFIX)
+        def record(kind,table,row):
+            nonlocal size
+            values=[['null',None] if v is None else
+                    ['integer',v] if type(v) is int else ['text',v] for v in row]
+            raw=json.dumps([kind,table,values],ensure_ascii=True,allow_nan=False,
+                           separators=(',',':')).encode('ascii')+b'\n'
+            size+=len(raw)
+            if size>_METADATA_STREAM_CAP:raise deny()
+            h.update(raw)
+        for row in sorted(PROJECT_CATALOG,key=lambda r:r[:3]):
+            record('schema',row[2],row)
+        version=list(_bounded_rows(db,'project_scope_version',(('version',None),),'version',1))
+        if version != [(1,)]:raise deny()
+        record('row','project_scope_version',version[0])
+        projects={}
+        root_keys=set()
+        root_ids=set()
+        for row in _bounded_rows(db,'projects',(('id',32),('name',320),('root_path',4096),
+                                    ('root_key',4096),('root_identity',256)), 'id COLLATE BINARY',MAX_PROJECTS):
+            Store._stored_project(row)
+            pid,_,_,key,oid=row
+            if pid in projects or key in root_keys or oid in root_ids:raise deny()
+            root_keys.add(key);root_ids.add(oid)
+            projects[pid]=[0,0]
+            record('row','projects',row)
+        conversations={}
+        names=set()
+        conv_ids=set()
+        total=0
+        for row in _bounded_rows(db,'conversations',(('id',32),('project_id',32),('name',320),
+                                     ('name_key',1280),('revision',None),('draft',MAX_TEXT)),
+                                     'project_id COLLATE BINARY,id COLLATE BINARY',MAX_PROJECTS*MAX_CONVERSATIONS):
+            cid,pid,name,key,rev,draft=row
+            Store._stored_summary((cid,pid,name,rev,key))
+            n=_text(draft)
+            if pid not in projects or cid in conv_ids or (pid,key) in names:raise deny()
+            conv_ids.add(cid);names.add((pid,key))
+            projects[pid][0]+=1
+            projects[pid][1]+=n
+            total+=n
+            if (projects[pid][0]>MAX_CONVERSATIONS or projects[pid][1]>MAX_PROJECT_TEXT
+                    or total>_METADATA_TEXT_CAP):raise deny()
+            conversations[(pid,cid)]=[rev,0]
+            record('row','conversations',row)
+        for row in _bounded_rows(db,'conversation_messages',(('project_id',32),('conversation_id',32),
+                   ('seq',None),('text',MAX_TEXT)), 'project_id COLLATE BINARY,conversation_id COLLATE BINARY,seq',
+                   MAX_PROJECTS*MAX_CONVERSATIONS*MAX_MESSAGES):
+            pid,cid,seq,body=row
+            _id(pid);_id(cid)
+            n=_text(body,True)
+            conv=conversations.get((pid,cid))
+            if conv is None or seq!=conv[1]+1 or seq>MAX_MESSAGES or seq>conv[0]:raise deny()
+            conv[1]=seq
+            projects[pid][1]+=n
+            total+=n
+            if projects[pid][1]>MAX_PROJECT_TEXT or total>_METADATA_TEXT_CAP:raise deny()
+            record('row','conversation_messages',row)
+        if db.execute("PRAGMA foreign_key_check").fetchone() is not None:raise deny()
+        return h.hexdigest()
+    except Exception:
         raise deny() from None
+
+
+def _strict_object(pairs):
+    out={}
+    for k,v in pairs:
+        if k in out:raise ValueError('duplicate')
+        out[k]=v
+    return out
+
+
+def _anchor_bytes(path):
+    marker=anchor_path(path)
+    if marker.is_symlink():raise deny()
+    if not marker.exists():return None
+    if not marker.is_file() or marker.stat().st_size>1024:raise deny()
+    with marker.open('rb') as stream:
+        raw=stream.read(1025)
+    if len(raw)>1024:raise deny()
+    return raw
+
+
+def _decode_anchor(raw):
+    obj=json.loads(raw.decode('ascii'),object_pairs_hook=_strict_object)
+    if type(obj) is not dict or type(obj.get('schema')) is not int:raise deny()
+    if obj['schema']==1 and set(obj)=={'schema','sha256'} and _hex(obj['sha256'],64):
+        return obj['sha256']
+    if (obj['schema']==2 and set(obj)=={'schema','ledger_sha256','metadata_sha256'}
+            and _hex(obj['ledger_sha256'],64) and _hex(obj['metadata_sha256'],64)):
+        return SnapshotPair(obj['ledger_sha256'],obj['metadata_sha256'])
+    raise deny()
+
+
+def _fixture_mode(db, path):
+    pin=getattr(db,'_fixture',None)
+    if pin is None:return 1
+    if type(pin) is not FixturePin:raise deny()
+    pin.check(path)
+    return pin.mode
+
+
+def _validate_pair(db,path):
+    mode=_fixture_mode(db,path)
+    if mode==2:
+        meta=metadata_digest(db)
+        ledger=ledger_v1(db)
+        raw=_anchor_bytes(path)
+        if ledger is None or raw is None:raise deny()
+        current=SnapshotPair(ledger,meta)
+        if _decode_anchor(raw)!=current:raise deny()
+    else:
+        current=snapshot(db)
+        raw=_anchor_bytes(path)
+        if raw is not None:
+            if current is None or _decode_anchor(raw)!=current:raise deny()
+        elif current is not None:raise deny()
+    _fixture_mode(db,path)
+    return current,raw
+
+
+def validate(db,path):
+    try:
+        return _validate_pair(db,path)[0]
+    except (OSError,ValueError,TypeError,sqlite3.Error,RecursionError):
+        raise deny() from None
+
+
+def enable_project_metadata(db, approval, authority):
+    """Explicit fixture-only classic empty-host enable under real writer lock.
+
+    authority.consume(approval) is a trusted independent, atomic one-use
+    approval port, not an implementation of native authorization. A matching
+    positive typed receipt is required. Failure is permanently spent locally.
+    """
+    from project_native_transaction_owner import _CLASSIC
+    from project_scope import SCHEMA
+    pin=getattr(db,'_fixture',None)
+    if (type(db) is not HostConnection or type(pin) is not FixturePin
+            or pin.mode!=1 or db._component!='enable' or not db._checked
+            or not db.in_transaction or type(db._before) is not str):
+        raise deny()
+    with pin._enable_lock:
+        if pin._enable_spent:raise deny()
+        pin._enable_spent=True
+        try:
+            pin.check(db.host_path)
+            _catalog(db,_CLASSIC)
+            raw=db._anchor_before
+            if (type(approval) is not EnableApproval or raw is None
+                    or approval.identity!=pin.identity or not _hex(approval.approval_id,32)
+                    or approval.old_anchor_sha256!=hashlib.sha256(raw).hexdigest()
+                    or approval.ledger_sha256!=db._before or approval.metadata!='ABSENT'
+                    or type(approval.expires_ns) is not int or approval.expires_ns<=time.monotonic_ns()
+                    or _validate_pair(db,db.host_path)!=(db._before,raw)):
+                raise deny()
+            receipt=authority.consume(approval)
+            if (type(receipt) is not EnableReceipt or receipt!=EnableReceipt(approval,'SPENT')
+                    or approval.expires_ns<=time.monotonic_ns()):raise deny()
+            pin.check(db.host_path)
+            for sql in SCHEMA:db.execute(sql)
+            db.execute("INSERT INTO project_scope_version VALUES (1)")
+            db._enable_pair=SnapshotPair(ledger_v1(db),metadata_digest(db))
+            db._enable_expires=approval.expires_ns
+            if db._enable_pair.ledger_sha256!=db._before:raise deny()
+        except BaseException:
+            pin.poison()
+            raise
 
 def write_anchor(path,digest):
     marker=anchor_path(path)
@@ -213,7 +497,10 @@ def write_anchor(path,digest):
     try:
         with tempfile.NamedTemporaryFile(mode='w',encoding='ascii',dir=marker.parent,delete=False) as out:
             temp=Path(out.name)
-            json.dump({'schema':1,'sha256':digest},out,sort_keys=True)
+            record=({'schema':2,'ledger_sha256':digest.ledger_sha256,
+                      'metadata_sha256':digest.metadata_sha256}
+                    if type(digest) is SnapshotPair else {'schema':1,'sha256':digest})
+            json.dump(record,out,sort_keys=True)
             out.flush();os.fsync(out.fileno())
         os.replace(temp,marker)
         if os.name!='nt':
@@ -236,6 +523,56 @@ class HostConnection(sqlite3.Connection):
     """SQLite transaction owner. Only explicit BEGIN IMMEDIATE may change authority."""
     _checked=False
     _before=None
+    _fixture=None
+    _component=None
+    _anchor_before=None
+    _enable_pair=None
+    _enable_expires=None
+    _transaction_sql=False
+
+    def _fixture_guard(self, action, arg1, arg2, database, trigger):
+        # Defense in depth for the cooperating fixture API, including Cursor.
+        # Not a sandbox against Python code able to remove the authorizer.
+        ok=sqlite3.SQLITE_OK
+        no=sqlite3.SQLITE_DENY
+        if action==sqlite3.SQLITE_TRANSACTION:
+            return ok if self._transaction_sql else no
+        if action in (sqlite3.SQLITE_ATTACH,sqlite3.SQLITE_DETACH,sqlite3.SQLITE_SAVEPOINT):
+            return no
+        if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
+            if not self._checked or database!='main' or trigger is not None:return no
+            from project_scope import SCHEMA_MAP
+            if self._component=='metadata':return ok if arg1 in SCHEMA_MAP else no
+            if self._component=='ledger':return ok if arg1 in (*TABLES,'missions') else no
+            if self._component=='enable':return ok if arg1 in (*SCHEMA_MAP,'sqlite_master','sqlite_schema') else no
+            return no
+        if action in (sqlite3.SQLITE_CREATE_TABLE,sqlite3.SQLITE_CREATE_INDEX):
+            from project_scope import SCHEMA_MAP
+            name=arg1 if action==sqlite3.SQLITE_CREATE_TABLE else arg2
+            return ok if self._component=='enable' and self._checked and database=='main' and name in SCHEMA_MAP else no
+        if action==sqlite3.SQLITE_PRAGMA:
+            if arg2 is None and arg1 in ('database_list','journal_mode','encoding','foreign_key_check',
+                                         'foreign_keys','query_only','quick_check','busy_timeout'):
+                return ok
+            if not self.in_transaction and arg1 in ('foreign_keys','query_only') and arg2=='ON':
+                return ok
+            if arg1=='quick_check' and arg2=='1':return ok
+            return no
+        if action in (sqlite3.SQLITE_SELECT,sqlite3.SQLITE_READ,sqlite3.SQLITE_FUNCTION,sqlite3.SQLITE_RECURSIVE):
+            return ok
+        return no
+
+    def _install_fixture(self,pin,component):
+        if type(pin) is not FixturePin:raise deny()
+        pin.check(self.host_path)
+        self._fixture=pin
+        self._component=component
+        self.set_authorizer(self._fixture_guard)
+
+    def _control(self,method,*args):
+        self._transaction_sql=True
+        try:return method(*args)
+        finally:self._transaction_sql=False
 
     def _begin_immediate(self,sql,parameters,*,operator_existing=None):
         # Only the actual SQLite writer reservation in the explicitly scoped
@@ -243,7 +580,7 @@ class HostConnection(sqlite3.Connection):
         if operator_existing is not None:
             super().execute(f'PRAGMA busy_timeout={_OPERATOR_BUSY_MS}')
         try:
-            cursor=super().execute(sql,parameters)
+            cursor=self._control(super().execute,sql,parameters)
         except sqlite3.OperationalError as exc:
             if (operator_existing is True and _sqlite_writer_busy(exc)
                     and not self.in_transaction and not self._checked and self._before is None):
@@ -255,10 +592,14 @@ class HostConnection(sqlite3.Connection):
             # before anchor verification, DDL, subsequent writes or commit.
             if operator_existing is not None:
                 super().execute(f'PRAGMA busy_timeout={_DEFAULT_BUSY_MS}')
-            self._before=validate(self,self.host_path)
+            if self._fixture is None:
+                self._before=validate(self,self.host_path)
+            else:
+                try:self._before,self._anchor_before=_validate_pair(self,self.host_path)
+                except Exception:raise deny() from None
             self._checked=True
         except BaseException:
-            super().rollback()
+            self._control(super().rollback)
             raise
         return cursor
 
@@ -268,7 +609,9 @@ class HostConnection(sqlite3.Connection):
         return self._begin_immediate('BEGIN IMMEDIATE',(),operator_existing=existing)
 
     def execute(self,sql,parameters=()):
+        if self._fixture is not None and self._fixture._failed:raise deny()
         if sql.strip().upper()=='BEGIN IMMEDIATE':
+            if self._fixture is not None and self._component=='read':raise deny()
             return self._begin_immediate(sql,parameters)
         self._start_write(sql)
         return super().execute(sql,parameters)
@@ -283,6 +626,8 @@ class HostConnection(sqlite3.Connection):
         return super().executemany(sql,parameters)
 
     def commit(self):
+        if self._fixture is not None:
+            return self._fixture_commit()
         if self._checked:
             after=snapshot(self)
             if after!=self._before:
@@ -296,9 +641,60 @@ class HostConnection(sqlite3.Connection):
             self._checked=False
             self._before=None
 
+    def _fixture_commit(self):
+        pin=self._fixture
+        try:
+            pin.check(self.host_path)
+            if (not self._checked or not self.in_transaction or self._component=='read'
+                    or self.execute('PRAGMA foreign_keys').fetchone()!=(1,)):
+                raise deny()
+            if _anchor_bytes(self.host_path)!=self._anchor_before:raise deny()
+            before=self._before
+            meta=metadata_digest(self)
+            after=SnapshotPair(ledger_v1(self),meta)
+            if self._component=='enable':
+                if (pin.mode!=1 or self._enable_pair!=after or before!=after.ledger_sha256
+                        or type(self._enable_expires) is not int
+                        or time.monotonic_ns()>=self._enable_expires):
+                    raise deny()
+            elif type(before) is not SnapshotPair or pin.mode!=2:
+                raise deny()
+            elif self._component=='metadata':
+                if after.ledger_sha256!=before.ledger_sha256:raise deny()
+            elif self._component=='ledger':
+                if after.metadata_sha256!=before.metadata_sha256:raise deny()
+            else:raise deny()
+            pin.check(self.host_path)
+            if _anchor_bytes(self.host_path)!=self._anchor_before:raise deny()
+            if after!=before:
+                write_anchor(self.host_path,after)
+            # Never restore the anchor if the following commit or readback
+            # fails. A failed publication may already have replaced it.
+            self._control(super().commit)
+            if self._component=='enable':pin._mode=2
+            with read_transaction(self.host_path,fixture=pin,reference=after,
+                                  require_reference=True) as reader:
+                if reader._before!=after:raise deny()
+            pin.check(self.host_path)
+        except BaseException:
+            pin.poison()
+            # SQLite rollback only. A committed DB cannot be undone here.
+            try:self._control(super().rollback)
+            except Exception:pass
+            raise deny() from None
+        finally:
+            self._checked=False
+            self._before=None
+            self._anchor_before=None
+            self._enable_pair=None
+            self._enable_expires=None
+
     def rollback(self):
-        try:super().rollback()
-        finally:self._checked=False;self._before=None
+        try:
+            self._control(super().rollback)
+        finally:
+            self._checked=False;self._before=None
+            self._anchor_before=None;self._enable_pair=None;self._enable_expires=None
 
     def __exit__(self,typ,value,tb):
         if typ is None:
@@ -309,17 +705,26 @@ class HostConnection(sqlite3.Connection):
         else:self.rollback()
         return False
 
-def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_operator_existing=None):
+def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_operator_existing=None,
+            fixture=None,component=None):
     if _operator_existing is not None and (type(_operator_existing) is not bool or _operator_existing!=must_exist):
         raise deny()
     path=Path(path).absolute()
     marker=anchor_path(path)
+    if fixture is not None:
+        if (type(fixture) is not FixturePin or not must_exist or _operator_existing is not None
+                or (fixture.mode==1 and component!='enable')
+                or (fixture.mode==2 and component not in ('ledger','metadata'))):raise deny()
+        fixture.check(path)
+    elif component is not None:raise deny()
     if path.is_symlink() or marker.is_symlink() or ((must_exist or marker.exists()) and not path.is_file()):
         raise deny()
     db=sqlite3.connect(path.as_uri()+('?mode=rw' if must_exist or marker.exists() else '?mode=rwc'),
-                       uri=True,timeout=timeout,isolation_level=isolation_level,factory=HostConnection)
+                       uri=True,timeout=timeout,isolation_level=isolation_level,factory=HostConnection,
+                       **({'cached_statements':0} if fixture is not None else {}))
     db.host_path=path
     try:
+        if fixture is not None:db._install_fixture(fixture,component)
         # Validate before any DDL, using the same serialized snapshot.
         if _operator_existing is None:db.execute('BEGIN IMMEDIATE')
         else:db.begin_operator_admission(existing=_operator_existing)
@@ -354,7 +759,7 @@ def operator_admission(path):
         db.close()
 
 @contextmanager
-def read_transaction(path,*,timeout=0.1):
+def read_transaction(path,*,timeout=0.1,fixture=None,reference=None,require_reference=False):
     """Existing host store only; coherent, anchored DELETE-journal read.
 
     No writer reservation, creation, DDL or anchor publication. The actual
@@ -363,6 +768,14 @@ def read_transaction(path,*,timeout=0.1):
     """
     path=Path(path).absolute()
     marker=anchor_path(path)
+    if type(require_reference) is not bool:raise deny()
+    if fixture is not None:
+        if type(fixture) is not FixturePin or fixture.mode!=2:raise deny()
+        fixture.check(path)
+    if (require_reference and reference is None or
+            reference is not None and (fixture is None or type(reference) is not SnapshotPair
+                or not _hex(reference.ledger_sha256,64) or not _hex(reference.metadata_sha256,64))):
+        raise deny()
     if path.is_symlink() or marker.is_symlink() or not path.is_file():
         raise deny()
     db=None
@@ -370,18 +783,21 @@ def read_transaction(path,*,timeout=0.1):
         # Keep the existing HostConnection anchor contract for receipt checks.
         # SQLite mode=ro enforces read-only even for an accidental DML call.
         db=sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=timeout,
-                           isolation_level=None,factory=HostConnection)
+                           isolation_level=None,factory=HostConnection,
+                           **({'cached_statements':0} if fixture is not None else {}))
         db.host_path=path
+        if fixture is not None:db._install_fixture(fixture,'read')
         db.execute('PRAGMA query_only=ON')
         if db.execute('PRAGMA query_only').fetchone()!=(1,):
             raise deny()
-        db.execute('BEGIN')
+        db._control(db.execute,'BEGIN')
         # DELETE rollback-journal semantics keep the DB checkpoint and ledger
         # snapshot stable until the read exits. Do not silently use WAL or
         # change the journal policy; its concurrency contract is not qualified.
         if db.execute('PRAGMA journal_mode').fetchone()!=('delete',):
             raise deny()
         before=validate(db,path)
+        if reference is not None and before!=reference:raise deny()
         db._before=before
         db._checked=True
         yield db

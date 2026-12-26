@@ -77,10 +77,11 @@ class _Lease:
         self.pid = os.getpid()
         self.locks = {}
         self.failed = False
+        self.integrity = None  # Explicit NZ381 legacy fixture; never auto-adopt.
 
     def check(self):
         with profile_guard._LOCK:
-            require(not self.failed and self.pid == os.getpid() == profile_guard._PID
+            require(not self.failed and (self.integrity is None or not self.integrity._failed) and self.pid == os.getpid() == profile_guard._PID
                     and len(self.locks) == 2, "HOLD_DENIED")
             for path, (identity, handle) in self.locks.items():
                 key = os.path.normcase(str(path))
@@ -90,6 +91,59 @@ class _Lease:
             require(self.db == self.paths.workspace / "studio.sqlite"
                     and _identity(self.db) == self.db_id, "HOLD_CHANGED")
             _identity(host.anchor_path(self.db))
+
+
+    def integrity_identity(self):
+        # Re-observe the actual existing fixture, including both held objects.
+        # This is NOT a native antirollback or protected-principal claim.
+        self.check()
+        profile,workspace=self.paths.profile,self.paths.workspace
+        return host.FixtureIdentity(str(profile),str(workspace),str(self.db),
+                                    self.locks[profile][0],self.locks[workspace][0],
+                                    self.db_id,tuple((str(p),*self.locks[p]) for p in (profile,workspace)))
+
+    def enable_integrity(self, approval, authority):
+        """One explicit, independently approved empty fixture transition.
+
+        The trusted owner obtains approval outside this module; there is no
+        native verifier or registry provided here. Legacy NZ381 fixtures stay
+        explicitly legacy unless this entry point is called. No populated
+        metadata adoption, no live paths, and no retry on failed enable.
+        """
+        require(self.integrity is None and type(approval) is host.EnableApproval,
+                "HOLD_DENIED")
+        self.check()
+        self.integrity=host.FixturePin(approval.identity,1,self.integrity_identity)
+        try:
+            enable_fixture(self.integrity,approval,authority)
+            self.check()
+        except BaseException:
+            self.integrity.poison()
+            self.failed=True
+            raise ScopeError("STORE_ERROR") from None
+
+
+def enable_fixture(pin, approval, authority):
+    """Shared fixture transition, including independently observed synthetic
+    POSIX fixtures. Does not provision a path or emulate Windows locks."""
+    require(type(pin) is host.FixturePin and pin.mode==1,"HOLD_DENIED")
+    path=Path(pin.identity.database)
+    try:
+        with closing(host.connect(path,must_exist=True,timeout=0.1,
+                                  fixture=pin,component="enable")) as db:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                host.enable_project_metadata(db,approval,authority)
+                pin.check(path)
+                db.commit()
+                pin.check(path)
+            except BaseException:
+                db.rollback()
+                raise
+    except BaseException:
+        pin.poison()
+        raise ScopeError("STORE_ERROR") from None
 
 
 @contextmanager
@@ -126,10 +180,9 @@ def temporary_fixture():
                         _close(handle)
 
 
-class NativeFixtureStore(Store):
-    """Reuse only NZ369 operations under a separate exact HostConnection owner."""
+class _FixtureStore(Store):
+    """Shared exact HostConnection transaction owner for fixtures only."""
     def __init__(self, lease, verifier=None, exclusions=None):
-        require(type(lease) is _Lease, "HOLD_DENIED")
         super().__init__(None, verifier, exclusions)
         self._lease = lease
         self._busy = threading.Lock()
@@ -169,7 +222,7 @@ class NativeFixtureStore(Store):
             if not write:
                 # The host opens mode=ro and begins before yielding. FK enforcement
                 # cannot be enabled mid-read. Check integrity in that snapshot.
-                with host.read_transaction(lease.db) as db:
+                with host.read_transaction(lease.db,fixture=lease.integrity) as db:
                     require(type(db) is host.HostConnection, "HOLD_DENIED")
                     self._conn = db
                     require(db.execute("PRAGMA query_only").fetchone() == (1,), "HOLD_DENIED")
@@ -177,7 +230,9 @@ class NativeFixtureStore(Store):
                     self._schema()
                 lease.check()
                 return
-            with closing(host.connect(lease.db, must_exist=True, timeout=0.1)) as db:
+            kwargs=({"fixture":lease.integrity,"component":"metadata"}
+                    if lease.integrity is not None else {})
+            with closing(host.connect(lease.db, must_exist=True, timeout=0.1, **kwargs)) as db:
                 require(type(db) is host.HostConnection, "HOLD_DENIED")
                 self._conn = db
                 db.execute("PRAGMA foreign_keys=ON")
@@ -187,7 +242,12 @@ class NativeFixtureStore(Store):
                     yield self._schema(empty_ok=init)
                     self._schema()
                     # Metadata has no authority to alter the protected ledger.
-                    require(host.validate(db, lease.db) == db._before, "HOLD_CHANGED")
+                    if lease.integrity is None:
+                        require(host.validate(db, lease.db) == db._before, "HOLD_CHANGED")
+                    else:
+                        require(type(db._before) is host.SnapshotPair
+                                and host.ledger_v1(db)==db._before.ledger_sha256,
+                                "HOLD_CHANGED")
                     lease.check()
                     try:
                         db.commit()
@@ -209,3 +269,39 @@ class NativeFixtureStore(Store):
         finally:
             self._conn = None
             self._busy.release()
+
+
+class NativeFixtureStore(_FixtureStore):
+    """Original Windows fixture owner. Native repro remains separate."""
+    def __init__(self, lease, verifier=None, exclusions=None):
+        require(type(lease) is _Lease, "HOLD_DENIED")
+        super().__init__(lease,verifier,exclusions)
+
+
+class _ProtectedLease:
+    def __init__(self,pin):
+        self.integrity=pin
+        self.db=Path(pin.identity.database)
+
+    def check(self):
+        require(self.integrity.mode==2 and not self.integrity._failed,"HOLD_DENIED")
+        self.integrity.check(self.db)
+
+    @property
+    def failed(self):
+        return self.integrity._failed
+
+    @failed.setter
+    def failed(self,value):
+        if value:self.integrity.poison()
+
+
+class ProtectedFixtureStore(_FixtureStore):
+    """Same transaction path under an independently pinned test fixture.
+
+    No native root/lock implementation, no profile provisioning, no runtime
+    session selection. Test owners must supply their actual observations.
+    """
+    def __init__(self,pin,verifier=None,exclusions=None):
+        require(type(pin) is host.FixturePin and pin.mode==2,"HOLD_DENIED")
+        super().__init__(_ProtectedLease(pin),verifier,exclusions)

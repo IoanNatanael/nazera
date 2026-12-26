@@ -432,7 +432,28 @@ def text_arg(value,limit):
     if not isinstance(value,str) or not 1<=len(value.strip())<=limit:raise ValueError('Argument text invalid')
     return value
 
-def validate(m,raw):
+class _AdvisoryFixture:
+    """Single-use isolated test input and output. Never part of mission state."""
+    __slots__ = ('sample_id', 'transport', 'recommendation')
+
+    def __init__(self, sample_id, transport):
+        self.sample_id = sample_id
+        self.transport = transport
+        self.recommendation = None
+
+    def observe(self):
+        import sys
+        if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode
+                and authority.RESTRICTED_SESSION and self.recommendation is None
+                and type(self.sample_id) is str and self.sample_id == 'ADD'):
+            return
+        from tools.decision2_advisory import adapter
+        if type(self.transport) is adapter.MemoryTransport:
+            self.recommendation = adapter.advise(
+                'synthetic', 'Add 2 and 3.', enabled=True, transport=self.transport)
+
+
+def validate(m,raw,*,_fixture=None):
     if not isinstance(raw,dict) or set(raw)!= {'kind','reason','args','evidence'}:
         raise ValueError('Contract decizie invalid')
     if not export_guard.permitted(dump(raw).encode('utf-8')):
@@ -497,6 +518,12 @@ def validate(m,raw):
     if any(x in ('success','uncertain') for x in prior) or len(prior)>=2:
         raise ValueError('Acțiune deja reușită, incertă sau repetată de două ori; replanifică')
     action['fingerprint']=fingerprint
+    if type(_fixture) is _AdvisoryFixture and kind == 'delegate':
+        try:
+            _fixture.observe()
+        except Exception:
+            # Optional fixture failure cannot invalidate a deterministic action.
+            pass
     return action
 
 def producer_routes(m,ids):

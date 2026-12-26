@@ -77,6 +77,7 @@ class Boundary(unittest.TestCase):
                     app.authority.startup_recover()
                     self.assertIn('data-offline-demo="1"', app.render_index())
                     self.routes(app)
+                    self.close_fixture(app, paths)
                     self.assertEqual(list(Path(tmp).iterdir()), [profile.parent])
                     self.assertEqual(list(profile.parent.iterdir()), [profile])
                 finally:
@@ -85,6 +86,38 @@ class Boundary(unittest.TestCase):
                 self.assertEqual(outbound, [])
                 with self.assertRaises(PermissionError):
                     app.e.available()
+
+    def close_fixture(self, app, paths):
+        # No real server, recovery, console reader or browser. Real STOP already latched.
+        with patch.object(app, "LocalServer") as constructor, \
+                patch.object(app, "start_pair_console", return_value=True), \
+                patch.object(app.e, "recover") as recover, patch.object(app.ae, "recover"), \
+                patch.object(app.authority, "startup_recover"), \
+                patch.object(app.threading, "Timer", side_effect=AssertionError), \
+                patch.object(app.authority, "request_emergency_stop",
+                             wraps=app.authority.request_emergency_stop) as latch:
+            server = constructor.return_value
+            server.serve_forever.side_effect = KeyboardInterrupt
+            with patch("builtins.print"):
+                app.run_offline_demo(paths)
+            constructor.assert_called_once_with(("127.0.0.1", 8773), app.Handler)
+            latch.assert_called()
+            server.server_close.assert_called_once()
+            self.assertTrue(app._closing)
+            self.assertIsNone(app._issue_pair())
+            server.reset_mock()
+            recover.side_effect = OSError
+            with self.assertRaises(OSError):
+                app.run_offline_demo(paths)
+            server.server_close.assert_called_once()
+            server.serve_forever.assert_not_called()
+            server.reset_mock()
+            recover.side_effect = None
+            with patch.object(app, "start_pair_console", return_value=False), \
+                    self.assertRaises(RuntimeError):
+                app.run_offline_demo(paths)
+            server.server_close.assert_called_once()
+            server.serve_forever.assert_not_called()
 
     def bind_fixture(self, app):
         server = app.LocalServer.__new__(app.LocalServer)

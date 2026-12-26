@@ -1,5 +1,6 @@
-"""NZ-374 offline preflight. No product launch path."""
+"""NZ-379 offline operator kit. Default is inspection only."""
 import argparse
+from contextlib import ExitStack
 import hashlib
 import os
 from pathlib import Path
@@ -9,15 +10,17 @@ import stat
 import subprocess
 import sys
 
-FROZEN = "46fbbd74def81fea76244700235c02600f0b5af7"
-FROZEN_TREE = "5fe5e521498f7001ddd1c4d15e7b596596db5f59"
-BASE = "6d9c85985fecb4e1577dc1bed7298d94c29dc734"
-TREE = "3b9224b4a6fb4c66bebb0b0865ba7b8a6f7dd9f0"
-BRANCH = "candidate/nz374-restricted-operator-handoff"
+FROZEN = "6d9c85985fecb4e1577dc1bed7298d94c29dc734"
+FROZEN_TREE = "3b9224b4a6fb4c66bebb0b0865ba7b8a6f7dd9f0"
+BASE = "b262980681f5d67f8ffea4f148a3eb7b4b7ecd2a"
+TREE = "564a6870c26a384f892890244664be2692565d71"
+BRANCH = "candidate/nz379-restricted-launch"
 FILES = {"tools/restricted_demo/" + name for name in
          ("run_demo.py", "test_boundary.py", "RUNME.md")}
-FILES.update({"restricted_policy.py", "storage_paths.py", "tests/test_operator_pairing.py"})
-ADDED = {"tools/restricted_demo/native.py", "tools/restricted_demo/test_native.py"}
+FILES.update({"restricted_policy.py", "app.py"})
+ADDED = {"tools/restricted_demo/test_launch.py"}
+# Daemon workers can outlive close_server, especially on reconciliation failure.
+_PROCESS_LOCKS = ExitStack()
 ROOT = Path(__file__).absolute().parents[2]
 
 
@@ -44,7 +47,7 @@ def directory_id(path):
 
 def plan(home, blocked):
     parent_id = directory_id(home)
-    child = home / ("NZ374-" + secrets.token_hex(16))
+    child = home / ("NZ379-" + secrets.token_hex(16))
     for other in blocked:
         require(other.is_absolute() and ".." not in other.parts and
                 not (child == other or child in other.parents or other in child.parents),
@@ -59,7 +62,7 @@ def verify_empty(path, parent_id, owned_id):
 
 
 def reserve(proposal):
-    """Synthetic tests only. Never adopt, migrate, or clear an existing directory."""
+    """Never adopt, migrate, or clear an existing directory."""
     path, parent_id = proposal
     require(directory_id(path.parent) == parent_id, "parent changed")
     if __package__:
@@ -90,16 +93,19 @@ def fresh_profile(root_plan, root_id):
         return proposal, reserve(proposal)
 
 
-def confirm_handoff(path, parent_id, owned_id, console, output, pin):
+def confirm_handoff(path, parent_id, owned_id, console, output, pin, *, launch_check=None):
     """Keep both directories pinned through the real session singleton acquisition."""
     from . import native
     root = path.parent
-    require(all(re.fullmatch(r"NZ374-[0-9a-f]{32}", p.name) for p in (root, path))
+    require(all(re.fullmatch(r"NZ379-[0-9a-f]{32}", p.name) for p in (root, path))
             and re.fullmatch("[0-9a-f]{40}", pin), "handoff identity")
     require(console.isatty() and output.isatty(), "interactive console required")
     expected_env = {key.upper(): value for key, value in
                     child_env(os.environ["SystemRoot"], path).items()}
-    with native.locked(root) as outer, native.locked(path) as inner:
+    launching = launch_check is not None
+    with ExitStack() as locks:
+        outer = locks.enter_context(native.locked(root))
+        inner = locks.enter_context(native.locked(path))
         def verify():
             require(dict(os.environ) == expected_env, "environment changed")
             verify_empty(path, parent_id, owned_id)
@@ -108,16 +114,24 @@ def confirm_handoff(path, parent_id, owned_id, console, output, pin):
 
         verify()
         challenge = secrets.token_hex(8)
-        print(f"Acquisition only | Offline Restricted | Free-only | Learning OFF | {pin}\n"
+        action = "START OFFLINE" if launching else "CONFIRM OFFLINE"
+        purpose = "Authorize product START" if launching else "Acquisition only"
+        print(f"{purpose} | Offline Restricted | Free-only | Learning OFF | {pin}\n"
               f"{path} | {parent_id} | {owned_id} | 127.0.0.1:8773\n"
-              f"Type CONFIRM OFFLINE {challenge}", file=output, flush=True)
-        require(console.readline() == f"CONFIRM OFFLINE {challenge}\n", "consent refused")
+              f"Type {action} {challenge}", file=output, flush=True)
+        require(console.readline() == f"{action} {challenge}\n", "consent refused")
         verify()
+        if launching:
+            launch_check()
+            verify()
         import storage_paths
         verify()
         paths = storage_paths.session_paths(verify_fresh=verify)
         require(paths.profile == paths.workspace == path, "session mismatch")
         verify()
+        if launching:
+            _PROCESS_LOCKS.enter_context(locks.pop_all())
+        return paths
 
 
 def command(executable, args, env):
@@ -177,7 +191,7 @@ def check(pin):
             (3, 12) <= sys.version_info[:2] <= (3, 14), "Windows CPython 3.12-3.14 required")
     require(sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode,
             "use -I -S -B")
-    require(not os.environ.get("RSA_DATA"), "inherited RSA_DATA")
+    require("RSA_DATA" not in os.environ, "inherited RSA_DATA")
     system = Path(os.environ["SystemRoot"])
     home = Path(os.environ["USERPROFILE"])
     local = home / "AppData" / "Local"
@@ -203,13 +217,18 @@ def check(pin):
     print("CHECK PASS (dry run only) |", sys.version.split()[0], "|", pin)
     print("Base", BASE, "| Frozen", FROZEN, "| Learning OFF | Restricted | Free-only")
     print("No profile created. TCP 8773 snapshot only. No capabilities qualified.")
-    print("START HOLD: fixture evidence only. See RUNME.md.", flush=True)
+    print("START HOLD until separate launch authorization. See RUNME.md.", flush=True)
+    return lambda: checkout(pin, git)
 
 
-def rehearse(pin):
-    """Only after checkout verification. Process exits without importing app."""
+def require_console():
     from . import native
-    require(native.console_pair(sys.stdin, sys.stdout), "Windows console required")
+    require(native.console_pair(sys.stdin, sys.stdout) and
+            native.console_pair(sys.stdin, sys.stderr), "Windows console required")
+
+
+def acquire(pin, *, launch_check=None):
+    require_console()
     root = plan(ROOT.parent, [ROOT])
     root_id = reserve(root)
     proposal, owned = fresh_profile(root, root_id)
@@ -218,15 +237,25 @@ def rehearse(pin):
     os.environ.clear()
     os.environ.update(env)
     import restricted_policy
+    paths = None
     try:
-        restricted_policy.arm_offline_demo(proposal, owned, sys.stdin, sys.stdout, pin)
+        paths = restricted_policy.arm_offline_demo(
+            proposal, owned, sys.stdin, sys.stdout, pin, launch_check=launch_check)
     finally:
         # Never recursively clean unexpected contents or adopt replacement directories.
-        verify_empty(*proposal, owned)
-        profile.rmdir()
-        verify_empty(*root, root_id)
-        root[0].rmdir()
-    print("Rehearsal complete. START HOLD. No product started.")
+        if launch_check is None or paths is None:
+            verify_empty(*proposal, owned)
+            require(list(root[0].iterdir()) == [profile], "unexpected root contents")
+            profile.rmdir()
+            verify_empty(*root, root_id)
+            root[0].rmdir()
+    if launch_check is None:
+        print("Rehearsal complete. START HOLD. No product started.")
+        return
+    require(restricted_policy.OFFLINE_DEMO and restricted_policy.RESTRICTED_SESSION,
+            "offline policy required")
+    import app
+    app.run_offline_demo(paths)
 
 
 def main(argv=None):
@@ -234,15 +263,22 @@ def main(argv=None):
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--check", action="store_true", help="dry run (default)")
     modes.add_argument("--rehearse", action="store_true", help="operator acquisition only")
-    parser.add_argument("--commit", required=True, help="trusted NZ-374 delivery SHA")
+    modes.add_argument("--launch", action="store_true", help="request interactive product start")
+    parser.add_argument("--commit", required=True, help="trusted NZ-379 delivery SHA")
     args = parser.parse_args(argv)
     try:
-        check(args.commit)
-        if args.rehearse:
+        recheck = check(args.commit)
+        if args.rehearse or args.launch:
             sys.path.insert(0, str(ROOT))
             from tools.restricted_demo import run_demo as kit
             try:
-                kit.rehearse(args.commit)
+                if args.launch:
+                    def launch_check():
+                        recheck()
+                        kit.require_console()
+                    kit.acquire(args.commit, launch_check=launch_check)
+                else:
+                    kit.acquire(args.commit)
             except kit.Hold as exc:
                 raise Hold(str(exc)) from None
     except Hold as exc:

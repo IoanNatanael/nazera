@@ -717,6 +717,37 @@ def close_server(server, done, watcher, timeout=2.0):
         server.server_close()
 
 
+def run_offline_demo(paths):
+    if not OFFLINE_DEMO or PORT != 8773 or storage_paths.session_paths() is not paths:
+        raise RuntimeError('Offline handoff required')
+    server = LocalServer(('127.0.0.1', PORT), Handler)
+    _serve(server, paths)
+
+
+def _serve(server, paths):
+    try:
+        e.recover()
+        ae.recover()
+        authority.startup_recover()
+        if not OFFLINE_DEMO:
+            threading.Timer(.5,lambda:webbrowser.open(f'http://127.0.0.1:{PORT}')).start()
+        done=threading.Event()
+        watcher=threading.Thread(target=authority.watch_stop,args=(done,paths.workspace),daemon=True)
+        watcher.start()
+    except BaseException:
+        server.server_close()
+        raise
+    try:
+        if not start_pair_console(sys.stdin,sys.stdout,done):
+            if OFFLINE_DEMO:
+                raise RuntimeError('Interactive pairing unavailable')
+            print('HOLD: asociere indisponibilă fără consolă interactivă.',flush=True)
+        print(f'http://127.0.0.1:{PORT} - Ctrl+C pentru oprire', flush=True)
+        server.serve_forever()
+    except KeyboardInterrupt:authority.request_emergency_stop()
+    finally:close_server(server,done,watcher)
+
+
 if __name__=='__main__':
     print(f'{STARTUP_TITLE} · {RELEASE} · {AGENT_NAME}', flush=True)
     print(f'Folder: {e.ROOT}', flush=True)
@@ -726,15 +757,4 @@ if __name__=='__main__':
         server=LocalServer(('127.0.0.1',PORT),Handler)
     except OSError as exc:
         raise SystemExit(f'Port {PORT} unavailable. Close the other instance and try again. ({exc})')
-    e.recover(); ae.recover(); authority.startup_recover(); print(f'http://127.0.0.1:{PORT} - Ctrl+C pentru oprire', flush=True)
-    if not OFFLINE_DEMO:
-        threading.Timer(.5,lambda:webbrowser.open(f'http://127.0.0.1:{PORT}')).start()
-    done=threading.Event()
-    watcher=threading.Thread(target=authority.watch_stop,args=(done,paths.workspace),daemon=True)
-    watcher.start()
-    try:
-        if not start_pair_console(sys.stdin,sys.stdout,done):
-            print('HOLD: asociere indisponibilă fără consolă interactivă.',flush=True)
-        server.serve_forever()
-    except KeyboardInterrupt:authority.request_emergency_stop()
-    finally:close_server(server,done,watcher)
+    _serve(server, paths)

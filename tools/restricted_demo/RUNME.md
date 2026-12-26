@@ -1,113 +1,97 @@
-# NZ-374 | Restricted operator handoff
+# NZ379 operator candidate · START HOLD
 
-**START HOLD · Learning OFF · Restricted · Free-only.** Acquisition rehearsal only.
-Independent SECURITY acceptance and separate explicit operator approval are
-required before any product start. Never run app.py or START.bat for this kit.
-Never terminate a port owner. No launch switch exists.
+Restricted · Free-only · Learning OFF. No activation or authorization to start.
+The operator reported a successful interactive acquisition-only rehearsal on
+NZ374 at 23:08 EET on 26 December 2026 with CPython 3.13.3. NZ376's independent
+GO covered only that rehearsal. Neither result qualifies NZ379 for launch.
 
-## Operator command
+## Exact scope and changelog
 
-Use a clean checkout of IoanNatanael/nazera branch
-`candidate/nz374-restricted-operator-handoff`, directly over
-`6d9c85985fecb4e1577dc1bed7298d94c29dc734`. Substitute the full candidate SHA
-from the independent GitHub readback for KIT_SHA. Do not trust a locally
-derived pin. In an interactive Windows CMD at the checkout root with trusted
-Windows CPython and Git for Windows, run
+Branch `candidate/nz379-restricted-launch`, single parent
+`b262980681f5d67f8ffea4f148a3eb7b4b7ecd2a` (NZ374 tree
+`564a6870c26a384f892890244664be2692565d71`), itself on
+`6d9c85985fecb4e1577dc1bed7298d94c29dc734`. The external delivery pin
+identifies this report and the entire candidate. Verify the report's own
+blob with `git rev-parse HEAD:tools/restricted_demo/RUNME.md` against delivery.
+
+| Change | Allowed path | Candidate Git blob |
+|---|---|---|
+| M | app.py | a90815ca44aae23588479c130a992171491ee462 |
+| M | restricted_policy.py | 8586975cae5e3cdeb564f5f2848d6a1853f592e2 |
+| M | tools/restricted_demo/run_demo.py | f0ade6c5f2d0aa0dbe77ec2e24a1633bb7c3860b |
+| M | tools/restricted_demo/test_boundary.py | 60c2822013a3aa309915a43af7fed07d8c17e049 |
+| A | tools/restricted_demo/test_launch.py | 478723cedeb6b587019aa393802f7990a7b4b6c5 |
+| M | tools/restricted_demo/RUNME.md | external readback |
+
+The launcher verifies the branch, pin, parent, ancestry, exact change set,
+clean index/worktree including ignored files and every tracked blob on disk.
+Unchanged NZ374 primitives include `tools/restricted_demo/native.py`
+(`b9cf1f627ef92345a0846db14c2f2aa0436698ba`) and `storage_paths.py`
+(`817fd49ce18c8daa510b9b1d9505b9fb949af189`).
+
+## Operator procedure in Windows CMD
+
+Use the clean prepared checkout at `%USERPROFILE%\Desktop\NAZERA-NZ379`.
+Substitute the independently verified 40-character delivery SHA for PIN.
+Never derive trust from the local HEAD. Use Windows CPython 3.12–3.14
+with no inherited RSA_DATA. From the checkout root choose exactly one mode.
+
+* Default or `python -I -S -B tools\restricted_demo\run_demo.py --check --commit PIN`
+  verifies prerequisites and snapshots port occupancy. No profile or app.
+* `python -I -S -B tools\restricted_demo\run_demo.py --rehearse --commit PIN`
+  acquires the session with CONFIRM OFFLINE and a fresh challenge, then exits
+  before app import. Only verified empty directories are removed.
+* **Pending SECURITY clearance of this exact pin and explicit operator approval.**
+  Future single command from CMD, currently on hold
 
 ```bat
-python -I -S -B tools\restricted_demo\run_demo.py --rehearse --commit KIT_SHA
+cd /d "%USERPROFILE%\Desktop\NAZERA-NZ379" && python -I -S -B tools\restricted_demo\run_demo.py --launch --commit PIN
 ```
 
-Use `--check` instead for source and numeric TCP snapshot only. Any error
-means HOLD. Leave an inherited RSA_DATA or nonstandard LocalAppData alone.
-Rehearsal needs a writable checkout parent. It creates a fresh random sibling
-root and nested empty profile, then limits the environment to SystemRoot and
-RSA_DATA. Compare the displayed pin, directory and mode before typing the
-fresh challenge. Confirmation covers only this acquisition. Refuse anything
-unexpected. Empty verified directories are removed on normal completion.
-Leave any residual or unexpected contents untouched for inspection.
+Only after both approvals, verify the displayed SHA, fresh path, identities,
+policy and endpoint. Type START OFFLINE followed by the displayed one-time
+challenge. Never record the challenge, pairing code or token. Approval gates
+are procedural. The CLI enforces interactive consent and cannot verify an
+external SECURITY decision.
 
-## Changes and exact scope
+Launch repeats Git and native console checks after consent. Both directory
+handles cover consent, ownership and DACL checks, session acquisition and
+product usage in one process. Only SystemRoot and the exact new RSA_DATA
+survive. Offline policy arms before application imports. The shared lifecycle
+uses the existing exclusive IPv4 server on 127.0.0.1:8773. An occupied port
+ends the attempt. Leave its owner alone. No automatic browser or discovery.
 
-* `tools/restricted_demo/run_demo.py` verifies branch, parent, trees, scope,
-  checkout bytes and TCP snapshot. The console challenge belongs to one pin,
-  mode, path and pair of directory identities. No port reservation.
-* `tools/restricted_demo/native.py` creates directories with the process user
-  as owner and a protected DACL containing just one inheritable full-control
-  ACE for that SID. It checks the complete owner and DACL via handles.
-  READ_CONTROL alone allowed rename in development. FILE_LIST_DIRECTORY
-  plus denial of delete sharing blocked both tested renames.
-* `restricted_policy.py` and `storage_paths.py` verify the fresh override
-  inside the session lock, without mkdir fallback, through resolution and
-  after each real profile guard call before caching. The root must contain
-  only the selected directory and the profile must stay empty. The normal
-  selection path retains its existing behavior.
-* `tests/test_operator_pairing.py` changes setUp only. Pairing's own methods
-  start unpaired. Inherited methods retain StopAdmission's authenticated
-  synthetic session. No change to authority, parser, token checks or STOP.
-* `tools/restricted_demo/test_boundary.py`, `tools/restricted_demo/test_native.py`
-  and this `tools/restricted_demo/RUNME.md` complete the eight paths.
+For a separately authorized live trial, manually visit the printed loopback
+URL, type `pair` in the same console and redeem the code once. Verify local ISA
+and authenticated STOP. STOP latches execution. Ctrl+C closes the server and
+requests STOP reconciliation. A warning or nonzero exit requires investigation.
+Locks remain until process exit even if daemon work outlives close. Preserve
+the private session for local inspection of marker and ledger. No recursive
+cleanup or reuse. Aborted attempts can leave directories if verification fails.
 
-## Separate campaigns
+## Offline evidence and remaining gate
 
-Windows CPython 3.13.3 and Node 24.13.1. Run standalone demo tests in
-separate processes with `python -I -S -B tools\restricted_demo\NAME.py`.
-Both whole-module runs used `-X utf8`, isolated temporary RSA_DATA,
-LOCALAPPDATA and temp directories, tests and checkout on sys.path, and
-unittest modules test_operator_pairing then test_stop_admission.
+26 December 2026, Windows CPython 3.13.3. Standalone runs with
+`python -I -S -B tools\restricted_demo\NAME.py` in separate processes.
 
-| Campaign | Untouched NZ-372 | NZ-374 |
-| --- | --- | --- |
-| Both whole modules | 59/62 | 62/62 |
-| test_run_demo | 9/9 | 9/9 |
-| test_boundary | 1/1 synthetic bind | 1/1 synthetic and native bind |
-| test_native | absent | 7/7 |
-| node --check static/ui.js, node tools/restricted_demo/test_ui.js, node tests/test_operator_pairing_ui.js | passed | passed |
+| Fixture | Observed |
+|---|---|
+| test_run_demo | 9/9 including wrong pin, dirty status, inherited override and occupied port |
+| test_native | 7/7 including owner, extra ACE, substitution, stale consent and guard races |
+| test_launch | 3/3 including mode separation, redirected streams, rehearsal response denied, failed recheck, unknown content preserved and locked simulated handoff |
+| test_boundary | 1/1 including synthetic authenticated STOP, persistence, Ctrl+C, close, recovery and console failure, restricted routes and monitored outbound denial |
+| test_operator_pairing and test_stop_admission | 62/62 with temporary data and UTF-8 |
+| node tools/restricted_demo/test_ui.js and node tests/test_operator_pairing_ui.js | both passed with mocked transport |
 
-An initial base invocation without UTF-8 also hit cp1250 decoding errors in
-P16 and P17. In the matched UTF-8 base campaign the only failures were
-inherited Pairing methods from `tests/test_stop_admission.py` expecting 202
-and receiving 403 because Pairing cleared the session.
+Real ephemeral IPv4 loopback bind only. Exclusive option 1, listening flag 0,
+second bind rejected with Winsock 10048. Lifecycle used a fake server and
+console. No product startup, product bind, live HTTP, browser, inference,
+credential or legacy profile access, VM, paid call, CI, merge or activation.
+No full suite. Checks are point-in-time and Python audit hooks are no OS
+sandbox. No protection against a hostile same-user process is asserted.
 
-* `test_h02_01_saturated_ordinary_authenticated_stop`
-* `test_h02_08_latch_does_not_wait_gate_storage_or_cancel`
-* `test_h02_14_ordinary_route_and_ordinary_stop_parser`
-
-AST comparison against the direct base found all 18 Pairing and 22 STOP
-test bodies unchanged. The 22 inherited executions remain. P13 uses the
-paired session on the reserved path. Invalid STOP remains denied.
-
-Native test bodies cover `test_owner_and_extra_ace` (real owner readback,
-synthetic wrong expected owner and real extra ACE at fixture creation),
-`test_root_not_fresh`, `test_replaced_root`, `test_stale_or_redirected`,
-`test_locked_during_consent`, `test_late_contents` and
-`test_guard_interleaving` (population after each real guard, no cache).
-No account, elevation or external ACL changes.
-
-`Boundary.test_isolated_session` exercises real acquisition with simulated
-consent. Its bind_fixture calls LocalServer.server_bind on IPv4 TCP sockets
-with the port constant temporarily set to zero then the allocated port.
-SO_EXCLUSIVEADDRUSE read back 1 on both, SO_ACCEPTCONN was 0 on the first,
-and the collision returned Winsock 10048. The first endpoint stayed intact.
-No listen, connect, remote transport or product port bind.
-
-The offline flag is armed before engine and provider imports. app.py skips
-browser startup in that mode. Fake requests exercise static/status, pairing,
-route denial and STOP with persistence reconciliation. Monitored provider,
-tool and outbound calls were zero. The UI fixture uses mocked fetch for
-pairing, status and STOP and computes ISA locally. The command's acquisition
-function also completed with a simulated console and no app or engine import.
-
-## Remaining gate
-
-Real interactive Windows console confirmation on the pinned checkout is
-unverified. Require a successful operator rehearsal with exact pin and fresh
-challenge, refusal of redirected input/output and clean empty-directory
-cleanup. The rehearsal exits before app import. Any launch integration needs
-separate review and authorization. No OS sandbox or protection against a
-hostile same-user process is claimed. Checks are point-in-time observations.
-
-No product launch, product HTTP, browser, inference, provider or credential
-access, existing app profile, VM, paid call, full suite, CI or merge.
-After both approvals, separately validate zero egress through pairing and
-ISA, authenticated STOP persistence and clean shutdown before qualification.
+Next step is independent SECURITY review of the pinned diff, consent, profile
+lifetime and offline boundary. Require clearance and fresh operator approval
+before any live validation. Acceptance then requires observed zero egress,
+exclusive loopback only, pairing, local ISA, persisted authenticated STOP,
+clean Ctrl+C exit, released port and preserved private profile.

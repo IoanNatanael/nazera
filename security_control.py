@@ -6,7 +6,7 @@ requests to the actual arguments and consume leases at the effect boundary.
 No implicit profile selection, model inference, or credential access.
 """
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict
 import hashlib
 import json
 import math
@@ -79,6 +79,20 @@ def _crossref_query(request):
 
 class SecurityDenied(RuntimeError):
     """Fixed diagnostic codes; never includes request data."""
+
+
+_SCANNER_ACTION="scanner_native_v1"
+_SCANNER_PREFIX="scanner:"
+
+
+def _scanner_reserved(owner=None,action=None):
+    return ((isinstance(owner,str) and str.startswith(owner,_SCANNER_PREFIX))
+            or (isinstance(action,str) and str.startswith(action,"scanner_")))
+
+
+def _deny_scanner(owner=None,action=None):
+    if _scanner_reserved(owner,action):
+        raise SecurityDenied("scanner_namespace_reserved")
 
 
 def _identifier(value):
@@ -441,6 +455,162 @@ def _validate_classic_receipt(r):
         raise SecurityDenied("classic_result_manifest")
 
 
+# NZ422 Slice A. Private offline fixture records only. No live ingress,
+# process, arbitrary callback or physical proof verifier exists.
+@dataclass(frozen=True,slots=True)
+class _ScannerApproval:
+    version:str
+    decision_id:str
+    operator_id:str
+    manifest_sha256:str
+    host_session_id:str
+    egress_evidence_sha256:str
+    policy_identity:str
+    expires_at_ms:int
+    purpose:str
+
+
+@dataclass(frozen=True,slots=True)
+class _ScannerFixture:
+    scope:str
+    database:str
+    root_identity:tuple
+    database_identity:tuple
+    host_session_id:str
+    egress_evidence_sha256:str
+    approved_at_ms:int
+
+
+@dataclass(frozen=True,slots=True)
+class _ScannerPlan:
+    fixture:_ScannerFixture
+    approval:_ScannerApproval
+    manifest:object
+    started_wall_ms:int
+    started_monotonic_ns:int
+
+
+@dataclass(frozen=True,slots=True)
+class _ScannerCleanup:
+    approval_sha256:str
+    manifest_sha256:str
+    egress_evidence_sha256:str
+    host_session_id:str
+    execution_id:str
+    binding_sha256:str
+    cleanup_evidence_sha256:str
+    report:object
+    exit_code:int|None
+    root_exit:bool|None
+    active_count:int|None
+    active_observed_before_close:bool|None
+    stdout_eof:bool|None
+    stderr_eof:bool|None
+    job_close:bool|None
+    input_readback:bool|None
+    manifest_readback:bool|None
+    host_readback:bool|None
+
+
+def _scanner_hex(value,n):
+    return _result_hex(value,n) and value!="0"*n
+
+
+def _scanner_digest(value):
+    return hashlib.sha256(_json(value).encode("ascii")).hexdigest()
+
+
+def _scanner_fixture_path(fixture):
+    # Private cooperating fixture boundary, NOT native OS isolation. No
+    # caller-selected live profile, no creation, no migration, no Windows.
+    import stat
+    if (type(fixture) is not _ScannerFixture or fixture.scope!="OFFLINE_SCANNER_FIXTURE"
+            or os.name!="posix" or type(fixture.database) is not str
+            or not _scanner_hex(fixture.host_session_id,32)
+            or not _scanner_hex(fixture.egress_evidence_sha256,64)
+            or not _integer(fixture.approved_at_ms,1,2**53)):
+        raise SecurityDenied("scanner_fixture_denied")
+    path=Path(fixture.database)
+    from security_state import anchor_path
+    def ident(p,directory):
+        q=p.lstat()
+        if (p.is_symlink() or p.resolve(strict=True)!=p or q.st_uid!=os.getuid()
+                or stat.S_IMODE(q.st_mode)&0o077
+                or not (stat.S_ISDIR(q.st_mode) if directory else stat.S_ISREG(q.st_mode) and q.st_nlink==1)):
+            raise SecurityDenied("scanner_fixture_denied")
+        return q.st_dev,q.st_ino,q.st_uid
+    try:
+        if (path.name!="studio.sqlite" or not path.parent.name.startswith("nz425-")
+                or ident(path.parent,True)!=fixture.root_identity
+                or ident(path,False)!=fixture.database_identity):
+            raise SecurityDenied("scanner_fixture_denied")
+        ident(anchor_path(path),False)
+    except (OSError,ValueError,TypeError):
+        raise SecurityDenied("scanner_fixture_denied") from None
+    return path
+
+
+def _scanner_approval_pin(approval):
+    if (type(approval) is not _ScannerApproval or approval.version!="scanner_approval_v1"
+            or approval.purpose!="synthetic_repo_only" or approval.policy_identity!=POLICY.identity
+            or not _scanner_hex(approval.decision_id,32) or not _scanner_hex(approval.operator_id,32)
+            or not _scanner_hex(approval.host_session_id,32)
+            or not _scanner_hex(approval.manifest_sha256,64)
+            or not _scanner_hex(approval.egress_evidence_sha256,64)
+            or not _integer(approval.expires_at_ms,1,2**53)):
+        raise SecurityDenied("scanner_approval_denied")
+    return _scanner_digest(asdict(approval))
+
+
+def _scanner_request(approval):
+    pin=_scanner_approval_pin(approval)
+    return ExecutionRequest.create(_SCANNER_PREFIX+pin,_SCANNER_ACTION,
+        {"version":_SCANNER_ACTION,"approval_sha256":pin,"manifest_sha256":approval.manifest_sha256,
+         "egress_evidence_sha256":approval.egress_evidence_sha256},destination="local",
+        references=(),data_class="LOCAL",calls=0,tokens=0,seconds=90)
+
+
+def _scanner_plan_validate(plan):
+    if type(plan) is not _ScannerPlan:raise SecurityDenied("scanner_fixture_denied")
+    path=_scanner_fixture_path(plan.fixture)
+    approval=plan.approval
+    pin=_scanner_approval_pin(approval)
+    # Exact NZ414 manifest parser/validator, not a caller digest or argv.
+    from tools import gitleaks_effective_rules as parser
+    try:
+        parser._manifest_check(plan.manifest)
+        if (len(json.dumps(asdict(plan.manifest),sort_keys=True,ensure_ascii=True,allow_nan=False,separators=(",",":")).encode("ascii"))>128*1024
+                or plan.manifest.manifest_sha256!=approval.manifest_sha256):
+            raise SecurityDenied("scanner_manifest_denied")
+    except (ValueError,TypeError,AttributeError,RecursionError):
+        raise SecurityDenied("scanner_manifest_denied") from None
+    f=plan.fixture
+    if (f.host_session_id!=approval.host_session_id
+            or f.egress_evidence_sha256!=approval.egress_evidence_sha256
+            or not _integer(plan.started_wall_ms,f.approved_at_ms,f.approved_at_ms+120000)
+            or not _integer(plan.started_monotonic_ns,0,2**63-90000000001)
+            or not plan.started_wall_ms+90000<approval.expires_at_ms<=f.approved_at_ms+120000):
+        raise SecurityDenied("scanner_approval_denied")
+    return path,_scanner_request(approval),pin
+
+
+def _scanner_manifest_identity(plan):
+    return _scanner_digest({"domain":"scanner_manifest_v1","manifest_sha256":plan.approval.manifest_sha256})
+
+
+def _scanner_plan_identity(plan):
+    # Bind original absolute deadline and private fixture identity once, at
+    # reservation. No raw path, manifest, evidence or approval persisted.
+    return _scanner_digest({"domain":"scanner_plan_v1","approval_sha256":_scanner_approval_pin(plan.approval),
+        "fixture_sha256":_scanner_digest({**asdict(plan.fixture),"root_identity":list(plan.fixture.root_identity),"database_identity":list(plan.fixture.database_identity)}),
+        "started_wall_ms":plan.started_wall_ms,"started_monotonic_ns":plan.started_monotonic_ns})
+
+
+def _scanner_grant(plan):
+    return MissionGrant(_scanner_request(plan.approval).mission_id,frozenset({_SCANNER_ACTION}),
+        frozenset({"local"}),1,0,0,90,plan.approval.expires_at_ms/1000,frozenset())
+
+
 class SecurityControl:
     """SQLite ledger. Creation is explicit; opening an absent ledger fails closed.
 
@@ -555,6 +725,7 @@ class SecurityControl:
         return row
 
     def grant_exists(self, mission_id):
+        _deny_scanner(mission_id)
         with self._tx() as db:
             self._policy(db)
             row = db.execute("SELECT revoked,policy FROM grants WHERE mission=?", (mission_id,)).fetchone()
@@ -566,6 +737,7 @@ class SecurityControl:
 
     def acquire_activity(self, owner, kind):
         """Exclusive host slot. No Learning Engine is started by this method."""
+        _deny_scanner(owner)
         if not _identifier(owner) or kind not in ("autonomous", "classic", "shadow", "operator"):
             raise SecurityDenied("invalid_activity")
         with self._tx() as db:
@@ -575,6 +747,7 @@ class SecurityControl:
             db.execute("INSERT INTO execution_activity VALUES(1,?,?)", (owner,kind))
 
     def release_activity(self, owner):
+        _deny_scanner(owner)
         with self._tx() as db:
             self._policy(db, allow_stopped=True)
             row = db.execute("SELECT owner FROM execution_activity").fetchone()
@@ -599,6 +772,10 @@ class SecurityControl:
 
     def register_grant(self, grant):
         """Trusted operator/application entry point, never a model action."""
+        if type(grant) is MissionGrant:
+            _deny_scanner(grant.mission_id)
+            if type(grant.capabilities) is frozenset:
+                for cap in grant.capabilities:_deny_scanner(action=cap)
         now = self._now()
         if (type(grant) is not MissionGrant or not _identifier(grant.mission_id)
                 or grant.policy_version != POLICY.version
@@ -613,15 +790,19 @@ class SecurityControl:
             raise SecurityDenied("invalid_grant")
         with self._tx() as db:
             self._policy(db)
-            if db.execute("SELECT 1 FROM grants WHERE mission=?", (grant.mission_id,)).fetchone():
-                raise SecurityDenied("grant_exists")
-            db.execute("INSERT INTO grants(mission,policy,revoked,capabilities,routes,cloud_data,actions,calls,tokens,seconds,deadline) VALUES(?,?,0,?,?,?,?,?,?,?,?)", (
-                grant.mission_id, POLICY.identity, _json(sorted(grant.capabilities)),
-                _json(sorted(grant.routes)), _json(sorted(grant.cloud_data)),
-                grant.actions, grant.calls, grant.tokens, grant.seconds, grant.deadline,
-            ))
+            self._insert_grant(db,grant)
+
+    def _insert_grant(self,db,grant):
+        if db.execute("SELECT 1 FROM grants WHERE mission=?", (grant.mission_id,)).fetchone():
+            raise SecurityDenied("grant_exists")
+        db.execute("INSERT INTO grants(mission,policy,revoked,capabilities,routes,cloud_data,actions,calls,tokens,seconds,deadline) VALUES(?,?,0,?,?,?,?,?,?,?,?)", (
+            grant.mission_id, POLICY.identity, _json(sorted(grant.capabilities)),
+            _json(sorted(grant.routes)), _json(sorted(grant.cloud_data)),
+            grant.actions, grant.calls, grant.tokens, grant.seconds, grant.deadline,
+        ))
 
     def _crossref_rows(self, db, mission):
+        _deny_scanner(mission)
         grant=db.execute("SELECT * FROM grants WHERE mission=?",(mission,)).fetchone()
         if (grant is None or grant["revoked"] or grant["policy"]!=POLICY.identity
                 or self._now()>=grant["deadline"]):
@@ -709,6 +890,7 @@ class SecurityControl:
     def _check(self, db, request, *, check_budget=True):
         if type(request) is not ExecutionRequest:
             raise SecurityDenied("invalid_request")
+        _deny_scanner(request.mission_id,request.action)
         request.validate()
         self._policy(db)
         now = self._now()
@@ -743,30 +925,33 @@ class SecurityControl:
                     (edge['predecessor'],edge['successor'])).fetchone()
                 if any(a+b>p['limits'][key] for a,b,key in zip(used,(1,request.calls,request.tokens,request.seconds),('actions','calls','tokens','seconds'))):
                     raise SecurityDenied('classic_revision_budget')
-        if check_budget:
-            # Expired reservations never reached dispatch; safe to revoke.
-            db.execute("UPDATE executions SET state='revoked' WHERE state='reserved' AND expiry<=?", (now,))
-            replay_states=("reserved","started","cancel_requested","uncertain")
-            if request.action in MODEL_CALLS | EXTERNAL:
-                replay_states+=("succeeded",)
-            placeholders=",".join("?" for _ in replay_states)
-            if db.execute("SELECT 1 FROM executions WHERE mission=? AND fingerprint=? AND state IN ("+placeholders+")",
-                          (request.mission_id,request.fingerprint,*replay_states)).fetchone():
-                raise SecurityDenied("replay_or_inflight")
-            used = db.execute(
-                "SELECT COUNT(*),COALESCE(SUM(calls),0),COALESCE(SUM(tokens),0) "
-                "FROM executions WHERE mission=? AND state!='revoked'", (request.mission_id,)).fetchone()
-            # Wall-clock budget is a deadline and per-operation ceiling, not
-            # the sum of maximum timeouts of sequential operations.
-            for current, needed, limit in zip(used, (1,request.calls,request.tokens),
-                                               (grant["actions"],grant["calls"],grant["tokens"])):
-                if current + needed > limit:
-                    raise SecurityDenied("budget_exhausted")
+        if check_budget:self._check_budget(db,request,grant,now)
         return grant
+
+    def _check_budget(self,db,request,grant,now):
+        # Expired reservations never reached dispatch; safe to revoke.
+        db.execute("UPDATE executions SET state='revoked' WHERE state='reserved' AND expiry<=?", (now,))
+        replay_states=("reserved","started","cancel_requested","uncertain")
+        if request.action in MODEL_CALLS | EXTERNAL:
+            replay_states+=("succeeded",)
+        placeholders=",".join("?" for _ in replay_states)
+        if db.execute("SELECT 1 FROM executions WHERE mission=? AND fingerprint=? AND state IN ("+placeholders+")",
+                      (request.mission_id,request.fingerprint,*replay_states)).fetchone():
+            raise SecurityDenied("replay_or_inflight")
+        used = db.execute(
+            "SELECT COUNT(*),COALESCE(SUM(calls),0),COALESCE(SUM(tokens),0) "
+            "FROM executions WHERE mission=? AND state!='revoked'", (request.mission_id,)).fetchone()
+        # Wall-clock budget is a deadline and per-operation ceiling, not
+        # the sum of maximum timeouts of sequential operations.
+        for current, needed, limit in zip(used, (1,request.calls,request.tokens),
+                                           (grant["actions"],grant["calls"],grant["tokens"])):
+            if current + needed > limit:
+                raise SecurityDenied("budget_exhausted")
 
     def authorize(self, request):
         """Informational only. reserve() repeats every check atomically."""
         try:
+            if type(request) is ExecutionRequest:_deny_scanner(request.mission_id,request.action)
             with self._tx() as db:
                 grant = self._check(db, request)
                 return AuthorizationDecision("ALLOW", "authorized", POLICY.identity,
@@ -777,62 +962,78 @@ class SecurityControl:
             return AuthorizationDecision("DENY", "policy_unavailable", POLICY.identity)
 
     def reserve(self, request, *, ttl=MAX_LEASE_SECONDS):
+        if type(request) is ExecutionRequest:_deny_scanner(request.mission_id,request.action)
         if not _integer(ttl, 1, MAX_LEASE_SECONDS):
             raise SecurityDenied("invalid_lease_ttl")
         with self._tx() as db:
             grant = self._check(db, request)
-            ident = uuid.uuid4().hex
-            expiry = min(self._now()+ttl, grant["deadline"]-request.seconds)
-            if expiry <= self._now():
-                raise SecurityDenied("deadline")
-            if request.destination=="crossref":
-                rows,approval=self._crossref_check(db,request.mission_id,_crossref_query(request))
-                approval["execution_id"]=ident
-                self._write_crossref(db,request.mission_id,rows)
-            cle_budget.reserve_execution(db,ident,request,self._now())
-            db.execute("INSERT INTO executions(id,mission,policy,fingerprint,binding,action,destination,calls,tokens,seconds,expiry,state) "
-                       "VALUES(?,?,?,?,?,?,?,?,?,?,?,'reserved')",
-                       (ident,request.mission_id,POLICY.identity,request.fingerprint,request.binding,
-                        request.action,request.destination,request.calls,request.tokens,request.seconds,expiry))
-            return ExecutionLease(ident, request.mission_id, request.binding, expiry)
+            return self._reserve_checked(db,request,grant,ttl)
+
+    def _reserve_checked(self,db,request,grant,ttl):
+        ident = uuid.uuid4().hex
+        expiry = min(self._now()+ttl, grant["deadline"]-request.seconds)
+        if expiry <= self._now():
+            raise SecurityDenied("deadline")
+        if request.destination=="crossref":
+            rows,approval=self._crossref_check(db,request.mission_id,_crossref_query(request))
+            approval["execution_id"]=ident
+            self._write_crossref(db,request.mission_id,rows)
+        cle_budget.reserve_execution(db,ident,request,self._now())
+        db.execute("INSERT INTO executions(id,mission,policy,fingerprint,binding,action,destination,calls,tokens,seconds,expiry,state) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,'reserved')",
+                   (ident,request.mission_id,POLICY.identity,request.fingerprint,request.binding,
+                    request.action,request.destination,request.calls,request.tokens,request.seconds,expiry))
+        return ExecutionLease(ident, request.mission_id, request.binding, expiry)
 
     def dispatch(self, lease, request):
         """Consume once, at the actual effect boundary, using the actual request."""
         if type(lease) is not ExecutionLease:
             raise SecurityDenied("lease_required")
+        _deny_scanner(lease.mission_id)
+        if type(request) is ExecutionRequest:_deny_scanner(request.mission_id,request.action)
         with self._tx() as db:
             self._check(db, request, check_budget=False)
-            row = db.execute("SELECT * FROM executions WHERE id=?", (lease.execution_id,)).fetchone()
-            if (row is None or row["state"] != "reserved" or row["policy"] != POLICY.identity
-                    or row["mission"] != request.mission_id or row["mission"] != lease.mission_id
-                    or row["binding"] != request.binding or row["binding"] != lease.binding
-                    or row["expiry"] != lease.expires_at or row["expiry"] <= self._now()):
-                raise SecurityDenied("invalid_or_consumed_lease")
-            if request.destination=="crossref":
-                self._crossref_check(db,request.mission_id,_crossref_query(request),lease.execution_id)
-            cle_budget.check_execution(db,lease.execution_id,request,self._now())
-            db.execute("UPDATE executions SET state='started',operation_deadline=? WHERE id=?",
-                       (self._now()+request.seconds,lease.execution_id))
-            return lease.execution_id
+            return self._dispatch_checked(db,lease,request)
+
+    def _dispatch_checked(self,db,lease,request):
+        row = db.execute("SELECT * FROM executions WHERE id=?", (lease.execution_id,)).fetchone()
+        if (row is None or row["state"] != "reserved" or row["policy"] != POLICY.identity
+                or row["mission"] != request.mission_id or row["mission"] != lease.mission_id
+                or row["binding"] != request.binding or row["binding"] != lease.binding
+                or row["expiry"] != lease.expires_at or row["expiry"] <= self._now()):
+            raise SecurityDenied("invalid_or_consumed_lease")
+        if request.destination=="crossref":
+            self._crossref_check(db,request.mission_id,_crossref_query(request),lease.execution_id)
+        cle_budget.check_execution(db,lease.execution_id,request,self._now())
+        db.execute("UPDATE executions SET state='started',operation_deadline=? WHERE id=?",
+                   (self._now()+request.seconds,lease.execution_id))
+        return lease.execution_id
 
     def check_running(self, execution_id, mission_id, *, binding=None):
         """Recheck the live grant immediately before each subsidiary launch."""
+        _deny_scanner(mission_id)
         with self._tx() as db:
-            self._policy(db)
-            row = db.execute("SELECT e.state,e.mission,e.binding,e.operation_deadline,g.revoked,g.deadline,g.policy "
-                             "FROM executions e JOIN grants g ON e.mission=g.mission WHERE e.id=?",
-                             (execution_id,)).fetchone()
-            if (row is None or row["mission"] != mission_id or row["state"] != "started"
-                    or row["revoked"] or row["policy"] != POLICY.identity
-                    or (binding is not None and row["binding"]!=binding)
-                    or row["operation_deadline"] is None
-                    or self._now() >= min(row["deadline"],row["operation_deadline"])):
-                raise SecurityDenied("execution_inactive")
-            cle_budget.check_running_execution(db,execution_id,mission_id,self._now())
-            return True
+            row=db.execute("SELECT mission,action FROM executions WHERE id=?",(execution_id,)).fetchone()
+            if row is not None:_deny_scanner(row[0],row[1])
+            return self._check_running_checked(db,execution_id,mission_id,binding)
+
+    def _check_running_checked(self,db,execution_id,mission_id,binding):
+        self._policy(db)
+        row = db.execute("SELECT e.state,e.mission,e.binding,e.operation_deadline,g.revoked,g.deadline,g.policy "
+                         "FROM executions e JOIN grants g ON e.mission=g.mission WHERE e.id=?",
+                         (execution_id,)).fetchone()
+        if (row is None or row["mission"] != mission_id or row["state"] != "started"
+                or row["revoked"] or row["policy"] != POLICY.identity
+                or (binding is not None and row["binding"]!=binding)
+                or row["operation_deadline"] is None
+                or self._now() >= min(row["deadline"],row["operation_deadline"])):
+            raise SecurityDenied("execution_inactive")
+        cle_budget.check_running_execution(db,execution_id,mission_id,self._now())
+        return True
 
     def bind_effect(self, execution_id, mission_id, destination, effect, identity=None):
         """One irreversible network effect per execution; stores only a digest."""
+        _deny_scanner(mission_id)
         binding=hashlib.sha256(_json(effect).encode("ascii")).hexdigest()
         identity=hashlib.sha256(_json(effect if identity is None else identity).encode("ascii")).hexdigest()
         with self._tx() as db:
@@ -840,6 +1041,7 @@ class SecurityControl:
             row=db.execute("SELECT e.*,g.revoked,g.deadline AS mission_deadline,g.policy AS grant_policy "
                            "FROM executions e JOIN grants g ON e.mission=g.mission WHERE e.id=?",(execution_id,)).fetchone()
             slot=db.execute("SELECT owner FROM execution_activity").fetchone()
+            if row is not None:_deny_scanner(row["mission"],row["action"])
             if (row is None or slot is None or slot[0]!=mission_id or row["mission"]!=mission_id
                     or row["state"]!="started" or row["revoked"] or row["grant_policy"]!=POLICY.identity
                     or row["destination"]!=destination or row["effect_binding"] is not None
@@ -864,15 +1066,18 @@ class SecurityControl:
         binding=hashlib.sha256(_json(effect).encode('ascii')).hexdigest()
         with self._tx() as db:
             self._policy(db)
-            row=db.execute('SELECT effect_binding FROM executions WHERE id=?',(execution_id,)).fetchone()
+            row=db.execute('SELECT effect_binding,mission,action FROM executions WHERE id=?',(execution_id,)).fetchone()
+            if row is not None:_deny_scanner(row[1],row[2])
             if row is None or row[0]!=binding:raise SecurityDenied('effect_binding_mismatch')
 
     def record_quota(self, execution_id, mission_id, receipt):
+        _deny_scanner(mission_id)
         if not _identifier(receipt):
             raise SecurityDenied("invalid_quota_receipt")
         with self._tx() as db:
             self._policy(db)
-            row=db.execute("SELECT mission,state,effect_binding,quota_receipt,transport_started FROM executions WHERE id=?",(execution_id,)).fetchone()
+            row=db.execute("SELECT mission,state,effect_binding,quota_receipt,transport_started,action FROM executions WHERE id=?",(execution_id,)).fetchone()
+            if row is not None:_deny_scanner(row["mission"],row["action"])
             if (row is None or row["mission"]!=mission_id or row["state"]!="started"
                     or row["effect_binding"] is None or row["quota_receipt"] is not None or row["transport_started"]):
                 raise SecurityDenied("quota_binding_denied")
@@ -881,17 +1086,20 @@ class SecurityControl:
     def quota_receipt(self,execution_id):
         with self._tx() as db:
             self._policy(db)
-            row=db.execute('SELECT quota_receipt FROM executions WHERE id=?',(execution_id,)).fetchone()
+            row=db.execute('SELECT quota_receipt,mission,action FROM executions WHERE id=?',(execution_id,)).fetchone()
+            if row is not None:_deny_scanner(row[1],row[2])
             if row is None:raise SecurityDenied('quota_binding_denied')
             return row[0]
 
     def begin_transport(self, execution_id, mission_id, destination, quota_required, *, crossref_query=None):
         """One irreversible transport claim. Called under LAUNCH_GATE at first send."""
+        _deny_scanner(mission_id)
         with self._tx() as db:
             self._policy(db)
             row=db.execute("SELECT e.*,g.revoked,g.deadline AS mission_deadline,g.policy AS grant_policy "
                            "FROM executions e JOIN grants g ON e.mission=g.mission WHERE e.id=?",(execution_id,)).fetchone()
             slot=db.execute("SELECT owner FROM execution_activity").fetchone()
+            if row is not None:_deny_scanner(row["mission"],row["action"])
             if (row is None or slot is None or slot[0]!=mission_id or row["mission"]!=mission_id
                     or row["state"]!="started" or row["revoked"] or row["grant_policy"]!=POLICY.identity
                     or row["destination"]!=destination or row["effect_binding"] is None or row["transport_started"]
@@ -933,17 +1141,22 @@ class SecurityControl:
             raise SecurityDenied("invalid_outcome")
         with self._tx() as db:
             self._policy(db, allow_stopped=True)
-            row = db.execute("SELECT state,calls,tokens FROM executions WHERE id=?", (execution_id,)).fetchone()
-            if row is None or row["state"] not in ACTIVE:
-                raise SecurityDenied("invalid_execution_state")
-            state = outcome.state
-            if (not outcome.cleanup_verified or outcome.effects_uncertain
-                    or row["state"] == "cancel_requested"
-                    or outcome.observed_calls > row["calls"] or outcome.observed_tokens > row["tokens"]):
-                state = "uncertain"
-            db.execute("UPDATE executions SET state=?,cleanup=?,observed_calls=?,observed_tokens=? WHERE id=?",
-                       (state,int(outcome.cleanup_verified),outcome.observed_calls,outcome.observed_tokens,execution_id))
-            return state
+            row=db.execute("SELECT mission,action FROM executions WHERE id=?",(execution_id,)).fetchone()
+            if row is not None:_deny_scanner(row[0],row[1])
+            return self._finalize_checked(db,execution_id,outcome)
+
+    def _finalize_checked(self,db,execution_id,outcome):
+        row = db.execute("SELECT state,calls,tokens FROM executions WHERE id=?", (execution_id,)).fetchone()
+        if row is None or row["state"] not in ACTIVE:
+            raise SecurityDenied("invalid_execution_state")
+        state = outcome.state
+        if (not outcome.cleanup_verified or outcome.effects_uncertain
+                or row["state"] == "cancel_requested"
+                or outcome.observed_calls > row["calls"] or outcome.observed_tokens > row["tokens"]):
+            state = "uncertain"
+        db.execute("UPDATE executions SET state=?,cleanup=?,observed_calls=?,observed_tokens=? WHERE id=?",
+                   (state,int(outcome.cleanup_verified),outcome.observed_calls,outcome.observed_tokens,execution_id))
+        return state
 
     def revoke_mission(self, mission_id):
         with LAUNCH_GATE,self._tx() as db:
@@ -973,6 +1186,219 @@ class SecurityControl:
             db.execute("UPDATE executions SET state='uncertain',cleanup=0 WHERE state IN ('started','cancel_requested')")
             cle_budget.recover(db)
             db.execute("DELETE FROM execution_activity")
+
+    def _scanner_catalog(self,db):
+        # Exact isolated fixture variant, optional actual common CLE envelope.
+        # No DDL, migrations, optional revision/active/unknown relations.
+        rows=db.execute("SELECT type,name,tbl_name,sql FROM sqlite_schema LIMIT 80").fetchall()
+        tables={r[1]:r[3] for r in rows if r[0]=="table"}
+        expected={"missions":"CREATE TABLE missions (id TEXT PRIMARY KEY, payload TEXT NOT NULL)"}
+        explicit={}
+        for stmt in _SCHEMA.split(";"):
+            sql=stmt.strip()
+            if sql:
+                _,kind,name,*_=sql.split()
+                (expected if kind=="TABLE" else explicit)[name]=sql
+        if set(tables)&set(cle_budget.TABLES):
+            for sql in cle_budget.SCHEMA:expected[sql.split()[2]]=sql
+        if tables!=expected or len(rows)>=80 or any(r[0] not in ("table","index") for r in rows):
+            raise SecurityDenied("scanner_schema_denied")
+        indexes={r[1]:r[3] for r in rows if r[0]=="index" and r[3] is not None}
+        if indexes!=explicit or any(r[0]=="index" and r[3] is None
+                                  and (not r[1].startswith("sqlite_autoindex_") or r[2] not in tables)
+                                  for r in rows):
+            raise SecurityDenied("scanner_schema_denied")
+
+    def _scanner_joined(self,db,plan,*,write):
+        from security_state import HostConnection
+        path,request,_=_scanner_plan_validate(plan)
+        if (self._connection is not db or type(db) is not HostConnection
+                or db.host_path!=path or not db.in_transaction or not db._checked
+                or db._before is None or db.execute("PRAGMA query_only").fetchone()[0]!=int(not write)):
+            raise SecurityDenied("scanner_fixture_denied")
+        self._scanner_catalog(db)
+        return request
+
+    def _scanner_time(self,plan,monotonic_ns,*,full=False):
+        now=self._now()
+        if (not _integer(monotonic_ns,plan.started_monotonic_ns,plan.started_monotonic_ns+90000000000-1)
+                or not plan.started_wall_ms/1000<=now<min((plan.started_wall_ms+90000)/1000,plan.approval.expires_at_ms/1000)
+                or full and now+90>=plan.approval.expires_at_ms/1000):
+            raise SecurityDenied("scanner_deadline")
+        return now
+
+    def _scanner_exact_grant(self,db,plan,*,allow_revoked=False):
+        expected=_scanner_grant(plan)
+        row=db.execute("SELECT * FROM grants WHERE mission=?",(expected.mission_id,)).fetchone()
+        if (row is None or row["policy"]!=POLICY.identity or row["revoked"] not in ((0,1) if allow_revoked else (0,))
+                or row["capabilities"]!=_json([_SCANNER_ACTION]) or row["routes"]!=_json(["local"])
+                or row["cloud_data"]!=_json([]) or row["crossref_approvals"]!="[]"
+                or tuple(row[k] for k in ("actions","calls","tokens","seconds","deadline"))!=(1,0,0,90,expected.deadline)):
+            raise SecurityDenied("scanner_grant_denied")
+        return row
+
+    def _scanner_slot(self,db,owner):
+        slot=db.execute("SELECT owner,kind FROM execution_activity").fetchall()
+        if [tuple(r) for r in slot]!=[(owner,"operator")]:
+            raise SecurityDenied("scanner_activity_denied")
+
+    def _scanner_row(self,db,plan,lease,*,allow_revoked=False,require_slot=True):
+        expected=_scanner_request(plan.approval)
+        if (type(lease) is not ExecutionLease or lease.mission_id!=expected.mission_id
+                or lease.binding!=expected.binding or not _scanner_hex(lease.execution_id,32)):
+            raise SecurityDenied("scanner_lease_denied")
+        grant=self._scanner_exact_grant(db,plan,allow_revoked=allow_revoked)
+        row=db.execute("SELECT * FROM executions WHERE id=?",(lease.execution_id,)).fetchone()
+        if (row is None or row["mission"]!=expected.mission_id or row["policy"]!=POLICY.identity
+                or row["action"]!=_SCANNER_ACTION or row["destination"]!="local"
+                or row["fingerprint"]!=expected.fingerprint or row["binding"]!=expected.binding
+                or tuple(row[k] for k in ("calls","tokens","seconds"))!=(0,0,90)
+                or row["expiry"]!=lease.expires_at or row["effect_identity"]!=_scanner_manifest_identity(plan)
+                or row["effect_binding"]!=_scanner_plan_identity(plan)
+                or row["quota_receipt"] is not None or row["transport_started"]!=0
+                or db.execute("SELECT COUNT(*) FROM executions WHERE mission=?",(expected.mission_id,)).fetchone()[0]!=1):
+            raise SecurityDenied("scanner_lease_denied")
+        if require_slot:self._scanner_slot(db,expected.mission_id)
+        return row,grant
+
+    def _scanner_admit_fixture(self,plan,monotonic_ns):
+        """Joined transaction only; owning fixture wrapper must commit/readback.
+        No generic capability membership exception or callback."""
+        if self._connection is None:raise SecurityDenied("scanner_fixture_denied")
+        with self._tx() as db:
+            request=self._scanner_joined(db,plan,write=True)
+            self._policy(db)
+            now=self._scanner_time(plan,monotonic_ns,full=True)
+            if db.execute("SELECT 1 FROM grants WHERE mission=?",(request.mission_id,)).fetchone():
+                raise SecurityDenied("scanner_approval_consumed")
+            if db.execute("SELECT 1 FROM execution_activity LIMIT 1").fetchone():
+                raise SecurityDenied("activity_busy")
+            if db.execute("SELECT 1 FROM executions WHERE (substr(mission,1,8)='scanner:' OR action=?) "
+                          "AND state IN ('reserved','started','cancel_requested','uncertain') LIMIT 1",(_SCANNER_ACTION,)).fetchone():
+                raise SecurityDenied("scanner_unresolved")
+            from security_state import revision_for
+            if revision_for(db,request.mission_id):raise SecurityDenied("scanner_revision_denied")
+            tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "missions" not in tables:raise SecurityDenied("scanner_schema_denied")
+            for table in ("missions","agent_missions"):
+                if table in tables:
+                    for raw, in db.execute("SELECT payload FROM "+table):
+                        if json.loads(raw)["status"] in ("running","planning"):raise SecurityDenied("activity_busy")
+            self._insert_grant(db,_scanner_grant(plan))
+            db.execute("INSERT INTO execution_activity VALUES(1,?,?)",(request.mission_id,"operator"))
+            grant=self._scanner_exact_grant(db,plan)
+            self._scanner_slot(db,request.mission_id)
+            self._check_budget(db,request,grant,now)
+            lease=self._reserve_checked(db,request,grant,MAX_LEASE_SECONDS)
+            db.execute("UPDATE executions SET effect_identity=?,effect_binding=? WHERE id=?",
+                (_scanner_manifest_identity(plan),_scanner_plan_identity(plan),lease.execution_id))
+            self._scanner_row(db,plan,lease)
+            return lease
+
+    def _scanner_dispatch_fixture(self,plan,lease,request,monotonic_ns):
+        if self._connection is None:raise SecurityDenied("scanner_fixture_denied")
+        with self._tx() as db:
+            expected=self._scanner_joined(db,plan,write=True)
+            self._policy(db);self._scanner_time(plan,monotonic_ns,full=True)
+            if type(request) is not ExecutionRequest or request!=expected:
+                raise SecurityDenied("scanner_request_denied")
+            self._scanner_row(db,plan,lease)
+            execution_id=self._dispatch_checked(db,lease,request)
+            # Charge stays 90000ms. Unlike generic dispatch, scanner work
+            # cannot restart the overall deadline; only shorten ceilings.
+            deadline=min((plan.started_wall_ms+90000)/1000,plan.approval.expires_at_ms/1000)
+            db.execute("UPDATE executions SET operation_deadline=min(operation_deadline,?) WHERE id=?",
+                       (deadline,execution_id))
+            if cle_budget.installed(db):
+                db.execute("UPDATE cle_charge SET deadline=min(deadline,?) WHERE id=?",(deadline,execution_id))
+            return execution_id
+
+    def _scanner_recheck_fixture(self,plan,lease,request,monotonic_ns):
+        if self._connection is None:raise SecurityDenied("scanner_fixture_denied")
+        with self._tx() as db:
+            expected=self._scanner_joined(db,plan,write=False)
+            self._policy(db);self._scanner_time(plan,monotonic_ns)
+            if type(request) is not ExecutionRequest or request!=expected:
+                raise SecurityDenied("scanner_request_denied")
+            self._scanner_row(db,plan,lease)
+            return self._check_running_checked(db,lease.execution_id,expected.mission_id,expected.binding)
+
+    def _scanner_terminal_fixture(self,plan,lease,cleanup,monotonic_ns,*,stopped):
+        if self._connection is None:raise SecurityDenied("scanner_fixture_denied")
+        with self._tx() as db:
+            request=self._scanner_joined(db,plan,write=True)
+            policy=self._policy(db,allow_stopped=True)
+            row,grant=self._scanner_row(db,plan,lease,allow_revoked=True)
+            if row["state"] not in ACTIVE:raise SecurityDenied("invalid_execution_state")
+            # A missing or malformed observation is uncertain. A known
+            # mismatched identity cannot finalize another execution.
+            known=type(cleanup) is _ScannerCleanup
+            if known and (cleanup.approval_sha256!=_scanner_approval_pin(plan.approval)
+                or cleanup.manifest_sha256!=plan.approval.manifest_sha256
+                or cleanup.egress_evidence_sha256!=plan.approval.egress_evidence_sha256
+                or cleanup.host_session_id!=plan.approval.host_session_id
+                or cleanup.execution_id!=lease.execution_id or cleanup.binding_sha256!=request.binding):
+                raise SecurityDenied("scanner_cleanup_binding")
+            idle=(known and _scanner_hex(cleanup.cleanup_evidence_sha256,64)
+                and cleanup.root_exit is True and type(cleanup.active_count) is int and cleanup.active_count==0
+                and all(x is True for x in (cleanup.active_observed_before_close,cleanup.stdout_eof,
+                                           cleanup.stderr_eof,cleanup.job_close)))
+            positive=False
+            if idle and all(x is True for x in (cleanup.input_readback,cleanup.manifest_readback,cleanup.host_readback)):
+                from tools import gitleaks_effective_rules as parser
+                report=cleanup.report
+                expected=tuple(parser.FindingEvidence(
+                    parser.digest(list(parser._identity_key(f)))[:32],f.rule_id)
+                    for f in plan.manifest.fixture.findings)
+                positive=(type(report) is parser.ReportEvidence and report.status=="SYNTHETIC_MATCH"
+                    and report.reason=="SYNTHETIC_MATCH" and report.parser_match is True
+                    and report.operational_authority is False and report.real_execution_verified is False
+                    and type(report.finding_count) is int and report.finding_count==len(expected)
+                    and report.rule_inventory_sha256==parser.RULE_ID_SHA256 and report.findings==expected
+                    and type(cleanup.exit_code) is int and cleanup.exit_code==(42 if expected else 0))
+            try:
+                now=self._scanner_time(plan,monotonic_ns)
+                timely=row["operation_deadline"] is not None and now<row["operation_deadline"]
+            except SecurityDenied:timely=False
+            success=(positive and timely and stopped is False and not policy["stopped"]
+                     and not grant["revoked"] and row["state"]=="started")
+            outcome=ExecutionOutcome("succeeded" if success else "uncertain",idle,not success)
+            state=self._finalize_checked(db,lease.execution_id,outcome)
+            db.execute("UPDATE grants SET revoked=1 WHERE mission=?",(request.mission_id,))
+            if idle:
+                self._scanner_slot(db,request.mission_id)
+                db.execute("DELETE FROM execution_activity WHERE owner=? AND kind='operator'",(request.mission_id,))
+            return state,idle
+
+    def _scanner_uncertain_before_commit(self,plan,lease):
+        if self._connection is None:raise SecurityDenied("scanner_fixture_denied")
+        with self._tx() as db:
+            self._scanner_joined(db,plan,write=True)
+            row,grant=self._scanner_row(db,plan,lease,allow_revoked=True,require_slot=False)
+            if row["state"]!="succeeded" or grant["revoked"]!=1 or row["cleanup"]!=1:
+                raise SecurityDenied("scanner_readback_unconfirmed")
+            db.execute("UPDATE executions SET state='uncertain' WHERE id=?",(lease.execution_id,))
+
+    def _scanner_readback_fixture(self,plan,lease,state,cleanup=None):
+        if self._connection is None:raise SecurityDenied("scanner_fixture_denied")
+        with self._tx() as db:
+            self._scanner_joined(db,plan,write=False)
+            self._policy(db,allow_stopped=True)
+            terminal=state in ("succeeded","uncertain")
+            row,grant=self._scanner_row(db,plan,lease,allow_revoked=terminal,require_slot=not terminal or not cleanup)
+            if (row["state"]!=state or (terminal and (grant["revoked"]!=1 or row["cleanup"]!=int(cleanup)))
+                    or (not terminal and grant["revoked"]!=0)):
+                raise SecurityDenied("scanner_readback_unconfirmed")
+            if terminal:
+                if row["observed_calls"]!=0 or row["observed_tokens"]!=0:raise SecurityDenied("scanner_readback_unconfirmed")
+            else:
+                deadline=min((plan.started_wall_ms+90000)/1000,plan.approval.expires_at_ms/1000)
+                if (row["cleanup"] is not None or row["observed_calls"] is not None or row["observed_tokens"] is not None
+                    or row["operation_deadline"]!=(None if state=="reserved" else deadline)):
+                    raise SecurityDenied("scanner_readback_unconfirmed")
+            if terminal and cleanup and db.execute("SELECT 1 FROM execution_activity WHERE owner=?",(lease.mission_id,)).fetchone():
+                raise SecurityDenied("scanner_readback_unconfirmed")
+            return True
 
     def _result_host_transaction(self, db):
         from security_state import HostConnection, RELATED

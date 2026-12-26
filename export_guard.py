@@ -6,6 +6,7 @@ of approved artifacts by refusing export instead of silently rewriting them.
 import base64
 import json
 import os
+from restricted_policy import OFFLINE_DEMO
 from urllib.parse import quote
 
 _SESSION_SECRETS=set()
@@ -20,16 +21,25 @@ def known_secrets():
     values=[g.KEY,*xp.SESSION.values(),*_SESSION_SECRETS]
     # Gemini restore reports an unreadable DPAPI record as a warning. A
     # scanner must not interpret that warning as absence of credentials.
-    import credentials
-    stored=credentials.load()
-    if stored is not None:values.append(stored[0])
+    if OFFLINE_DEMO:
+        # Refuse even empty stores or dangling links. Never open a registry.
+        from storage_paths import user_data_root
+        for name in ('gemini.json','providers'):
+            try:(user_data_root()/name).lstat()
+            except FileNotFoundError:continue
+            raise PermissionError('Unexpected offline credential store')
+    else:
+        import credentials
+        stored=credentials.load()
+        if stored is not None:values.append(stored[0])
     values.extend(os.environ.get(k,'') for k in (
         'GEMINI_API_KEY','GOOGLE_API_KEY','GROQ_API_KEY','NVIDIA_API_KEY','NVIDIA_NIM_API_KEY',
         'OPENROUTER_API_KEY','COHERE_API_KEY','CLOUDFLARE_API_TOKEN',
         'OPENAI_API_KEY','ANTHROPIC_API_KEY','HF_TOKEN','GITHUB_TOKEN'))
-    with xp.db() as c:
-        for provider in xp.PROVIDERS:
-            values.append(xp.secret(provider,xp.read(c,provider)))
+    if not OFFLINE_DEMO:
+        with xp.db() as c:
+            for provider in xp.PROVIDERS:
+                values.append(xp.secret(provider,xp.read(c,provider)))
     return {x for x in values if isinstance(x,str) and x}
 
 def patterns(values):

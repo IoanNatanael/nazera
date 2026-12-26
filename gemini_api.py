@@ -198,4 +198,6 @@ def routed(prompt,role,profile,mission=None,cap=60,allowed=None,*,task=None,sour
             except (quotas.QuotaError,ModelUnavailable) as exc: errors.append(str(exc))
     raise RuntimeError('Niciun model autorizat disponibil: '+'; '.join(errors))
 
-restore()
+from restricted_policy import OFFLINE_DEMO
+if not OFFLINE_DEMO:
+    restore()

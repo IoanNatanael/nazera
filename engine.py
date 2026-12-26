@@ -113,6 +113,9 @@ def log(m,msg,*,selected=None):
         m['events'].append({'time':time.strftime('%H:%M:%S'),'text':export_guard.diagnostic(msg)}); save(m,selected=selected)
 
 def available():
+    from restricted_policy import OFFLINE_DEMO
+    if OFFLINE_DEMO:
+        raise PermissionError('Offline demo')
     # Arbitrary agent CLI is disabled until an independently qualified runtime exists.
     out={p:False for p in ('codex','claude')}
     gs=gemini_api.status(); out.update(gemini=gs['configured'],gemini_status=gs,chatgpt=True)

@@ -196,7 +196,9 @@ def route(role,profile,enabled):
     if profile=='max' and role in ('critical','engineering'): order=['gemini-4-hydrogen']+order
     return registry.reorder([m for m in dict.fromkeys(order+sorted(enabled)) if m in enabled and m in LIMITS],role)
 
-refresh_catalog()
+from restricted_policy import OFFLINE_DEMO
+if not OFFLINE_DEMO:
+    refresh_catalog()
 
 def reservation_matches(execution_id,model,row):
     """Validate the actual durable quota row, not just a receipt string."""

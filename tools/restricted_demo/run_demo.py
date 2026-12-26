@@ -1,4 +1,4 @@
-"""NZ-371 offline preflight only. No product import or launch path."""
+"""NZ-372 offline preflight. No product launch path."""
 import argparse
 import hashlib
 import os
@@ -9,11 +9,16 @@ import stat
 import subprocess
 import sys
 
-BASE = "f535ecdf9f92dab36965cf6942ca76a710a730e5"
-TREE = "8167ab41853c3ac31cb862d36a0739d3e170e635"
-BRANCH = "candidate/nz371-restricted-demo-kit"
+FROZEN = "f535ecdf9f92dab36965cf6942ca76a710a730e5"
+FROZEN_TREE = "8167ab41853c3ac31cb862d36a0739d3e170e635"
+BASE = "46fbbd74def81fea76244700235c02600f0b5af7"
+TREE = "5fe5e521498f7001ddd1c4d15e7b596596db5f59"
+BRANCH = "candidate/nz372-offline-startup-boundary"
 FILES = {"tools/restricted_demo/" + name for name in
          ("run_demo.py", "test_run_demo.py", "RUNME.md")}
+FILES.update({"app.py", "engine.py", "export_guard.py", "gemini_api.py",
+              "quotas.py", "restricted_policy.py", "static/ui.js"})
+ADDED = {"tools/restricted_demo/test_boundary.py", "tools/restricted_demo/test_ui.js"}
 ROOT = Path(__file__).absolute().parents[2]
 
 
@@ -40,7 +45,7 @@ def directory_id(path):
 
 def plan(home, blocked):
     parent_id = directory_id(home)
-    child = home / ("NZ371-" + secrets.token_hex(16))
+    child = home / ("NZ372-" + secrets.token_hex(16))
     for other in blocked:
         require(other.is_absolute() and ".." not in other.parts and
                 not (child == other or child in other.parents or other in child.parents),
@@ -69,6 +74,14 @@ def child_env(system, profile):
     return {"SystemRoot": str(system), "RSA_DATA": str(profile)}
 
 
+def confirm_handoff(path, parent_id, owned_id, console):
+    """Only exercised by isolated fixtures. Never called by the check."""
+    require(console.isatty() and console.readline() == "CONFIRM OFFLINE\n",
+            "explicit offline confirmation required")
+    require(re.fullmatch(r"NZ372-[0-9a-f]{32}", path.name), "profile name")
+    verify_empty(path, parent_id, owned_id)
+
+
 def command(executable, args, env):
     result = subprocess.run([str(executable), *args], cwd=ROOT, env=env,
                             stdin=subprocess.DEVNULL, capture_output=True, check=False)
@@ -83,9 +96,13 @@ def checkout(pin, git):
     require(git("rev-list", "--parents", "-1", "HEAD").split() ==
             [pin.encode(), BASE.encode()], "wrong candidate or parent")
     require(git("show", "-s", "--format=%T", BASE).strip() == TREE.encode(), "base tree")
+    require(git("show", "-s", "--format=%P", BASE).strip() == FROZEN.encode(), "lineage")
+    require(git("show", "-s", "--format=%T", FROZEN).strip() == FROZEN_TREE.encode(),
+            "frozen tree")
     changes = git("diff-tree", "--no-commit-id", "-r", "--name-status",
                   "--no-renames", BASE, pin).decode().splitlines()
-    require(set(changes) == {"A\t" + name for name in FILES}, "outside kit scope")
+    require(set(changes) == {"M\t" + name for name in FILES} |
+            {"A\t" + name for name in ADDED}, "outside kit scope")
     require(not git("status", "--porcelain", "--ignored", "-uall"), "dirty checkout")
     require(all(row.startswith(b"H ") for row in git("ls-files", "-v", "-z").split(b"\0")
                 if row), "hidden index entries")
@@ -146,15 +163,15 @@ def check(pin):
     path, _ = plan(home, (ROOT, home / "Desktop" / "NAZERA", local))
     require(child_env(system, path) == dict(env, RSA_DATA=str(path)), "unsafe environment")
     print("CHECK PASS (dry run only) |", sys.version.split()[0], "|", pin)
-    print("Frozen base", BASE, "| Learning OFF | Restricted | Free-only")
+    print("Base", BASE, "| Frozen", FROZEN, "| Learning OFF | Restricted | Free-only")
     print("No profile created. TCP 8773 snapshot only. No capabilities qualified.")
-    print("START HOLD: automatic provider refresh after pairing. See RUNME.md.")
+    print("START HOLD: fixture evidence only. See RUNME.md.")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", action="store_true", help="dry run (default)")
-    parser.add_argument("--commit", required=True, help="trusted NZ-371 delivery SHA")
+    parser.add_argument("--commit", required=True, help="trusted NZ-372 delivery SHA")
     args = parser.parse_args(argv)
     try:
         check(args.commit)

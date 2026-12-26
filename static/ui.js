@@ -458,6 +458,29 @@ $('crossref-approve-form').onsubmit=async ev=>{
     }catch(e){err(e)}finally{b.disabled=false}
 };
 
+function showOfflineDemo(){
+  const main=document.querySelector('body > main');
+  const button=document.createElement('button'), result=document.createElement('pre');
+  button.textContent='Demo ISA · Restricted · Learning OFF · Free-only';
+  button.onclick=async()=>{
+    button.disabled=true;
+    result.textContent='Verificare autoritate';
+    try{
+      const state=await api('/api/security/status');
+      if(state.available!==true||state.stopped!==false||stopPending||$('emergency-stop').disabled)
+        throw Error('STOP');
+      const rows=[0,1000,2000].map(h=>{
+        const t=288.15-0.0065*h;
+        const p=101325*(t/288.15)**(9.80665/(287.05287*0.0065));
+        return h+' m · '+(p/(287.05287*t)).toFixed(4)+' kg/m³';
+      });
+      result.textContent=['ISA sintetic · fără măsurători',...rows].join('\n');
+    }catch{result.textContent='Demo blocat'}
+  };
+  main.replaceChildren(main.querySelector('header'),button,result);
+  main.inert=false;main.hidden=false;
+}
+
 // Pairing is the sole unauthenticated UI request; no storage or automatic retries.
 $('pairing-form').onsubmit=async ev=>{
   ev.preventDefault();if(pairingBusy||token||pairingInvalid)return;
@@ -472,6 +495,9 @@ $('pairing-form').onsubmit=async ev=>{
     if(!r.ok||!result||Object.keys(result).length!==1||typeof result.token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(result.token))throw Error('Rejected');
     if(pairingInvalid)throw Error('Closed');
     token=result.token;$('pairing-panel').hidden=true;
+    if(document.documentElement?.dataset.offlineDemo==='1'){
+      showOfflineDemo();observeStop(false);return;
+    }
     for(const node of document.querySelectorAll('body > aside, body > main')){node.inert=false;node.hidden=false}
     refreshProviders().catch(err);refreshMissions().catch(err);observeStop(false);
   }catch{

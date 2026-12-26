@@ -72,7 +72,8 @@ class Preflight(unittest.TestCase):
     def test_dirty(self):
         pin = "a" * 40
         replies = iter(["refs/heads/" + kit.BRANCH, pin + " " + kit.BASE, kit.TREE,
-                        "\n".join("A\t" + f for f in kit.FILES), "?? stray"])
+                        kit.FROZEN, kit.FROZEN_TREE, "\n".join(["M\t" + f for f in kit.FILES] +
+                                             ["A\t" + f for f in kit.ADDED]), "?? stray"])
         with self.assertRaisesRegex(kit.Hold, "dirty"):
             kit.checkout(pin, lambda *args: next(replies).encode())
 

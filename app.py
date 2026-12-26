@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import quote
 from http_routes import parse as parse_route
 import storage_paths
+from restricted_policy import OFFLINE_DEMO
 
 # Resolve the session before engine/quotas imports can read the registry or
 # credentials. An ambiguous Windows profile must fail without a traceback
@@ -185,6 +186,9 @@ def check_agent_idle():
 
 def render_index():
     page = (e.ROOT / 'static/index.html').read_text(encoding='utf-8')
+    if OFFLINE_DEMO:
+        if page.count('<html ') != 1:raise RuntimeError('Offline UI unavailable')
+        page = page.replace('<html ', '<html data-offline-demo="1" ')
     for key, value in {
         'PROJECT_NAME': PROJECT_NAME,
         'PROJECT_MARK': PROJECT_NAME[0],
@@ -433,8 +437,16 @@ class LocalServer(ThreadingHTTPServer):
         pass
 
     def server_bind(self):
+        if OFFLINE_DEMO and (os.name != 'nt' or self.server_address != ('127.0.0.1', PORT)):
+            raise OSError('Offline loopback required')
         if os.name == 'nt':
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        if OFFLINE_DEMO:
+            # HTTPServer.server_bind would perform a reverse DNS lookup.
+            from socketserver import TCPServer
+            TCPServer.server_bind(self)
+            self.server_name,self.server_port=self.server_address
+            return
         super().server_bind()
 
 
@@ -514,6 +526,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/': return self.respond(200,render_index(),'text/html; charset=utf-8')
             if path in STATIC:return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),STATIC[path])
             if path=='/api/security/status':return self.respond(200,authority.status())
+            if OFFLINE_DEMO:return self.respond(403,{'error':'Offline demo'})
             if path=='/api/learning/status':
                 import learning_host
                 return self.respond(200,learning_host.status())
@@ -561,6 +574,8 @@ class Handler(BaseHTTPRequestHandler):
             route=self.validated_route();self.guard()
             if route.path==PAIR_PATH:return self.respond(400,{'error':'Pairing rejected'})
             if not _valid_token(_header_token(self.headers)): return self.respond(403,{'error':'Token invalid'})
+            # Canonical pairing and STOP are handled before ordinary dispatch.
+            if OFFLINE_DEMO:return self.respond(403,{'error':'Offline demo'})
             lengths=self.headers.get_all('Content-Length',[])
             if len(lengths)!=1 or not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0])>9 or self.headers.get('Transfer-Encoding'):
                 raise ValueError('Invalid request framing')
@@ -712,7 +727,8 @@ if __name__=='__main__':
     except OSError as exc:
         raise SystemExit(f'Port {PORT} unavailable. Close the other instance and try again. ({exc})')
     e.recover(); ae.recover(); authority.startup_recover(); print(f'http://127.0.0.1:{PORT} - Ctrl+C pentru oprire', flush=True)
-    threading.Timer(.5,lambda:webbrowser.open(f'http://127.0.0.1:{PORT}')).start()
+    if not OFFLINE_DEMO:
+        threading.Timer(.5,lambda:webbrowser.open(f'http://127.0.0.1:{PORT}')).start()
     done=threading.Event()
     watcher=threading.Thread(target=authority.watch_stop,args=(done,paths.workspace),daemon=True)
     watcher.start()

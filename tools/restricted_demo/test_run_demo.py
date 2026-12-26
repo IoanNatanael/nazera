@@ -69,13 +69,28 @@ class Preflight(unittest.TestCase):
         with self.assertRaisesRegex(kit.Hold, "parent"):
             kit.checkout("a" * 40, lambda *args: ("refs/heads/" + kit.BRANCH).encode())
 
-    def test_dirty(self):
+    def test_lineage_and_scope(self):
         pin = "a" * 40
-        replies = iter(["refs/heads/" + kit.BRANCH, pin + " " + kit.BASE, kit.TREE,
-                        kit.FROZEN, kit.FROZEN_TREE, "\n".join(["M\t" + f for f in kit.FILES] +
-                                             ["A\t" + f for f in kit.ADDED]), "?? stray"])
-        with self.assertRaisesRegex(kit.Hold, "dirty"):
-            kit.checkout(pin, lambda *args: next(replies).encode())
+        changes = "\n".join("M\ttools/restricted_demo/" + name for name in
+                            ("run_demo.py", "test_run_demo.py", "RUNME.md"))
+        valid = ["refs/heads/candidate/nz390-restricted-launch-pin", pin + " " + kit.BASE,
+                 kit.TREE + " " + kit.NZ379, kit.NZ379_TREE + " " + kit.NZ374,
+                 kit.NZ374_TREE + " " + kit.FROZEN, kit.FROZEN_TREE, changes, "?? stray"]
+        for index, value, reason in (
+                (0, "refs/heads/candidate/nz379-restricted-launch", "branch"),
+                (1, pin + " " + kit.NZ379, "parent"),
+                (1, valid[1] + " " + kit.NZ379, "parent"),
+                (2, kit.TREE + " " + kit.NZ374, "lineage"),
+                (3, kit.TREE + " " + kit.NZ374, "tree"),
+                (4, valid[4] + " " + kit.BASE, "lineage"),
+                (5, kit.TREE, "frozen"),
+                (6, changes + "\nM\tapp.py", "scope"),
+                (6, changes.splitlines()[0], "scope"),
+                (6, changes.replace("M", "A", 1), "scope"),
+                (7, "!! ignored", "dirty"), (7, "?? stray", "dirty")):
+            with self.subTest(index=index, value=value), self.assertRaisesRegex(kit.Hold, reason):
+                replies = iter(valid[:index] + [value])
+                kit.checkout(pin, lambda *args: next(replies).encode())
 
     def test_no_start(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:

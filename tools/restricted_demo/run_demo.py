@@ -1,4 +1,4 @@
-"""NZ-379 offline operator kit. Default is inspection only."""
+"""NZ-390 offline operator kit. Default is inspection only."""
 import argparse
 from contextlib import ExitStack
 import hashlib
@@ -12,13 +12,15 @@ import sys
 
 FROZEN = "6d9c85985fecb4e1577dc1bed7298d94c29dc734"
 FROZEN_TREE = "3b9224b4a6fb4c66bebb0b0865ba7b8a6f7dd9f0"
-BASE = "b262980681f5d67f8ffea4f148a3eb7b4b7ecd2a"
-TREE = "564a6870c26a384f892890244664be2692565d71"
-BRANCH = "candidate/nz379-restricted-launch"
+NZ374 = "b262980681f5d67f8ffea4f148a3eb7b4b7ecd2a"
+NZ374_TREE = "564a6870c26a384f892890244664be2692565d71"
+NZ379 = "8911020d09c8ce28da1d573ea553e441590b11f8"
+NZ379_TREE = "b47e52eab0c6af6e7de88e9a8cd12dd5bcdec7e6"
+BASE = "7da67d66252c17509acacb5a0e39147e76673be6"
+TREE = "6bc495e579950f7b0070d4d954867464ccd791a5"
+BRANCH = "candidate/nz390-restricted-launch-pin"
 FILES = {"tools/restricted_demo/" + name for name in
-         ("run_demo.py", "test_boundary.py", "RUNME.md")}
-FILES.update({"restricted_policy.py", "app.py"})
-ADDED = {"tools/restricted_demo/test_launch.py"}
+         ("run_demo.py", "test_run_demo.py", "RUNME.md")}
 # Daemon workers can outlive close_server, especially on reconciliation failure.
 _PROCESS_LOCKS = ExitStack()
 ROOT = Path(__file__).absolute().parents[2]
@@ -147,14 +149,15 @@ def checkout(pin, git):
             "wrong branch")
     require(git("rev-list", "--parents", "-1", "HEAD").split() ==
             [pin.encode(), BASE.encode()], "wrong candidate or parent")
-    require(git("show", "-s", "--format=%T", BASE).strip() == TREE.encode(), "base tree")
-    require(git("show", "-s", "--format=%P", BASE).strip() == FROZEN.encode(), "lineage")
+    for commit, tree, parent in ((BASE, TREE, NZ379), (NZ379, NZ379_TREE, NZ374),
+                                 (NZ374, NZ374_TREE, FROZEN)):
+        require(git("show", "-s", "--format=%T %P", commit).split() ==
+                [tree.encode(), parent.encode()], "wrong tree or lineage")
     require(git("show", "-s", "--format=%T", FROZEN).strip() == FROZEN_TREE.encode(),
             "frozen tree")
     changes = git("diff-tree", "--no-commit-id", "-r", "--name-status",
                   "--no-renames", BASE, pin).decode().splitlines()
-    require(set(changes) == {"M\t" + name for name in FILES} |
-            {"A\t" + name for name in ADDED}, "outside kit scope")
+    require(set(changes) == {"M\t" + name for name in FILES}, "outside kit scope")
     require(not git("status", "--porcelain", "--ignored", "-uall"), "dirty checkout")
     require(all(row.startswith(b"H ") for row in git("ls-files", "-v", "-z").split(b"\0")
                 if row), "hidden index entries")
@@ -264,7 +267,7 @@ def main(argv=None):
     modes.add_argument("--check", action="store_true", help="dry run (default)")
     modes.add_argument("--rehearse", action="store_true", help="operator acquisition only")
     modes.add_argument("--launch", action="store_true", help="request interactive product start")
-    parser.add_argument("--commit", required=True, help="trusted NZ-379 delivery SHA")
+    parser.add_argument("--commit", required=True, help="trusted NZ-390 delivery SHA")
     args = parser.parse_args(argv)
     try:
         recheck = check(args.commit)

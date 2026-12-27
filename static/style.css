@@ -215,3 +215,38 @@ body{grid-template-columns:255px minmax(0,1fr)}main,section,nav,.entry>div{min-w
 #agent-engineering-info{margin:0;font-size:12px}
 #agent-diagnostic-section{padding:0}
 @media(max-width:700px){#agent-detail>.sectionhead{flex-wrap:wrap}#agent-status{max-width:100%}.engineering-params{grid-template-columns:1fr 1fr}}
+
+/* NZ438: retain the Graphite/Mint shell; only the project workspace gets
+   the new rail and conversation layout. Hidden wrappers also fence legacy UI. */
+#legacy-navigation,#legacy-workspace{display:contents}
+#legacy-navigation[hidden],#legacy-workspace[hidden]{display:none!important}
+.workspace-switch{display:grid;gap:4px;flex-shrink:0}
+.workspace-switch .navitem{width:100%;white-space:normal;line-height:1.35}
+#projects-nav[aria-current="page"],#legacy-nav[aria-current="page"]{background:var(--selected);color:var(--text);font-weight:600}
+#project-sidebar{display:flex;flex-direction:column;min-height:0;gap:8px;flex:1}
+.project-rail-heading{display:flex;justify-content:space-between;align-items:center;gap:6px;border-bottom:1px solid var(--line);padding:4px 0}
+.project-rail-heading h2{font-size:13px;font-weight:650;color:var(--text)}
+.project-rail-heading button{font-size:12px}
+#project-list,#project-conversations{display:grid;flex:0 1 auto;min-height:0;max-height:42%;overflow:auto;gap:4px;padding:3px}
+#project-list .navitem,#project-conversations .navitem{display:grid;gap:2px;white-space:normal;overflow-wrap:anywhere;max-width:none;padding:9px 10px}
+#project-list .navitem small,#project-conversations .navitem small{font-size:11px;color:var(--muted)}
+#project-list .navitem[aria-current="true"],#project-conversations .navitem[aria-current="true"]{background:var(--selected);color:var(--text)}
+#project-workspace{max-width:780px;margin:0 auto}
+#project-heading{font-size:clamp(25px,3vw,34px);line-height:1.25;overflow-wrap:anywhere}
+.project-conversation-header{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:15px 0;margin-top:20px}
+.project-conversation-header h2{overflow-wrap:anywhere}
+.project-read-status{color:var(--muted);border:1px solid var(--line);border-radius:10px;padding:12px 15px;background:var(--field);font-size:14px}
+#project-messages{list-style:none;padding:0;display:grid;gap:12px;margin:22px 0}
+.project-message{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:15px 18px}
+.project-message small{display:block;color:var(--muted);font-size:11px;margin-bottom:7px}
+.project-message p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;unicode-bidi:plaintext}
+.project-read-note{border-top:1px solid var(--line);padding-top:16px}
+body.project-workspace header{position:sticky;top:0;z-index:2;background:var(--bg);margin-bottom:28px;flex-wrap:wrap}
+body.project-workspace .active-agent{max-width:100%;flex-wrap:wrap;flex-shrink:1}
+@media(max-width:700px){
+  .workspace-switch{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .workspace-switch .navitem{max-width:none}
+  #project-sidebar{max-height:42vh}
+  #project-list,#project-conversations{max-height:120px}
+  body.project-workspace header{padding:10px 0;margin-bottom:20px}
+}

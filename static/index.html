@@ -22,6 +22,17 @@
       </div>
     </div>
     <p class="brand-origin" lang="en">__ORIGIN_SLOGAN__</p>
+    <div class="workspace-switch" role="group" aria-label="Spațiu de lucru">
+      <button id="projects-nav" type="button" class="navitem" aria-controls="project-workspace">Proiecte</button>
+      <button id="legacy-nav" type="button" class="navitem active" aria-current="page">Misiuni și instrumente · Legacy</button>
+    </div>
+    <div id="project-sidebar" hidden inert>
+      <div class="project-rail-heading"><h2>Proiecte</h2><button id="project-refresh" type="button" class="quiet" title="Reîncarcă lista și golește selecția">Reîncarcă</button></div>
+      <nav id="project-list" aria-label="Proiecte"></nav>
+      <div class="project-rail-heading"><h2>Conversații</h2></div>
+      <nav id="project-conversations" aria-label="Conversațiile proiectului"></nav>
+    </div>
+    <div id="legacy-navigation">
     <button id="new" class="primary">＋ Misiune nouă</button>
     <button id="agent-nav" class="agent-nav">NAZENT · Autonom</button>
     <div class="workspace-nav" role="group" aria-label="Configurare și instrumente">
@@ -32,6 +43,7 @@
     </div>
     <div class="label">MISIUNI</div>
     <nav id="missions" aria-label="Misiuni"></nav>
+    </div>
     <div class="bottom"><span class="dot"></span> Server local <small>127.0.0.1</small></div>
   </aside>
   <main inert hidden>
@@ -39,6 +51,19 @@
       <span>Spațiu de lucru</span>
       <span class="active-agent"><span class="dot" aria-hidden="true"></span> <span id="security-state" role="status">Verificare autoritate</span> <button id="emergency-stop" type="button" class="quiet">Oprire de urgență</button></span>
     </header>
+    <section id="project-workspace" hidden inert aria-label="Proiecte, vizualizare doar în citire">
+      <div class="eyebrow">PROIECTE · FIXTURE · READ-ONLY</div>
+      <h1 id="project-heading">Proiecte</h1>
+      <p class="muted" id="project-root-status"></p>
+      <div class="project-conversation-header">
+        <h2 id="project-conversation-heading">Alege o conversație</h2>
+        <span class="muted" id="project-conversation-revision"></span>
+      </div>
+      <p id="project-read-status" class="project-read-status" role="status" aria-live="polite"></p>
+      <ol id="project-messages" aria-label="Istoricul conversației"></ol>
+      <p class="muted project-read-note">Vizualizare demonstrativă de tip fixture. Fără editare, fișiere, memorie sau execuție AI. Misiunile rămân separat în Legacy.</p>
+    </section>
+    <div id="legacy-workspace">
     <details id="crossref-consent">
       <summary>Autorizează o singură interogare Crossref</summary>
       <p class="muted">Destinație fixă: https://api.crossref.org/works (GET). Permisiunea de cercetare singură nu autorizează trimiterea textului. Copiază ID-ul misiunii cu grant existent și interogarea exactă; maximum 500 caractere, fără trunchiere sau linii noi. Aprobarea nu pornește cererea și expiră în cel mult 5 minute. Nu se reutilizează.</p>
@@ -130,4 +155,4 @@ py -3 capacity.py run --execute --max-calls 20</pre><p class="muted">Prima coman
 <div class="sectionhead"><h2>Instrumente specializate</h2></div><div class="intel-controls"><label>Model<select id="eco-special"></select></label><label>Imagine PNG/JPEG opțională<input id="eco-image" type="file" accept="image/png,image/jpeg"></label></div><details><summary>Parametri de execuție (JSON)</summary><textarea id="eco-args" rows="6" spellcheck="false"></textarea></details><div class="actions"><button id="eco-call">Execută instrumentul</button><button id="eco-bench">Testează modelul</button></div><p class="muted">Benchmark specialist: probă sintetică, 1 apel (2 pentru embedding). Nu este un benchmark general de inteligență.</p><pre id="eco-result" class="eco-output"></pre><details><summary>Istoric benchmarkuri specializate</summary><div id="eco-history"></div></details>
 <div class="sectionhead"><h2>Memorie semantică locală</h2></div><p class="muted">Necesită <code>ollama pull embeddinggemma</code>. Indexul se păstrează permanent; datele introduse aici nu sunt trimise în cloud. Dacă alegi ulterior să trimiți rezultate ale memoriei către agenți cloud, acestea pot fi incluse în contextul sarcinii.</p><div id="eco-memory-status"></div><label>Sursă<input id="eco-source" placeholder="Document / referință / proiect"></label><textarea id="eco-memory" rows="4" placeholder="Text de indexat (maximum 200.000 caractere)"></textarea><div class="actions"><button id="eco-index">Indexează local</button><button id="eco-delete">Șterge sursa din index</button></div><label>Caută semantic<input id="eco-query" placeholder="Întrebarea pentru memorie"></label><button id="eco-search">Caută</button><div id="eco-hits"></div>
 <div class="sectionhead"><h2>Date reale · NASA POWER</h2></div><p class="muted">Date orare pe grilă, nu observații de la un senzor și nu profil eolian la altitudine. UTC, maximum 31 zile per descărcare.</p><div class="intel-controls"><label>Latitudine<input id="eco-lat" type="number" step="any" value="45"></label><label>Longitudine<input id="eco-lon" type="number" step="any" value="25"></label><label>Început<input id="eco-start" type="date" value="2025-01-01"></label><label>Sfârșit<input id="eco-end" type="date" value="2025-01-07"></label></div><label>Parametri (separați prin virgulă)<input id="eco-params" value="WS10M,T2M,PS"></label><button id="eco-fetch">Descarcă și verifică datele</button><div id="eco-datasets"></div><pre id="eco-data-result" class="eco-output"></pre>
-<div class="sectionhead"><h2>Catalog instrumente</h2><button id="eco-refresh" class="quiet">Actualizează</button></div><div id="eco-tools"></div><details><summary>Șabloane inginerești · verificări analitice</summary><div id="eco-engineering-models"></div></details><details><summary>Rute AI autorizate</summary><div id="eco-routes"></div><button id="eco-route-refresh">Calculează rutele</button></details></section><dialog id="params-dialog"><form id="params-form"><h2>Parametri de simulare ISA</h2><p class="muted">Altitudini în metri (0–20.000). Vântul poate fi null pentru densitate fără date meteorologice. Nu inventa date observate.</p><textarea id="params-text" spellcheck="false"></textarea><p id="params-error" class="muted"></p><div class="actions"><button type="button" id="params-close">Anulează</button><button type="submit" class="primary">Validează și salvează</button></div></form></dialog><div id="error" role="alert" hidden></div></main><script src="/ui.js"></script></body></html>
+<div class="sectionhead"><h2>Catalog instrumente</h2><button id="eco-refresh" class="quiet">Actualizează</button></div><div id="eco-tools"></div><details><summary>Șabloane inginerești · verificări analitice</summary><div id="eco-engineering-models"></div></details><details><summary>Rute AI autorizate</summary><div id="eco-routes"></div><button id="eco-route-refresh">Calculează rutele</button></details></section><dialog id="params-dialog"><form id="params-form"><h2>Parametri de simulare ISA</h2><p class="muted">Altitudini în metri (0–20.000). Vântul poate fi null pentru densitate fără date meteorologice. Nu inventa date observate.</p><textarea id="params-text" spellcheck="false"></textarea><p id="params-error" class="muted"></p><div class="actions"><button type="button" id="params-close">Anulează</button><button type="submit" class="primary">Validează și salvează</button></div></form></dialog><div id="error" role="alert" hidden></div></div></main><script src="/ui.js"></script></body></html>

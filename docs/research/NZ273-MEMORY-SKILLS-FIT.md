@@ -1,0 +1,27 @@
+# NZ273 — Memory/context and Skills Registry: fit decision (research-only)
+
+2026-12-24 · based on frozen product f535ecdf9f92dab36965cf6942ca76a710a730e5 and Technology Watch 5e9d5c639b17d8c3deacb4d9cfc4ad739fd6d24d. Independent ARHITECT II research delivered REP-7d1df80613d94292bd22df9362ca3484; old coordinator proposal reviewed by PC. Not an implementation mandate. Learning OFF, Restricted, Free-only, feature freeze.
+
+## Verified baseline / limitations
+- Actual semantic_memory.py: separate SQLite chunks(id,space,source,scope,content,vector,ts), chunks 1600 chars with 200 overlap, batches max 8; normalized JSON vectors; exact scope/space full scan and Python similarity/sort; explicit operator authorization for ingestion, existing memory/local tool sink. No measured bottleneck yet. Vector dimension/model identity must be bound exactly, not label alone.
+- Actual engine.py: local_plan_prompt only when authorized memory provider; query <=2000 chars, k=3, JSON <=2200 chars, memory total <=3500 chars, estimated planning prompt <=4800 tokens; not universal retrieval or permission to divert qualified DAG receipts. This is separate from task context and historical evidence bindings.
+- Intelligence Lab profiles approved/revocable, compact max 20; Learning Core versioned experiences/lessons/validation/revocation separate; OFF must not open CLE store for retrieval. Existing OFF, SHADOW blocked, ACTIVE unavailable; no new self-learning subsystem.
+- EmbeddingGemma call does not enforce CPU. CPU option is experiment; local model eviction/reload may dominate retrieval latency. No new GPU runtime or benchmark claim.
+
+## Decision and order
+1. Establish existing-product telemetry and baseline (metadata only: correlation ids, digests, token counts, times, reason codes, resource observations; no raw prompts, credentials, private content or export). No extra LLM to log. Keep existing execution/result authority intact.
+2. Small textual Skills Registry, initial 10 approved procedures: security-review, evidence-validation, regression-design, python-review, engineering-analysis, technical-research, incident-analysis, report-writing, context-selection, mission-planning. Start with one selected skill + up to 3 fragments, bounded by actual model/tokenizer/context and generation reserve.
+3. SQLite FTS5 lexical baseline conditional on installed build capability; source/scope/space/access filter BEFORE top-k; derived rebuildable index, no destructive migration, no re-index in OFF. No extra inference for lexical search. Untrusted document data remains distinct from approved procedure; neither grants authority.
+4. Context management: atomic units, complete evidence boundaries, actual source IDs/digests, no blind JSON or instruction truncation. Preserve _classic_context, v1/v2 and existing DAG, never substitute unverified memory for qualified dependencies.
+5. Controlled CPU embedding trial; compare runtime/model residency and latency. Hybrid only with measurable relevance benefit. sqlite-vec pre-v1 native dependency deferred until JSON scan shown material; external server/framework not recommended.
+6. Optimization Loop / Deep Research Lite separately designed; no automatic skill/lesson promotion or learning activation.
+
+## Skills contract
+Compatible with official [Agent Skills](https://agentskills.io/specification) SKILL.md, references loaded on demand, **no executable scripts in MVP**. Host-controlled approval bound to canonical manifest digest; skill_id/version/source commit/files SHA256/license/compatibility/scope/requested capabilities/routes/data classes/risk/context cap/approval ref. A self-asserted approval is not authority. Effective authority is current grant and policy intersected with approved constraints, never expanded. No new grant table, no automatic import from web, no cross-scope or gold leakage.
+
+[SQLite FTS5](https://www.sqlite.org/fts5.html) and [sqlite-vec](https://github.com/asg017/sqlite-vec) as comparative candidates; verify exact installed build and license before adoption. Vector size illustration: 10,000×768 float32=30.72 MB raw; JSON/indices/metadata/embedding runtime separate. SSD storage alone uses no VRAM. Suggested hardware priority GPU generative weights + KV cache, CPU lexical and selection, SSD files and indices.
+
+## Experiment gate proposal
+Baseline → one skill → FTS5 → CPU semantic → conditional hybrid/vector. Same exact model digest, quant/backend/window/temperature/seed if supported/hardware/limits, identical tasks and no holdout/gold indexing, independent evaluation. Suggested 100 synthetic cases (50 dev, 20 validation, 30 holdout) is starting hypothesis, not requirement to build 100 before first small pilot. Measure task success/grounding, recall@k/precision@k, tokens, TTFT/p50/p95/total, actual peak RAM/VRAM, disk, calls/reservations, security leakage/authority/STOP/recovery. Require zero critical regressions, zero prohibited effects, no cross-scope/gold, no OOM, budget intact; benefit material at matched quality (indicative 15% p95 or 20% tokens reduction OR meaningful quality gain, not hard SLA). Vary across paired runs; quantify uncertainty. Rollback derived indexes and feature toggles without touching ledger. No unapproved execution or implementation during freeze.
+
+**Disposition:** GO_DESIGN_SCOPED; full implementation HOLD_FEATURE_FREEZE, CPU/FTS5 actual capability NOT_VERIFIED, benchmark NOT_RUN. 

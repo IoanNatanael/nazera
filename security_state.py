@@ -144,6 +144,267 @@ def append_revision(db,value):
     revision_payload(row)
     db.execute("INSERT INTO classic_revision_edges VALUES(?,?,?,?,?,?)",row)
 
+# NZ426 Slice A: exact optional column, only enabled in independently pinned
+# disposable NZ418 owner fixture. No change to legacy digest or anchor format.
+def _project_metadata_present(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE lower(name) IN "
+                      "('project_scope_version','projects','conversations','conversation_messages') LIMIT 1").fetchone() is not None
+
+
+def _continuation_schema(db):
+    from security_control import _SCHEMA
+    base=next(q.strip() for q in _SCHEMA.split(';') if q.strip().startswith('CREATE TABLE executions ('))
+    row=db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='executions'").fetchone()
+    if row is None:return False
+    sql=row[0]
+    if type(sql) is not str:raise deny()
+    if 'continuation_binding' not in sql.lower():return False
+    variants={base[:-1]+', continuation_binding TEXT)',base[:-1]+', result_binding TEXT, continuation_binding TEXT)',
+              base[:-1]+', continuation_binding TEXT, result_binding TEXT)'}
+    if (sql not in variants or getattr(db,'_fixture',None) is not None
+            or str(getattr(db,'host_path',None)) in _BOUNDED_FIXTURES
+            or _project_metadata_present(db)):raise deny()
+    return True
+
+
+def _continuation_event_sha(db,mid,seq):
+    row=db.execute("SELECT seq,mission,created,kind,payload FROM agent_events WHERE seq=? AND mission=?",(seq,mid)).fetchone()
+    import math
+    if (row is None or type(seq) is not int or not 1<=seq<2**63 or type(row[2]) not in (int,float)
+        or not math.isfinite(row[2]) or type(row[3]) is not str or len(row[3])>80
+        or type(row[4]) is not str or len(row[4].encode("utf8"))>256*1024):raise deny()
+    raw=revision_json([row[0],row[1],float(row[2]),row[3],hashlib.sha256(row[4].encode("utf8")).hexdigest()])
+    return hashlib.sha256(raw.encode("ascii")).hexdigest()
+
+
+def _continuation_rows(db):
+    if not _continuation_schema(db):return None
+    from security_control import _continuation_record
+    rows=db.execute("SELECT * FROM executions ORDER BY id LIMIT 257").fetchall()
+    if len(rows)>256:raise deny()
+    names=[r[1] for r in db.execute("PRAGMA table_info(executions)")]
+    out={};actions=set();fingerprints=set();ordinals=set();decisions=set();qualifications=set()
+    for values in rows:
+        row=dict(zip(names,values));v=_continuation_record(row['continuation_binding'],row)
+        a=v['admission'];mid=a['mission_id'];t=v['terminal'];q=v['qualification']
+        if q is not None:
+            qid=q['qualification_id']
+            if qid in qualifications:raise deny()
+            qualifications.add(qid)
+            event=db.execute("SELECT created FROM agent_events WHERE seq=? AND mission=?",(t['terminal_event_seq'],mid)).fetchone()
+            if event is None or type(event[0]) not in (int,float) or not event[0]<=q['verified_at']:raise deny()
+        if _continuation_event_sha(db,mid,a['started_event_seq'])!=a['started_event_sha256']:raise deny()
+        if t and t['terminal_event_seq'] is not None:
+            if _continuation_event_sha(db,mid,t['terminal_event_seq'])!=t['terminal_event_sha256']:raise deny()
+        if t and t['state']=='succeeded' and a['role']!='director':
+            from security_control import result_record_digest
+            cp=db.execute('SELECT payload FROM agent_missions WHERE id=?',(mid,)).fetchone()
+            if cp is None or type(cp[0]) is not str or len(cp[0].encode('utf8'))>1024*1024:raise deny()
+            try:
+                m=json.loads(cp[0]);records=m['evidence']
+                if type(records) is not list or len(records)>256:raise deny()
+                matches=[x for x in records if type(x) is dict and x.get('id')==a['action_id'] and x.get('execution_id')==a['execution_id']]
+                if len(matches)!=1 or result_record_digest(matches[0])!=t['result_sha256']:raise deny()
+            except (ValueError,TypeError,KeyError,RecursionError):raise deny() from None
+        action=(mid,a['action_id']);fp=(mid,a['fingerprint'])
+        if action in actions or fp in fingerprints:raise deny()
+        actions.add(action);fingerprints.add(fp)
+        if a['role']=='director':
+            if a['decision_id'] in decisions:raise deny()
+            decisions.add(a['decision_id'])
+        if a['role']=='delegate':
+            key=(mid,a['work_id'],a['ordinal'])
+            if key in ordinals:raise deny()
+            ordinals.add(key)
+        out[row['id']]=v
+    for v in out.values():
+        a=v['admission']
+        if a['role']=='director':continue
+        parent=out.get(a['decision_execution_id'])
+        if parent is None:raise deny()
+        pa=parent['admission'];pt=parent['terminal']
+        if (pa['role']!='director' or pa['mission_id']!=a['mission_id'] or pa['decision_id']!=a['decision_id']
+                or pa['step']!=a['step'] or pt is None or pt['state']!='succeeded'
+                or pt['cleanup']!=1 or pt['result_sha256']!=a['action_sha256']):raise deny()
+    _continuation_reconcile(db,out)
+    return out
+
+
+def _continuation_reconcile(db,records):
+    """All-state admission charges are a consistency oracle, never a refund.
+    This runs only for the explicit continuation schema, including the empty
+    enabled fixture; legacy checkpoint/ledger semantics are untouched.
+    """
+    from adaptive_budget_snapshot import _pairs,MAX_CHECKPOINT
+    # The optional schema is single-mission, new-only. Do not silently adopt
+    # a missing checkpoint or an unrelated mission even with a fresh pin.
+    rows=db.execute("""SELECT id,CASE WHEN typeof(payload)='text'
+        AND length(CAST(payload AS BLOB))<=? THEN payload END
+        FROM agent_missions LIMIT 2""",(MAX_CHECKPOINT,)).fetchall()
+    if len(rows)!=1 or not _hex(rows[0][0],32) or type(rows[0][1]) is not str:raise deny()
+    mid,raw=rows[0]
+    keys=("steps","local","cloud","tool")
+    counts=dict.fromkeys(keys,0);directors=[];children=set()
+    try:
+        m=json.loads(raw,object_pairs_hook=_pairs)
+        if (type(m) is not dict or m.get("id")!=mid or type(m.get("used")) is not dict
+            or set(m["used"])!=set(keys) or type(m.get("limits")) is not dict
+            or set(m["limits"])!=set(keys)|{"seconds"} or type(m.get("routes")) is not list
+            or len(m["routes"])>40 or any(type(r) is not str for r in m["routes"])
+            or any(type(m["used"][k]) is not int or type(m["limits"][k]) is not int
+                   or not 0<=m["used"][k]<=m["limits"][k] for k in keys)):raise deny()
+        for v in records.values():
+            a=v["admission"];role=a["role"];route=a["destination"]
+            if a["mission_id"]!=mid:raise deny()
+            if role=="director":
+                counts["steps"]+=1
+                directors.append((a["started_event_seq"],a["step"]))
+            else:
+                parent=a["decision_execution_id"]
+                if parent in children:raise deny()
+                children.add(parent)
+            # Same charge semantics as begin_decision/begin_action: director
+            # is both one step and one model route; stop/finish are not tools.
+            if role in ("director","delegate","review"):
+                if route=="local":counts["local"]+=1
+                elif route and route in m["routes"]:counts["cloud"]+=1
+                else:raise deny()
+            elif role in ("calculate","isa","inspect","research","data","lab","simulate"):
+                counts["tool"]+=1
+            elif role not in ("stop","finish"):raise deny()
+        directors.sort()
+        if (len({seq for seq,_ in directors})!=len(directors)
+            or [step for _,step in directors]!=list(range(1,counts["steps"]+1))
+            or counts!=m["used"]):raise deny()
+        # Even a newly re-pinned checkpoint cannot enlarge the original cap.
+        # Compare with every immutable admission, not only the active row.
+        for v in records.values():
+            limits=v["admission"]["original_hard_cap"]["mission"]
+            if any(counts[k]>limits[k] for k in keys):raise deny()
+    except (ValueError,TypeError,KeyError,RecursionError,OverflowError):raise deny() from None
+
+
+from dataclasses import dataclass as _ContinuationDataclass
+
+@_ContinuationDataclass(frozen=True,slots=True)
+class _ContinuationWriterScope:
+    db:object
+    owner:object
+    permit:object
+
+
+def _continuation_scope(db,scope):
+    import adaptive_budget_snapshot as native
+    if (getattr(db,'_fixture',None) is not None or type(db._before) is not str
+            or _project_metadata_present(db)
+            or type(scope) is not _ContinuationWriterScope or scope.db is not db
+            or type(scope.permit) is not native.FixturePermit or scope.permit.ledger_sha256!=db._before
+            or native._owner(scope.owner,scope.permit.identity)!=db.host_path):raise deny()
+    _require_policy_owner(db.host_path,None)
+    native._anchor(db.host_path,scope.permit)
+    return scope
+
+
+def _continuation_fixture_check(db,owner,permit,*,enabled):
+    """Reuse exact independent NZ418 owner/anchor/checkpoint/journal ports.
+    No live path selector; caller must already own the checked writer."""
+    import adaptive_budget_snapshot as native
+    try:
+        if (type(db) is not HostConnection or not db.in_transaction or not db._checked
+                or getattr(db,'_fixture',None) is not None or type(db._before) is not str
+                or _project_metadata_present(db) or db.execute('PRAGMA query_only').fetchone()[0]!=0
+                or type(permit) is not native.FixturePermit
+                or not all(_hex(v,64) for v in (permit.anchor_sha256,permit.ledger_sha256,permit.checkpoint_sha256,permit.journal_sha256))
+                or not native.integer(permit.as_of,1,2**53) or not native.integer(permit.now,permit.as_of,2**53)
+                or permit.now-permit.as_of>native.budget.MAX_AGE):raise deny()
+        _require_policy_owner(db.host_path,None)
+        path=native._owner(owner,permit.identity)
+        if path!=db.host_path or db._before!=permit.ledger_sha256:raise deny()
+        native._anchor(path,permit)
+        mode=_continuation_schema(db)
+        if mode!=enabled:raise deny()
+        if not enabled:native._catalog(db)
+        else:
+            # Compare exact catalog against the accepted legacy inventory, with
+            # only one of the two allowed additive column orders.
+            class _Rows(list):
+                def fetchall(self):return self
+            class _CatalogView:
+                def execute(self,sql,params=()):
+                    rows=db.execute(sql,params).fetchall()
+                    return _Rows([tuple(r[:3])+(r[3].replace(', continuation_binding TEXT',''),)
+                            if r[1]=='executions' and r[0]=='table' else tuple(r) for r in rows])
+            native._catalog(_CatalogView())
+        mid=permit.identity.mission_id
+        if (db.execute('SELECT id FROM agent_missions LIMIT 2').fetchall()!=[(mid,)]
+                or db.execute('SELECT 1 FROM missions LIMIT 1').fetchone()
+                or db.execute('SELECT mission FROM grants LIMIT 2').fetchall()!=[(mid,)]
+                or db.execute('SELECT 1 FROM agent_events WHERE mission<>? LIMIT 1',(mid,)).fetchone()
+                or db.execute('SELECT source_id,schema_version FROM agent_journal_meta').fetchall()!=[(permit.identity.source_id,'1.0')]):raise deny()
+        db.create_function('nz418_sha',1,native._sha,deterministic=True)
+        db.create_function('nz418_record',1,native._record_hash,deterministic=True)
+        if not enabled:
+            data,limits,used,approved,pause,counts,inflight=native._checkpoint(db,permit)
+            native._grant(db,mid,data,limits,approved)
+            if inflight is not None or any(getattr(used,k) for k in ('steps','local','cloud','tool')):raise deny()
+            if any(counts.values()) or db.execute('SELECT 1 FROM executions LIMIT 1').fetchone():raise deny()
+        else:
+            raw=db.execute('SELECT payload FROM agent_missions WHERE id=?',(mid,)).fetchone()[0]
+            if native._sha(raw.encode('utf8'))!=permit.checkpoint_sha256:raise deny()
+        native._events(db,permit)
+        return mid
+    except Exception:raise deny() from None
+
+
+def _enable_continuation_fixture(db,owner,permit):
+    # Explicit, one-use DDL in existing checked transaction; no creation or
+    # repair. Owner must verify the new anchor independently after commit.
+    _continuation_fixture_check(db,owner,permit,enabled=False)
+    if db.execute('SELECT stopped FROM control').fetchone()[0]!=0:raise deny()
+    import stop_signal
+    if stop_signal.requested(db.host_path.parent):raise deny()
+    db.execute('ALTER TABLE executions ADD COLUMN continuation_binding TEXT')
+    if not _continuation_schema(db):raise deny()
+    db._continuation_transition=_ContinuationWriterScope(db,owner,permit)
+
+
+def _continuation_commit_guard(db):
+    before=getattr(db,'_continuation_before',None)
+    after=_continuation_rows(db)
+    if before is None:
+        if after is not None:
+            if after:raise deny()
+            _continuation_scope(db,getattr(db,'_continuation_transition',None))
+    else:
+        if after is None or not set(before)<=set(after):raise deny()
+        qualified=[]
+        for key,old in before.items():
+            new=after[key]
+            if old['admission']!=new['admission'] or old['terminal'] is not None and old['terminal']!=new['terminal']:raise deny()
+            if old['qualification']!=new['qualification']:
+                if old['qualification'] is not None or new['qualification'] is None or old['terminal'] is None:raise deny()
+                qualified.append(key)
+            t=new['terminal']
+            if old['terminal'] is None and t is not None:
+                # The only terminal additions without a verified private
+                # writer are common STOP/revocation/recovery uncertainty.
+                conservative=(t['state'] in ('revoked','uncertain') and
+                    all(t[k] is None for k in ('result_sha256','result_receipt_sha256','terminal_event_seq','terminal_event_sha256'))
+                    and t['cleanup'] in (None,0) and not t['metrics_complete'])
+                if not conservative:_continuation_scope(db,getattr(db,'_continuation_private',None))
+        added=set(after)-set(before)
+        if added:_continuation_scope(db,getattr(db,'_continuation_private',None))
+        # A qualification cannot be smuggled into a newly bound execution or
+        # combined with a terminal/admission change. A distinct exact scope
+        # revalidates the original anchored ledger, owner and actual bytes.
+        if any(after[k]['qualification'] is not None for k in added):raise deny()
+        scope=getattr(db,'_continuation_qualification',None)
+        if qualified or scope:
+            if len(qualified)!=1 or added:raise deny()
+            from continuation_partial_qualification import _commit_check
+            _commit_check(db,scope,before,after,qualified[0])
+    return after
+
 def snapshot(db):
     found={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     _,tables,activation=RELATED.get(db.host_path.name,(ANCHOR,TABLES,None))
@@ -180,6 +441,7 @@ def snapshot(db):
     present=set(tables)&found
     if not present or activation is not None and activation not in found:return None
     if present!=set(tables):raise deny()
+    if 'executions' in tables and _continuation_schema(db):_continuation_rows(db)
     h=hashlib.sha256()
     for table in tables:
         schema=db.execute("SELECT sql FROM sqlite_master WHERE name=?",(table,)).fetchone()
@@ -282,15 +544,24 @@ class FixturePin:
             import profile_guard
             path=Path(identity.database)
             try:
+                # Refuse continuation before registering a project owner.
+                # This is an existing protected read at explicit fixture
+                # construction, outside the profile lock, not a STOP scan.
+                # It conveys no grant; enable still checks the exact catalog.
+                if str(path) in _BOUNDED_FIXTURES or path.name!='studio.sqlite':raise deny()
+                fresh=observe()
+                if type(fresh) is not FixtureIdentity or fresh!=identity:raise deny()
+                raw=_anchor_bytes(path)
+                if raw is None or type(_decode_anchor(raw)) is not str:raise deny()
+                with read_transaction(path,timeout=.1) as read:
+                    if read._before!=_decode_anchor(raw) or _continuation_schema(read):raise deny()
                 with profile_guard._LOCK:
-                    if str(path) in _BOUNDED_FIXTURES or path.name!='studio.sqlite':
-                        raise deny()
+                    if str(path) in _BOUNDED_FIXTURES or path.name!='studio.sqlite':raise deny()
                     fresh=observe()
                     if type(fresh) is not FixtureIdentity or fresh!=identity:raise deny()
-                    # Never adopt an existing schema2 state. Exact empty classic
-                    # catalog and old anchor validate again under enable writer.
-                    raw=_anchor_bytes(path)
-                    if raw is None or type(_decode_anchor(raw)) is not str:raise deny()
+                    # A changed anchor cannot be adopted during registration.
+                    # Both enable paths revalidate under the checked writer.
+                    if _anchor_bytes(path)!=raw:raise deny()
                     _BOUNDED_FIXTURES[str(path)]=self
             except Exception:
                 raise deny() from None
@@ -529,6 +800,9 @@ def _fixture_mode(db, path):
 
 def _validate_pair(db,path):
     mode=_fixture_mode(db,path)
+    # Any explicitly selected project fixture rejects the continuation
+    # column before project metadata or the old anchor can be accepted.
+    if getattr(db,'_fixture',None) is not None and _continuation_schema(db):raise deny()
     if mode==2:
         meta=metadata_digest(db)
         ledger=ledger_v1(db)
@@ -565,7 +839,8 @@ def enable_project_metadata(db, approval, authority):
     pin=getattr(db,'_fixture',None)
     if (type(db) is not HostConnection or type(pin) is not FixturePin
             or pin.mode!=1 or db._component!='enable' or not db._checked
-            or not db.in_transaction or type(db._before) is not str):
+            or not db.in_transaction or type(db._before) is not str
+            or _continuation_schema(db)):
         raise deny()
     with pin._enable_lock:
         if pin._enable_spent:raise deny()
@@ -700,6 +975,8 @@ class HostConnection(sqlite3.Connection):
             else:
                 try:self._before,self._anchor_before=_validate_pair(self,self.host_path)
                 except Exception:raise deny() from None
+            self._continuation_before=(_continuation_rows(self) if self._fixture is None
+                                       and self.host_path.name not in RELATED else None)
             self._checked=True
         except BaseException:
             self._control(super().rollback)
@@ -732,6 +1009,7 @@ class HostConnection(sqlite3.Connection):
         if self._fixture is not None:
             return self._fixture_commit()
         if self._checked:
+            if self.host_path.name not in RELATED:_continuation_commit_guard(self)
             after=snapshot(self)
             if after!=self._before:
                 if after is None:raise deny()
@@ -743,6 +1021,7 @@ class HostConnection(sqlite3.Connection):
         finally:
             self._checked=False
             self._before=None
+            self._continuation_before=None;self._continuation_transition=False;self._continuation_private=False;self._continuation_qualification=None
 
     def _fixture_commit(self):
         pin=self._fixture
@@ -753,6 +1032,7 @@ class HostConnection(sqlite3.Connection):
                 raise deny()
             if _anchor_bytes(self.host_path)!=self._anchor_before:raise deny()
             before=self._before
+            if _continuation_schema(self):raise deny()
             meta=metadata_digest(self)
             after=SnapshotPair(ledger_v1(self),meta)
             if self._component=='enable':
@@ -793,6 +1073,7 @@ class HostConnection(sqlite3.Connection):
             self._anchor_before=None
             self._enable_pair=None
             self._enable_expires=None
+            self._continuation_before=None;self._continuation_transition=False;self._continuation_private=False;self._continuation_qualification=None
 
     def rollback(self):
         try:
@@ -800,6 +1081,7 @@ class HostConnection(sqlite3.Connection):
         finally:
             self._checked=False;self._before=None
             self._anchor_before=None;self._enable_pair=None;self._enable_expires=None
+            self._continuation_before=None;self._continuation_transition=False;self._continuation_private=False;self._continuation_qualification=None
 
     def __exit__(self,typ,value,tb):
         if typ is None:

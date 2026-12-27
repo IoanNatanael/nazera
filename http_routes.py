@@ -12,7 +12,7 @@ _GET={
     '/api/intelligence/capacity','/api/ecosystem','/api/ecosystem/routes',
     '/api/intelligence/suite','/api/intelligence/status','/api/external',
     '/api/storage','/api/providers','/api/engineering/catalog',
-    '/api/autonomous/options','/api/autonomous','/api/missions',
+    '/api/autonomous/options','/api/autonomous','/api/missions', '/api/projects',
 }
 _POST={
     '/api/security/pair',
@@ -29,6 +29,9 @@ _POST={
     '/api/autonomous','/api/missions',
 }
 _DYNAMIC_GET=(
+    r'/api/projects/[a-f0-9]{32}',
+    r'/api/projects/[a-f0-9]{32}/conversations',
+    r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}',
     r'/api/intelligence/result/[a-f0-9]{32}',
     r'/api/intelligence/export/(json|csv|md|blind)',
     r'/api/autonomous/[a-f0-9]{32}',

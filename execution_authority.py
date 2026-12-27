@@ -4,9 +4,9 @@ The durable lease is consumed in the same DB transaction as its operational
 checkpoint. A later nonblocking child launch must pass the launch fence again.
 No additional model-call reservation is made for a subsidiary provider call.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, closing
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import math
 import json
@@ -21,6 +21,7 @@ import restricted_policy
 from security_control import (
     ExecutionRequest, MissionGrant, SecurityControl, SecurityDenied,
     LAUNCH_GATE, MAX_OPERATION_TOKENS, MAX_TOKENS, MAX_SECONDS, ExecutionOutcome, crossref_wire,
+    _deny_scanner, _ScannerFixture, _ScannerPlan, _scanner_fixture_path, _scanner_plan_validate,
 )
 import storage_paths
 import stop_signal
@@ -50,6 +51,7 @@ def control():
 
 def install_for_mission(db, mission):
     """Only trusted mission admission may install an additive security schema."""
+    _deny_scanner(mission.get("id"))
     tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     installed=any('security_granted' in json.loads(row[0])
                   for table in ('missions','agent_missions') if table in tables
@@ -58,6 +60,7 @@ def install_for_mission(db, mission):
 
 
 def autonomous_grant(m):
+    _deny_scanner(m.get("id"))
     limits=m["limits"]
     caps={"calculate","isa","finish","stop"}
     routes=set()
@@ -83,6 +86,7 @@ def autonomous_grant(m):
 
 
 def request(m, kind, args, *, route="", refs=()):
+    _deny_scanner(m.get("id"),kind)
     # Mission and provider quotas are ceilings on the same invocation, not
     # additive usage counters. The execution ledger stores one reservation.
     if is_stopped():raise SecurityDenied('emergency_stop')
@@ -123,6 +127,7 @@ class ActiveExecution:
 
 @contextmanager
 def scope(mission_id, execution_id, action, route="", seconds=1, args=None, local_model="", refs=()):
+    _deny_scanner(mission_id,action)
     if _ACTIVE.get() is not None:
         raise SecurityDenied("nested_execution")
     active=ActiveExecution(mission_id,execution_id,action,route,seconds,
@@ -141,6 +146,7 @@ def current():
 
 def recheck(active=None):
     active=active or current()
+    if active is not None:_deny_scanner(active.mission_id,active.action)
     if is_stopped():raise SecurityDenied('emergency_stop')
     if active is None:
         raise SecurityDenied("lease_required")
@@ -257,6 +263,7 @@ def provider_reservation(route):
     return active.execution_id
 
 def quota_lineage(mission,execution_id,model,cap):
+    _deny_scanner(mission)
     from security_state import read_transaction,revision_for,anchor_path
     path=storage_paths.workspace_data()/'studio.sqlite'
     if not mission or not path.exists() and not anchor_path(path).exists():return (mission,),cap,()
@@ -315,6 +322,7 @@ def begin_transport():
 
 def approve_crossref(mission,query):
     """Only the authenticated operator route calls this trusted entry point."""
+    _deny_scanner(mission)
     with LAUNCH_GATE:
         if current() is not None or is_stopped():raise SecurityDenied("crossref_operator_required")
         url,_,_,_=crossref_wire(query)
@@ -799,6 +807,7 @@ class OperatorSession:
 def operator_session(capabilities,routes,actions,calls):
     """Exclusive trusted operator activity; bounded, no candidate access."""
     capabilities=frozenset(capabilities)
+    for cap in capabilities:_deny_scanner(action=cap)
     if "simulate" in capabilities and native_simulation_denied():
         raise SecurityDenied("restricted_native_simulation")
     import engine
@@ -840,10 +849,11 @@ def operator_session(capabilities,routes,actions,calls):
 
 
 def operator_leaf(session,kind,args,callback,route=""):
-    import engine
     if type(session) is not OperatorSession:
         raise SecurityDenied("operator_session_required")
     mid=session.owner
+    _deny_scanner(mid,kind)
+    import engine
     req=request({"id":mid,"deadline":session.deadline},kind,args,route=route)
     with LAUNCH_GATE,engine.conn() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -875,6 +885,7 @@ def operator_call(kind,args,callback,route=""):
 
 def operator_mutation(session,callback):
     if type(session) is not OperatorSession:raise SecurityDenied('operator_session_required')
+    _deny_scanner(session.owner)
     with LAUNCH_GATE:
         ledger=control()
         if (is_stopped() or ledger.status()['stopped'] or ledger.activity()!=(session.owner,'operator')
@@ -886,3 +897,266 @@ def operator_configuration(callback):
     """Explicit trusted operator mutation, exclusive with execution/SHADOW."""
     with operator_session(set(),set(),1,0) as session:
         return operator_mutation(session,callback)
+
+
+# NZ422 Slice A. The ONLY public scanner admission is unconditionally
+# unavailable. No flag, environment, manifest, proof object or callback can
+# enable it. The private fixture functions below cannot launch anything.
+def scanner_admission(*args,**kwargs):
+    raise SecurityDenied("HOLD_SCANNER_EGRESS_UNAVAILABLE")
+
+
+class _ScannerProcessClaim:
+    """One local fixture attempt, not a persistent admission or OS identity."""
+    def __init__(self):
+        self.spent=False
+        self.owner=None
+        self.token=None
+
+
+@dataclass(frozen=True,slots=True)
+class _ScannerFixtureRun:
+    plan:_ScannerPlan
+    lease:object
+    wall_clock:object
+    monotonic_clock:object
+    _process_claim:_ScannerProcessClaim=field(default_factory=_ScannerProcessClaim,init=False,repr=False,compare=False)
+
+
+@dataclass(frozen=True,slots=True)
+class _ScannerFixtureTerminal:
+    state:str
+    cleanup_verified:bool
+    operational_authority:bool=False
+
+
+def _scanner_stopped(fixture):
+    path=_scanner_fixture_path(fixture)
+    return _STOP.is_set() or stop_signal.requested(path.parent)
+
+
+@contextmanager
+def _scanner_fixture_writer(fixture,clock):
+    """Actual anchored writer, never initialize, migrate, select live profile."""
+    from security_state import connect
+    path=_scanner_fixture_path(fixture)
+    with closing(connect(path,must_exist=True,timeout=0.1)) as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            ledger=SecurityControl.in_transaction(db,clock=clock)
+            yield ledger
+            db.commit()
+        except BaseException:
+            try:db.rollback()
+            except Exception:pass
+            raise
+
+
+def _scanner_fixture_readback(run,state,cleanup=None):
+    from security_state import read_transaction
+    path=_scanner_fixture_path(run.plan.fixture)
+    try:
+        with read_transaction(path) as db:
+            ledger=SecurityControl.in_transaction(db,clock=run.wall_clock)
+            ledger._scanner_readback_fixture(run.plan,run.lease,state,cleanup)
+    except Exception:
+        raise SecurityDenied("scanner_readback_unconfirmed") from None
+
+
+def _scanner_fixture_reserve(fixture,approval,manifest,*,clock=time.time,monotonic_clock=time.monotonic_ns):
+    """Offline private admission of inert ledger reservation only. The clocks
+    are trusted deterministic fixture inputs, NOT authority or proof ports."""
+    if current() is not None:raise SecurityDenied("nested_execution")
+    start=monotonic_clock()
+    wall=math.floor(clock()*1000)
+    plan=_ScannerPlan(fixture,approval,manifest,wall,start)
+    _scanner_plan_validate(plan)
+    with LAUNCH_GATE:
+        if _scanner_stopped(fixture):raise SecurityDenied("emergency_stop")
+        try:
+            with _scanner_fixture_writer(fixture,clock) as ledger:
+                if _scanner_stopped(fixture):raise SecurityDenied("emergency_stop")
+                lease=ledger._scanner_admit_fixture(plan,monotonic_clock())
+                if _scanner_stopped(fixture):raise SecurityDenied("emergency_stop")
+        except SecurityDenied:raise
+        except Exception:raise SecurityDenied("scanner_transaction_unconfirmed") from None
+        run=_ScannerFixtureRun(plan,lease,clock,monotonic_clock)
+        _scanner_fixture_readback(run,"reserved")
+        if _scanner_stopped(fixture) or monotonic_clock()>=start+90000000000:
+            raise SecurityDenied("scanner_readback_unconfirmed")
+        return run
+
+
+def _scanner_fixture_dispatch(run,request):
+    """Consume the exact inert fixture lease. Does not expose a launch API."""
+    if type(run) is not _ScannerFixtureRun or current() is not None:
+        raise SecurityDenied("scanner_fixture_denied")
+    fixture=run.plan.fixture
+    with LAUNCH_GATE:
+        if _scanner_stopped(fixture):raise SecurityDenied("emergency_stop")
+        try:
+            with _scanner_fixture_writer(fixture,run.wall_clock) as ledger:
+                if _scanner_stopped(fixture):raise SecurityDenied("emergency_stop")
+                ident=ledger._scanner_dispatch_fixture(run.plan,run.lease,request,run.monotonic_clock())
+                if _scanner_stopped(fixture):raise SecurityDenied("emergency_stop")
+        except SecurityDenied:raise
+        except Exception:raise SecurityDenied("scanner_transaction_unconfirmed") from None
+        _scanner_fixture_readback(run,"started")
+        if _scanner_stopped(fixture) or run.monotonic_clock()>=run.plan.started_monotonic_ns+90000000000:
+            raise SecurityDenied("scanner_readback_unconfirmed")
+        return ident
+
+
+def _scanner_fixture_recheck(run,request):
+    """Read-only fixture check, no generic active context or callback."""
+    if type(run) is not _ScannerFixtureRun or current() is not None:
+        raise SecurityDenied("scanner_fixture_denied")
+    from security_state import read_transaction
+    fixture=run.plan.fixture
+    with LAUNCH_GATE:
+        if _scanner_stopped(fixture):raise SecurityDenied("emergency_stop")
+        with read_transaction(_scanner_fixture_path(fixture)) as db:
+            ledger=SecurityControl.in_transaction(db,clock=run.wall_clock)
+            ledger._scanner_recheck_fixture(run.plan,run.lease,request,run.monotonic_clock())
+        if _scanner_stopped(fixture) or run.monotonic_clock()>=run.plan.started_monotonic_ns+90000000000:
+            raise SecurityDenied("scanner_readback_unconfirmed")
+        return True
+
+
+def _scanner_fixture_terminal(run,cleanup):
+    """Typed fixture terminal transition. No outcome callback or generic
+    finalize; loss of acknowledgment remains HOLD, without retry."""
+    if type(run) is not _ScannerFixtureRun or current() is not None:
+        raise SecurityDenied("scanner_fixture_denied")
+    fixture=run.plan.fixture
+    with LAUNCH_GATE:
+        try:
+            with _scanner_fixture_writer(fixture,run.wall_clock) as ledger:
+                state,idle=ledger._scanner_terminal_fixture(run.plan,run.lease,cleanup,
+                            run.monotonic_clock(),stopped=_scanner_stopped(fixture))
+                if state=="succeeded" and (_scanner_stopped(fixture)
+                        or run.monotonic_clock()>=run.plan.started_monotonic_ns+90000000000):
+                    ledger._scanner_uncertain_before_commit(run.plan,run.lease)
+                    state="uncertain"
+        except SecurityDenied:raise
+        except Exception:raise SecurityDenied("scanner_transaction_unconfirmed") from None
+        _scanner_fixture_readback(run,state,idle)
+        # A success acknowledgment racing expiry/STOP is conservatively HOLD.
+        # The durable state is not rewritten or retried.
+        if state=="succeeded" and (_scanner_stopped(fixture)
+                or run.monotonic_clock()>=run.plan.started_monotonic_ns+90000000000):
+            raise SecurityDenied("scanner_readback_unconfirmed")
+        return _ScannerFixtureTerminal(state,idle)
+
+
+def _scanner_fixture_process(run,request,fixture_name,*,port=None):
+    """Slice B offline lifecycle only, never dispatch or finalize a scanner.
+
+    The synthetic fixture must already have an actual accepted Slice A
+    started row. That row does not authorize a native process. The only
+    backend here is an explicitly supplied cooperating offline fixture
+    port; no default native adapter, caller command or normal tool context.
+    Retain uncertain cancellation ownership in the existing _LIVE map.
+    """
+    import managed_process as mp
+    if (type(run) is not _ScannerFixtureRun or current() is not None
+            or type(fixture_name) is not str or fixture_name not in mp._SCANNER_CATALOG
+            or not isinstance(port,mp._ScannerFixturePort) or type(port) is mp._ScannerFixturePort
+            or port.job is not None or port.root is not None):
+        raise SecurityDenied("scanner_process_fixture_denied")
+    claim=run._process_claim
+    fixture=run.plan.fixture
+    def stopped():return _scanner_stopped(fixture)
+    with LAUNCH_GATE:
+        if claim.spent:raise SecurityDenied("scanner_process_fixture_spent")
+        claim.spent=True
+        _scanner_fixture_recheck(run,request)
+        now=run.monotonic_clock()
+        wall_end=min(run.plan.approval.expires_at_ms,run.plan.started_wall_ms+90000)
+        wall_remaining=wall_end-math.ceil(run.wall_clock()*1000)
+        end=min(run.plan.started_monotonic_ns+mp._SCANNER_LIMIT_NS,now+wall_remaining*1_000_000)
+        if stopped() or now>=end-mp._SCANNER_CLEANUP_NS:
+            raise SecurityDenied("scanner_process_fixture_deadline")
+        owner=mp._ScannerProcessOwner(port,mp._SCANNER_CATALOG[fixture_name],run.monotonic_clock,end)
+        claim.owner=owner
+    def stop_reason():
+        if stopped():return "STOP"
+        if math.ceil(run.wall_clock()*1000)>=wall_end:return "DEADLINE"
+        return None
+    token=None;reason="PREPARATION"
+    try:
+        # Waiting bootstrap, assigned Job and pipe readers before gate.
+        owner.prepare()
+        reason="REGISTRATION"
+        with LAUNCH_GATE:
+            token=uuid.uuid4().hex
+            if token in _LIVE or any(eid==run.lease.execution_id for _,eid,_ in _LIVE.values()):
+                raise SecurityDenied("scanner_process_registration")
+            entry=(request.mission_id,run.lease.execution_id,owner.request_cancel)
+            try:
+                _LIVE[token]=entry
+                if _LIVE.get(token)!=entry:raise SecurityDenied("scanner_process_registration")
+                claim.token=token
+            except Exception:
+                # A registration write can fail after insertion. Preserve
+                # exactly our own cancellation entry for cleanup/untracking.
+                if _LIVE.get(token)==entry:claim.token=token
+                raise
+            reason="RECHECK"
+            _scanner_fixture_recheck(run,request)
+            if stopped():reason="STOP"
+            else:
+                reason=owner._reason(stop_reason) or "RELEASE"
+                if reason=="RELEASE":
+                    owner.release()
+                    reason=stop_reason() or "RUNNING"
+        # No process wait, pipe join or cleanup under the broad launch gate.
+        if reason=="RUNNING":reason=owner.observe_until_idle(stop_reason)
+    except Exception:
+        try:
+            if stopped():reason="STOP"
+        except Exception:reason="RECHECK"
+    try:cleanup=owner.cleanup(reason)
+    except Exception:cleanup=False
+    if not cleanup:
+        # Cleanup itself can fail after a normal observation. If the Job
+        # handle is still unambiguously held, attempt termination once;
+        # never re-terminate or touch a handle after ambiguous close.
+        owner._terminate_once()
+    # Even a clean fixture run cannot release success after STOP, lost
+    # readback or expiry. No ledger terminal write from this slice.
+    if reason=="COMPLETE" and cleanup:
+        try:
+            with LAUNCH_GATE:
+                _scanner_fixture_recheck(run,request)
+                if stopped():reason="STOP"
+                elif owner.clock()>=owner.deadline:reason="DEADLINE"
+        except Exception:reason="STOP" if _STOP.is_set() else "READBACK"
+    if cleanup:
+        try:
+            with LAUNCH_GATE:
+                if claim.token is not None:
+                    entry=_LIVE.get(claim.token)
+                    if entry!=(request.mission_id,run.lease.execution_id,owner.request_cancel):
+                        raise SecurityDenied("scanner_process_registration")
+                    untrack(claim.token)
+                    if claim.token in _LIVE:raise SecurityDenied("scanner_process_registration")
+            claim.owner=None
+        except Exception:reason="REGISTRATION"
+    else:
+        # Preparation/registration failure may leave a waiting root or Job.
+        # Keep the actual owner reachable in claim even if registering failed;
+        # never overwrite another entry. Best-effort retain in the same map.
+        if (port.job is not None or port.root is not None) and claim.token is None:
+            try:
+                with LAUNCH_GATE:
+                    if token is None or token in _LIVE:token=uuid.uuid4().hex
+                    if token not in _LIVE:
+                        _LIVE[token]=(request.mission_id,run.lease.execution_id,owner.request_cancel)
+                        claim.token=token
+            except Exception:pass
+    try:reason=stop_reason() or reason
+    except Exception:reason="READBACK"
+    if reason=="COMPLETE" and owner.cancel.is_set():reason="CANCELLED"
+    return owner.result(reason,cleanup)

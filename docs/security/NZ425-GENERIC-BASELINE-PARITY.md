@@ -1,0 +1,20 @@
+# NZ425 — Coordinator supplemental static baseline parity
+
+Candidate cb01f89faa8d98940abf58afd4d72976adf9b40c; sole authorized baseline ed133e96799ff3ea2be48749cad88e6c40fd8b20.
+Completes only the generic baseline comparison left pending by NZ429/NZ430. NZ430 recovered locally from the NEXUS result; not a new independent runtime campaign. Both source versions retrieved in full via GitHub contents at exact commit refs, compared line-by-line using LCS, and missing ranges inspected. No product code or policy modified.
+
+| Path | Baseline blob | Candidate blob | Line counts (split LF including final empty line) |
+|--|--|--|--|
+| security_control.py | f659ed43f8a3d07dff27966860f703106326d029 | 3a7327764b7ab550e2e97520fd19fa79aa824b16 | 1191 -> 1617 |
+| execution_authority.py | 6bed9a0ad6373692b4f83bd1517553164c416527 | f3c62f3abf2f009c8e52dd065c1d485065a1e8cb | 815 -> 968 |
+
+## Remaining ranges
+- security_control.py 1–87, 101–220: policy constants, CAPABILITIES, MODEL_CALLS, EXTERNAL, CLASSES, limits, SecurityPolicy.identity and default POLICY constructor identical. Only asdict import and reserved scanner namespace helpers added near 84–95. No scanner capability in default policy.
+- 725–790 and adjacent 791–802: grant/activity operations add reserved namespace denial; validation and SQL retained. _insert_grant extracted from original register_grant body, ordinary caller still validates grant then enters same transaction and invokes _policy first.
+- 890–1025 and 1026–1118: ordinary _check checks scanner namespace before original request validation; _check_budget, _reserve_checked, _dispatch_checked and _check_running_checked preserve original logic extracted to helpers. Normal public callers retain original checks and same transaction. Running/effect/quota/transport checks add denial on actual stored scanner row; original deadline, quota, crossref, identity/slot and effect conditions retained. No dispatch by generic scanner capability. Extra row lookups are not measured for latency.
+- 1119–1415: generic finalization checks outcome then _policy and stored row namespace, original state/cleanup/observed usage mutation extracted to _finalize_checked. cancel, revoke, interrupt, emergency STOP and recover retain original conservative revocation/cancellation/uncertainty behavior, not authority to mark scanner succeeded. Other existing result binding code remains unchanged; ordinary trusted result paths retain prior activity/identity checks.
+- execution_authority.py 49–185, 256–330, 725–830: install_for_mission, autonomous_grant, request, scope, recheck, quota_lineage, approve_crossref, operator_session, operator_leaf, operator_mutation add narrowly reserved namespace denials. Ordinary behavior, budget/grant, recheck on provider/transport, session/leaf transactions, callback, finalization and STOP retained; engine import moved after explicit session/namespace checks in operator_leaf. Public scanner_admission remains unconditional HOLD before storage, private fixture path does not install general ActiveExecution or dispatch callback.
+- Deliberate compatibility boundary: ordinary identifiers beginning scanner: and actions beginning scanner_ are now reserved and denied; no claim identical diagnostics for malformed inputs or all possible arbitrary strings. Python-private helpers are cooperating trusted-code boundary, not OS containment.
+
+## Decision
+Remaining generic baseline parity: PASS_STATIC_SCOPED. Combined with NZ430 completed reading of exact NZ422 contract and scanner-specific functions plus 19/19 test bodies, no confirmed new material finding in these reviewed boundaries. Tests 19/14/5/4 remain PASS_REPORTED, no independent runtime. This supplemental acceptance is for inert offline fixture Slice A only, not for process integration, actual egress, live scanner execution, OS containment, operator ingress or activation. Any next process qualification must be a separate bounded harmless-fixture task, never launch Gitleaks or modify OS/network controls; actual scanner path remains HOLD. No real API, credentials, active profile, CI, merge or activation. Learning OFF · Restricted · Free-only.

@@ -458,6 +458,12 @@ def _continuation_deny():
     return SecurityDenied("continuation_fixture_hold")
 
 
+def _continuation_reservation_valid(role,calls,tokens):
+    """Only this new-only fixture uses full fixed model liability."""
+    expected=(1,MAX_OPERATION_TOKENS) if role in MODEL_CALLS else (0,0)
+    return type(calls) is int and type(tokens) is int and (calls,tokens)==expected
+
+
 def _continuation_record(raw,row=None):
     """Canonical exact schema; qualification is permanently null in Slice A."""
     try:
@@ -485,7 +491,8 @@ def _continuation_record(raw,row=None):
             not all(_integer(n,0,MAX_TOKENS) for n in (*cap["mission"].values(),*cap["grant"].values())) or
             not _number(a["original_deadline"]) or a["original_deadline"]<=0 or type(cap["deadline"]) not in (int,float) or cap["deadline"]!=a["original_deadline"] or
             type(res) is not dict or set(res)!={"calls","tokens","seconds"} or
-            not _integer(res["calls"],0,1) or not _integer(res["tokens"],0,MAX_OPERATION_TOKENS) or not _integer(res["seconds"],1,MAX_OPERATION_SECONDS)):raise ValueError()
+            not _continuation_reservation_valid(a["role"],res["calls"],res["tokens"])
+            or not _integer(res["seconds"],1,MAX_OPERATION_SECONDS)):raise ValueError()
         if t is not None:
             if type(t) is not dict or set(t)!=_CONT_TERMINAL or t["state"] not in ("succeeded","failed","cancelled","uncertain","revoked") or type(t["metrics_complete"]) is not bool:raise ValueError()
             if t["cleanup"] is not None and not _integer(t["cleanup"],0,1):raise ValueError()
@@ -818,7 +825,9 @@ class SecurityControl:
         if type(request) is not ExecutionRequest:
             raise SecurityDenied("invalid_request")
         request.validate()
-        if _continuation_enabled(db):_continuation_private_required(db)
+        if _continuation_enabled(db):
+            _continuation_private_required(db)
+            if not _continuation_reservation_valid(request.action,request.calls,request.tokens):raise _continuation_deny()
         self._policy(db)
         now = self._now()
         grant = db.execute("SELECT * FROM grants WHERE mission=?", (request.mission_id,)).fetchone()
@@ -1102,6 +1111,8 @@ class SecurityControl:
     def _continuation_dispatch_check(self,db,lease,request,row):
         _continuation_private_required(db)
         v=_continuation_record(row["continuation_binding"],dict(row));a=v["admission"]
+        from security_state import _continuation_rows
+        _continuation_rows(db)
         from autonomous_engine import _continuation_observed
         m,checkpoint,event,grant,cap=_continuation_observed(db,request.mission_id,a["started_event_seq"])
         if (v["terminal"] is not None or a["checkpoint_sha256"]!=checkpoint or a["started_event_sha256"]!=event

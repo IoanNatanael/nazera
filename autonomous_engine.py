@@ -1134,10 +1134,11 @@ def _continuation_approval_check(approval,permit,request,grant,cap):
 
 
 def _continuation_admit_in_writer(c,permit,approval,request):
-    from security_control import _continuation_hash,_continuation_deny,_continuation_record,_result_hex,ExecutionRequest
+    from security_control import _continuation_hash,_continuation_deny,_continuation_record,_result_hex,ExecutionRequest,_continuation_reservation_valid
     from security_state import _continuation_rows
     if type(request) is not ExecutionRequest:raise _continuation_deny()
     request.validate()
+    if not _continuation_reservation_valid(request.action,request.calls,request.tokens):raise _continuation_deny()
     mid=permit.identity.mission_id
     m,_,_,grant,cap=_continuation_observed(c,mid)
     pin=_continuation_approval_check(approval,permit,request,grant,cap)

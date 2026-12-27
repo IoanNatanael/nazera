@@ -416,3 +416,191 @@ class ContinuationTests(unittest.TestCase):
             with self.assertRaisesRegex(sc.SecurityDenied,"continuation_qualification_hold"):
                 self.admit(f,request("delegate",a2),parent=p,work=WORK,ordinal=3)
             self.assertEqual(f.state(),old)
+
+    def test_SECURITY_F05_independently_approved_underreservation_never_reserves(self):
+        with self.fixture() as f:
+            def check(req,**kw):
+                # Generic request remains structurally valid; the independent
+                # fixture approval pins its exact smaller reservation.
+                req.validate()
+                a=self.approval(f,req,**kw);before=f.state()
+                self.assertEqual(a.request_binding_sha256,req.binding)
+                with patch.object(sc.SecurityControl,"reserve",autospec=True) as reserve:
+                    with self.assertRaises(sc.SecurityDenied):self.op(f,"admit",approval=a,request=req)
+                    reserve.assert_not_called()
+                self.assertEqual(f.state(),before)
+            for tokens in (1,32767):
+                check(replace(director("small"),tokens=tokens))
+            parent,a=self.accepted(f,"small-delegate")
+            req=request("delegate",a)
+            check(replace(req,tokens=32767),parent=parent,work=WORK,ordinal=1)
+            eid=self.admit(f,req,parent=parent,work=WORK,ordinal=1)
+            self.assertEqual(self.terminal(f,eid,receipt=self.receipt(f,eid)),"succeeded")
+            rows=self.read(f)
+            self.assertEqual([(r["calls"],r["tokens"]) for r in rows.values()],[(1,32768)]*2)
+            for r in rows.values():
+                self.assertEqual(json.loads(r["continuation_binding"])["admission"]["reservation"],{"calls":1,"tokens":32768,"seconds":50})
+
+    def test_SECURITY_F05_canonical_undercharged_record_and_matching_row_refused(self):
+        with self.fixture() as f:
+            eid=self.admit(f,director("full"));row=self.read(f)[eid]
+            raw=row["continuation_binding"]
+            self.assertEqual(sc._continuation_record(raw,row)["admission"]["reservation"]["tokens"],32768)
+            for calls,tokens in ((1,32767),(1,1),(0,32768),(0,0)):
+                v=json.loads(raw);v["admission"]["reservation"].update(calls=calls,tokens=tokens)
+                forged=dict(row,calls=calls,tokens=tokens);forged["continuation_binding"]=sc._json(v)
+                with self.assertRaises(sc.SecurityDenied):sc._continuation_record(forged["continuation_binding"])
+                with self.assertRaises(sc.SecurityDenied):sc._continuation_record(forged["continuation_binding"],forged)
+            self.assertEqual(self.read(f)[eid],row)
+
+    def test_SECURITY_F06_steps_cap_with_grant_headroom_and_no_refund(self):
+        with self.fixture(enable=False) as f:
+            # Four steps, eight grant actions and twelve local calls. The
+            # fifth director would fit the grant, but not the original steps.
+            with f.writer() as c:
+                m=Fixture.load(c);m["limits"]["steps"]=4;Fixture.save(c,m)
+                c.execute("UPDATE grants SET actions=8 WHERE mission=?",(MID,));c.commit()
+            self.op(f,"enable")
+            for i in range(4):
+                eid=self.admit(f,director("failed-"+str(i)))
+                self.assertEqual(self.terminal(f,eid,state="failed"),"failed")
+            with host.read_transaction(f.path) as c:
+                self.assertEqual(Fixture.load(c)["used"],{"steps":4,"local":4,"cloud":0,"tool":0})
+                self.assertEqual(c.execute("SELECT COUNT(*),SUM(calls),SUM(tokens) FROM executions").fetchone(),(4,4,4*32768))
+                self.assertEqual(c.execute("SELECT actions,calls,tokens FROM grants").fetchone(),(8,12,12*32768))
+            before=f.state()
+            with patch.object(sc.SecurityControl,"reserve",autospec=True) as reserve:
+                with self.assertRaises(sc.SecurityDenied):self.admit(f,director("fifth"))
+                reserve.assert_not_called()
+            self.assertEqual(f.state(),before)
+            # Checkpoint is not part of the old ledger digest. Independently
+            # re-pin the inconsistent bytes, rather than passing a stale pin.
+            with closing(sqlite3.connect(f.path)) as c,c:
+                m=Fixture.load(c);m["used"]["steps"]=3;Fixture.save(c,m)
+            p=f.permit();req=director("fifth-repinned");a=self.approval(f,req)
+            self.assertEqual(a.checkpoint_sha256,p.checkpoint_sha256)
+            self.assertEqual(a.journal_sha256,p.journal_sha256)
+            before=f.state()
+            with patch.object(sc.SecurityControl,"reserve",autospec=True) as reserve:
+                with self.assertRaises(sc.SecurityDenied):ae._continuation_fixture_operation(f,p,"admit",approval=a,request=req)
+                reserve.assert_not_called()
+            self.assertEqual(f.state(),before)
+            with self.assertRaises(sc.SecurityDenied):
+                with host.read_transaction(f.path):pass
+
+    def test_SECURITY_F06_each_counter_direct_sql_commit_rolls_back(self):
+        with self.fixture(enable=False) as f:
+            # Cloud capacity is nonzero but no cloud request is admitted.
+            with f.writer() as c:
+                m=Fixture.load(c);m["limits"]["cloud"]=2;m["routes"]=["gemini:fixture-a"];m["cloud_confirmed"]=True;Fixture.save(c,m)
+                c.execute("UPDATE grants SET routes=?,cloud_data=? WHERE mission=?",
+                          (sc._json(["gemini:fixture-a","local"]),sc._json(["LOCAL","PUBLIC"]),MID));c.commit()
+            self.op(f,"enable")
+            self.accepted(f,"counter")
+            before=f.state()
+            for key,value in (("steps",0),("local",0),("local",2),("cloud",1),("tool",1),("steps",True)):
+                with self.subTest(key=key,value=value),f.writer() as c:
+                    m=Fixture.load(c);m["used"][key]=value;Fixture.save(c,m)
+                    with self.assertRaises(sc.SecurityDenied):c.commit()
+                self.assertEqual(f.state(),before)
+            with host.read_transaction(f.path) as c:
+                self.assertEqual(Fixture.load(c)["used"],{"steps":1,"local":1,"cloud":0,"tool":0})
+
+    def test_SECURITY_F06_director_steps_contiguous_in_event_order(self):
+        with self.fixture() as f:
+            eids=[]
+            for tag in ("first","second"):
+                eid=self.admit(f,director(tag));self.terminal(f,eid,state="failed");eids.append(eid)
+            # Deliberately test the actual row validator, independent of the
+            # outer anchor hash (which would also refuse a tampered row).
+            before=f.state()
+            with f.writer() as c:
+                raw=c.execute("SELECT continuation_binding FROM executions WHERE id=?",(eids[1],)).fetchone()[0]
+                v=json.loads(raw)
+                for step in (1,3):
+                    v["admission"]["step"]=step
+                    c.execute("UPDATE executions SET continuation_binding=? WHERE id=?",(sc._json(v),eids[1]))
+                    with self.assertRaises(sc.SecurityDenied):host._continuation_rows(c)
+            self.assertEqual(f.state(),before)
+
+    def test_SECURITY_F06_calculate_charged_stop_not_tool_and_zero_reservation(self):
+        with self.fixture() as f:
+            for role,args,tools_used in (("calculate",{"expression":"1+1","unit":"synthetic"},1),
+                                         ("stop",{"message":"synthetic stop"},1)):
+                a={"kind":role,"args":args,"evidence":[],"route":None,"reason":"synthetic"}
+                a["fingerprint"]=raw_hash(dump({"kind":role,"args":args,"evidence":[]}))
+                parent=self.admit(f,director(role));self.assertEqual(self.terminal(f,parent,accepted=a),"succeeded")
+                req=sc.ExecutionRequest.create(MID,role,a,destination="",data_class="LOCAL",calls=0,tokens=0,seconds=50)
+                eid=self.admit(f,req,parent=parent)
+                row=self.read(f)[eid]
+                self.assertEqual((row["calls"],row["tokens"]),(0,0))
+                self.assertEqual(self.bind(f,eid)["admission"]["reservation"],{"calls":0,"tokens":0,"seconds":50})
+                v=json.loads(row["continuation_binding"]);v["admission"]["reservation"].update(calls=1,tokens=32768)
+                forged=dict(row,calls=1,tokens=32768,continuation_binding=sc._json(v))
+                with self.assertRaises(sc.SecurityDenied):sc._continuation_record(forged["continuation_binding"],forged)
+                self.assertEqual(self.terminal(f,eid,state="failed",metrics={"requests":0,"totalTokenCount":0}),"failed")
+                with host.read_transaction(f.path) as c:
+                    self.assertEqual(Fixture.load(c)["used"]["tool"],tools_used)
+            with host.read_transaction(f.path) as c:
+                self.assertEqual(Fixture.load(c)["used"],{"steps":2,"local":2,"cloud":0,"tool":1})
+                self.assertEqual(c.execute("SELECT COUNT(*),SUM(calls),SUM(tokens) FROM executions").fetchone(),(4,2,65536))
+                # Isolated charge classification only. Finish is not admitted
+                # by this Slice A, but its original charge rule is also zero.
+                records=host._continuation_rows(c)
+                finish=records[eid]["admission"]
+                self.assertEqual(finish["role"],"stop")
+                finish["role"]="finish"
+                host._continuation_reconcile(c,records)
+                finish["role"]="calculate"
+                with self.assertRaises(sc.SecurityDenied):host._continuation_reconcile(c,records)
+
+    def test_SECURITY_F06_conservative_recovery_retains_charges_and_refuses_repin(self):
+        with self.fixture() as f:
+            failed=self.admit(f,director("failed"))
+            self.assertEqual(self.terminal(f,failed,state="failed"),"failed")
+            unknown=self.admit(f,director("unknown"))
+            ledger=sc.SecurityControl(f.path,anchored=True,clock=lambda:NOW)
+            ledger.recover()
+            self.assertEqual(self.bind(f,unknown)["terminal"]["state"],"uncertain")
+            with host.read_transaction(f.path) as c:
+                self.assertEqual(Fixture.load(c)["used"],{"steps":2,"local":2,"cloud":0,"tool":0})
+                self.assertEqual(c.execute("SELECT COUNT(*),SUM(calls),SUM(tokens) FROM executions").fetchone(),(2,2,65536))
+            before=f.state()
+            with f.writer() as c:
+                m=Fixture.load(c);m["used"]["local"]=1;Fixture.save(c,m)
+                with self.assertRaises(sc.SecurityDenied):c.commit()
+            self.assertEqual(f.state(),before)
+
+    def test_SECURITY_F06_reserved_revocation_retains_charge_in_fixture_transaction(self):
+        with self.fixture() as f:
+            p=f.permit();req=director("reserved-revoked");approval=self.approval(f,req)
+            # Fault injection at the real reserved/bound boundary: cancel the
+            # actual reserved lease instead of dispatching. Commit that
+            # conservative state in an explicit checked fixture transaction;
+            # never claim a successful private admission or dispatch.
+            captured=[]
+            def cancel_before_dispatch(control,lease,actual):
+                self.assertEqual(control.cancel(lease.execution_id),"revoked")
+                captured.append(lease.execution_id)
+                raise sc.SecurityDenied("synthetic reserved cancellation")
+            with f.writer() as c:
+                host._continuation_fixture_check(c,f,p,enabled=True)
+                c._continuation_private=host._ContinuationWriterScope(c,f,p)
+                with patch.object(sc.SecurityControl,"dispatch",cancel_before_dispatch):
+                    with self.assertRaisesRegex(sc.SecurityDenied,"synthetic reserved cancellation"):
+                        ae._continuation_admit_in_writer(c,p,approval,req)
+                self.assertEqual(len(captured),1)
+                c.commit()
+            eid=captured[0]
+            self.assertEqual(self.bind(f,eid)["terminal"]["state"],"revoked")
+            self.assertIsNone(self.bind(f,eid)["terminal"]["observed_calls"])
+            with host.read_transaction(f.path) as c:
+                self.assertEqual(Fixture.load(c)["used"],{"steps":1,"local":1,"cloud":0,"tool":0})
+                self.assertEqual(c.execute("SELECT calls,tokens FROM executions").fetchone(),(1,32768))
+            before=f.state()
+            with self.assertRaises(sc.SecurityDenied):self.admit(f,director("no replay"))
+            self.assertEqual(f.state(),before)
+            with f.writer() as c:
+                m=Fixture.load(c);m["used"]["steps"]=0;Fixture.save(c,m)
+                with self.assertRaises(sc.SecurityDenied):c.commit()
+            self.assertEqual(f.state(),before)

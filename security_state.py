@@ -212,7 +212,62 @@ def _continuation_rows(db):
         if (pa['role']!='director' or pa['mission_id']!=a['mission_id'] or pa['decision_id']!=a['decision_id']
                 or pa['step']!=a['step'] or pt is None or pt['state']!='succeeded'
                 or pt['cleanup']!=1 or pt['result_sha256']!=a['action_sha256']):raise deny()
+    _continuation_reconcile(db,out)
     return out
+
+
+def _continuation_reconcile(db,records):
+    """All-state admission charges are a consistency oracle, never a refund.
+    This runs only for the explicit continuation schema, including the empty
+    enabled fixture; legacy checkpoint/ledger semantics are untouched.
+    """
+    from adaptive_budget_snapshot import _pairs,MAX_CHECKPOINT
+    # The optional schema is single-mission, new-only. Do not silently adopt
+    # a missing checkpoint or an unrelated mission even with a fresh pin.
+    rows=db.execute("""SELECT id,CASE WHEN typeof(payload)='text'
+        AND length(CAST(payload AS BLOB))<=? THEN payload END
+        FROM agent_missions LIMIT 2""",(MAX_CHECKPOINT,)).fetchall()
+    if len(rows)!=1 or not _hex(rows[0][0],32) or type(rows[0][1]) is not str:raise deny()
+    mid,raw=rows[0]
+    keys=("steps","local","cloud","tool")
+    counts=dict.fromkeys(keys,0);directors=[];children=set()
+    try:
+        m=json.loads(raw,object_pairs_hook=_pairs)
+        if (type(m) is not dict or m.get("id")!=mid or type(m.get("used")) is not dict
+            or set(m["used"])!=set(keys) or type(m.get("limits")) is not dict
+            or set(m["limits"])!=set(keys)|{"seconds"} or type(m.get("routes")) is not list
+            or len(m["routes"])>40 or any(type(r) is not str for r in m["routes"])
+            or any(type(m["used"][k]) is not int or type(m["limits"][k]) is not int
+                   or not 0<=m["used"][k]<=m["limits"][k] for k in keys)):raise deny()
+        for v in records.values():
+            a=v["admission"];role=a["role"];route=a["destination"]
+            if a["mission_id"]!=mid:raise deny()
+            if role=="director":
+                counts["steps"]+=1
+                directors.append((a["started_event_seq"],a["step"]))
+            else:
+                parent=a["decision_execution_id"]
+                if parent in children:raise deny()
+                children.add(parent)
+            # Same charge semantics as begin_decision/begin_action: director
+            # is both one step and one model route; stop/finish are not tools.
+            if role in ("director","delegate","review"):
+                if route=="local":counts["local"]+=1
+                elif route and route in m["routes"]:counts["cloud"]+=1
+                else:raise deny()
+            elif role in ("calculate","isa","inspect","research","data","lab","simulate"):
+                counts["tool"]+=1
+            elif role not in ("stop","finish"):raise deny()
+        directors.sort()
+        if (len({seq for seq,_ in directors})!=len(directors)
+            or [step for _,step in directors]!=list(range(1,counts["steps"]+1))
+            or counts!=m["used"]):raise deny()
+        # Even a newly re-pinned checkpoint cannot enlarge the original cap.
+        # Compare with every immutable admission, not only the active row.
+        for v in records.values():
+            limits=v["admission"]["original_hard_cap"]["mission"]
+            if any(counts[k]>limits[k] for k in keys):raise deny()
+    except (ValueError,TypeError,KeyError,RecursionError,OverflowError):raise deny() from None
 
 
 from dataclasses import dataclass as _ContinuationDataclass

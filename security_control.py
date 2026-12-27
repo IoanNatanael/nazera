@@ -464,12 +464,37 @@ def _continuation_reservation_valid(role,calls,tokens):
     return type(calls) is int and type(tokens) is int and (calls,tokens)==expected
 
 
+_PARTIAL_QUALIFICATION={"version","qualification_id","verifier_id","mission_id","execution_id","action_id",
+    "decision_id","work_id","ordinal","admission_sha256","terminal_sha256","result_sha256","result_receipt_sha256",
+    "artifact_inventory_sha256","acceptance_spec_sha256","verified_checkpoint_sha256","verified_journal_sha256",
+    "verified_at","partial"}
+
+
+def _continuation_partial_record(q,a,t):
+    """Persisted historical fixture evidence, never current receipt verification."""
+    if (type(q) is not dict or set(q)!=_PARTIAL_QUALIFICATION or q["version"]!="partial_v1"
+        or q["partial"] is not True or a["role"]!="delegate" or not _integer(a["ordinal"],1,2)
+        or type(t) is not dict or t["state"]!="succeeded" or t["cleanup"]!=1 or t["metrics_complete"] is not True
+        or not _integer(t["observed_calls"],1,a["reservation"]["calls"])
+        or not _integer(t["observed_tokens"],1,a["reservation"]["tokens"])
+        or not all(_result_hex(q[k],32) for k in ("qualification_id","verifier_id","mission_id","execution_id","action_id","decision_id","work_id"))
+        or q["qualification_id"]==q["verifier_id"]
+        or q["verifier_id"] in (a["execution_id"],a["action_id"],a["decision_id"],a["decision_execution_id"])
+        or not all(_result_hex(q[k],64) for k in ("admission_sha256","terminal_sha256","result_sha256","result_receipt_sha256",
+            "artifact_inventory_sha256","acceptance_spec_sha256","verified_checkpoint_sha256","verified_journal_sha256"))
+        or any(q[k]!=a[k] for k in ("mission_id","execution_id","action_id","decision_id","work_id","ordinal"))
+        or not _integer(q["ordinal"],1,2)
+        or q["admission_sha256"]!=_continuation_hash(a) or q["terminal_sha256"]!=_continuation_hash(t)
+        or q["result_sha256"]!=t["result_sha256"] or q["result_receipt_sha256"]!=t["result_receipt_sha256"]
+        or not _integer(q["verified_at"],1,2**53) or q["verified_at"]>=a["original_deadline"]):raise _continuation_deny()
+
+
 def _continuation_record(raw,row=None):
-    """Canonical exact schema; qualification is permanently null in Slice A."""
+    """Canonical exact schema; append-only qualification is fixture history."""
     try:
         if type(raw) is not str or len(raw)>32768 or not raw.isascii():raise ValueError()
         v=json.loads(raw)
-        if type(v) is not dict or set(v)!={"admission","terminal","qualification"} or _json(v)!=raw or v["qualification"] is not None:raise ValueError()
+        if type(v) is not dict or set(v)!={"admission","terminal","qualification"} or _json(v)!=raw:raise ValueError()
         a=v["admission"];t=v["terminal"]
         if type(a) is not dict or set(a)!=_CONT_ADMISSION or a["version"]!="continuation_v1":raise ValueError()
         if not all(_result_hex(a[k],32) for k in ("mission_id","execution_id","action_id","decision_id")):raise ValueError()
@@ -504,6 +529,7 @@ def _continuation_record(raw,row=None):
             if (t["terminal_event_seq"] is None)!=(t["terminal_event_sha256"] is None) or t["terminal_event_seq"] is not None and not _integer(t["terminal_event_seq"],a["started_event_seq"]+1,2**63-1):raise ValueError()
             if t["state"]!="succeeded" and (t["result_sha256"] is not None or t["result_receipt_sha256"] is not None):raise ValueError()
             if t["state"]=="succeeded" and (t["cleanup"]!=1 or t["result_sha256"] is None or t["terminal_event_seq"] is None or (t["result_receipt_sha256"] is None)!=(a["role"]=="director")):raise ValueError()
+        if v["qualification"] is not None:_continuation_partial_record(v["qualification"],a,t)
         if row is not None:
             if (tuple(row[k] for k in ("id","mission","policy","fingerprint","binding","action","destination","calls","tokens","seconds"))!=
                 (a["execution_id"],a["mission_id"],a["policy_sha256"],a["fingerprint"],a["request_binding_sha256"],a["role"],a["destination"],res["calls"],res["tokens"],res["seconds"])):raise ValueError()
@@ -517,6 +543,10 @@ def _continuation_record(raw,row=None):
             if t and t["result_receipt_sha256"] is not None:
                 receipt=json.loads(row["result_binding"]);_validate_result_receipt(receipt)
                 if _continuation_hash(receipt)!=t["result_receipt_sha256"] or receipt["record_sha256"]!=t["result_sha256"]:raise ValueError()
+                if v["qualification"] is not None and (row["result_binding"]!=_json(receipt)
+                    or any(receipt[k]!=a[k] for k in ("mission_id","execution_id","action_id"))
+                    or receipt["kind"]!="delegate" or receipt["binding"]!=a["request_binding_sha256"]
+                    or receipt["terminal_state"]!="succeeded" or receipt["role"]!="evidence"):raise ValueError()
         return v
     except (ValueError,TypeError,KeyError,IndexError,RecursionError,OverflowError,SecurityDenied):raise _continuation_deny() from None
 

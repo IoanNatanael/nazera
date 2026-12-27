@@ -175,10 +175,16 @@ def _continuation_rows(db):
     rows=db.execute("SELECT * FROM executions ORDER BY id LIMIT 257").fetchall()
     if len(rows)>256:raise deny()
     names=[r[1] for r in db.execute("PRAGMA table_info(executions)")]
-    out={};actions=set();fingerprints=set();ordinals=set();decisions=set()
+    out={};actions=set();fingerprints=set();ordinals=set();decisions=set();qualifications=set()
     for values in rows:
         row=dict(zip(names,values));v=_continuation_record(row['continuation_binding'],row)
-        a=v['admission'];mid=a['mission_id'];t=v['terminal']
+        a=v['admission'];mid=a['mission_id'];t=v['terminal'];q=v['qualification']
+        if q is not None:
+            qid=q['qualification_id']
+            if qid in qualifications:raise deny()
+            qualifications.add(qid)
+            event=db.execute("SELECT created FROM agent_events WHERE seq=? AND mission=?",(t['terminal_event_seq'],mid)).fetchone()
+            if event is None or type(event[0]) not in (int,float) or not event[0]<=q['verified_at']:raise deny()
         if _continuation_event_sha(db,mid,a['started_event_seq'])!=a['started_event_sha256']:raise deny()
         if t and t['terminal_event_seq'] is not None:
             if _continuation_event_sha(db,mid,t['terminal_event_seq'])!=t['terminal_event_sha256']:raise deny()
@@ -358,9 +364,13 @@ def _continuation_commit_guard(db):
             _continuation_scope(db,getattr(db,'_continuation_transition',None))
     else:
         if after is None or not set(before)<=set(after):raise deny()
+        qualified=[]
         for key,old in before.items():
             new=after[key]
-            if old['admission']!=new['admission'] or old['terminal'] is not None and old!=new:raise deny()
+            if old['admission']!=new['admission'] or old['terminal'] is not None and old['terminal']!=new['terminal']:raise deny()
+            if old['qualification']!=new['qualification']:
+                if old['qualification'] is not None or new['qualification'] is None or old['terminal'] is None:raise deny()
+                qualified.append(key)
             t=new['terminal']
             if old['terminal'] is None and t is not None:
                 # The only terminal additions without a verified private
@@ -369,7 +379,17 @@ def _continuation_commit_guard(db):
                     all(t[k] is None for k in ('result_sha256','result_receipt_sha256','terminal_event_seq','terminal_event_sha256'))
                     and t['cleanup'] in (None,0) and not t['metrics_complete'])
                 if not conservative:_continuation_scope(db,getattr(db,'_continuation_private',None))
-        if set(after)-set(before):_continuation_scope(db,getattr(db,'_continuation_private',None))
+        added=set(after)-set(before)
+        if added:_continuation_scope(db,getattr(db,'_continuation_private',None))
+        # A qualification cannot be smuggled into a newly bound execution or
+        # combined with a terminal/admission change. A distinct exact scope
+        # revalidates the original anchored ledger, owner and actual bytes.
+        if any(after[k]['qualification'] is not None for k in added):raise deny()
+        scope=getattr(db,'_continuation_qualification',None)
+        if qualified or scope:
+            if len(qualified)!=1 or added:raise deny()
+            from continuation_partial_qualification import _commit_check
+            _commit_check(db,scope,before,after,qualified[0])
     return after
 
 def snapshot(db):
@@ -526,13 +546,13 @@ class HostConnection(sqlite3.Connection):
         finally:
             self._checked=False
             self._before=None
-            self._continuation_before=None;self._continuation_transition=False;self._continuation_private=False
+            self._continuation_before=None;self._continuation_transition=False;self._continuation_private=False;self._continuation_qualification=None
 
     def rollback(self):
         try:super().rollback()
         finally:
             self._checked=False;self._before=None
-            self._continuation_before=None;self._continuation_transition=False;self._continuation_private=False
+            self._continuation_before=None;self._continuation_transition=False;self._continuation_private=False;self._continuation_qualification=None
 
     def __exit__(self,typ,value,tb):
         if typ is None:

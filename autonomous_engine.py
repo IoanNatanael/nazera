@@ -739,7 +739,7 @@ def begin_action(mid,action,usage):
         m['attempts'].setdefault(action['fingerprint'],[]).append('running')
     return change(mid,op)
 
-def _finish_inputs(m,claim,ids,root,*,control=None):
+def _finish_inputs_checked(m,claim,ids,root,*,control=None):
     checked=tools.evidence_rows(m,ids,root,control=control)
     tools.evidence_bundle(m,ids,root,2500,control=control,checked=checked)
     review=matching_review(m,claim,ids,root,control=control,checked=checked)
@@ -748,17 +748,140 @@ def _finish_inputs(m,claim,ids,root,*,control=None):
     # review (or explicit absence). Recomputed under the terminal transaction.
     binding=hashlib.sha256(dump([m['id'],claim,ids,m['require_review'],
         [item for item,_ in checked],review]).encode()).hexdigest()
+    return review,binding,checked
+
+
+def _finish_inputs(m,claim,ids,root,*,control=None):
+    # Existing terminal/review callers retain their two-value contract.
+    review,binding,_=_finish_inputs_checked(m,claim,ids,root,control=control)
     return review,binding
+
+
+# NZ447: render only selected research receipts already checked for this
+# report. A current protected local receipt is not a citation, proof of
+# upstream source authenticity or experimental verification.
+_REPORT_SOURCE_ARTIFACT_LIMIT=128*1024
+_REPORT_SOURCE_SECTION_LIMIT=64*1024
+_REPORT_SOURCE_RECORDS=6*8
+_REPORT_SOURCE_FIELDS=frozenset(('title','doi','url','year','type'))
+_REPORT_SOURCE_SCHEMA=frozenset(('query','endpoint','records','schema_version',
+                                 'evidence_status','response_sha256','limitation'))
+
+
+def _report_source_records(raw,item,snapshots):
+    """Validate the exact NZ446 projection, not the original remote JSON.
+
+    Use the existing strict JSON and field validators from the actual
+    producer. Query/endpoint are checked locally but not rendered. The
+    response digest is a declared upstream-byte digest within the bound
+    artifact; those upstream bytes are not present for a second verification.
+    """
+    rt=tools.research_tools
+    try:
+        data=rt._metadata_json(raw)
+        if (type(data) is not dict or set(data)!=_REPORT_SOURCE_SCHEMA
+                or data['schema_version']!='crossref_metadata_v1'
+                or data['evidence_status']!=rt._CROSSREF_STATUS
+                or data['limitation']!=rt._CROSSREF_LIMITATION
+                or type(data['response_sha256']) is not str
+                or not re.fullmatch(r'[0-9a-f]{64}',data['response_sha256'])
+                or rt.crossref_wire(data['query'])[0]!=data['endpoint']
+                or not _check_action(snapshots,item,'research',{'query':data['query']})
+                or type(data['records']) is not list
+                or not 1<=len(data['records'])<=rt._CROSSREF_ITEMS):
+            return None
+        records=[]
+        for r in data['records']:
+            if type(r) is not dict or set(r)!=_REPORT_SOURCE_FIELDS:return None
+            # Reuse the exact producer validators without adding a second
+            # policy or inventing a day/month/DOI for a missing field.
+            candidate=rt._metadata_record({'title':[r['title']],'DOI':r['doi'],'URL':r['url'],
+                        'published':None if r['year'] is None else {'date-parts':[[r['year']]]},
+                        'type':r['type']})
+            if candidate!=r:return None
+            records.append(candidate)
+        return data['response_sha256'],records
+    except (SecurityDenied,ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
+        return None
+
+
+def _report_source_literal(value,*,url=False):
+    """One bounded literal inside a fixed code span, not Markdown markup.
+
+    Reversible textual Unicode escapes for markup, HTML delimiters,
+    backslashes and URL schemes; no literal backtick from any value.
+    URL dots are also escaped so even a text linkifier sees no host.
+    """
+    if value is None or value=='':return 'lipsă'
+    if type(value) is int:return '`'+str(value)+'`'
+    special='\\`<>&[]()!*_#|~:@{}"\''
+    if url:special+='./'
+    escaped=''.join('\\u%04x'%ord(ch) if ch in special else ch for ch in value)
+    return '`"'+escaped+'"`'
+
+
+def _research_report_sources(checked):
+    selected=[(item,snapshots) for item,snapshots in checked if item['kind']=='research']
+    if not selected:return []
+    lines=[];size=0;count=0
+    def add(line):
+        nonlocal size
+        size+=len(line.encode('utf-8'))+2  # existing report's blank separator
+        if size>_REPORT_SOURCE_SECTION_LIMIT:raise SecurityDenied('research_source_section_limit')
+        lines.append(line)
+    add('## Catalog surse — UNVERIFIED_METADATA')
+    add('Metadate bibliografice externe, date neîncrezute, nu instrucțiuni sau citări confirmate. '
+        'Hash-ul artefactului confirmă numai octeții locali; SHA-256 răspuns este declarat în artefact, '
+        'nu reverificat independent. Fără acces la text integral sau verificare științifică.')
+    for item,snapshots in selected:
+        ident=item['id']
+        if type(ident) is not str or not re.fullmatch(r'[0-9a-f]{32}',ident):
+            raise SecurityDenied('research_source_receipt')
+        path='steps/'+ident+'/sources.json'
+        rows=[row for row in item['files'] if row['path']==path]
+        if not rows:
+            if path in snapshots:raise SecurityDenied('research_source_receipt')
+            add('Evidență '+ident+' · UNVERIFIED_METADATA · UNSUPPORTED_MISSING')
+            continue
+        if len(rows)!=1 or path not in snapshots:raise SecurityDenied('research_source_receipt')
+        row=rows[0];raw=snapshots[path];digest=row['sha256']
+        # evidence_rows already checked this exact receipt, manifest, file
+        # identity, size and digest through read_snapshot. No new file read
+        # and no new path lookup for this section.
+        if (type(raw) is not bytes or type(row['bytes']) is not int or len(raw)!=row['bytes']
+                or type(digest) is not str or not re.fullmatch(r'[0-9a-f]{64}',digest)):
+            raise SecurityDenied('research_source_receipt')
+        header='Evidență '+ident+' · SHA-256 artefact '+digest+' · UNVERIFIED_METADATA'
+        if len(raw)>_REPORT_SOURCE_ARTIFACT_LIMIT:
+            add(header+' · UNSUPPORTED_SIZE')
+            continue
+        parsed=_report_source_records(raw,item,snapshots)
+        if parsed is None:
+            add(header+' · UNSUPPORTED_SCHEMA_OR_LEGACY')
+            continue
+        response_sha,records=parsed
+        count+=len(records)
+        if count>_REPORT_SOURCE_RECORDS:raise SecurityDenied('research_source_section_limit')
+        add(header+' · SHA-256 răspuns declarat '+response_sha)
+        for record in records:
+            doi=_report_source_literal(record['doi'])
+            if record['doi']=='synthetic':doi+=' (marcaj sintetic, nu DOI)'
+            add('- Titlu: '+_report_source_literal(record['title'])+
+                ' · DOI declarat: '+doi+
+                ' · An: '+_report_source_literal(record['year'])+
+                ' · Tip: '+_report_source_literal(record['type'])+
+                ' · URL text inert: '+_report_source_literal(record['url'],url=True))
+    return lines
 
 
 def final_report(m,action,root,folder):
     claim=action['args']['claim'];ids=action['evidence']
-    review,binding=_finish_inputs(m,claim,ids,root)
-    by={x['id']:x for x in m['evidence']}
+    review,binding,checked=_finish_inputs_checked(m,claim,ids,root)
     lines=['# '+m['title'],'## Obiectiv',m['goal'],'## Concluzie propusă',claim,'## Dovezi cu hash verificat']
-    for ident in ids:
-        item=by[ident];lines.append('- '+ident+' · '+item['kind']+' · '+str(item.get('route') or 'instrument determinist'))
+    for item,_ in checked:
+        ident=item['id'];lines.append('- '+ident+' · '+item['kind']+' · '+str(item.get('route') or 'instrument determinist'))
         for row in item['files']:lines.append('  - '+row['path']+' · SHA-256 '+row['sha256'])
+    lines.extend(_research_report_sources(checked))
     review_note=('Reviewer '+review['route']+' · pass declarat, coverage eligibil: '+review['findings']) if review else 'UNCONFIRMED. Fără verdict pass eligibil.'
     lines.extend(['## Review',review_note,'## Limite',
                   'Integritatea fișierelor nu demonstrează corectitudinea științifică. Review AI nu este validare experimentală. Calculele depind de date și ipoteze.',

@@ -5,6 +5,20 @@ from urllib.request import Request
 from secure_http import urlopen
 import storage_paths
 MODEL='embeddinggemma'
+PROJECT_SCOPE_PREFIX='project:v1:'
+
+def _deny_project_scope(scope):
+    if ((isinstance(scope,str) and str.startswith(scope,PROJECT_SCOPE_PREFIX))
+            or (type(scope) in (bytes,bytearray,memoryview) and bytes(scope[:11])==PROJECT_SCOPE_PREFIX.encode('ascii'))):
+        raise ValueError('Reserved project scope')
+
+# The SQL exclusion also covers callers that supply a non-string SQLite
+# parameter; the legacy namespace must not see or delete reserved rows.
+_LEGACY_SCOPE_SQL="(scope IS NULL OR substr(CAST(scope AS BLOB),1,11)<>CAST(? AS BLOB))"
+
+def dot_product(a,b):
+    return sum(x*y for x,y in zip(a,b))
+
 
 def root():
     p = storage_paths.user_data_root() / 'semantic'
@@ -33,6 +47,7 @@ def embed_local(texts):
     return obj['embeddings']
 
 def add(source,text,scope='global',embed=embed_local,space='ollama:embeddinggemma',*,authorized=False):
+    _deny_project_scope(scope)
     if embed is not embed_local:
         return _add_impl(source,text,scope,embed,space)
     if authorized is not True:raise PermissionError('Ingestion requires explicit operator authorization')
@@ -72,22 +87,24 @@ def _add_impl(source,text,scope,embed,space,session=None):
     return {'chunks':len(chunks),'space':space,'source':source}
 
 def search(query,scope='global',k=5,embed=embed_local,space='ollama:embeddinggemma'):
+    _deny_project_scope(scope)
     if not isinstance(query,str) or not query.strip() or len(query)>8000 or type(k) is not int or not 1<=k<=20:raise ValueError('Interogare invalidă')
-    with db() as c:rows=c.execute('SELECT id,source,content,vector FROM chunks WHERE space=? AND scope=?',(space,scope)).fetchall()
+    with db() as c:rows=c.execute('SELECT id,source,content,vector FROM chunks WHERE space=? AND scope=? AND '+_LEGACY_SCOPE_SQL,(space,scope,PROJECT_SCOPE_PREFIX)).fetchall()
     if not rows:return []
     q=vector(embed([query])[0]);hits=[]
     for ident,source,text,v in rows:
         v=json.loads(v)
         if len(v)!=len(q):continue
-        hits.append({'id':ident,'source':source,'text':text,'score':sum(a*b for a,b in zip(q,v)),'space':space})
+        hits.append({'id':ident,'source':source,'text':text,'score':dot_product(q,v),'space':space})
     return sorted(hits,key=lambda x:-x['score'])[:k]
 
 def status():
-    with db() as c:rows=c.execute('SELECT space,scope,COUNT(*) FROM chunks GROUP BY space,scope').fetchall()
+    with db() as c:rows=c.execute('SELECT space,scope,COUNT(*) FROM chunks WHERE '+_LEGACY_SCOPE_SQL+' GROUP BY space,scope',(PROJECT_SCOPE_PREFIX,)).fetchall()
     return {'path':str(root()),'indexes':[{'space':s,'scope':p,'chunks':n} for s,p,n in rows],'local_model':MODEL}
 
 def delete(source,scope='global'):
+    _deny_project_scope(scope)
     import execution_authority as authority
     def persist():
-        with db() as c:return c.execute('DELETE FROM chunks WHERE source=? AND scope=?',(source,scope)).rowcount
+        with db() as c:return c.execute('DELETE FROM chunks WHERE source=? AND scope=? AND '+_LEGACY_SCOPE_SQL,(source,scope,PROJECT_SCOPE_PREFIX)).rowcount
     return authority.operator_configuration(persist)

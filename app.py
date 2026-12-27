@@ -511,6 +511,17 @@ class Handler(BaseHTTPRequestHandler):
         try:
             route=self.validated_route();self.guard();path=route.path;parts=list(route.parts)
             if route.private and not _valid_token(_header_token(self.headers)):return self.respond(403,{'error':'Token invalid'})
+            if parts[:2]==['api','projects']:
+                # Existing request-line, Host/Origin and pairing guard already
+                # ran. New GETs have no body, path/config selector or real store.
+                lengths=self.headers.get_all('Content-Length',[])
+                if (len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1
+                        or len(self.headers.get_all('Sec-Fetch-Site',[]))>1
+                        or self.headers.get_all('Transfer-Encoding',[]) or lengths not in ([],['0'])):
+                    return self.respond(400,{'error':'INVALID'})
+                from project_read_only_http import fixture_get
+                binding=getattr(getattr(self,'server',None),'_project_read_only_fixture',None)
+                return self.respond(*fixture_get(route,binding))
             if path=='/': return self.respond(200,render_index(),'text/html; charset=utf-8')
             if path in STATIC:return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),STATIC[path])
             if path=='/api/security/status':return self.respond(200,authority.status())

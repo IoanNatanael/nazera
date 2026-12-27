@@ -14,6 +14,7 @@ import hashlib
 import uuid
 import time
 import threading
+import stat
 
 import restricted_policy
 
@@ -375,6 +376,21 @@ def request_emergency_stop():
             "persistence":"PERSISTENCE_UNCONFIRMED","pending":None,"cleanup":"UNCONFIRMED"}
 
 
+class _StopResult(dict):
+    """Private completed/pending flight observation with its exact read owner.
+
+    The witness is not part of the public mapping. In particular a mode-2
+    fixture pin comes only from the actual checked STOP writer, never from an
+    ambient registry, request, or model. Returning dict(result) cannot expose
+    this owner capability.
+    """
+    __slots__=('_read_witness',)
+
+    def __init__(self,value,read_witness):
+        super().__init__(value)
+        self._read_witness=read_witness
+
+
 def emergency_stop():
     """Existing synchronous entry, also the single reconciliation worker.
 
@@ -385,10 +401,11 @@ def emergency_stop():
     requested=request_emergency_stop()
     if not _STOP_FLIGHT.acquire(blocking=False):
         return dict(_STOP_RESULT or requested)
-    marker=False;persisted=False;pending=None;errors=None
+    marker=False;persisted=False;pending=None;errors=None;read_witness=None;marker_root=None
     try:
         try:
-            stop_signal.request(storage_paths.workspace_data())
+            marker_root=Path(storage_paths.workspace_data()).absolute()
+            stop_signal.request(marker_root)
             marker=True
         except Exception:
             pass
@@ -398,19 +415,26 @@ def emergency_stop():
                 db.execute("BEGIN IMMEDIATE")
                 ledger=install_for_mission(db,{"id":"operator:stop"})
                 pending=len(ledger.emergency_stop())
+                # Retain only the owner already used by this checked writer.
+                # No added read, traversal or authority at STOP admission.
+                from security_state import HostConnection
+                if type(db) is HostConnection and db._checked:
+                    read_witness=(db.host_path,db._fixture,storage_paths._session_paths,
+                                  storage_paths.workspace_data,marker_root)
             persisted=True
         except Exception:
             pending=None
-        _STOP_RESULT={**requested,"persisted":persisted,"marker_requested":marker,
+        _STOP_RESULT=_StopResult({**requested,"persisted":persisted,"marker_requested":marker,
                       "persistence":"PERSISTENCE_RECORDED" if persisted and marker else "PERSISTENCE_UNCONFIRMED",
-                      "pending":pending,"cleanup_errors":None}
+                      "pending":pending,"cleanup_errors":None},read_witness if persisted else None)
         try:errors=_cancel_all(_cancel_callbacks())
         except Exception:pass
     finally:
-        _STOP_RESULT={**requested,"persisted":persisted,"marker_requested":marker,
+        _STOP_RESULT=_StopResult({**requested,"persisted":persisted,"marker_requested":marker,
                       "persistence":"PERSISTENCE_RECORDED" if persisted and marker else "PERSISTENCE_UNCONFIRMED",
                       "pending":pending,"cleanup_errors":errors,
-                      "note":"Remote in-flight effects may be uncertain; no automatic replay."}
+                      "note":"Remote in-flight effects may be uncertain; no automatic replay."},
+                     read_witness if persisted else None)
         _STOP_COMPLETE.set()
     return dict(_STOP_RESULT)
 
@@ -450,11 +474,61 @@ def revoke_mission(mid):
     errors=_cancel_all(_cancel_callbacks(mid))
     return {"revoked":True,"pending":len(pending),"cleanup_errors":errors}
 
+def _latched_status():
+    result=_STOP_RESULT or {"state":"STOP_REQUESTED","stopped":True,"persisted":False,
+                           "persistence":"PERSISTENCE_UNCONFIRMED","pending":None,"cleanup":"UNCONFIRMED"}
+    # A mere latch or failed/incomplete flight must return immediately; never
+    # create a ledger or retry persistence in response to a status request.
+    if result["persisted"] is not True:
+        return {**result,"available":False}
+
+    def unknown():
+        return {**result,"stopped":True,"persisted":False,"available":False,
+                "persistence":"PERSISTENCE_UNCONFIRMED","pending":None,
+                "marker_requested":False}
+
+    try:
+        # Cached success was historical, not a current anchor observation.
+        if type(result) is not _StopResult or result._read_witness is None:
+            return unknown()
+        path,pin,session,selector,marker_root=result._read_witness
+        # The writer already resolved the active workspace. Do not select or
+        # initialize any profile from a status poll, even if the singleton
+        # disappeared. Cooperating fixtures provide their own exact writer.
+        if (path.name!="studio.sqlite" or storage_paths._session_paths is not session
+                or storage_paths.workspace_data is not selector
+                or session is not None and Path(session.workspace).absolute()!=path.parent):
+            return unknown()
+        workspace=path.parent
+        from security_state import read_transaction
+        # The existing protected read has a short SQLite lock timeout and
+        # checks the anchor again on exit. It is not a physical I/O deadline.
+        # Passing the pin from the actual writer preserves fixture ownership.
+        with read_transaction(path,timeout=.1,fixture=pin) as db:
+            if db._before is None:
+                return unknown()
+            current=SecurityControl.in_transaction(db).status()
+            if current["stopped"] is not True:
+                return unknown()
+            marker=False
+            if result.get("marker_requested") is True and marker_root==workspace:
+                try:marker=stat.S_ISREG((workspace/stop_signal.NAME).lstat().st_mode)
+                except OSError:pass
+        # No positive projection before a successful reader exit. If the
+        # worker published a different flight observation, do not retry.
+        if _STOP_RESULT is not result or not _STOP.is_set():
+            return unknown()
+        return {**result,"stopped":True,"persisted":True,"available":True,
+                "marker_requested":marker,"pending":current["pending"],
+                "persistence":"PERSISTENCE_RECORDED" if marker and
+                   result["persistence"]=="PERSISTENCE_RECORDED" else "PERSISTENCE_UNCONFIRMED"}
+    except Exception:
+        return unknown()
+
+
 def status():
     if _STOP.is_set():
-        result=_STOP_RESULT or {"state":"STOP_REQUESTED","stopped":True,"persisted":False,
-                              "persistence":"PERSISTENCE_UNCONFIRMED","pending":None,"cleanup":"UNCONFIRMED"}
-        return {**result,"available":result["persisted"]}
+        return _latched_status()
     try:
         result=control().status()
         return {**result,"stopped":result["stopped"] or is_stopped(),"available":True}

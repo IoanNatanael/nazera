@@ -6,7 +6,7 @@ No additional model-call reservation is made for a subsidiary provider call.
 """
 from contextlib import contextmanager, closing
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import math
 import json
@@ -832,12 +832,21 @@ def scanner_admission(*args,**kwargs):
     raise SecurityDenied("HOLD_SCANNER_EGRESS_UNAVAILABLE")
 
 
+class _ScannerProcessClaim:
+    """One local fixture attempt, not a persistent admission or OS identity."""
+    def __init__(self):
+        self.spent=False
+        self.owner=None
+        self.token=None
+
+
 @dataclass(frozen=True,slots=True)
 class _ScannerFixtureRun:
     plan:_ScannerPlan
     lease:object
     wall_clock:object
     monotonic_clock:object
+    _process_claim:_ScannerProcessClaim=field(default_factory=_ScannerProcessClaim,init=False,repr=False,compare=False)
 
 
 @dataclass(frozen=True,slots=True)
@@ -965,3 +974,115 @@ def _scanner_fixture_terminal(run,cleanup):
                 or run.monotonic_clock()>=run.plan.started_monotonic_ns+90000000000):
             raise SecurityDenied("scanner_readback_unconfirmed")
         return _ScannerFixtureTerminal(state,idle)
+
+
+def _scanner_fixture_process(run,request,fixture_name,*,port=None):
+    """Slice B offline lifecycle only, never dispatch or finalize a scanner.
+
+    The synthetic fixture must already have an actual accepted Slice A
+    started row. That row does not authorize a native process. The only
+    backend here is an explicitly supplied cooperating offline fixture
+    port; no default native adapter, caller command or normal tool context.
+    Retain uncertain cancellation ownership in the existing _LIVE map.
+    """
+    import managed_process as mp
+    if (type(run) is not _ScannerFixtureRun or current() is not None
+            or type(fixture_name) is not str or fixture_name not in mp._SCANNER_CATALOG
+            or not isinstance(port,mp._ScannerFixturePort) or type(port) is mp._ScannerFixturePort
+            or port.job is not None or port.root is not None):
+        raise SecurityDenied("scanner_process_fixture_denied")
+    claim=run._process_claim
+    fixture=run.plan.fixture
+    def stopped():return _scanner_stopped(fixture)
+    with LAUNCH_GATE:
+        if claim.spent:raise SecurityDenied("scanner_process_fixture_spent")
+        claim.spent=True
+        _scanner_fixture_recheck(run,request)
+        now=run.monotonic_clock()
+        wall_end=min(run.plan.approval.expires_at_ms,run.plan.started_wall_ms+90000)
+        wall_remaining=wall_end-math.ceil(run.wall_clock()*1000)
+        end=min(run.plan.started_monotonic_ns+mp._SCANNER_LIMIT_NS,now+wall_remaining*1_000_000)
+        if stopped() or now>=end-mp._SCANNER_CLEANUP_NS:
+            raise SecurityDenied("scanner_process_fixture_deadline")
+        owner=mp._ScannerProcessOwner(port,mp._SCANNER_CATALOG[fixture_name],run.monotonic_clock,end)
+        claim.owner=owner
+    def stop_reason():
+        if stopped():return "STOP"
+        if math.ceil(run.wall_clock()*1000)>=wall_end:return "DEADLINE"
+        return None
+    token=None;reason="PREPARATION"
+    try:
+        # Waiting bootstrap, assigned Job and pipe readers before gate.
+        owner.prepare()
+        reason="REGISTRATION"
+        with LAUNCH_GATE:
+            token=uuid.uuid4().hex
+            if token in _LIVE or any(eid==run.lease.execution_id for _,eid,_ in _LIVE.values()):
+                raise SecurityDenied("scanner_process_registration")
+            entry=(request.mission_id,run.lease.execution_id,owner.request_cancel)
+            try:
+                _LIVE[token]=entry
+                if _LIVE.get(token)!=entry:raise SecurityDenied("scanner_process_registration")
+                claim.token=token
+            except Exception:
+                # A registration write can fail after insertion. Preserve
+                # exactly our own cancellation entry for cleanup/untracking.
+                if _LIVE.get(token)==entry:claim.token=token
+                raise
+            reason="RECHECK"
+            _scanner_fixture_recheck(run,request)
+            if stopped():reason="STOP"
+            else:
+                reason=owner._reason(stop_reason) or "RELEASE"
+                if reason=="RELEASE":
+                    owner.release()
+                    reason=stop_reason() or "RUNNING"
+        # No process wait, pipe join or cleanup under the broad launch gate.
+        if reason=="RUNNING":reason=owner.observe_until_idle(stop_reason)
+    except Exception:
+        try:
+            if stopped():reason="STOP"
+        except Exception:reason="RECHECK"
+    try:cleanup=owner.cleanup(reason)
+    except Exception:cleanup=False
+    if not cleanup:
+        # Cleanup itself can fail after a normal observation. If the Job
+        # handle is still unambiguously held, attempt termination once;
+        # never re-terminate or touch a handle after ambiguous close.
+        owner._terminate_once()
+    # Even a clean fixture run cannot release success after STOP, lost
+    # readback or expiry. No ledger terminal write from this slice.
+    if reason=="COMPLETE" and cleanup:
+        try:
+            with LAUNCH_GATE:
+                _scanner_fixture_recheck(run,request)
+                if stopped():reason="STOP"
+                elif owner.clock()>=owner.deadline:reason="DEADLINE"
+        except Exception:reason="STOP" if _STOP.is_set() else "READBACK"
+    if cleanup:
+        try:
+            with LAUNCH_GATE:
+                if claim.token is not None:
+                    entry=_LIVE.get(claim.token)
+                    if entry!=(request.mission_id,run.lease.execution_id,owner.request_cancel):
+                        raise SecurityDenied("scanner_process_registration")
+                    untrack(claim.token)
+                    if claim.token in _LIVE:raise SecurityDenied("scanner_process_registration")
+            claim.owner=None
+        except Exception:reason="REGISTRATION"
+    else:
+        # Preparation/registration failure may leave a waiting root or Job.
+        # Keep the actual owner reachable in claim even if registering failed;
+        # never overwrite another entry. Best-effort retain in the same map.
+        if (port.job is not None or port.root is not None) and claim.token is None:
+            try:
+                with LAUNCH_GATE:
+                    if token is None or token in _LIVE:token=uuid.uuid4().hex
+                    if token not in _LIVE:
+                        _LIVE[token]=(request.mission_id,run.lease.execution_id,owner.request_cancel)
+                        claim.token=token
+            except Exception:pass
+    try:reason=stop_reason() or reason
+    except Exception:reason="READBACK"
+    if reason=="COMPLETE" and owner.cancel.is_set():reason="CANCELLED"
+    return owner.result(reason,cleanup)

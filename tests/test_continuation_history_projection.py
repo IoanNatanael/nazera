@@ -160,7 +160,7 @@ class HistoryProjectionTests(unittest.TestCase):
             # stamp; only fresh current independent verification can qualify.
             self.assertNotEqual(q1["artifact_inventory_sha256"],args[2][0].artifact_inventory_sha256)
             with patch.object(host,"read_transaction",wraps=host.read_transaction) as reads:
-                out=self.project(f,args,expected_calls=1);self.assertEqual(reads.call_count,2)
+                out=self.project(f,args,expected_calls=1);self.assertEqual(reads.call_count,3)
             self.assertEqual(out.status,"ADVISORY_CONTINUE");self.assertEqual(out.snapshot.executions,rows)
             self.assertEqual((args[-1].role,args[-1].step,args[-1].ordinal,args[-1].continuation),("director",3,3,True))
             self.assertEqual(out.snapshot.used,b.Counters(2,4,0,0));self.assertEqual(out.decision.soft_remaining,0)
@@ -393,3 +393,107 @@ class HistoryProjectionTests(unittest.TestCase):
                 result=ch.project(f,*args);reserve.assert_not_called();dispatch.assert_not_called()
             self.assertEqual(seen,["ADVISORY_CONTINUE"])
             self.assertEqual(result,ch.Projection("HOLD","STOP",None,None));self.assertEqual(f.state(),before)
+
+    def _during_evaluator_writer(self,kind,*,partial_hold=False):
+        """Actual separate cooperating fixture writer, not a feature of evaluate."""
+        from concurrent.futures import ThreadPoolExecutor
+        with self.fixture() as f:
+            items=[self.add(f,1),self.add(f,2)]
+            cap=b.ProjectLimit(12,4,0,10,24,4,4*32768,600,END) if partial_hold else None
+            args,_=self.inputs(f,items,project_limit=cap)
+            before=f.state();permit=args[0];actual=b.evaluate
+            real_connect=host.connect;writer_ids=[];read_count=[];seen=[]
+            projector_tid=threading.get_ident()
+            def writer():
+                writer_ids.append(threading.get_ident())
+                with f.writer() as c:
+                    self.assertEqual(host.snapshot(c),permit.ledger_sha256)
+                    if kind=="checkpoint":
+                        m=Fixture.load(c);m["updated"]=float(NOW+1);Fixture.save(c,m)
+                    else:
+                        Fixture.event(c,"pause_requested",{"synthetic":"unbound observation"})
+                    self.assertEqual(host.snapshot(c),permit.ledger_sha256)
+                    c.commit()
+            def checked_connect(*a,**kw):
+                self.assertNotEqual(threading.get_ident(),projector_tid)
+                self.assertEqual(threading.get_ident(),writer_ids[0])
+                return real_connect(*a,**kw)
+            real_read=host.read_transaction
+            @contextmanager
+            def tracked_read(path):
+                read_count.append(True)
+                with real_read(path) as c:yield c
+            def interval(snapshot,proposal):
+                self.assertEqual(read_count,[True,True])
+                decision=actual(snapshot,proposal);seen.append(decision.status)
+                # The actual evaluator has returned; a separate connection
+                # commits during its wrapper before the projector regains control.
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    pool.submit(writer).result(timeout=3)
+                return decision
+            with patch.object(host,"connect",side_effect=checked_connect) as write, \
+                 patch.object(host,"write_anchor",side_effect=AssertionError("no anchor publication")) as anchor, \
+                 patch.object(host,"read_transaction",tracked_read), \
+                 patch.object(sc.SecurityControl,"reserve",side_effect=AssertionError("no reserve")) as reserve, \
+                 patch.object(sc.SecurityControl,"dispatch",side_effect=AssertionError("no dispatch")) as dispatch, \
+                 patch.object(sc.SecurityControl,"register_grant",side_effect=AssertionError("no grant")) as grant, \
+                 patch.object(b,"evaluate",side_effect=interval) as evaluate:
+                result=ch.project(f,*args)
+                evaluate.assert_called_once();self.assertEqual(write.call_count,1)
+                for spy in (anchor,reserve,dispatch,grant):spy.assert_not_called()
+            self.assertEqual(seen,["PARTIAL_HOLD" if partial_hold else "ADVISORY_CONTINUE"])
+            after=f.permit()
+            self.assertNotEqual(f.state()[0],before[0])
+            self.assertEqual(f.anchor.read_bytes(),before[1])
+            self.assertEqual(after.ledger_sha256,permit.ledger_sha256)
+            with real_read(f.path) as c:self.assertEqual(host.snapshot(c),permit.ledger_sha256)
+            if kind=="checkpoint":
+                self.assertNotEqual(after.checkpoint_sha256,permit.checkpoint_sha256)
+                self.assertEqual(after.journal_sha256,permit.journal_sha256)
+            else:
+                self.assertNotEqual(after.journal_sha256,permit.journal_sha256)
+                self.assertEqual(after.checkpoint_sha256,permit.checkpoint_sha256)
+            self.assertEqual(result,ch.Projection("HOLD","CHECKPOINT" if kind=="checkpoint" else "JOURNAL",None,None),
+                             "stale advisory escaped final pin fence: "+result.status)
+            self.assertEqual(read_count,[True,True,True])
+
+    def test_C22_checkpoint_drift_during_evaluator_keeps_anchor_and_withholds(self):
+        self._during_evaluator_writer("checkpoint")
+
+    def test_C23_unbound_event_during_evaluator_keeps_anchor_and_withholds(self):
+        self._during_evaluator_writer("journal")
+
+    def test_C24_partial_hold_drift_withholds_even_evidence_decision(self):
+        self._during_evaluator_writer("checkpoint",partial_hold=True)
+
+    def test_C25_final_reader_exit_ambiguity_withholds_after_single_evaluate(self):
+        with self.fixture() as f:
+            args,_=self.inputs(f,[self.add(f,1)])
+            real=host.read_transaction;calls=[]
+            @contextmanager
+            def lost(path):
+                calls.append(True)
+                with real(path) as c:yield c
+                if len(calls)==3:raise sc.SecurityDenied("synthetic final readback loss")
+            with patch.object(host,"read_transaction",lost):
+                result=self.project(f,args,expected_calls=1)
+            self.assertEqual(calls,[True,True,True])
+            self.assertEqual(result,ch.Projection("HOLD","READBACK",None,None))
+
+    def test_C26_unchanged_final_read_positive_exact_snapshot_and_no_effects(self):
+        with self.fixture() as f:
+            args,rows=self.inputs(f,[self.add(f,1)])
+            real=host.read_transaction;exits=[]
+            @contextmanager
+            def tracked(path):
+                with real(path) as c:
+                    self.assertEqual(c.execute("PRAGMA query_only").fetchone(),(1,))
+                    self.assertEqual(c._before,args[0].ledger_sha256)
+                    yield c
+                exits.append(True)
+            with patch.object(host,"read_transaction",tracked):
+                result=self.project(f,args,expected_calls=1)
+            self.assertEqual(exits,[True,True,True])
+            self.assertEqual(result.status,"ADVISORY_CONTINUE")
+            self.assertEqual(result.snapshot.executions,rows)
+            self.assertEqual(result.decision,b.evaluate(result.snapshot,args[-1]))

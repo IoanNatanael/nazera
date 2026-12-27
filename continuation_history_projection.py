@@ -330,8 +330,10 @@ def _read(db,owner,permit,verifier,witnesses,approval,o,p,path,stack,fences):
 
 def project(owner,permit,verifier,witnesses,approval,observations,proposal):
     """Only independent current verified partials can reach the unchanged
-    evaluator, after two protected read contexts exit positively. No retry.
+    evaluator, after two protected read contexts exit positively. One final
+    protected read checks current pins before release, including partial HOLD.
     A readback or STOP failure withholds the entire snapshot/decision.
+    Point-in-time observation only, not atomic with later admission. No retry.
     """
     try:
         _authority_inputs(permit,verifier,witnesses,approval,observations,proposal)
@@ -355,6 +357,16 @@ def project(owner,permit,verifier,witnesses,approval,observations,proposal):
             _authority_inputs(permit,verifier,witnesses,approval,observations,proposal)
             _stop(path)
             decision=budget.evaluate(candidate,proposal)
+            _need(native._owner(owner,permit.identity)==path,"FIXTURE_IDENTITY")
+            native._anchor(path,permit);_stop(path)
+            # Checkpoint and journal pins are independent of the ledger anchor.
+            # A cooperating writer can change either during evaluation without
+            # changing the anchor. Reuse the complete protected reader once,
+            # even for PARTIAL_HOLD, and require its positive exit before release.
+            _authority_inputs(permit,verifier,witnesses,approval,observations,proposal)
+            with host.read_transaction(path) as db:
+                final,final_artifacts=_read(db,owner,permit,verifier,witnesses,approval,observations,proposal,path,stack,fences)
+                _need(final==candidate and final_artifacts==artifacts,"READBACK")
             _need(native._owner(owner,permit.identity)==path,"FIXTURE_IDENTITY")
             native._anchor(path,permit);_stop(path)
             for fence,r,w,a in artifacts:_verify_artifact(path,permit,fence,r,w,a)

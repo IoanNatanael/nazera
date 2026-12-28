@@ -310,10 +310,10 @@ def _project_check(store, permit):
                       "HOLD_PROJECT")
                 _need(db.execute("SELECT stopped FROM control WHERE singleton=1").fetchone()==(0,),
                       "HOLD_STOP")
-                row=store._scope(permit.project_id)
-                _need(_hash(_canonical([row[3],row[4]]))==permit.root_sha256,"HOLD_PROJECT")
                 if permit.conversation_id is not None:
                     store._owned(permit.project_id,permit.conversation_id)
+                row=store._scope(permit.project_id)
+                _need(_hash(_canonical([row[3],row[4]]))==permit.root_sha256,"HOLD_PROJECT")
                 ids=tuple(r[0] for r in db.execute("SELECT id FROM projects ORDER BY id LIMIT 3"))
                 _need(1<=len(ids)<=MAX_PROJECTS and permit.project_id in ids
                       and all(_hex(x,32) for x in ids),"HOLD_LIMIT")

@@ -716,17 +716,22 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection=True
         super().send_error(code,'Invalid or unsupported HTTP request','Request rejected')
 
-    def respond(self,status,data,mime='application/json; charset=utf-8',extra=None,csp=PAGE_CSP,*,mutation_effect_possible=False,draft_fence=None,handoff_wire=False):
+    def respond(self,status,data,mime='application/json; charset=utf-8',extra=None,csp=PAGE_CSP,*,mutation_effect_possible=False,draft_fence=None,handoff_wire=False,handoff_status_fence=None):
         if isinstance(data,(dict,list)): data=json.dumps(data,ensure_ascii=False).encode()
         if isinstance(data,str): data=data.encode()
         # Private responses remain under the existing export boundary.
         if getattr(getattr(self,'route',None),'private',False):
             try: permitted=export_guard.permitted(data,extra=(_session_token,))
             except Exception:
-                if not mutation_effect_possible and not handoff_wire:raise
+                if not mutation_effect_possible and not handoff_wire and handoff_status_fence is None:raise
                 permitted=False
             if not permitted:
-                if mutation_effect_possible:
+                if handoff_status_fence is not None:
+                    # Only the fixed, non-content negative wire can survive
+                    # an export denial. No positive fixture observation.
+                    from project_mission_handoff_status import wire
+                    data=wire()
+                elif mutation_effect_possible:
                     status=503;data=b'{"error":"HOLD_DENIED","outcome":"UNCERTAIN"}'
                 elif handoff_wire:
                     status=403;data=b'{"error":"HOLD_DENIED"}'
@@ -741,6 +746,12 @@ class Handler(BaseHTTPRequestHandler):
                 data=(b'{"error":"HOLD_DENIED","outcome":"UNCERTAIN"}' if mutation_effect_possible
                       else b'{"error":"HOLD_DENIED"}')
                 mime='application/json; charset=utf-8';extra=None;csp=PAGE_CSP
+        if handoff_status_fence is not None and status==200:
+            try: current=handoff_status_fence()
+            except Exception: current=False
+            if current is not True:
+                from project_mission_handoff_status import wire
+                data=wire()
         self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer')
         self.send_header('Content-Security-Policy',csp)
         for k,v in (extra or {}).items(): self.send_header(k,v)
@@ -925,9 +936,27 @@ class Handler(BaseHTTPRequestHandler):
             if path in STATIC:return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),STATIC[path])
             if path=='/api/security/status':
                 if handoff:
-                    # No ambient status/ledger lookup on READY_ONLY. STOP
-                    # admission remains in its existing separate handler.
-                    return self.respond(200,{'stopped':True,'available':False,'pending':None})
+                    # Only the explicitly owned READY_ONLY fixture may
+                    # observe preparation clearance. Global STOP/authority
+                    # remain unavailable, with existing separate admission.
+                    from project_mission_handoff_status import observe,wire
+                    self.close_connection=True
+                    token=_header_token(self.headers)
+                    def current():
+                        return (not OFFLINE_DEMO and not _closing
+                                and not hasattr(server,'_adaptive_budget_preview_fixture')
+                                and getattr(self,'server',None) is server
+                                and _valid_token(token) and _header_token(self.headers)==token
+                                and _handoff_session(server))
+                    if (len(self.headers.get_all('Host',[]))!=1
+                            or len(self.headers.get_all('Origin',[]))>1
+                            or len(self.headers.get_all('Sec-Fetch-Site',[]))>1
+                            or self.headers.get_all('Content-Length',[]) not in ([],['0'])
+                            or any(self.headers.get_all(k,[]) for k in
+                                   ('Transfer-Encoding','Content-Encoding','Content-Type','Expect'))):
+                        return self.respond(400,wire(),handoff_status_fence=lambda:False)
+                    data,fence=observe(server,token,current)
+                    return self.respond(200,data,handoff_status_fence=fence or (lambda:False))
                 return self.respond(200,authority.status())
             if (len(route.parts)==7 and route.parts[:2]==('api','projects')
                     and route.parts[3]=='conversations' and route.parts[5]=='mission-preparation'):

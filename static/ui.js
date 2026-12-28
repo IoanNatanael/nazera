@@ -627,6 +627,9 @@ function observeStop(accepted){
   projectCreateStopReady=false;projectCreateInvalidate();if(typeof budgetClear==='function')budgetClear();
   cancelObservation()
   const run=observation={controller:new AbortController(),reads:0}
+  const scoped=typeof projectHandoffPresented!=='undefined'&&(projectHandoffPresented||
+    Object.prototype.hasOwnProperty.call(document.documentElement.dataset,'projectMissionHandoffFixture'));
+  const session=scoped?token:null;
   const label=$('security-state'), button=$('emergency-stop')
   function uncertain(){
     label.textContent='STOP solicitat; persistență și terminare neconfirmate'
@@ -641,7 +644,42 @@ function observeStop(accepted){
   async function read(){
     if(run!==observation)return
     try{
-      const s=await api('/api/security/status',undefined,run.controller.signal)
+      let s;
+      if(scoped){
+        // No generic positive status can open a READY_ONLY fixture. Use
+        // the bounded canonical non-content wire; reject duplicate keys,
+        // aliases, extra fields and non-boolean clearance.
+        const paired=()=>run===observation&&session===token&&!!token&&!pairingInvalid&&!run.controller.signal.aborted;
+        if(!paired())throw Error('HOLD');
+        const r=await fetch('/api/security/status',{signal:run.controller.signal,cache:'no-store',
+          redirect:'error',headers:{'X-Studio-Token':session}});
+        if(!paired())return;
+        if(r.status===403){checkSessionResponse(r,null,session);throw Error('HOLD')}
+        const length=r.headers?.get('Content-Length');
+        if(r.status!==200||!r.ok||r.headers?.get('Content-Type')!=='application/json; charset=utf-8'||
+          typeof length!=='string'||!/^[1-9][0-9]{0,2}$/.test(length)||Number(length)>256||!r.body)throw Error('HOLD');
+        const reader=r.body.getReader(),dec=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+        let raw='',size=0,done=false;
+        try{
+          while(!done){
+            const part=await reader.read();if(!paired())throw Error('HOLD');
+            done=part.done===true;if(done)break;
+            if(!(part.value instanceof Uint8Array)||!part.value.length||size+part.value.byteLength>256)throw Error('HOLD');
+            size+=part.value.byteLength;raw+=dec.decode(part.value,{stream:true})
+          }
+          raw+=dec.decode();
+          if(size!==Number(length))throw Error('HOLD');
+          const v=JSON.parse(raw);
+          const exact={stopped:true,available:false,pending:null,fixture:'READY_ONLY',
+            fixture_stop_clear:v?.fixture_stop_clear===true,operational_authority:false};
+          if(raw!==JSON.stringify(exact))throw Error('HOLD');
+          s=exact
+        }finally{
+          if(!done){try{Promise.resolve(reader.cancel()).catch(()=>{})}catch(_){}}
+          reader.releaseLock()
+        }
+        if(!paired())return;
+      }else s=await api('/api/security/status',undefined,run.controller.signal)
       if(run!==observation)return
       if(s.state==='STOP_REQUESTED'){
         accepted=true
@@ -657,9 +695,16 @@ function observeStop(accepted){
         run.next=setTimeout(read,500)
         return
       }
-      label.textContent=!s.available?'Autoritate indisponibilă':s.stopped?'Execuții blocate; terminare neconfirmată':'Execuție autorizabilă'
-      button.disabled=!!(s.available&&s.stopped)
-      projectCreateStopReady=s.available===true&&s.stopped===false;projectCreateControls();if(typeof budgetControls==='function')budgetControls();
+      if(scoped){
+        projectCreateStopReady=s.fixture_stop_clear===true&&projectHandoffMarker()&&!stopPending;
+        label.textContent=projectCreateStopReady?'Fixture pregătire disponibilă · execuție blocată':'Autoritate indisponibilă · pregătire HOLD';
+        button.disabled=false
+      }else{
+        label.textContent=!s.available?'Autoritate indisponibilă':s.stopped?'Execuții blocate; terminare neconfirmată':'Execuție autorizabilă'
+        button.disabled=!!(s.available&&s.stopped)
+        projectCreateStopReady=s.available===true&&s.stopped===false
+      }
+      projectCreateControls();if(typeof budgetControls==='function')budgetControls();
       cancelObservation()
     }catch{finishUnknown()}
   }
@@ -1722,6 +1767,11 @@ function projectDraftSelection(){
 }
 function projectDraftStop(){
   const stop=$('emergency-stop');
+  if(projectCreateStopReady&&(projectHandoffPresented||Object.prototype.hasOwnProperty.call(identity,'projectMissionHandoffFixture'))&&
+      !projectHandoffMarker()){
+    projectCreateStopReady=false;
+    const label=$('security-state');if(label&&!stopPending)label.textContent='Autoritate indisponibilă · pregătire HOLD'
+  }
   return projectCreateStopReady&&!stopPending&&stop&&!stop.disabled
 }
 function projectDraftDirty(){

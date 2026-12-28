@@ -49,8 +49,9 @@ class MarkerTests(unittest.TestCase):
             for spy in spies:spy.assert_not_called()
         self.assertEqual(self.roots.seen,[]);self.assertEqual(self.snap(),before)
         self.assertEqual(self.o.calls,0);self.assertFalse(self.folder.exists())
-        # Actual conservative status in current backend is not permission.
-        self.assertEqual(self.get('/api/security/status'),(200,{'stopped':True,'available':False,'pending':None}))
+        # Revised status contract: fixture clearance is not execution permission.
+        self.assertEqual(self.get('/api/security/status'),(200,{'stopped':True,'available':False,'pending':None,
+                          'fixture':'READY_ONLY','fixture_stop_clear':True,'operational_authority':False}))
     def test_missing_orphan_forged_and_modes(self):
         permit=self.issue();before=self.snap()
         with ExitStack() as stack:

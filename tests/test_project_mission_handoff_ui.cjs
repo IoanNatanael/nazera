@@ -10,6 +10,8 @@ const src=fs.readFileSync('static/ui.js','utf8');
 const html=fs.readFileSync('static/index.html','utf8');
 const TOKEN='T'.repeat(43),CODE='B'.repeat(22),A='a'.repeat(32),B='b'.repeat(32),C='c'.repeat(32),D='d'.repeat(32);
 const BASE='/api/projects',STATUS='/api/security/status',STOP='/api/security/emergency-stop',PAIR='/api/security/pair';
+const scopedStatus=(clear=true)=>({stopped:true,available:false,pending:null,fixture:'READY_ONLY',
+  fixture_stop_clear:clear,operational_authority:false});
 const reply=(status,value,raw=null,overrides={})=>{
   const text=raw===null?JSON.stringify(value):raw,bytes=new TextEncoder().encode(text);
   let offset=0;
@@ -164,7 +166,7 @@ async function chat(f,p=A,c=C,conversation=row(p,c),messages=old){
   await f.run("projectOpenChat('"+p+"','"+c+"')")
 }
 async function ready(f,{p=A,conversations=[row(p)],select=true,messages=old}={}){
-  f.expect(STATUS,reply(200,{available:true,stopped:false}));await f.run('observeStop(false)');
+  f.expect(STATUS,reply(200,f.doc.documentElement.dataset.projectMissionHandoffFixture==='1'?scopedStatus():{available:true,stopped:false}));await f.run('observeStop(false)');
   f.expect(BASE,reply(200,{projects:[prA,prB]}));await f.get('projects-nav').click();
   await open(f,p,conversations);
   if(select)await chat(f,p,conversations[0].id,conversations[0],messages)
@@ -219,9 +221,9 @@ test('NZ493-01 marker ordinary C D and no auto request',async()=>{
   await prepare(f);await verify(f);await assert.rejects(f.run("api('"+mp()+"',{})"));
   await assert.rejects(f.run("api('"+mp()+"/"+MID+"')"));assert.equal(requests(f).length,0);f.finish()
 });
-test('NZ493-02 actual backend unavailable STOP status stays HOLD',async()=>{
+test('NZ493-02 scoped unavailable STOP status stays HOLD',async()=>{
   const f=fixture({draftMarker:true});
-  f.expect(STATUS,reply(200,{available:false,stopped:true,pending:null}));await f.run('observeStop(false)');
+  f.expect(STATUS,reply(200,scopedStatus(false)));await f.run('observeStop(false)');
   f.expect(BASE,reply(200,{projects:[prA,prB]}));await f.get('projects-nav').click();await open(f);await chat(f);
   assert(!f.visible('project-handoff-panel'));assert.match(warningText(f),/HOLD.*STOP/);assert(f.get('project-draft-load').parent.hidden);
   await prepare(f);await verify(f);assert.equal(requests(f).length,0);f.finish()
@@ -298,4 +300,38 @@ test('NZ493-10 unsent handle cleared on DOM removal and marker drift',async()=>{
   const g=await setup();await loaded(g);input(g);delete g.doc.documentElement.dataset.projectMissionHandoffFixture;
   for(const ob of g.observers)ob([{target:g.doc.documentElement,attributeName:'data-project-mission-handoff-fixture'}]);
   gone(g);await prepare(g);assert.equal(requests(g).length,0);g.finish()
+});
+
+test('NZ494-11 exact scoped clearance label, generic status unchanged',async()=>{
+  const f=await setup();
+  assert.equal(f.get('security-state').textContent,'Fixture pregătire disponibilă · execuție blocată');
+  assert.equal(f.get('emergency-stop').disabled,false);assert.equal(f.run('projectCreateStopReady'),true);
+  assert(f.visible('project-draft-load'));await loaded(f);assert(n(f,'prepare').disabled);f.finish();
+  const g=await setup({handoffMarker:false});
+  assert.equal(g.get('security-state').textContent,'Execuție autorizabilă');g.finish()
+});
+test('NZ494-12 generic or malformed positive never opens READY_ONLY',async()=>{
+  for(const [v,raw] of [[{available:true,stopped:false},null],
+    [{...scopedStatus(),available:true},null],[{...scopedStatus(),stopped:false},null],
+    [{...scopedStatus(),fixture_stop_clear:1},null],[{...scopedStatus(),operational_authority:0},null],
+    [{...scopedStatus(),extra:true},null],[{...scopedStatus(),fixture:'OTHER'},null],
+    [scopedStatus(),JSON.stringify(scopedStatus()).replace('"fixture_stop_clear":true','"fixture_stop_clear":false,"fixture_stop_clear":true')]]){
+    const f=fixture({draftMarker:true});f.expect(STATUS,reply(200,v,raw));await f.run('observeStop(false)');
+    assert.equal(f.run('projectCreateStopReady'),false);assert.equal(f.get('emergency-stop').disabled,false);
+    assert.notEqual(f.get('security-state').textContent,'Execuție autorizabilă');await prepare(f);await verify(f);
+    assert.equal(requests(f).length,0);f.finish()
+  }
+});
+test('NZ494-13 late marker drift and actual STOP latch status remove clearance',async()=>{
+  const f=await setup();await loaded(f);input(f);
+  delete f.doc.documentElement.dataset.projectMissionHandoffFixture;
+  for(const ob of f.observers)ob([{target:f.doc.documentElement,attributeName:'data-project-mission-handoff-fixture'}]);
+  assert.equal(f.run('projectCreateStopReady'),false);
+  assert.match(f.get('security-state').textContent,/HOLD/);
+  f.expect(STATUS,reply(200,scopedStatus()));await f.run('observeStop(false)');
+  assert.equal(f.run('projectCreateStopReady'),false);gone(f);await prepare(f);assert.equal(requests(f).length,0);f.finish();
+  const g=await setup();await loaded(g);input(g);g.expect(STOP,reply(202,{state:'STOP_REQUESTED'}),'POST');
+  g.expect(STATUS,reply(200,scopedStatus(false)));await g.get('emergency-stop').click();
+  assert.equal(g.run('projectCreateStopReady'),false);gone(g);await prepare(g);await verify(g);
+  assert.equal(requests(g).length,0);assert.match(g.get('security-state').textContent,/neconfirmate/);g.finish()
 });

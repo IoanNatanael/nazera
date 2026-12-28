@@ -239,7 +239,19 @@ class ProjectReadOnlyTests(unittest.TestCase):
     def test_get_body_transfer_encoding_and_post_denied_without_mutation(self):
         before=self.snapshot()
         with patch.object(host,"read_transaction",side_effect=AssertionError("DB touched")) as tx:
-            for path in ("/api/projects","/api/projects/"+self.p,self.url(self.p),self.url(self.p,self.c)):
+            # NZ458 and NZ482 admit exact private collection routes at the
+            # parser only; an otherwise valid write is still denied unless
+            # its separate trusted mutation binding is present.
+            for path,body in (
+                    ("/api/projects",json.dumps({"name":"New","slot":"8"*32}).encode()),
+                    (self.url(self.p),json.dumps({"name":"New"}).encode())):
+                route=parse("POST",path)
+                self.assertTrue(route.private)
+                self.assertEqual(route.path,path)
+                extra=b"Content-Length: "+str(len(body)).encode()+b"\r\nContent-Type: application/json\r\n"
+                status,_,raw=self.response(path,method=b"POST",extra=extra,body=body)
+                self.assertEqual((status,json.loads(raw)),(403,{"error":"HOLD_DENIED"}))
+            for path in ("/api/projects/"+self.p,self.url(self.p,self.c)):
                 with self.assertRaises(ValueError):parse("POST",path)
                 self.assertEqual(self.response(path,method=b"POST",extra=b"Content-Length: 2\r\nContent-Type: application/json\r\n",body=b"{}")[0],400)
             for extra in (b"Content-Length: 1\r\n",b"Transfer-Encoding: chunked\r\n",b"Content-Length: 0\r\nContent-Length: 0\r\n"):

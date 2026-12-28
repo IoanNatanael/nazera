@@ -2,7 +2,7 @@
 No public START, resume, arbitrary result or download capability.
 """
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, replace, field
 import threading
 import time
 import weakref
@@ -592,13 +592,25 @@ def _historical_root(scope,mid=None):
         hand._file(folder,fd,info,scope.permit.claim,scope.association)
         return folder
 
-def download_selected(binding,permit,project_id,conversation_id,mid,name):
-    """Fixed enum only. None means HOLD; bytes only after complete anchored receipt closure."""
+ARTIFACT_NAMES=('parameters.json','wind.csv','report.md')
+
+@dataclass(frozen=True,slots=True)
+class TerminalProof:
+    # Private proof. Anchor is never serialized to HTTP.
+    anchor: bytes=field(repr=False)
+    status: str
+    used: tuple
+    events: int
+    receipts: int
+    artifacts: tuple
+
+def _historical_verified(binding,permit,project_id,conversation_id,mid,name):
+    """Same checked read for a terminal proof or the fixed original download body."""
     scope=None
     try:
         if (type(binding) is not hand._DemoBinding or type(permit) is not hand.ReadPermit
-                or type(permit.claim) is not mh.Claim or type(name) is not str
-                or name not in ('parameters.json','wind.csv','report.md')
+                or type(permit.claim) is not mh.Claim
+                or (name is not None and (type(name) is not str or name not in ARTIFACT_NAMES))
                 or any(not mh.hexvalue(x,32) for x in (project_id,conversation_id,mid))
                 or (project_id,conversation_id,mid)!=(permit.claim.project_id,permit.claim.conversation_id,permit.claim.mission_id)):_deny()
         store=hand._read_permit(binding,permit,mid);pin=store._lease.integrity
@@ -618,24 +630,40 @@ def download_selected(binding,permit,project_id,conversation_id,mid,name):
             root=_historical_root(scope)
             m=ae.load(db,mid);control=SecurityControl.in_transaction(db)
             pins=_verified_records(m,root,control,scope)
-            item=m['report'] if name=='report.md' else m['evidence'][0]
-            paths=[f['path'] for f in item['files'] if f['path'].rsplit('/',1)[1]==name]
-            if len(paths)!=1:_deny()
-            path=paths[0]
-            raw=ae._download_records(m,path,root,control=control,_run=scope)
-            expected=[snap[path] for _,_,_,snap in pins if path in snap]
-            if type(raw) is not bytes or len(expected)!=1 or raw!=expected[0] or not 0<len(raw)<=65536:_deny()
+            proof=TerminalProof(anchor,m['status'],tuple(m['used'][k] for k in ('steps','tool','local','cloud')),
+                                len(s[3]),len(s[7]),ARTIFACT_NAMES)
+            raw=None
+            if name is not None:
+                item=m['report'] if name=='report.md' else m['evidence'][0]
+                paths=[f['path'] for f in item['files'] if f['path'].rsplit('/',1)[1]==name]
+                if len(paths)!=1:_deny()
+                path=paths[0]
+                raw=ae._download_records(m,path,root,control=control,_run=scope)
+                expected=[snap[path] for _,_,_,snap in pins if path in snap]
+                if type(raw) is not bytes or len(expected)!=1 or raw!=expected[0] or not 0<len(raw)<=65536:_deny()
         def recheck():
             root=_historical_root(scope)
             _inventory(root,('steps',),{x[0] for x in pins})
             for pinned in pins:_check_pinned(root,pinned)
             _historical_current(scope)
         recheck()
-        if export_guard.checked_bytes(raw)!=raw:_deny()
+        if raw is not None and export_guard.checked_bytes(raw)!=raw:_deny()
         recheck()
-        return raw
+        return proof,raw
     except Exception:
         return None
     finally:
         if scope is not None:
             with _LOCK:_HISTORICAL.discard(scope)
+
+
+def terminal_selected(binding,permit,project_id,conversation_id,mid):
+    """Independent historical permission, exact completed anchored proof only."""
+    result=_historical_verified(binding,permit,project_id,conversation_id,mid,None)
+    return result[0] if result is not None else None
+
+def download_selected(binding,permit,project_id,conversation_id,mid,name):
+    """Fixed enum only. None means HOLD; bytes only after complete anchored receipt closure."""
+    if type(name) is not str or name not in ARTIFACT_NAMES:return None
+    result=_historical_verified(binding,permit,project_id,conversation_id,mid,name)
+    return result[1] if result is not None else None

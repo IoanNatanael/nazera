@@ -216,6 +216,8 @@ def check_agent_idle():
 
 def _handoff_session(server):
     import project_mission_handoff as hand
+    from project_mission_execution_http import isolated
+    if isolated(server):return True
     # An independently injected receipt pointer without its handoff binding
     # is also an orphan. Classification is sticky and grants no permission.
     if hasattr(server,'_project_mission_handoff_read_permit'):
@@ -231,8 +233,8 @@ def _handoff_project_allowed(server):
     return project_allowed(server,_session_token)
 
 def render_index(server=None):
-    from project_mission_handoff import execution_isolated
-    if execution_isolated(server):raise RuntimeError('Private claim-only fixture')
+    from project_mission_execution_http import isolated
+    if isolated(server):raise RuntimeError('Private selected execution fixture')
     page = (e.ROOT / 'static/index.html').read_text(encoding='utf-8')
     if OFFLINE_DEMO:
         if page.count('<html ') != 1:raise RuntimeError('Offline UI unavailable')
@@ -928,13 +930,63 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection=True
             return
 
+    def _selected_offline_request(self,route,*,write):
+        # Only the canonical selected route enters the explicit fixture bridge.
+        # All other paths on this registered fixture still fail closed.
+        self.close_connection=True
+        try:
+            from project_mission_execution_http import (MAX_BODY_BYTES,capture,execute,release,
+                                                        HOLD,INVALID,MIME,isolated)
+            lengths=self.headers.get_all('Content-Length',[])
+            types=self.headers.get_all('Content-Type',[])
+            if (len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1
+                    or len(self.headers.get_all('Sec-Fetch-Site',[]))>1
+                    or any(self.headers.get_all(k,[]) for k in ('Transfer-Encoding','Content-Encoding','Expect'))):
+                return self.respond(400,INVALID,handoff_wire=True)
+            server=getattr(self,'server',None);token=_header_token(self.headers)
+            def current():
+                return (not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+                        and _valid_token(token) and _header_token(self.headers)==token
+                        and getattr(self,'server',None) is server
+                        and not hasattr(server,'_adaptive_budget_preview_fixture')
+                        and isolated(server))
+            if not current():return self.respond(403,HOLD,handoff_wire=True)
+            raw=None
+            if write:
+                if (len(lengths)!=1 or not re.fullmatch(r'[1-9][0-9]{0,8}',lengths[0])
+                        or types not in (['application/json'],['application/json; charset=utf-8'])):
+                    return self.respond(400,INVALID,handoff_wire=True)
+                n=int(lengths[0])
+                if n>MAX_BODY_BYTES:return self.respond(413,{'error':'LIMIT'},handoff_wire=True)
+                raw=self.rfile.read(n)
+                if len(raw)!=n:return self.respond(400,INVALID,handoff_wire=True)
+            elif lengths not in ([],['0']) or types:
+                return self.respond(400,INVALID,handoff_wire=True)
+            status,data,pinned=capture(route,server,write,token,raw)
+            if pinned is None:return self.respond(status,data,handoff_wire=True)
+            status,data,effect,proof=execute(pinned,current)
+            def fence():return release(pinned,data,proof,current)
+            if status==200 and pinned.artifact is not None:
+                name=pinned.artifact
+                try:allowed=export_guard.downloadable(name,data,extra=(token,pinned.binding.approval.consent_id))
+                except Exception:allowed=False
+                if allowed is not True:return self.respond(403,HOLD,handoff_wire=True)
+                return self.respond(200,data,MIME[name],{'Content-Disposition':f'attachment; filename="{name}"'},
+                                    csp=DOWNLOAD_CSP,draft_fence=fence,handoff_wire=True)
+            return self.respond(status,data,mutation_effect_possible=effect,draft_fence=fence,handoff_wire=True)
+        except Exception:
+            # Possible mutation or wire loss: close; no second response/replay.
+            self.close_connection=True
+            return
+
     def do_GET(self):
         try:
             route=self.validated_route();self.guard();path=route.path;parts=list(route.parts)
             if route.private and not _valid_token(_header_token(self.headers)):return self.respond(403,{'error':'Token invalid'})
             server=getattr(self,'server',None)
-            from project_mission_handoff import execution_isolated
-            if execution_isolated(server):return self.respond(403,{'error':'HOLD_DENIED'})
+            from project_mission_execution_http import isolated,is_route
+            if is_route(route,False):return self._selected_offline_request(route,write=False)
+            if isolated(server):return self.respond(403,{'error':'HOLD_DENIED'})
             handoff=_handoff_session(server)
             if path=='/': return self.respond(200,render_index(server),'text/html; charset=utf-8')
             if path in STATIC:return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),STATIC[path])
@@ -1159,8 +1211,9 @@ class Handler(BaseHTTPRequestHandler):
             if not _valid_token(_header_token(self.headers)): return self.respond(403,{'error':'Token invalid'})
             # Canonical pairing and STOP are handled before ordinary dispatch.
             server=getattr(self,'server',None)
-            from project_mission_handoff import execution_isolated
-            if execution_isolated(server):return self.respond(403,{'error':'HOLD_DENIED'})
+            from project_mission_execution_http import isolated,is_route
+            if is_route(route,True):return self._selected_offline_request(route,write=True)
+            if isolated(server):return self.respond(403,{'error':'HOLD_DENIED'})
             if (len(route.parts)==6 and route.parts[:2]==('api','projects')
                     and route.parts[3]=='conversations' and route.parts[5]=='mission-preparation'):
                 return self._mission_preparation_request(route,write=True)

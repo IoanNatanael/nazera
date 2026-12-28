@@ -264,7 +264,7 @@ const budgetLabels={
 const budgetReasons=new Set('STOP INVALID LIMIT BINDING STALE PROJECT_UNKNOWN ACCOUNT_UNKNOWN FREE_UNKNOWN ROUTE_INELIGIBLE PRO_DISABLED INFLIGHT DEADLINE CHECKPOINT GRANT USAGE_UNKNOWN INVENTORY DUPLICATE IDENTITY_DRIFT UNCERTAIN RECEIPT CONTINUATION SOFT_LIMIT HARD_CAP QUOTA_UNKNOWN QUOTA_EXHAUSTED COOLDOWN CONTEXT_UNKNOWN CONTEXT_LIMIT DIRECTOR_REQUIRED ADVISORY'.split(' '));
 const budgetProofReasons=new Set('STALE FIXTURE_IDENTITY ANCHOR SCHEMA CHECKPOINT JOURNAL GRANT STOP INFLIGHT UNCERTAIN USAGE_UNKNOWN INVENTORY RECEIPT ARTIFACT BINDING PROJECT_ACCOUNT_UNVERIFIED READBACK PREVIEW_SCOPE CONTINUATION NATIVE_IDENTITY_GAP HARD_CAP DEADLINE AUTHORITY'.split(' '));
 function budgetEligible(){
-  return budgetMarkerCurrent()&&!Object.prototype.hasOwnProperty.call(identity,'projectGoalPreflightFixture')&&!Object.prototype.hasOwnProperty.call(identity,'projectRegisterFixture')&&!Object.prototype.hasOwnProperty.call(identity,'projectContextFixture')&&identity.projectCreateFixture!=='1'&&
+  return budgetMarkerCurrent()&&!Object.prototype.hasOwnProperty.call(identity,'projectMissionHandoffFixture')&&!Object.prototype.hasOwnProperty.call(identity,'projectGoalPreflightFixture')&&!Object.prototype.hasOwnProperty.call(identity,'projectRegisterFixture')&&!Object.prototype.hasOwnProperty.call(identity,'projectContextFixture')&&identity.projectCreateFixture!=='1'&&
     identity.projectAppendFixture!=='1'&&identity.projectDraftFixture!=='1'&&!offlineDemoActive()&&!projectMode&&!!token&&!pairingInvalid&&
     !budgetStopBlocked&&projectCreateStopReady&&!stopPending&&$('emergency-stop')&&!$('emergency-stop').disabled&&
     document.querySelector('body > main')&&!document.querySelector('body > main').hidden&&!document.querySelector('body > main').inert&&
@@ -952,7 +952,7 @@ async function projectGoalClick(){
     }
   }
 }
-if($('project-goal-category'))$('project-goal-category').onchange=()=>{projectGoalClear(false);projectGoalControls()};
+if($('project-goal-category'))$('project-goal-category').onchange=()=>{projectHandoffClear();projectHandoffControls();projectGoalClear(false);projectGoalControls()};
 if($('project-goal-check'))$('project-goal-check').onclick=projectGoalClick;
 if(projectGoalPresented&&typeof MutationObserver==='function'){
   new MutationObserver(records=>{
@@ -964,6 +964,205 @@ if(projectGoalPresented&&typeof MutationObserver==='function'){
       'data-budget-preview-kind','data-offline-demo','hidden','inert']})
 }
 document.addEventListener?.('visibilitychange',()=>{if(document.hidden)projectGoalClear();else projectGoalControls()});
+
+// NZ493: explicit preparation and manual historic receipt. The marker is
+// presentation only; all authority and STOP checks remain on the host.
+const projectHandoffPresented=identity.projectMissionHandoffFixture==='1';
+let projectHandoffMarkerInvalid=false,projectHandoffFlight=null,projectHandoffShown=null,projectHandoffView=null;
+let projectHandoffAttempted=false,projectHandoffUncertain=false;
+const projectHandoffDemo='DEMO offline: calculează densitatea ISA la 0, 1000 și 2000 m; demonstrează recuperarea după o operație numerică invalidă. Nu sunt date măsurate.';
+const projectHandoffIds=['panel','title','handle','confirm','prepare','mid','verify','status','values'];
+function projectHandoffNodes(){
+  const nodes=projectHandoffIds.map(k=>$('project-handoff-'+k)),workspace=$('project-workspace');
+  if(!workspace||!nodes.every(Boolean))return null;
+  const n=Object.fromEntries(projectHandoffIds.map((k,i)=>[k,nodes[i]]));
+  return n.panel.parentNode===workspace&&n.panel.isConnected===true&&
+    nodes.slice(1).every(x=>{for(let p=x;p;p=p.parentNode)if(p===n.panel)return true;return false})?n:null
+}
+function projectHandoffMarker(){
+  const ds=document.documentElement?.dataset;
+  if(!projectHandoffPresented||ds!==identity||ds.projectMissionHandoffFixture!=='1'||ds.projectDraftFixture!=='1'||
+      Object.prototype.hasOwnProperty.call(ds,'budgetPreviewFixture')||
+      Object.prototype.hasOwnProperty.call(ds,'budgetPreviewKind')||offlineDemoActive())projectHandoffMarkerInvalid=true;
+  return !projectHandoffMarkerInvalid
+}
+function projectHandoffOtherBusy(){return !!(projectCreateFlight||projectAppendFlight||projectDraftFlight||projectRegisterFlow||projectRegisterFlight)}
+function projectHandoffOtherHold(){return !!(projectCreateUncertain||projectAppendUncertain||projectDraftUncertain||projectRegisterUncertain||
+    projectAppendConflict||projectDraftConflict||projectCreateLockWarning||projectDraftDirty())}
+function projectHandoffContext(){
+  if(!projectHandoffMarker()||document.hidden||!projectMode||!token||pairingInvalid||!projectDraftStop())return null;
+  const n=projectHandoffNodes(),main=document.querySelector('body > main'),workspace=$('project-workspace'),h=projectDraftSelection();
+  if(!n||!main||main.hidden||main.inert||!workspace||workspace.hidden||workspace.inert||!h||
+      !projectId(h.project)||!projectId(h.cid))return null;
+  return {nodes:n,history:h}
+}
+function projectHandoffLoad(h){
+  const n=projectDraftNodes(),l=projectDraftLoaded;
+  return n&&l&&l===projectGoalLoaded&&l.history===h&&l.field===n.text&&n.text.value===l.text&&
+    l.text===projectHandoffDemo&&!n.panel.hidden&&!n.panel.inert&&!projectDraftUnavailable?l:null
+}
+function projectHandoffMatch(op){
+  const c=projectHandoffContext(),n=c?.nodes;
+  return !!n&&c.history===op.history&&token===op.session&&projectGeneration===op.generation&&
+    projectSelected===op.project&&projectConversation===op.cid&&projectHistory?.revision===op.revision&&
+    projectHandoffIds.every(k=>n[k]===op.nodes[k])&&!n.panel.hidden&&!n.panel.inert&&!projectHandoffOtherBusy()&&
+    !projectHandoffOtherHold()&&(op.write?projectHandoffLoad(op.history)===op.loaded:n.mid.value===op.mid)
+}
+function projectHandoffCurrent(op){
+  return projectHandoffFlight===op&&!op.controller.signal.aborted&&projectHandoffMatch(op)
+}
+function projectHandoffClear(){
+  if(!projectHandoffPresented)return;
+  const flight=projectHandoffFlight,shown=projectHandoffShown,view=projectHandoffView;
+  projectHandoffFlight=null;projectHandoffShown=null;projectHandoffView=null;
+  if(flight){if(flight.sent)projectHandoffUncertain=true;clearTimeout(flight.timer);flight.controller.abort();flight.fingerprint=''}
+  for(const n of [flight?.nodes,shown?.nodes,view?.nodes,projectHandoffNodes()]){
+    if(!n)continue;
+    n.handle.value='';n.confirm.checked=false;n.mid.value='';n.status.textContent='';n.values.replaceChildren();
+    n.handle.disabled=n.confirm.disabled=n.prepare.disabled=n.mid.disabled=n.verify.disabled=true;
+    n.panel.hidden=true;n.panel.inert=true
+  }
+  // Also clear detached/incomplete current nodes when full DOM no longer matches.
+  for(const key of ['handle','mid']){const n=$('project-handoff-'+key);if(n){n.value='';n.disabled=true}}
+  const confirm=$('project-handoff-confirm');if(confirm){confirm.checked=false;confirm.disabled=true}
+  const panel=$('project-handoff-panel');if(panel){panel.hidden=true;panel.inert=true}
+  for(const key of ['prepare','verify']){const n=$('project-handoff-'+key);if(n)n.disabled=true}
+  projectText('project-handoff-status','');projectEmpty('project-handoff-values')
+}
+function projectHandoffWarning(){
+  const n=$('project-handoff-warning');if(!n)return;
+  const message=projectHandoffUncertain?'UNCERTAIN · pregătirea nu este confirmată. Verifică manual misiunea inițială; nu retrimite, nici după reîncărcare.':
+    projectHandoffAttempted?'O încercare de pregătire a fost efectuată. Nu repeta; numai verificare manuală.':
+    projectHandoffPresented&&projectMode&&!projectDraftStop()?'HOLD · starea STOP nu este confirmată; pregătirea și verificarea rămân blocate.':'';
+  n.textContent=message;n.hidden=!message||!projectMode
+}
+function projectHandoffControls(){
+  if(!projectHandoffPresented)return;
+  const c=projectHandoffContext();
+  if(!c){projectHandoffClear();projectHandoffWarning();return}
+  if(projectHandoffFlight&&!projectHandoffMatch(projectHandoffFlight)||projectHandoffShown&&!projectHandoffMatch(projectHandoffShown))projectHandoffClear();
+  if(projectHandoffView&&(projectHandoffView.history!==c.history||projectHandoffIds.some(k=>projectHandoffView.nodes[k]!==c.nodes[k])))projectHandoffClear();
+  projectHandoffView=c;
+  const n=c.nodes,loaded=projectHandoffLoad(c.history),busy=!!projectHandoffFlight||projectHandoffOtherBusy(),hold=projectHandoffOtherHold();
+  n.panel.hidden=false;n.panel.inert=false;
+  const canPrepare=!!loaded&&!busy&&!hold&&!projectHandoffAttempted&&!projectHandoffUncertain;
+  if(!canPrepare){n.handle.value='';n.confirm.checked=false}
+  n.handle.disabled=!canPrepare;n.confirm.disabled=!canPrepare||!projectId(n.handle.value);
+  n.prepare.disabled=!canPrepare||!projectId(n.handle.value)||n.confirm.checked!==true;
+  n.mid.disabled=busy||hold;n.verify.disabled=n.mid.disabled||!projectId(n.mid.value);
+  projectHandoffWarning()
+}
+async function projectHandoffHash(value){
+  // Transient one-way equality check only to prevent even a malformed
+  // receipt from echoing the entered handle as an ID. No persisted secret.
+  const hash=await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('')
+}
+async function projectHandoffWire(r,op){
+  if(r.status!==200||!r.ok)throw Error('HOLD');
+  const media=r.headers?.get('Content-Type'),length=r.headers?.get('Content-Length');
+  if(media!=='application/json; charset=utf-8'||typeof length!=='string'||!/^[1-9][0-9]{0,3}$/.test(length)||
+    Number(length)>4096||!r.body||typeof r.body.getReader!=='function')throw Error('HOLD');
+  const reader=r.body.getReader(),dec=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+  let raw='',size=0,done=false;
+  try{
+    while(!done){
+      const p=await reader.read();if(!projectHandoffCurrent(op))throw Error('HOLD');
+      done=p.done===true;if(done)break;
+      if(!(p.value instanceof Uint8Array)||!p.value.length||size+p.value.byteLength>4096)throw Error('HOLD');
+      size+=p.value.byteLength;raw+=dec.decode(p.value,{stream:true})
+    }
+    raw+=dec.decode();
+    if(size!==Number(length))throw Error('HOLD');
+    const v=JSON.parse(raw);
+    if(!v||!projectId(v.mission_id)||!Number.isSafeInteger(v.saved_revision)||v.saved_revision<0||
+       (op.write?v.saved_revision!==op.revision:v.mission_id!==op.mid||v.saved_revision>op.revision))throw Error('HOLD');
+    const exact={status:'READY',execution:'HOLD_NOT_STARTED',operational_authority:false,
+      mission_id:v.mission_id,project_id:op.project,conversation_id:op.cid,saved_revision:v.saved_revision,
+      mode:'demo',used:{steps:0,local:0,cloud:0,tool:0}};
+    if(raw!==JSON.stringify(exact))throw Error('HOLD');
+    if(op.write&&await projectHandoffHash(v.mission_id)===op.fingerprint)throw Error('HOLD');
+    return exact
+  }finally{
+    if(!done){try{Promise.resolve(reader.cancel()).catch(()=>{})}catch(_){}}
+    reader.releaseLock()
+  }
+}
+async function projectHandoffClick(write){
+  const c=projectHandoffContext();if(!c){projectHandoffClear();projectHandoffWarning();return}
+  const n=c.nodes,h=c.history,l=projectHandoffLoad(h);
+  if(projectHandoffFlight||projectHandoffOtherBusy()||projectHandoffOtherHold())return;
+  if(write&&(!l||projectHandoffAttempted||projectHandoffUncertain||n.prepare.disabled||!projectId(n.handle.value)||n.confirm.checked!==true))return;
+  if(!write&&(n.verify.disabled||!projectId(n.mid.value)))return;
+  let handle=write?n.handle.value:'',mid=write?'':n.mid.value;
+  projectHandoffClear();
+  n.panel.hidden=false;n.panel.inert=false;n.mid.value=mid;
+  const op={write,history:h,project:h.project,cid:h.cid,revision:h.revision,session:token,
+    generation:projectGeneration,loaded:l,mid,nodes:n,controller:new AbortController(),sent:false,fingerprint:''};
+  projectHandoffFlight=op;n.status.textContent=write?'Se pregătește misiunea…':'Se verifică receipt-ul…';
+  projectCreateControls();
+  op.timer=setTimeout(()=>{
+    if(projectHandoffFlight!==op)return;
+    projectHandoffClear();projectCreateControls()
+  },10000);
+  try{
+    if(write){
+      op.fingerprint=await projectHandoffHash(handle);
+      if(!projectHandoffCurrent(op))return;
+    }
+    const path='/api/projects/'+op.project+'/conversations/'+op.cid+'/mission-preparation'+(write?'':'/'+op.mid);
+    const opts={method:write?'POST':'GET',cache:'no-store',redirect:'error',headers:{'X-Studio-Token':op.session},signal:op.controller.signal};
+    if(write){
+      opts.headers['Content-Type']='application/json';opts.body=JSON.stringify({consent_handle:handle});handle='';
+      // Sticky denial before dispatch. Every nonpositive/lost/malformed
+      // response after this point is uncertain, even a 4xx.
+      projectHandoffAttempted=true;projectHandoffUncertain=true;op.sent=true
+    }
+    const pending=fetch(path,opts);
+    if(write){delete opts.body;projectHandoffWarning()}
+    const r=await pending;
+    if(!projectHandoffCurrent(op))return;
+    const v=await projectHandoffWire(r,op);if(!projectHandoffCurrent(op))return;
+    if(write){op.sent=false;projectHandoffUncertain=false}
+    n.status.textContent=(write?'Pregătire confirmată':'Receipt istoric · nu reprezintă o pregătire nouă')+' · READY / HOLD_NOT_STARTED · fără autoritate operațională.';
+    n.values.append(el('div','ID misiune: '+v.mission_id),el('div','Revizie salvată: '+v.saved_revision),
+      el('div','Utilizare: pași 0 · local 0 · cloud 0 · instrumente 0'));
+    if(write){n.mid.value=v.mission_id;op.mid=v.mission_id}
+    projectHandoffShown=op
+  }catch(_){
+    if(projectHandoffCurrent(op)){
+      n.values.replaceChildren();n.status.textContent=write&&op.sent?'UNCERTAIN · nu retrimite.':'HOLD · receipt indisponibil.';
+      projectHandoffShown=op
+    }
+  }finally{
+    handle='';op.fingerprint='';
+    if(projectHandoffFlight===op){
+      if(!projectHandoffCurrent(op))projectHandoffClear();
+      else{clearTimeout(op.timer);projectHandoffFlight=null}
+      projectCreateControls()
+    }
+  }
+}
+if($('project-handoff-handle'))$('project-handoff-handle').oninput=()=>{const n=projectHandoffNodes();if(n)n.confirm.checked=false;projectHandoffControls()};
+if($('project-handoff-confirm'))$('project-handoff-confirm').onchange=projectHandoffControls;
+if($('project-handoff-prepare'))$('project-handoff-prepare').onclick=()=>projectHandoffClick(true);
+if($('project-handoff-verify'))$('project-handoff-verify').onclick=()=>projectHandoffClick(false);
+if($('project-handoff-mid'))$('project-handoff-mid').oninput=()=>{
+  const n=projectHandoffNodes(),mid=n?.mid.value||'';
+  if(projectHandoffFlight||projectHandoffShown){projectHandoffClear();if(n&&projectHandoffContext())n.mid.value=mid}
+  projectHandoffControls()
+};
+if(projectHandoffPresented&&typeof MutationObserver==='function'){
+  new MutationObserver(records=>{
+    if(records.some(r=>r.target===document.documentElement&&r.attributeName&&r.attributeName.startsWith('data-')))projectHandoffMarkerInvalid=true;
+    const op=projectHandoffFlight||projectHandoffShown,panel=$('project-handoff-panel');
+    const current=projectHandoffContext(),view=projectHandoffView;
+    if(op&&!projectHandoffMatch(op)||view&&(!current||projectHandoffIds.some(k=>view.nodes[k]!==current.nodes[k]))||panel&&!panel.hidden&&!current){projectHandoffClear();projectHandoffWarning()}
+  }).observe(document.documentElement,{subtree:true,childList:true,attributes:true,
+    attributeFilter:['data-project-mission-handoff-fixture','data-project-draft-fixture','data-budget-preview-fixture',
+      'data-budget-preview-kind','data-offline-demo','hidden','inert']})
+}
+if(projectHandoffPresented)document.addEventListener?.('visibilitychange',()=>{if(document.hidden){projectHandoffClear();projectHandoffWarning()}else projectHandoffControls()});
 
 // NZ484: explicit one-shot registration, separate from conversation creation.
 const projectRegisterPresented=identity.projectRegisterFixture==='1';
@@ -997,8 +1196,8 @@ function projectRegisterContext(){
     [main,aside,sidebar,workspace].every(x=>x.isConnected===true&&!x.hidden&&!x.inert)&&
     projectRegisterReady&&projectDraftStop()?n:null
 }
-function projectRegisterOtherBusy(){return !!(projectCreateFlight||projectAppendFlight||projectDraftFlight)}
-function projectRegisterOtherHold(){return !!(projectCreateUncertain||projectAppendUncertain||projectDraftUncertain||
+function projectRegisterOtherBusy(){return !!(projectCreateFlight||projectAppendFlight||projectDraftFlight||projectHandoffFlight)}
+function projectRegisterOtherHold(){return !!(projectCreateUncertain||projectAppendUncertain||projectDraftUncertain||projectHandoffUncertain||
   projectAppendConflict||projectDraftBlocksOther()||projectCreateLockWarning)}
 function projectRegisterMatches(op,n=projectRegisterContext()){
   return !!n&&op.session===token&&op.generation===projectGeneration&&op.project===projectSelected&&
@@ -1238,7 +1437,7 @@ function projectCreateContext(){
     projectId(projectSelected)&&projectInventory.get(projectSelected)?.root_status==='VERIFIED'
 }
 function projectCreateControls(){
-  projectDraftControls();projectAppendControls();projectContextControls();projectRegisterControls();projectGoalControls();
+  projectDraftControls();projectAppendControls();projectContextControls();projectRegisterControls();projectGoalControls();projectHandoffControls();
   const form=$('project-create-form'),input=$('project-create-name'),submit=$('project-create-submit'),
     status=$('project-create-status'),reconcile=$('project-create-reconcile');
   if(!form||!input||!submit||!status||!reconcile)return;
@@ -1275,6 +1474,7 @@ function projectCreateInvalidate(){
   projectCreateControls()
 }
 function projectCreateSessionClear(){
+  if(projectHandoffUncertain||projectHandoffFlight?.sent)projectCreateLockWarning=true;
   projectDraftSessionClear();projectAppendSessionClear();projectRegisterSessionClear();
   if(projectCreateFlight||projectCreateUncertain)projectCreateLockWarning=true;
   projectCreateInvalidate();
@@ -1357,8 +1557,8 @@ $('project-create-reconcile').onclick=projectCreateReconcile;
 const projectAppendPresented=identity.projectAppendFixture==='1';
 let projectHistory=null,projectAppendFlight=null,projectAppendUncertain=null,projectAppendConflict=null;
 let projectAppendReconciled=false,projectAppendReconcileRun=null,projectAppendUnavailable=false,projectAppendNote='';
-function projectMutationBusy(){return !!(projectCreateFlight||projectAppendFlight||projectDraftFlight||projectRegisterFlow||projectRegisterFlight)}
-function projectMutationUncertain(){return !!(projectCreateUncertain||projectAppendUncertain||projectDraftUncertain||projectRegisterUncertain)}
+function projectMutationBusy(){return !!(projectCreateFlight||projectAppendFlight||projectDraftFlight||projectRegisterFlow||projectRegisterFlight||projectHandoffFlight)}
+function projectMutationUncertain(){return !!(projectCreateUncertain||projectAppendUncertain||projectDraftUncertain||projectRegisterUncertain||projectHandoffUncertain)}
 function projectAppendContext(){
   return projectAppendPresented&&identity.projectAppendFixture==='1'&&!offlineDemoActive()&&projectMode&&!!token&&
     projectId(projectSelected)&&projectInventory.get(projectSelected)?.root_status==='VERIFIED'
@@ -1530,7 +1730,7 @@ function projectDraftDirty(){
 }
 function projectDraftBlocksOther(){return projectDraftDirty()||!!projectDraftConflict}
 function projectDraftForget(){
-  projectGoalLoaded=null;projectGoalClear();
+  projectGoalLoaded=null;projectGoalClear();projectHandoffClear();
   // Clear the captured old node too, even if it has been physically detached.
   if(projectDraftLoaded)projectDraftLoaded.field.value='';
   if(projectDraftFlight?.nodes?.text)projectDraftFlight.nodes.text.value='';
@@ -1779,7 +1979,7 @@ if($('project-draft-save'))$('project-draft-save').onclick=()=>projectDraftSave(
 if($('project-draft-discard'))$('project-draft-discard').onclick=()=>projectDraftSave(true);
 if($('project-draft-cancel'))$('project-draft-cancel').onclick=projectDraftCancel;
 if($('project-draft-reconcile'))$('project-draft-reconcile').onclick=()=>projectDraftRead(true);
-if($('project-draft-text'))$('project-draft-text').oninput=()=>{projectGoalClear();projectDraftNote='';projectCreateControls()};
+if($('project-draft-text'))$('project-draft-text').oninput=()=>{projectGoalClear();projectHandoffClear();projectDraftNote='';projectCreateControls()};
 
 function projectObject(v,keys){
   return v!==null&&typeof v==='object'&&!Array.isArray(v)&&
@@ -2138,7 +2338,7 @@ $('pairing-form').onsubmit=async ev=>{
       showOfflineDemo();observeStop(false);return;
     }
     for(const node of document.querySelectorAll('body > aside, body > main')){node.inert=false;node.hidden=false}
-    refreshProviders().catch(err);refreshMissions().catch(err);observeStop(false);
+    if(!projectHandoffPresented){refreshProviders().catch(err);refreshMissions().catch(err)}observeStop(false);
   }catch{
     $('pairing-status').textContent='Asociere nereușită sau răspuns pierdut. Cere manual un cod nou în consolă.';
   }finally{code='';pairingBusy=false;button.disabled=false}

@@ -119,6 +119,22 @@
         <p id="project-goal-status" class="project-read-status" role="status" aria-live="polite"></p>
         <div id="project-goal-values" aria-live="polite"></div>
       </section>
+      <section id="project-handoff-panel" class="project-draft-panel project-handoff-panel" hidden inert aria-labelledby="project-handoff-title">
+        <h3 id="project-handoff-title">Pregătește misiunea · demo ingineresc</h3>
+        <p class="muted">Fixture sintetic, numai obiectivul demo ISA salvat și încărcat explicit. Pregătirea nu pornește execuția, AI sau granturi. Handle-ul este furnizat separat, de operator; nu este creat aici.</p>
+        <label for="project-handoff-handle">Handle de consimțământ (32 caractere hex)</label>
+        <input id="project-handoff-handle" type="password" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" disabled>
+        <label class="project-handoff-consent"><input id="project-handoff-confirm" type="checkbox" autocomplete="off" disabled>Confirm pregătirea locală o singură dată, fără START.</label>
+        <button id="project-handoff-prepare" type="button" class="primary" disabled>Pregătește misiunea</button>
+        <hr>
+        <h4>Verificare manuală, doar în citire</h4>
+        <label for="project-handoff-mid">ID misiune furnizat separat sau din receipt-ul valid</label>
+        <input id="project-handoff-mid" type="text" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" disabled>
+        <button id="project-handoff-verify" type="button" class="quiet" disabled>Verifică misiunea</button>
+        <p id="project-handoff-status" class="project-read-status" role="status" aria-live="polite"></p>
+        <div id="project-handoff-values" aria-live="polite"></div>
+      </section>
+      <p id="project-handoff-warning" class="project-read-status" role="status" aria-live="polite" hidden></p>
       <form id="project-append-form" class="project-append-form" hidden inert autocomplete="off">
         <label for="project-append-text">Notă locală (fixture, fără AI)</label>
         <textarea id="project-append-text" rows="4" required maxlength="16384" autocomplete="off" spellcheck="false" aria-describedby="project-append-help"></textarea>

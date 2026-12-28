@@ -290,3 +290,11 @@ body.project-workspace .active-agent{max-width:100%;flex-wrap:wrap;flex-shrink:1
 #project-goal-values h4{margin:0;color:var(--text);font-size:.92rem}
 #project-goal-values ul{margin:4px 0;padding-inline-start:20px}
 #project-goal-values li{margin:3px 0}
+
+/* Explicit selected READY_ONLY fixture; no execution controls. */
+.project-handoff-panel input[type=password],.project-handoff-panel input[type=text]{width:100%;min-width:0;box-sizing:border-box;font-family:inherit}
+.project-handoff-consent{display:flex;align-items:flex-start;gap:8px;line-height:1.45}
+.project-handoff-panel h4{margin:0;color:var(--text);font-size:.92rem}
+.project-handoff-panel hr{width:100%;border:0;border-top:1px solid var(--border)}
+#project-handoff-values{display:grid;gap:6px;overflow-wrap:anywhere}
+#project-handoff-warning[hidden],.project-handoff-panel[hidden]{display:none!important}

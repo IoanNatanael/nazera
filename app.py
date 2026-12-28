@@ -351,6 +351,22 @@ def render_index(server=None):
                 page=page.replace('<html ', '<html data-project-goal-preflight-fixture="1" ')
         except Exception:
             pass
+    # NZ493: marker only, exact current independent fixture bindings.
+    current=_session_token
+    if (getattr(server,'_project_mission_handoff_fixture',None) is not None
+            and getattr(server,'_project_mission_handoff_read_permit',None) is not None
+            and current and not OFFLINE_DEMO and not _closing
+            and not authority._STOP.is_set() and not hasattr(server,'_adaptive_budget_preview_fixture')):
+        try:
+            from project_mission_handoff_marker import present as handoff_present
+            def handoff_session_current():
+                return (not OFFLINE_DEMO and not _closing and _session_token==current
+                        and _valid_token(current) and not authority._STOP.is_set()
+                        and not hasattr(server,'_adaptive_budget_preview_fixture'))
+            if handoff_present(server,current,handoff_session_current) and handoff_session_current() and page.count('<html ')==1:
+                page=page.replace('<html ', '<html data-project-mission-handoff-fixture="1" ')
+        except Exception:
+            pass
     # NZ463: non-sensitive C presentation marker only. Never read a ledger,
     # evaluate a preview, discover an owner or co-enable a P fixture here.
     p_attrs=('_project_read_only_fixture','_project_create_conversation_fixture',

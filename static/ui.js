@@ -264,7 +264,7 @@ const budgetLabels={
 const budgetReasons=new Set('STOP INVALID LIMIT BINDING STALE PROJECT_UNKNOWN ACCOUNT_UNKNOWN FREE_UNKNOWN ROUTE_INELIGIBLE PRO_DISABLED INFLIGHT DEADLINE CHECKPOINT GRANT USAGE_UNKNOWN INVENTORY DUPLICATE IDENTITY_DRIFT UNCERTAIN RECEIPT CONTINUATION SOFT_LIMIT HARD_CAP QUOTA_UNKNOWN QUOTA_EXHAUSTED COOLDOWN CONTEXT_UNKNOWN CONTEXT_LIMIT DIRECTOR_REQUIRED ADVISORY'.split(' '));
 const budgetProofReasons=new Set('STALE FIXTURE_IDENTITY ANCHOR SCHEMA CHECKPOINT JOURNAL GRANT STOP INFLIGHT UNCERTAIN USAGE_UNKNOWN INVENTORY RECEIPT ARTIFACT BINDING PROJECT_ACCOUNT_UNVERIFIED READBACK PREVIEW_SCOPE CONTINUATION NATIVE_IDENTITY_GAP HARD_CAP DEADLINE AUTHORITY'.split(' '));
 function budgetEligible(){
-  return budgetMarkerCurrent()&&!Object.prototype.hasOwnProperty.call(identity,'projectContextFixture')&&identity.projectCreateFixture!=='1'&&
+  return budgetMarkerCurrent()&&!Object.prototype.hasOwnProperty.call(identity,'projectRegisterFixture')&&!Object.prototype.hasOwnProperty.call(identity,'projectContextFixture')&&identity.projectCreateFixture!=='1'&&
     identity.projectAppendFixture!=='1'&&identity.projectDraftFixture!=='1'&&!offlineDemoActive()&&!projectMode&&!!token&&!pairingInvalid&&
     !budgetStopBlocked&&projectCreateStopReady&&!stopPending&&$('emergency-stop')&&!$('emergency-stop').disabled&&
     document.querySelector('body > main')&&!document.querySelector('body > main').hidden&&!document.querySelector('body > main').inert&&
@@ -829,6 +829,270 @@ async function projectContextClick(){
 }
 if($('project-context-check'))$('project-context-check').onclick=projectContextClick;
 
+// NZ484: explicit one-shot registration, separate from conversation creation.
+const projectRegisterPresented=identity.projectRegisterFixture==='1';
+let projectRegisterMarkerInvalid=false,projectRegisterReady=false,projectRegisterFlow=null;
+let projectRegisterFlight=null,projectRegisterUncertain=null,projectRegisterReconciled=false;
+let projectRegisterNote='',projectRegisterUnavailable=false;
+const projectRegisterIds=['open','panel','name','slot','label','confirm','submit','cancel','status','reconcile'];
+const projectRegisterSlotPath='/api/projects/registration-slot';
+function projectRegisterNodes(){
+  const nodes=projectRegisterIds.map(k=>$('project-register-'+k));
+  if(!nodes.every(n=>n&&n.isConnected===true))return null;
+  const n=Object.fromEntries(projectRegisterIds.map((k,i)=>[k,nodes[i]]));
+  const inside=(node,parent)=>{for(let p=node.parentNode;p;p=p.parentNode)if(p===parent)return true;return false};
+  const sidebar=$('project-sidebar'),workspace=$('project-workspace');
+  return sidebar&&workspace&&inside(n.open,sidebar)&&n.panel.parentNode===workspace&&
+    n.status.parentNode===workspace&&n.reconcile.parentNode===workspace&&
+    ['name','slot','label','confirm','submit','cancel'].every(k=>inside(n[k],n.panel))?n:null
+}
+function projectRegisterMarker(){
+  const ds=document.documentElement?.dataset;
+  if(!projectRegisterPresented||ds!==identity||ds.projectRegisterFixture!=='1'||
+      Object.prototype.hasOwnProperty.call(ds,'budgetPreviewFixture')||
+      Object.prototype.hasOwnProperty.call(ds,'budgetPreviewKind')||offlineDemoActive())projectRegisterMarkerInvalid=true;
+  return !projectRegisterMarkerInvalid
+}
+function projectRegisterContext(){
+  if(!projectRegisterMarker())return null;
+  const n=projectRegisterNodes(),main=document.querySelector('body > main'),aside=document.querySelector('body > aside'),
+    sidebar=$('project-sidebar'),workspace=$('project-workspace');
+  return n&&projectMode&&!!token&&!pairingInvalid&&main&&aside&&sidebar&&workspace&&
+    [main,aside,sidebar,workspace].every(x=>x.isConnected===true&&!x.hidden&&!x.inert)&&
+    projectRegisterReady&&projectDraftStop()?n:null
+}
+function projectRegisterOtherBusy(){return !!(projectCreateFlight||projectAppendFlight||projectDraftFlight)}
+function projectRegisterOtherHold(){return !!(projectCreateUncertain||projectAppendUncertain||projectDraftUncertain||
+  projectAppendConflict||projectDraftBlocksOther()||projectCreateLockWarning)}
+function projectRegisterMatches(op,n=projectRegisterContext()){
+  return !!n&&op.session===token&&op.generation===projectGeneration&&op.project===projectSelected&&
+    op.conversation===projectConversation&&op.inventory===projectInventory&&
+    projectRegisterIds.every(k=>n[k]===op.nodes[k])&&!projectRegisterOtherBusy()&&!projectRegisterOtherHold()
+}
+function projectRegisterCurrent(op){
+  return (projectRegisterFlow===op||projectRegisterFlight===op)&&projectRegisterMatches(op)&&
+    !op.controller.signal.aborted&&(op.kind==='reconcile'||!op.nodes.panel.hidden&&!op.nodes.panel.inert)&&(op.kind==='reconcile'?projectRegisterUncertain===op.target:!projectRegisterUncertain)
+}
+function projectRegisterClearNodes(n){
+  if(!n)return;
+  n.name.value='';n.slot.checked=false;n.confirm.checked=false;n.label.textContent='';
+  n.slot.disabled=n.confirm.disabled=n.submit.disabled=n.name.disabled=true;
+  n.panel.hidden=true;n.panel.inert=true
+}
+function projectRegisterUnknown(op){
+  if(!op?.sent)return;
+  if(token&&token===op.session&&!pairingInvalid&&!offlineDemoActive()){
+    if(!projectRegisterUncertain){projectRegisterUncertain={session:op.session,project:op.project,id:op.id||null};projectRegisterNote=''}
+    projectRegisterReconciled=false
+  }else projectCreateLockWarning=true
+}
+function projectRegisterInvalidate(){
+  const ops=new Set([projectRegisterFlow,projectRegisterFlight]);
+  projectRegisterFlow=null;projectRegisterFlight=null;projectRegisterNote='';
+  for(const op of ops){
+    if(!op)continue;
+    projectRegisterUnknown(op);clearTimeout(op.timer);op.controller.abort();projectRegisterClearNodes(op.nodes);
+    op.nodes.status.textContent='';op.nodes.reconcile.hidden=true;op.nodes.open.hidden=true
+  }
+  projectRegisterClearNodes(projectRegisterNodes())
+}
+function projectRegisterSessionClear(){
+  if(projectRegisterUncertain||projectRegisterFlight?.sent||projectRegisterFlow?.sent)projectCreateLockWarning=true;
+  projectRegisterInvalidate();projectRegisterUncertain=null;projectRegisterReconciled=false;projectRegisterReady=false
+}
+function projectRegisterControls(){
+  const n=projectRegisterContext();
+  if(projectRegisterFlow&&!projectRegisterMatches(projectRegisterFlow,n)||
+      projectRegisterFlight&&!projectRegisterMatches(projectRegisterFlight,n))projectRegisterInvalidate();
+  const actual=projectRegisterNodes();
+  if(!actual)return;
+  if(!n){
+    projectRegisterClearNodes(actual);actual.open.hidden=true;actual.open.disabled=true;
+    actual.reconcile.hidden=true;actual.reconcile.disabled=true;actual.status.hidden=true;actual.status.textContent='';return
+  }
+  const op=projectRegisterFlow,target=projectRegisterUncertain;
+  n.open.hidden=false;n.open.disabled=!!op||!!projectRegisterFlight||!!target||projectRegisterUnavailable||
+    projectRegisterOtherBusy()||projectRegisterOtherHold()||projectInventory.size>=32;
+  n.open.setAttribute('aria-expanded',op?'true':'false');
+  if(op){
+    n.panel.hidden=false;n.panel.inert=false;
+    const editing=op.phase==='ready'&&!projectRegisterFlight&&!target&&!!op.slot;
+    n.name.disabled=!editing;n.slot.disabled=!editing;n.confirm.disabled=!editing;
+    n.submit.disabled=!editing||!n.slot.checked||!n.confirm.checked||!projectName(n.name.value.trim().normalize('NFC'));
+    n.cancel.disabled=false
+  }else projectRegisterClearNodes(n);
+  n.reconcile.hidden=!(target&&target.session===token&&target.project===projectSelected&&!projectRegisterOtherHold());
+  n.reconcile.disabled=n.reconcile.hidden||!!projectRegisterFlight||projectRegisterOtherBusy();
+  n.status.textContent=target?(projectRegisterReconciled?'HOLD · citire manuală efectuată; rezultat neconfirmat. Nu retrimite.':
+    (projectRegisterNote||'HOLD · înregistrare neconfirmată. Verifică manual; nu retrimite.')):
+    projectRegisterUnavailable?'HOLD · slotul fixture nu mai este disponibil.':
+    projectRegisterNote;
+  n.status.hidden=!n.status.textContent
+}
+function projectRegisterStart(n,kind){
+  return {nodes:n,kind,session:token,generation:projectGeneration,project:projectSelected,
+    conversation:projectConversation,inventory:projectInventory,controller:new AbortController(),
+    sent:false,id:null,slot:null,phase:'loading'}
+}
+function projectRegisterArm(op){
+  op.timer=setTimeout(()=>{
+    if(projectRegisterFlight!==op)return;
+    projectRegisterUnknown(op);projectRegisterInvalidate();projectRegisterNote='HOLD · răspuns indisponibil.';
+    projectCreateControls()
+  },10000)
+}
+async function projectRegisterWire(op,path,body){
+  if(!projectRegisterCurrent(op))throw Error('HOLD');
+  const p=op.id?'/api/projects/'+op.id:null;
+  if(body!==undefined?path!=='/api/projects'||op.kind!=='create'||op.sent:
+      ![projectRegisterSlotPath,'/api/projects',p,p&&p+'/conversations'].includes(path))throw Error('HOLD');
+  const headers={'X-Studio-Token':op.session},opt={cache:'no-store',redirect:'error',signal:op.controller.signal,headers};
+  if(body!==undefined){
+    if(new TextEncoder().encode(body).length>1024)throw Error('HOLD');
+    opt.method='POST';opt.body=body;headers['Content-Type']='application/json';op.sent=true
+  }
+  const r=await fetch(path,opt);
+  if(!projectRegisterCurrent(op))throw Error('HOLD');
+  const len=r.headers?.get('Content-Length');
+  if(r.headers?.get('Content-Type')!=='application/json; charset=utf-8'||r.headers?.get('Content-Encoding')!==null||
+      typeof len!=='string'||!/^[1-9][0-9]{0,3}$/.test(len)||Number(len)>4096||
+      !r.body||typeof r.body.getReader!=='function')throw Error('HOLD');
+  const reader=r.body.getReader(),dec=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+  let raw='',size=0,done=false;
+  try{
+    while(!done){
+      const part=await reader.read();if(!projectRegisterCurrent(op))throw Error('HOLD');
+      done=part.done===true;if(done)break;
+      if(!(part.value instanceof Uint8Array)||!part.value.length||size+part.value.byteLength>4096)throw Error('HOLD');
+      size+=part.value.byteLength;raw+=dec.decode(part.value,{stream:true})
+    }
+    if(size!==Number(len))throw Error('HOLD');
+    const j=projectDraftJSON(raw+dec.decode());
+    if(!projectRegisterCurrent(op))throw Error('HOLD');
+    if(r.status===403&&projectObject(j,['error'])&&j.error==='Token invalid'){
+      projectRegisterUnknown(op);lockSession();throw Error('HOLD')
+    }
+    return {r,j}
+  }finally{
+    if(!done){try{Promise.resolve(reader.cancel()).catch(()=>{})}catch{}}
+    reader.releaseLock()
+  }
+}
+async function projectRegisterOpen(){
+  const n=projectRegisterContext();
+  if(!n||n.open.disabled||projectMutationBusy()||projectMutationUncertain()||projectRegisterOtherHold())return;
+  const op=projectRegisterStart(n,'open');projectRegisterFlow=projectRegisterFlight=op;
+  projectRegisterNote='Se verifică slotul sintetic…';projectRegisterArm(op);projectCreateControls();
+  try{
+    const {r,j}=await projectRegisterWire(op,projectRegisterSlotPath);
+    if(!projectRegisterCurrent(op))return;
+    if(r.status!==200||!r.ok||!projectObject(j,['slots'])||!Array.isArray(j.slots)||j.slots.length>1)throw Error('HOLD');
+    if(j.slots.length===0){projectRegisterUnavailable=true;op.phase='unavailable';return}
+    const slot=j.slots[0];
+    if(!projectObject(slot,['slot','label'])||!projectId(slot.slot)||slot.slot==='0'.repeat(32)||
+        slot.label!=='Rădăcină demo disponibilă')throw Error('HOLD');
+    op.slot=slot.slot;op.phase='ready';n.label.textContent=slot.label;n.slot.checked=false;n.confirm.checked=false;
+    projectRegisterNote='Alege explicit rădăcina și confirmă.';n.name.focus?.()
+  }catch{
+    if(projectRegisterCurrent(op)){projectRegisterUnavailable=true;op.phase='unavailable';projectRegisterNote='HOLD · slot indisponibil.'}
+  }finally{
+    if(projectRegisterFlight===op){clearTimeout(op.timer);projectRegisterFlight=null;projectCreateControls()}
+  }
+}
+function projectRegisterCancel(){
+  const op=projectRegisterFlow;if(!op)return;
+  projectRegisterInvalidate();projectCreateControls();op.nodes.open.focus?.()
+}
+async function projectRegisterSubmit(){
+  const op=projectRegisterFlow;
+  if(!op||!projectRegisterCurrent(op)||op.phase!=='ready'||projectRegisterFlight||
+      op.nodes.submit.disabled||!op.nodes.slot.checked||!op.nodes.confirm.checked)return;
+  const n=op.nodes,name=n.name.value.trim().normalize('NFC');
+  if(!projectName(name)||!projectId(op.slot)||projectInventory.size>=32)return;
+  const body=JSON.stringify({name,slot:op.slot});
+  if(new TextEncoder().encode(body).length>1024)return;
+  op.kind='create';op.phase='sending';projectRegisterFlight=op;
+  n.name.value='';n.slot.checked=false;n.confirm.checked=false;
+  projectRegisterNote='Se înregistrează proiectul…';projectRegisterArm(op);projectCreateControls();
+  try{
+    const {r,j}=await projectRegisterWire(op,'/api/projects',body);
+    if(!projectRegisterCurrent(op))return;
+    if(r.status===409&&projectObject(j,['error'])&&j.error==='CONFLICT'){
+      projectRegisterUnknown(op);projectRegisterNote='HOLD · conflict de înregistrare. Verifică manual; nu retrimite.';return
+    }
+    if(r.status!==200||!r.ok||!projectObject(j,['project'])||!projectRow(j.project)||
+        j.project.name!==name||j.project.root_status!=='VERIFIED'||op.inventory.has(j.project.id))throw Error('HOLD');
+    op.id=j.project.id;
+    const path='/api/projects/'+op.id,read=await projectRegisterWire(op,path);
+    if(!projectRegisterCurrent(op)||read.r.status!==200||!read.r.ok||!projectObject(read.j,['project'])||
+        !projectRow(read.j.project)||read.j.project.id!==op.id||read.j.project.name!==name||
+        read.j.project.root_status!=='VERIFIED')throw Error('HOLD');
+    const chats=await projectRegisterWire(op,path+'/conversations');
+    if(!projectRegisterCurrent(op)||chats.r.status!==200||!chats.r.ok||
+        !projectObject(chats.j,['conversations'])||!Array.isArray(chats.j.conversations)||chats.j.conversations.length!==0)throw Error('HOLD');
+    // Commit UI state only after the two current scoped readbacks. No projectOpen
+    // (it would issue more GETs); no implicit conversation or model action.
+    op.sent=false;clearTimeout(op.timer);projectRegisterFlow=null;projectRegisterFlight=null;
+    projectRegisterClearNodes(n);projectRegisterUnavailable=true;
+    projectInvalidate();projectClearSelection();
+    projectInventory.set(op.id,read.j.project);projectSelected=op.id;projectRegisterReady=true;
+    projectText('project-heading',name);projectText('project-root-status','Rădăcină: VERIFIED (fixture)');
+    projectRail();projectChatRail();projectStatus('Proiectul nu are conversații.');projectCreateControls()
+  }catch{
+    if(projectRegisterFlight===op)projectRegisterUnknown(op)
+  }finally{
+    if(projectRegisterFlight===op){
+      projectRegisterUnknown(op);clearTimeout(op.timer);projectRegisterFlight=null;projectRegisterFlow=null;projectRegisterClearNodes(n);
+      if(!projectRegisterNodes()||projectRegisterNodes()?.panel!==n.panel){n.status.textContent='';n.open.hidden=true;n.reconcile.hidden=true}
+      projectCreateControls()
+    }
+  }
+}
+async function projectRegisterReconcile(){
+  const n=projectRegisterContext(),target=projectRegisterUncertain;
+  if(!n||!target||target.session!==token||target.project!==projectSelected||
+      n.reconcile.disabled||projectRegisterOtherBusy()||projectRegisterFlight||projectRegisterOtherHold())return;
+  const op=projectRegisterStart(n,'reconcile');op.target=target;op.id=target.id;projectRegisterFlight=op;
+  projectRegisterArm(op);projectCreateControls();
+  try{
+    const read=await projectRegisterWire(op,'/api/projects');
+    if(!projectRegisterCurrent(op)||read.r.status!==200||!read.r.ok||!projectObject(read.j,['projects']))throw Error('HOLD');
+    const rows=projectRows(read.j.projects,32,projectRow);
+    if(op.id&&rows.has(op.id)){
+      const path='/api/projects/'+op.id,detail=await projectRegisterWire(op,path);
+      if(!projectRegisterCurrent(op)||detail.r.status!==200||!detail.r.ok||!projectObject(detail.j,['project'])||
+          !projectRow(detail.j.project)||detail.j.project.id!==op.id||detail.j.project.name!==rows.get(op.id).name||
+          detail.j.project.root_status!=='VERIFIED')throw Error('HOLD');
+      const chats=await projectRegisterWire(op,path+'/conversations');
+      if(!projectRegisterCurrent(op)||chats.r.status!==200||!chats.r.ok||!projectObject(chats.j,['conversations'])||
+          !Array.isArray(chats.j.conversations))throw Error('HOLD');
+      projectRows(chats.j.conversations,16,row=>projectChatRow(row,op.id))
+    }
+    if(projectRegisterCurrent(op))projectRegisterReconciled=true
+  }catch{}finally{
+    if(projectRegisterFlight===op){clearTimeout(op.timer);projectRegisterFlight=null;projectCreateControls()}
+  }
+}
+if($('project-register-open'))$('project-register-open').onclick=projectRegisterOpen;
+if($('project-register-submit'))$('project-register-submit').onclick=projectRegisterSubmit;
+if($('project-register-cancel'))$('project-register-cancel').onclick=projectRegisterCancel;
+if($('project-register-reconcile'))$('project-register-reconcile').onclick=projectRegisterReconcile;
+for(const k of ['name','slot','confirm']){
+  const n=$('project-register-'+k);if(n){n.oninput=n.onchange=()=>projectCreateControls();
+    n.onkeydown=e=>{if(e.key==='Enter')e.preventDefault();if(e.key==='Escape'){e.preventDefault();projectRegisterCancel()}}}
+}
+if($('project-register-panel'))$('project-register-panel').onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();projectRegisterCancel()}};
+if(projectRegisterPresented&&typeof MutationObserver==='function'){
+  new MutationObserver(()=>{
+    const op=projectRegisterFlow||projectRegisterFlight;
+    const wasInvalid=projectRegisterMarkerInvalid,valid=projectRegisterMarker();
+    if(!valid&&!wasInvalid||op&&(!projectRegisterMatches(op)||op.kind!=='reconcile'&&(op.nodes.panel.hidden||op.nodes.panel.inert))){
+      projectRegisterInvalidate();projectCreateControls()
+    }
+  }).observe(document.documentElement,{subtree:true,childList:true,attributes:true,
+    attributeFilter:['data-project-register-fixture','data-budget-preview-fixture','data-budget-preview-kind','data-offline-demo','hidden','inert']})
+}
+
 // NZ459: one explicitly presented fixture action, not an api() mutation grant.
 const projectCreatePresented=identity.projectCreateFixture==='1';
 let projectCreateFlight=null,projectCreateUncertain=null,projectCreateReconciled=false,projectCreateReconcileRun=null;
@@ -838,7 +1102,7 @@ function projectCreateContext(){
     projectId(projectSelected)&&projectInventory.get(projectSelected)?.root_status==='VERIFIED'
 }
 function projectCreateControls(){
-  projectDraftControls();projectAppendControls();projectContextControls();
+  projectDraftControls();projectAppendControls();projectContextControls();projectRegisterControls();
   const form=$('project-create-form'),input=$('project-create-name'),submit=$('project-create-submit'),
     status=$('project-create-status'),reconcile=$('project-create-reconcile');
   if(!form||!input||!submit||!status||!reconcile)return;
@@ -864,7 +1128,7 @@ function projectCreateMarkUncertain(op){
   projectCreateControls()
 }
 function projectCreateInvalidate(){
-  projectDraftInvalidate();projectAppendInvalidate();
+  projectDraftInvalidate();projectAppendInvalidate();projectRegisterInvalidate();
   projectCreateNote='';
   const input=$('project-create-name');if(input)input.value='';
   if(projectCreateFlight){
@@ -875,7 +1139,7 @@ function projectCreateInvalidate(){
   projectCreateControls()
 }
 function projectCreateSessionClear(){
-  projectDraftSessionClear();projectAppendSessionClear();
+  projectDraftSessionClear();projectAppendSessionClear();projectRegisterSessionClear();
   if(projectCreateFlight||projectCreateUncertain)projectCreateLockWarning=true;
   projectCreateInvalidate();
   projectCreateUncertain=null;projectCreateReconciled=false;projectCreateReconcileRun=null;projectCreateStopReady=false;
@@ -957,8 +1221,8 @@ $('project-create-reconcile').onclick=projectCreateReconcile;
 const projectAppendPresented=identity.projectAppendFixture==='1';
 let projectHistory=null,projectAppendFlight=null,projectAppendUncertain=null,projectAppendConflict=null;
 let projectAppendReconciled=false,projectAppendReconcileRun=null,projectAppendUnavailable=false,projectAppendNote='';
-function projectMutationBusy(){return !!(projectCreateFlight||projectAppendFlight||projectDraftFlight)}
-function projectMutationUncertain(){return !!(projectCreateUncertain||projectAppendUncertain||projectDraftUncertain)}
+function projectMutationBusy(){return !!(projectCreateFlight||projectAppendFlight||projectDraftFlight||projectRegisterFlow||projectRegisterFlight)}
+function projectMutationUncertain(){return !!(projectCreateUncertain||projectAppendUncertain||projectDraftUncertain||projectRegisterUncertain)}
 function projectAppendContext(){
   return projectAppendPresented&&identity.projectAppendFixture==='1'&&!offlineDemoActive()&&projectMode&&!!token&&
     projectId(projectSelected)&&projectInventory.get(projectSelected)?.root_status==='VERIFIED'
@@ -1427,7 +1691,7 @@ function projectClearAll(){
   projectInventory=new Map();projectEmpty('project-list');projectClearSelection();projectStatus('')
 }
 function projectInvalidate(){
-  projectContextClear();projectGeneration++;projectCreateInvalidate();
+  projectContextClear();projectRegisterReady=false;projectGeneration++;projectCreateInvalidate();
   if(projectRun)projectRun.controller.abort();
   projectRun=null
 }
@@ -1484,7 +1748,7 @@ async function projectReload(){
     if(!projectCurrent(run))return;
     if(!projectObject(j,['projects']))throw Error('HOLD');
     projectInventory=projectRows(j.projects,32,projectRow);
-    projectRail();projectStatus(projectInventory.size?'Alege un proiect din stânga.':'Nu există proiecte disponibile în fixture.')
+    projectRegisterReady=true;projectRail();projectCreateControls();projectStatus(projectInventory.size?'Alege un proiect din stânga.':'Nu există proiecte disponibile în fixture.')
   }catch(e){projectFailure(run,e)}
 }
 async function projectOpen(id){
@@ -1505,7 +1769,7 @@ async function projectOpen(id){
     projectSelected=id;projectInventory.set(id,j.project);
     $('project-heading').textContent=j.project.name;
     $('project-root-status').textContent='Rădăcină: '+j.project.root_status;
-    projectRail();projectChatRail();projectCreateControls();
+    projectRegisterReady=true;projectRail();projectChatRail();projectCreateControls();
     projectStatus(projectChats.size?'Alege o conversație din stânga.':'Proiectul nu are conversații.')
   }catch(e){projectFailure(run,e)}
 }
@@ -1519,7 +1783,7 @@ function projectValidateHistory(j,p,id,old){
   }
 }
 function projectRenderHistory(j,id){
-  projectContextClear();projectDraftForget();
+  projectContextClear();projectDraftForget();projectRegisterReady=true;
   // Only fully validated, current GETs reach this literal-text renderer.
   projectConversation=id;projectChats.set(id,j.conversation);
   projectHistory={project:j.conversation.project_id,cid:id,name:j.conversation.name,revision:j.conversation.revision,
@@ -1599,7 +1863,7 @@ const offlineIsaCsv='# SYNTHETIC_ISA_REFERENCE; dry standard atmosphere; no meas
   'altitude_m,density_kg_m3\r\n0,1.2250\r\n1000,1.1116\r\n2000,1.0065\r\n';
 function offlineIsaCurrent(v){
   return !!v&&v===offlineIsaView&&identity.offlineDemo==='1'&&offlineDemoActive()&&!projectMode&&
-    identity.projectCreateFixture!=='1'&&identity.projectAppendFixture!=='1'&&identity.projectDraftFixture!=='1'&&identity.budgetPreviewFixture!=='1'&&
+    !Object.prototype.hasOwnProperty.call(identity,'projectRegisterFixture')&&identity.projectCreateFixture!=='1'&&identity.projectAppendFixture!=='1'&&identity.projectDraftFixture!=='1'&&identity.budgetPreviewFixture!=='1'&&
     !!token&&token===v.session&&!pairingInvalid&&document.querySelector('body > main')===v.main&&
     !v.main.hidden&&!v.main.inert&&v.main.isConnected===true&&v.button.parentNode===v.main&&
     v.result.parentNode===v.main&&v.save.parentNode===v.main&&$('emergency-stop')===v.stop

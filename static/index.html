@@ -28,6 +28,7 @@
     </div>
     <div id="project-sidebar" hidden inert>
       <div class="project-rail-heading"><h2>Proiecte</h2><button id="project-refresh" type="button" class="quiet" title="Reîncarcă lista și golește selecția">Reîncarcă</button></div>
+      <button id="project-register-open" type="button" class="quiet" aria-controls="project-register-panel" aria-expanded="false" hidden disabled>＋ Proiect nou</button>
       <nav id="project-list" aria-label="Proiecte"></nav>
       <div class="project-rail-heading"><h2>Conversații</h2></div>
       <nav id="project-conversations" aria-label="Conversațiile proiectului"></nav>
@@ -62,6 +63,21 @@
       <div class="eyebrow">PROIECTE · FIXTURE LOCAL</div>
       <h1 id="project-heading">Proiecte</h1>
       <p class="muted" id="project-root-status"></p>
+      <section id="project-register-panel" class="project-draft-panel project-register-panel" hidden inert aria-labelledby="project-register-title">
+        <h3 id="project-register-title">Proiect nou · fixture sintetic</h3>
+        <label for="project-register-name">Nume proiect</label>
+        <input id="project-register-name" type="text" maxlength="80" autocomplete="off" spellcheck="false" disabled>
+        <small class="muted">Maximum 80 caractere / 320 bytes UTF-8.</small>
+        <p class="muted">Rădăcină demo existentă, fără director real, acces la fișiere sau AI.</p>
+        <label class="project-register-choice"><input id="project-register-slot" type="radio" name="project-register-choice" disabled><span id="project-register-label"></span></label>
+        <label class="project-register-choice"><input id="project-register-confirm" type="checkbox" disabled>Confirm înregistrarea în fixture</label>
+        <div class="project-draft-actions">
+          <button id="project-register-submit" type="button" class="primary" disabled>Creează proiect</button>
+          <button id="project-register-cancel" type="button" class="quiet">Anulează</button>
+        </div>
+      </section>
+      <p id="project-register-status" class="project-read-status" role="status" aria-live="polite" hidden></p>
+      <button id="project-register-reconcile" type="button" class="quiet" hidden disabled>Verifică manual lista</button>
       <div class="project-conversation-header">
         <h2 id="project-conversation-heading">Alege o conversație</h2>
         <span class="muted" id="project-conversation-revision"></span>

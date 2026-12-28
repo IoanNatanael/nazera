@@ -301,6 +301,25 @@ def render_index(server=None):
                     page=page.replace('<html ', '<html data-project-context-fixture="1" ')
         except Exception:
             pass  # No marker on any unavailable or ambiguous fixture.
+    # NZ484: paired explicit registration presentation only; no root/DB query.
+    registration=getattr(server,'_project_register_fixture',None)
+    current=_session_token
+    if (registration is not None and read is not None and current
+            and not OFFLINE_DEMO and not _closing and _valid_token(current)
+            and not authority._STOP.is_set() and not hasattr(server,'_adaptive_budget_preview_fixture')):
+        try:
+            from project_fixture_register_http import current_binding
+            def still_current():
+                return (not OFFLINE_DEMO and not _closing and _session_token==current
+                        and _valid_token(current) and not authority._STOP.is_set()
+                        and getattr(server,'_project_register_fixture',None) is registration
+                        and getattr(server,'_project_read_only_fixture',None) is read
+                        and not hasattr(server,'_adaptive_budget_preview_fixture'))
+            current_binding(registration,read,server,current,still_current)
+            if still_current() and page.count('<html ')==1:
+                page=page.replace('<html ', '<html data-project-register-fixture="1" ')
+        except Exception:
+            pass
     # NZ463: non-sensitive C presentation marker only. Never read a ledger,
     # evaluate a preview, discover an owner or co-enable a P fixture here.
     p_attrs=('_project_read_only_fixture','_project_create_conversation_fixture',

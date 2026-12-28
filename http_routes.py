@@ -12,7 +12,7 @@ _GET={
     '/api/intelligence/capacity','/api/ecosystem','/api/ecosystem/routes',
     '/api/intelligence/suite','/api/intelligence/status','/api/external',
     '/api/storage','/api/providers','/api/engineering/catalog',
-    '/api/autonomous/options','/api/autonomous','/api/missions', '/api/projects',
+    '/api/autonomous/options','/api/autonomous','/api/missions', '/api/projects','/api/projects/registration-slot',
 }
 _POST={
     '/api/security/pair',
@@ -26,7 +26,7 @@ _POST={
     '/api/intelligence/revoke','/api/lab/test','/api/quotas/config',
     '/api/gemini/config','/api/gemini/forget','/api/gemini/discover',
     '/api/gemini/benchmark','/api/gemini/profile','/api/gemini/test',
-    '/api/autonomous','/api/missions',
+    '/api/autonomous','/api/missions','/api/projects',
 }
 _DYNAMIC_GET=(
     r'/api/autonomous/[a-f0-9]{32}/budget-preview',

@@ -304,7 +304,7 @@ def render_index(server=None):
     # NZ463: non-sensitive C presentation marker only. Never read a ledger,
     # evaluate a preview, discover an owner or co-enable a P fixture here.
     p_attrs=('_project_read_only_fixture','_project_create_conversation_fixture',
-             '_project_append_note_fixture','_project_draft_fixture','_project_context_preview_fixture')
+             '_project_append_note_fixture','_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture')
     if not OFFLINE_DEMO and not any(hasattr(server,key) for key in p_attrs):
         binding=getattr(server,'_adaptive_budget_preview_fixture',None)
         if binding is not None:
@@ -744,6 +744,63 @@ class Handler(BaseHTTPRequestHandler):
             # response, retry, or fall back to another store.
             self.close_connection=True
             return
+    def _registration_request(self,route,*,write):
+        # NZ482: one explicit paired protected P fixture; no ordinary owner.
+        self.close_connection=True
+        try:
+            lengths=self.headers.get_all('Content-Length',[])
+            types=self.headers.get_all('Content-Type',[])
+            if (len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1
+                    or len(self.headers.get_all('Sec-Fetch-Site',[]))>1
+                    or self.headers.get_all('Transfer-Encoding',[])
+                    or self.headers.get_all('Content-Encoding',[])
+                    or self.headers.get_all('Expect',[])):
+                return self.respond(400,{'error':'INVALID'})
+            if write:
+                if (len(lengths)!=1 or not re.fullmatch(r'[1-9][0-9]{0,8}',lengths[0])
+                        or types not in (['application/json'],['application/json; charset=utf-8'])):
+                    return self.respond(400,{'error':'INVALID'})
+                n=int(lengths[0])
+                if n>1024:return self.respond(413,{'error':'LIMIT'})
+            elif lengths not in ([],['0']) or types:
+                return self.respond(400,{'error':'INVALID'})
+            server=getattr(self,'server',None)
+            binding=getattr(server,'_project_register_fixture',None)
+            read=getattr(server,'_project_read_only_fixture',None)
+            token=_header_token(self.headers)
+            def current():
+                return (not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+                        and _valid_token(token) and _header_token(self.headers)==token
+                        and getattr(self,'server',None) is server
+                        and not hasattr(server,'_adaptive_budget_preview_fixture')
+                        and getattr(server,'_project_register_fixture',None) is binding
+                        and getattr(server,'_project_read_only_fixture',None) is read)
+            if binding is None or read is None or not current():
+                return self.respond(403,{'error':'HOLD_DENIED'})
+            from project_fixture_register_http import current_binding,fixture_slot,fixture_register
+            claim=None
+            def fence():
+                try:
+                    current_binding(binding,read,server,token,current,claim)
+                    return current()
+                except Exception:
+                    return False
+            if write:
+                if not fence():return self.respond(403,{'error':'HOLD_DENIED'})
+                raw=self.rfile.read(n)
+                if len(raw)!=n:return self.respond(400,{'error':'INVALID'})
+                status,data,claim=fixture_register(route,binding,read,server,token,current,raw)
+            else:
+                status,data=fixture_slot(route,binding,read,server,token,current)
+            if status==200 and not fence():
+                status=503
+                data={'error':'HOLD_DENIED','outcome':'UNCERTAIN'} if write else {'error':'HOLD_DENIED'}
+            return self.respond(status,data,mutation_effect_possible=write and claim is not None,draft_fence=fence)
+        except Exception:
+            # Possible effect; close on wire loss, never retry or send twice.
+            self.close_connection=True
+            return
+
     def do_GET(self):
         try:
             route=self.validated_route();self.guard();path=route.path;parts=list(route.parts)
@@ -752,6 +809,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in STATIC:return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),STATIC[path])
             if path=='/api/security/status':return self.respond(200,authority.status())
             if OFFLINE_DEMO:return self.respond(403,{'error':'Offline demo'})
+            if path=='/api/projects/registration-slot':return self._registration_request(route,write=False)
             if len(parts)==4 and parts[:2]==['api','autonomous'] and parts[3]=='budget-preview':
                 # NZ462: strictly bodyless, explicit C fixture, never ordinary
                 # autonomous dispatch or project/P co-enablement.
@@ -767,7 +825,7 @@ class Handler(BaseHTTPRequestHandler):
                 server=getattr(self,'server',None)
                 if any(hasattr(server,key) for key in ('_project_read_only_fixture',
                         '_project_create_conversation_fixture','_project_append_note_fixture',
-                        '_project_draft_fixture','_project_context_preview_fixture')):
+                        '_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture')):
                     return self.respond(403,{'error':'HOLD_DENIED'})
                 binding=getattr(server,'_adaptive_budget_preview_fixture',None)
                 if binding is None:return self.respond(403,{'error':'HOLD_DENIED'})
@@ -788,7 +846,7 @@ class Handler(BaseHTTPRequestHandler):
                                 and getattr(server,'_adaptive_budget_preview_fixture',None) is binding
                                 and not any(hasattr(server,key) for key in ('_project_read_only_fixture',
                                    '_project_create_conversation_fixture','_project_append_note_fixture',
-                                   '_project_draft_fixture','_project_context_preview_fixture')))
+                                   '_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture')))
                     def fence():
                         return current() and current_binding(binding,pinned) and current()
                     status,data=initial_preview(route,binding,pinned,current)
@@ -900,6 +958,7 @@ class Handler(BaseHTTPRequestHandler):
             if not _valid_token(_header_token(self.headers)): return self.respond(403,{'error':'Token invalid'})
             # Canonical pairing and STOP are handled before ordinary dispatch.
             if OFFLINE_DEMO:return self.respond(403,{'error':'Offline demo'})
+            if route.path=='/api/projects':return self._registration_request(route,write=True)
             if (route.parts[:2]==('api','projects') and len(route.parts)==6
                     and route.parts[3]=='conversations' and route.parts[5]=='draft'):
                 return self._draft_request(route,write=True)

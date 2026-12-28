@@ -260,3 +260,13 @@ body.project-workspace .active-agent{max-width:100%;flex-wrap:wrap;flex-shrink:1
 .project-append-form label{font-weight:600;color:var(--text)}
 .project-append-form textarea{width:100%;min-width:0;box-sizing:border-box;resize:vertical}
 .project-append-form[hidden],#project-append-status[hidden],#project-append-reconcile[hidden]{display:none!important}
+
+/* NZ463: advisory only, independent of the existing authority controls. */
+.budget-preview{margin:18px 0;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.budget-preview h2{color:var(--muted);font-size:14px;line-height:1.5}
+.budget-preview button{color:var(--accent);margin-top:8px}
+.budget-preview [role=status]{font-size:14px;font-weight:650;color:#e6c27f;margin:8px 0}
+.budget-preview .budget-advisory{color:var(--accent)}
+.budget-preview .budget-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px;font-size:13px;font-variant-numeric:tabular-nums}
+.budget-preview .budget-grid div{display:grid;gap:4px}
+.budget-preview .budget-grid small{color:var(--muted)}

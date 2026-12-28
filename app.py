@@ -240,6 +240,26 @@ def render_index(server=None):
                 page=page.replace('<html ', '<html data-project-append-fixture="1" ')
         except Exception:
             pass
+    # NZ463: non-sensitive C presentation marker only. Never read a ledger,
+    # evaluate a preview, discover an owner or co-enable a P fixture here.
+    p_attrs=('_project_read_only_fixture','_project_create_conversation_fixture',
+             '_project_append_note_fixture')
+    if not OFFLINE_DEMO and not any(hasattr(server,key) for key in p_attrs):
+        binding=getattr(server,'_adaptive_budget_preview_fixture',None)
+        if binding is not None:
+            try:
+                from adaptive_budget_preview_http import _valid, history, native
+                if _valid(binding) and not binding.stop_latch.is_set():
+                    history._authority_inputs(binding.permit,binding.verifier,binding.witnesses,
+                        binding.approval,binding.observations,binding.proposal)
+                    native._owner(binding.owner,binding.permit.identity)
+                    if (_valid(binding) and not binding.stop_latch.is_set()
+                            and getattr(server,'_adaptive_budget_preview_fixture',None) is binding
+                            and not any(hasattr(server,key) for key in p_attrs)
+                            and page.count('<html ')==1):
+                        page=page.replace('<html ', '<html data-budget-preview-fixture="1" ')
+            except Exception:
+                pass  # No marker on invalid/foreign/unavailable C binding.
     for key, value in {
         'PROJECT_NAME': PROJECT_NAME,
         'PROJECT_MARK': PROJECT_NAME[0],

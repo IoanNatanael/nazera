@@ -234,9 +234,169 @@ $('eco-route-refresh').onclick=()=>ecoAction('eco-route-refresh',async()=>{let r
 
 // Autonomous missions are independent of legacy DAGs. No request on opening a page invokes a model.
 let agentSelected=null,agentBusy=false,agentCurrent=null,agentPolling=false;
+// NZ463: fixed synthetic C presentation. The marker is not authority.
+const budgetPresented=identity.budgetPreviewFixture==='1';
+let budgetGeneration=0,budgetFlight=null,budgetStopBlocked=false;
+const budgetCaps=Object.freeze({
+  mission_steps:40,mission_local:40,mission_cloud:30,mission_tool:24,
+  grant_actions:80,grant_calls:70,grant_tokens:2000000,
+  project_steps:1280,project_local:1280,project_cloud:1280,project_tool:1280,
+  project_actions:32000,project_calls:6400,project_tokens:64000000,deadline_seconds:86400
+});
+const budgetLabels={
+  mission_steps:'Misiune · pași',mission_local:'Misiune · local',mission_cloud:'Misiune · cloud',mission_tool:'Misiune · instrumente',
+  grant_actions:'Grant · acțiuni',grant_calls:'Grant · apeluri',grant_tokens:'Grant · tokeni',
+  project_steps:'Proiect · pași',project_local:'Proiect · local',project_cloud:'Proiect · cloud',project_tool:'Proiect · instrumente',
+  project_actions:'Proiect · acțiuni',project_calls:'Proiect · apeluri',project_tokens:'Proiect · tokeni',deadline_seconds:'Termen · secunde'
+};
+const budgetReasons=new Set('STOP INVALID LIMIT BINDING STALE PROJECT_UNKNOWN ACCOUNT_UNKNOWN FREE_UNKNOWN ROUTE_INELIGIBLE PRO_DISABLED INFLIGHT DEADLINE CHECKPOINT GRANT USAGE_UNKNOWN INVENTORY DUPLICATE IDENTITY_DRIFT UNCERTAIN RECEIPT CONTINUATION SOFT_LIMIT HARD_CAP QUOTA_UNKNOWN QUOTA_EXHAUSTED COOLDOWN CONTEXT_UNKNOWN CONTEXT_LIMIT DIRECTOR_REQUIRED ADVISORY'.split(' '));
+const budgetProofReasons=new Set('STALE FIXTURE_IDENTITY ANCHOR SCHEMA CHECKPOINT JOURNAL GRANT STOP INFLIGHT UNCERTAIN USAGE_UNKNOWN INVENTORY RECEIPT ARTIFACT BINDING PROJECT_ACCOUNT_UNVERIFIED READBACK PREVIEW_SCOPE CONTINUATION NATIVE_IDENTITY_GAP HARD_CAP DEADLINE AUTHORITY'.split(' '));
+function budgetEligible(){
+  return budgetPresented&&identity.budgetPreviewFixture==='1'&&identity.projectCreateFixture!=='1'&&
+    identity.projectAppendFixture!=='1'&&!offlineDemoActive()&&!projectMode&&!!token&&!pairingInvalid&&
+    !budgetStopBlocked&&projectCreateStopReady&&!stopPending&&$('emergency-stop')&&!$('emergency-stop').disabled&&
+    document.querySelector('body > main')&&!document.querySelector('body > main').hidden&&!document.querySelector('body > main').inert&&
+    $('legacy-workspace')&&!$('legacy-workspace').hidden&&!$('legacy-workspace').inert&&
+    $('autonomous')&&!$('autonomous').hidden&&$('agent-detail')&&!$('agent-detail').hidden&&
+    typeof agentSelected==='string'&&/^[0-9a-f]{32}$/.test(agentSelected)&&agentCurrent?.id===agentSelected&&
+    !!$('budget-preview')&&!!$('budget-preview-check')&&!!$('budget-preview-status')&&!!$('budget-preview-values');
+}
+function budgetClear(){
+  budgetGeneration++;
+  const op=budgetFlight;budgetFlight=null;
+  if(op){clearTimeout(op.timer);op.controller.abort()}
+  const card=$('budget-preview'),button=$('budget-preview-check'),status=$('budget-preview-status');
+  if(card)card.hidden=true;if(button)button.disabled=true;
+  if(status){status.textContent='';status.className=''}
+  $('budget-preview-values')?.replaceChildren();
+}
+function budgetControls(){
+  if(!budgetEligible()){budgetClear();return}
+  $('budget-preview').hidden=false;$('budget-preview-check').disabled=!!budgetFlight;
+}
+function budgetCurrent(op){
+  return budgetFlight===op&&op.generation===budgetGeneration&&op.session===token&&op.mid===agentSelected&&
+    budgetEligible()&&$('budget-preview')===op.card&&$('budget-preview-status')===op.status&&
+    $('budget-preview-values')===op.values&&$('budget-preview-check')===op.button&&!op.controller.signal.aborted;
+}
+// A tiny bounded JSON grammar: strings are decoded before duplicate-key
+// detection, including escaped aliases. Never assign to a prototype.
+function budgetJSON(raw){
+  let i=0;
+  const ws=()=>{while(i<raw.length&&' \t\r\n'.includes(raw[i]))i++};
+  function string(){
+    const match=/^"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/.exec(raw.slice(i));
+    if(!match)throw Error('HOLD');i+=match[0].length;return JSON.parse(match[0])
+  }
+  function value(depth){
+    if(depth>6)throw Error('HOLD');ws();
+    if(raw[i]==='"')return string();
+    if(raw[i]==='{'){
+      i++;ws();const obj=Object.create(null),keys=new Set();
+      if(raw[i]==='}'){i++;return obj}
+      while(true){
+        ws();const k=string();if(keys.has(k))throw Error('HOLD');keys.add(k);
+        ws();if(raw[i++]!==':')throw Error('HOLD');obj[k]=value(depth+1);
+        ws();const next=raw[i++];if(next==='}')return obj;if(next!==',')throw Error('HOLD')
+      }
+    }
+    const match=/^(?:null|true|false|0|[1-9][0-9]*)/.exec(raw.slice(i));
+    if(!match)throw Error('HOLD');i+=match[0].length;return JSON.parse(match[0])
+  }
+  const obj=value(0);ws();if(i!==raw.length)throw Error('HOLD');return obj;
+}
+async function budgetRead(response,op){
+  if(!response.body||typeof response.body.getReader!=='function')throw Error('HOLD');
+  const reader=response.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+  let raw='',size=0,done=false;
+  try{
+    while(!done){
+      const part=await reader.read();if(!budgetCurrent(op))throw Error('HOLD');
+      done=part.done===true;if(done)break;
+      if(!(part.value instanceof Uint8Array)||part.value.length===0||size+part.value.byteLength>4096)throw Error('HOLD');
+      size+=part.value.byteLength;raw+=decoder.decode(part.value,{stream:true});
+    }
+    return budgetJSON(raw+decoder.decode());
+  }finally{
+    if(!done){try{Promise.resolve(reader.cancel()).catch(()=>{})}catch(_){}}
+    reader.releaseLock();
+  }
+}
+function budgetExact(obj,keys){
+  return !!obj&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).length===keys.length&&
+    keys.every(k=>Object.prototype.hasOwnProperty.call(obj,k));
+}
+function budgetCount(v,max,min=0){return Number.isSafeInteger(v)&&v>=min&&v<=max}
+function budgetValidate(http,j){
+  if(!budgetExact(j,['scope','operational_authority','status','reason','preview'])||
+      j.scope!=='SYNTHETIC_FIXTURE'||j.operational_authority!==false)return false;
+  if(http===503)return j.status==='HOLD'&&j.preview===null&&budgetProofReasons.has(j.reason);
+  if(http!==200||!budgetReasons.has(j.reason))return false;
+  if(j.status==='HOLD')return j.preview===null&&j.reason!=='ADVISORY';
+  if(j.status!=='ADVISORY_CONTINUE'&&j.status!=='PARTIAL_HOLD')return false;
+  const advisory=j.status==='ADVISORY_CONTINUE',v=j.preview;
+  if(advisory!==(j.reason==='ADVISORY'))return false;
+  if(v===null)return !advisory; // verified partial, residual unavailable
+  if(!budgetExact(v,['estimated_calls','estimated_tokens','estimated_seconds','soft_remaining','hard_remaining'])||
+     !budgetCount(v.soft_remaining,1)||!budgetExact(v.hard_remaining,Object.keys(budgetCaps))||
+     !Object.keys(budgetCaps).every(k=>budgetCount(v.hard_remaining[k],budgetCaps[k])))return false;
+  return advisory?budgetCount(v.estimated_calls,1,1)&&budgetCount(v.estimated_tokens,32768,1)&&
+    budgetCount(v.estimated_seconds,240,1):v.estimated_calls===null&&v.estimated_tokens===null&&v.estimated_seconds===null;
+}
+function budgetRender(op,j){
+  op.status.className=j.status==='ADVISORY_CONTINUE'?'budget-advisory':'';
+  op.status.textContent=j.status==='ADVISORY_CONTINUE'?'ADVISORY_CONTINUE · estimare, fără autorizare':
+    j.status==='PARTIAL_HOLD'?'PARTIAL_HOLD · rezultat parțial, nu este finalizat':'HOLD · verificare neconfirmată';
+  if(j.reason!=='ADVISORY')op.status.textContent+=' · '+j.reason;
+  const v=j.preview;
+  if(v===null){op.values.append(el('p','Estimări și limite rămase: necunoscute (—).','muted'));return}
+  function grid(pairs){
+    const row=el('div',undefined,'budget-grid');
+    for(const [name,n] of pairs){const item=el('div');item.append(el('small',name),el('strong',n===null?'— (necunoscut)':String(n)));row.append(item)}
+    return row
+  }
+  op.values.append(grid([['Apeluri estimate',v.estimated_calls],['Tokeni estimați',v.estimated_tokens],
+    ['Secunde estimate',v.estimated_seconds],['Țintă soft rămasă',v.soft_remaining],
+    ...['grant_calls','grant_tokens','project_calls','project_tokens'].map(k=>[budgetLabels[k],v.hard_remaining[k]])]));
+  const details=el('details');details.append(el('summary','Toate cele 15 limite hard rămase'),
+    grid(Object.keys(budgetCaps).map(k=>[budgetLabels[k],v.hard_remaining[k]])));op.values.append(details);
+}
+async function budgetClick(){
+  if(!budgetEligible()){budgetClear();return}
+  if(budgetFlight)return;
+  const op={generation:budgetGeneration,session:token,mid:agentSelected,controller:new AbortController(),
+    card:$('budget-preview'),button:$('budget-preview-check'),status:$('budget-preview-status'),values:$('budget-preview-values')};
+  budgetFlight=op;op.button.disabled=true;op.values.replaceChildren();op.status.className='';op.status.textContent='Se verifică bugetul consultativ…';
+  const neutral=()=>{op.values.replaceChildren();op.status.textContent='HOLD · verificare indisponibilă; fără estimări confirmate';op.status.className=''};
+  op.timer=setTimeout(()=>{
+    if(budgetCurrent(op)){neutral();budgetFlight=null;op.controller.abort();budgetControls()}
+    else if(budgetFlight===op)budgetClear();
+  },10000);
+  try{
+    const r=await fetch('/api/autonomous/'+op.mid+'/budget-preview',{method:'GET',cache:'no-store',redirect:'error',
+      headers:{'X-Studio-Token':op.session},signal:op.controller.signal});
+    if(!budgetCurrent(op))return;
+    const j=await budgetRead(r,op);if(!budgetCurrent(op))return;
+    if(r.status===403&&budgetExact(j,['error'])&&j.error==='Token invalid'){lockSession();return}
+    if(r.status===403&&budgetExact(j,['error'])&&['HOLD_DENIED','Offline demo'].includes(j.error)||
+       r.status===404&&budgetExact(j,['error'])&&j.error==='NOT_FOUND'){neutral();return}
+    if(!budgetValidate(r.status,j)){neutral();return}
+    if(j.reason==='STOP'){budgetStopBlocked=true;budgetClear();return}
+    budgetRender(op,j);
+  }catch(_){if(budgetCurrent(op))neutral()}
+  finally{
+    if(budgetFlight===op){
+      if(!budgetCurrent(op))budgetClear();
+      else{clearTimeout(op.timer);budgetFlight=null;budgetControls()}
+    }
+  }
+}
+if($('budget-preview-check'))$('budget-preview-check').onclick=budgetClick;
+
+
 const agentStates={ready:'Pregătit',running:'În execuție',paused:'Pauză',interrupted:'Întrerupt',completed:'Raport + review AI',completed_unreviewed:'Raport fără review distinct',inconclusive:'Neconcludent',budget_exhausted:'Buget consumat'};
 const agentEvents={created:'Misiune creată',started:'Execuție pornită',decision_started:'Directorul decide',decision_rejected:'Decizie respinsă',action_started:'Acțiune rezervată',action_finished:'Acțiune terminată',action_failed:'Acțiune eșuată',action_rejected:'Acțiune respinsă',uncertain:'Acțiune incertă · fără replay',interrupted:'Întrerupt',paused:'În pauză',pause_requested:'Pauză solicitată',completed:'Raport cu review AI',completed_unreviewed:'Raport fără review distinct',inconclusive:'Abținere',budget_exhausted:'Limită atinsă'};
-function hideAgent(){agentSelected=null;agentCurrent=null;$('autonomous').hidden=true}
+function hideAgent(){budgetClear();agentSelected=null;agentCurrent=null;$('autonomous').hidden=true}
 function agentMode(){
   const live=document.querySelector('[name=agent-mode]:checked').value==='live';
   $('agent-live').hidden=!live;
@@ -244,7 +404,7 @@ function agentMode(){
   $('agent-goal').required=live;
 }
 document.querySelectorAll('[name=agent-mode]').forEach(x=>x.onchange=agentMode);
-function agentNew(){agentSelected=null;agentCurrent=null;$('agent-form').reset();$('agent-form').hidden=false;$('agent-detail').hidden=true;agentMode();agentDirectorOptions();engineeringPermission()}
+function agentNew(){budgetClear();agentSelected=null;agentCurrent=null;$('agent-form').reset();$('agent-form').hidden=false;$('agent-detail').hidden=true;agentMode();agentDirectorOptions();engineeringPermission()}
 function agentDirectorOptions(){
   const explicit=document.querySelector('[name=agent-director]:checked').value==='explicit';
   $('agent-explicit-wrap').hidden=!explicit;
@@ -299,7 +459,7 @@ async function agentList(){
   }
   if(!rows.length)root.append(el('p','Nicio misiune autonomă încă.','muted'));
 }
-async function agentOpen(id){if(offlineDemoActive()||projectMode||!token)return;agentSelected=id;$('agent-form').hidden=true;$('agent-detail').hidden=false;await agentRender(id);await agentList()}
+async function agentOpen(id){if(offlineDemoActive()||projectMode||!token)return;budgetClear();agentCurrent=null;agentSelected=id;$('agent-form').hidden=true;$('agent-detail').hidden=false;await agentRender(id);await agentList()}
 function agentFile(parent,mid,row){
   let parts=row.path.split('/');let a=el('a',parts.length>3?parts.slice(2).join('/'):parts.pop());a.href='#';a.onclick=ev=>{ev.preventDefault();downloadFile('/api/autonomous/'+mid+'/files/'+encodeURIComponent(row.path),row.path.split('/').pop()).catch(err)};a.title=row.sha256;
   let line=el('div',undefined,'agent-file');line.append(a,el('small',Math.ceil(row.bytes/1024)+' KB · SHA-256 '+row.sha256.slice(0,12)+'…'));parent.append(line);
@@ -334,8 +494,12 @@ function agentEvidenceContent(row,item){
 }
 async function agentRender(id){
   if(offlineDemoActive()||projectMode)return;
-  const m=await api('/api/autonomous/'+id);if(offlineDemoActive()||projectMode||agentSelected!==id||$('autonomous').hidden)return;
-  agentCurrent=m;$('agent-title').textContent=m.title;$('agent-status').textContent=agentStates[m.status]||m.status;
+  const budgetView={session:token,generation:budgetGeneration};
+  let m;
+  try{m=await api('/api/autonomous/'+id)}
+  catch(e){if(token===budgetView.session&&budgetGeneration===budgetView.generation&&agentSelected===id)budgetClear();throw e}
+  if(offlineDemoActive()||projectMode||agentSelected!==id||$('autonomous').hidden)return;
+  agentCurrent=m;if(m.id!==id)budgetClear();$('agent-title').textContent=m.title;$('agent-status').textContent=agentStates[m.status]||m.status;
   $('agent-status').className='state '+(m.status==='running'?'running':m.status.startsWith('completed')?'done':m.status);
   $('agent-reason').textContent=(m.pause_requested?'Pauză solicitată. ':'')+(m.inflight?'În curs: '+(m.inflight.phase==='decision'?'decizia directorului':m.inflight.action.kind)+' · ': '')+(m.reason||'');
   $('agent-director-label').textContent='Director: '+(m.director==='local'?'local / '+m.local_model:m.director)+' · '+(m.mode==='demo'?'fără AI':m.require_review?'review distinct obligatoriu':'review distinct opțional');
@@ -375,6 +539,7 @@ async function agentRender(id){
     let msg=[...checkpoint,d.kind,d.route,d.reason,d.id?d.id.slice(0,8):null].filter(Boolean).join(' · ');
     if(msg)main.append(el('p',msg,'muted'));events.append(main);
   }
+  budgetControls();
 }
 $('agent-nav').onclick=async()=>{if(offlineDemoActive())return;
   selected=null;manualTask=null;$('manual').hidden=true;
@@ -428,7 +593,7 @@ function cancelObservation(){
   observation=null
 }
 function observeStop(accepted){
-  projectCreateStopReady=false;projectCreateInvalidate();
+  projectCreateStopReady=false;projectCreateInvalidate();if(typeof budgetClear==='function')budgetClear();
   cancelObservation()
   const run=observation={controller:new AbortController(),reads:0}
   const label=$('security-state'), button=$('emergency-stop')
@@ -463,7 +628,7 @@ function observeStop(accepted){
       }
       label.textContent=!s.available?'Autoritate indisponibilă':s.stopped?'Execuții blocate; terminare neconfirmată':'Execuție autorizabilă'
       button.disabled=!!(s.available&&s.stopped)
-      projectCreateStopReady=s.available===true&&s.stopped===false;projectCreateControls();
+      projectCreateStopReady=s.available===true&&s.stopped===false;projectCreateControls();if(typeof budgetControls==='function')budgetControls();
       cancelObservation()
     }catch{finishUnknown()}
   }
@@ -476,7 +641,7 @@ $('emergency-stop').onclick=async()=>{
   if(stopPending||button.disabled||!confirm('Soliciți blocarea execuțiilor? Persistența și terminarea necesită confirmare.'))return
   cancelObservation()
   stopPending=button.disabled=true
-  projectCreateStopReady=false;projectCreateInvalidate();
+  projectCreateStopReady=false;projectCreateInvalidate();if(typeof budgetClear==='function')budgetClear();
   try{
     const r=await api('/api/security/emergency-stop',{})
     if(r.state!=='STOP_REQUESTED')throw Error('STOP neconfirmat')
@@ -976,6 +1141,7 @@ function projectExit(){
   projectInvalidate();projectClearAll();projectMode=false;projectShell(false,true)
 }
 function projectSessionClear(){
+  if(typeof budgetClear==='function')budgetClear();
   projectCreateSessionClear();
   const wasProject=projectMode;
   projectInvalidate();projectMode=false;projectClearAll();

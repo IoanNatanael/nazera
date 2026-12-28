@@ -229,6 +229,17 @@ def render_index(server=None):
                 page=page.replace('<html ', '<html data-project-create-fixture="1" ')
         except Exception:
             pass  # No marker on unavailable, mismatched, poisoned or stopped fixture.
+    if (not OFFLINE_DEMO and getattr(server,'_project_append_note_fixture',None) is not None
+            and getattr(server,'_project_read_only_fixture',None) is not None):
+        # Independent presentation only; create permission is neither required
+        # nor sufficient. Existing append binding remains the sole authority.
+        try:
+            from project_fixture_append_note_http import _store as append_store
+            append_store(server._project_append_note_fixture,server._project_read_only_fixture)
+            if page.count('<html ')==1:
+                page=page.replace('<html ', '<html data-project-append-fixture="1" ')
+        except Exception:
+            pass
     for key, value in {
         'PROJECT_NAME': PROJECT_NAME,
         'PROJECT_MARK': PROJECT_NAME[0],

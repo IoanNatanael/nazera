@@ -9,7 +9,7 @@ function lockSession(){
   if(typeof projectSessionClear==='function')projectSessionClear();
   for(const node of document.querySelectorAll('body > aside, body > main')){node.inert=true;node.hidden=true}
   $('pairing-panel').hidden=false;$('pairing-form').hidden=true;
-  $('pairing-status').textContent='LOCKED · sesiune invalidă sau refuzată. Reîncarcă pagina și cere un cod nou. Nu se retrimite STOP.'+(projectCreateLockWarning?' Crearea anterioară este neconfirmată; verifică manual lista. Nu retrimite.':'');
+  $('pairing-status').textContent='LOCKED · sesiune invalidă sau refuzată. Reîncarcă pagina și cere un cod nou. Nu se retrimite STOP.'+(projectCreateLockWarning?' Operația anterioară este neconfirmată; verifică manual datele inițiale. Nu retrimite.':'');
 }
 function checkSessionResponse(r,j,current){
   if(current!==token)throw Error('Sesiune închisă');
@@ -513,21 +513,22 @@ function projectCreateContext(){
     projectId(projectSelected)&&projectInventory.get(projectSelected)?.root_status==='VERIFIED'
 }
 function projectCreateControls(){
+  projectAppendControls();
   const form=$('project-create-form'),input=$('project-create-name'),submit=$('project-create-submit'),
     status=$('project-create-status'),reconcile=$('project-create-reconcile');
   if(!form||!input||!submit||!status||!reconcile)return;
-  const context=projectCreateContext(),uncertain=!!projectCreateUncertain;
+  const context=projectCreateContext(),uncertain=projectMutationUncertain();
   const allowed=context&&projectCreateStopReady&&!stopPending&&$('emergency-stop')&&!$('emergency-stop').disabled&&
     !projectCreateUnavailable&&!uncertain&&projectChats.size<16;
   form.hidden=!allowed;form.inert=!allowed;
-  input.disabled=submit.disabled=!allowed||!!projectCreateFlight;
-  const warning=uncertain?(projectCreateReconciled?
+  input.disabled=submit.disabled=!allowed||projectMutationBusy();
+  const warning=projectAppendUncertain?'HOLD · altă operație fixture neconfirmată; nu retrimite.':uncertain?(projectCreateReconciled?
       'HOLD · lista a fost citită manual; rezultatul cererii rămâne neconfirmat. Nu retrimite.':
       'HOLD · rezultat neconfirmat. Verifică manual lista proiectului inițial; nu retrimite.'):
     projectCreateUnavailable?'HOLD · crearea în fixture este indisponibilă.':
-    projectCreateFlight?'Creare în curs; nu retrimite.':projectCreateNote;
+    projectMutationBusy()?'Creare în curs; nu retrimite.':projectCreateNote;
   status.hidden=!context||!warning;status.textContent=context?warning:'';
-  reconcile.hidden=!(context&&uncertain&&!projectCreateFlight&&projectSelected===projectCreateUncertain.project&&
+  reconcile.hidden=!(context&&projectCreateUncertain&&!projectMutationBusy()&&projectSelected===projectCreateUncertain.project&&
     token===projectCreateUncertain.session);
   reconcile.disabled=reconcile.hidden||!!projectCreateReconcileRun
 }
@@ -538,6 +539,7 @@ function projectCreateMarkUncertain(op){
   projectCreateControls()
 }
 function projectCreateInvalidate(){
+  projectAppendInvalidate();
   projectCreateNote='';
   const input=$('project-create-name');if(input)input.value='';
   if(projectCreateFlight){
@@ -548,6 +550,7 @@ function projectCreateInvalidate(){
   projectCreateControls()
 }
 function projectCreateSessionClear(){
+  projectAppendSessionClear();
   if(projectCreateFlight||projectCreateUncertain)projectCreateLockWarning=true;
   projectCreateInvalidate();
   projectCreateUncertain=null;projectCreateReconciled=false;projectCreateReconcileRun=null;projectCreateStopReady=false;
@@ -560,7 +563,7 @@ function projectCreateCurrent(op){
 }
 function projectCreateMaySubmit(){
   return projectCreateContext()&&projectCreateStopReady&&!stopPending&&$('emergency-stop')&&!$('emergency-stop').disabled&&
-    !projectCreateFlight&&!projectCreateUncertain&&!projectCreateUnavailable&&projectChats.size<16
+    !projectMutationBusy()&&!projectMutationUncertain()&&!projectCreateUnavailable&&projectChats.size<16
 }
 async function projectCreateSubmit(event){
   event.preventDefault();
@@ -610,7 +613,7 @@ async function projectCreateSubmit(event){
 }
 async function projectCreateReconcile(){
   const unknown=projectCreateUncertain;
-  if(!projectCreateContext()||!unknown||projectCreateFlight||projectCreateReconcileRun||unknown.session!==token||unknown.project!==projectSelected)return;
+  if(!projectCreateContext()||!unknown||projectMutationBusy()||projectCreateReconcileRun||unknown.session!==token||unknown.project!==projectSelected)return;
   const button=$('project-create-reconcile');if(!button||button.disabled)return;
   const run=projectBegin();projectCreateReconcileRun=run;button.disabled=true;projectCreateReconciled=false;projectClearHistory();
   try{
@@ -624,6 +627,152 @@ async function projectCreateReconcile(){
 }
 $('project-create-form').onsubmit=projectCreateSubmit;
 $('project-create-reconcile').onclick=projectCreateReconcile;
+
+// NZ461 local note, separate presentation; both fixture mutations share HOLD.
+const projectAppendPresented=identity.projectAppendFixture==='1';
+let projectHistory=null,projectAppendFlight=null,projectAppendUncertain=null,projectAppendConflict=null;
+let projectAppendReconciled=false,projectAppendReconcileRun=null,projectAppendUnavailable=false,projectAppendNote='';
+function projectMutationBusy(){return !!(projectCreateFlight||projectAppendFlight)}
+function projectMutationUncertain(){return !!(projectCreateUncertain||projectAppendUncertain)}
+function projectAppendContext(){
+  return projectAppendPresented&&identity.projectAppendFixture==='1'&&!offlineDemoActive()&&projectMode&&!!token&&
+    projectId(projectSelected)&&projectInventory.get(projectSelected)?.root_status==='VERIFIED'
+}
+function projectAppendSelection(){
+  const h=projectHistory,row=projectChats.get(projectConversation);
+  return projectAppendContext()&&h&&row&&projectId(projectConversation)&&h.project===projectSelected&&
+    h.cid===projectConversation&&h.session===token&&h.generation===projectGeneration&&
+    h.name===row.name&&h.revision===row.revision&&Number.isSafeInteger(h.revision)&&h.revision<Number.MAX_SAFE_INTEGER&&h.count<256
+}
+function projectAppendReady(){
+  return projectAppendSelection()&&projectCreateStopReady&&!stopPending&&$('emergency-stop')&&!$('emergency-stop').disabled&&
+    !projectMutationUncertain()&&!projectAppendConflict&&!projectAppendUnavailable
+}
+function projectAppendControls(){
+  const form=$('project-append-form'),input=$('project-append-text'),submit=$('project-append-submit'),
+    status=$('project-append-status'),reconcile=$('project-append-reconcile');
+  if(!form||!input||!submit||!status||!reconcile)return;
+  const context=projectAppendContext(),allowed=!!projectAppendReady();
+  form.hidden=!allowed;form.inert=!allowed;
+  input.disabled=submit.disabled=!allowed||projectMutationBusy();
+  const unknown=projectAppendUncertain,conflict=projectAppendConflict;
+  const warning=unknown?(projectAppendReconciled?
+      'HOLD · conversația a fost citită manual; rezultatul rămâne neconfirmat. Nu retrimite.':
+      'HOLD · rezultat neconfirmat. Verifică manual conversația inițială; nu retrimite.'):
+    projectCreateUncertain?'HOLD · altă operație fixture neconfirmată; nu retrimite.':
+    conflict?'Revizie sau conversație schimbată. Citește din nou conversația înainte de o nouă notă.':
+    projectAppendUnavailable?'HOLD · adăugarea notei este indisponibilă.':
+    projectMutationBusy()?'Operație fixture în curs; nu retrimite.':projectAppendNote;
+  status.hidden=!context||!warning;status.textContent=context?warning:'';
+  const target=unknown||conflict;
+  reconcile.hidden=!(context&&target&&!projectMutationBusy()&&target.session===token&&target.project===projectSelected&&target.cid===projectConversation);
+  reconcile.disabled=reconcile.hidden||!!projectAppendReconcileRun
+}
+function projectAppendMarkUncertain(op){
+  if(op!==projectAppendFlight||!token||token!==op.session||offlineDemoActive()||pairingInvalid)return;
+  if(!projectAppendUncertain){
+    projectAppendUncertain={project:op.project,cid:op.cid,session:op.session};projectAppendReconciled=false
+  }
+  projectAppendNote='';projectCreateControls()
+}
+function projectAppendInvalidate(){
+  projectAppendNote='';
+  const field=$('project-append-text');if(field)field.value='';
+  if(projectAppendFlight){
+    if(token===projectAppendFlight.session)projectAppendMarkUncertain(projectAppendFlight);
+    else projectCreateLockWarning=true;
+    projectAppendFlight.controller.abort()
+  }
+}
+function projectAppendSessionClear(){
+  if(projectAppendFlight||projectAppendUncertain)projectCreateLockWarning=true;
+  projectAppendInvalidate();
+  projectAppendUncertain=null;projectAppendConflict=null;projectAppendReconciled=false;projectAppendReconcileRun=null;
+  projectHistory=null
+}
+function projectAppendCurrent(op){
+  return op===projectAppendFlight&&projectAppendSelection()&&projectHistory===op.history&&projectCreateStopReady&&!stopPending&&
+    $('emergency-stop')&&!$('emergency-stop').disabled&&op.session===token&&op.project===projectSelected&&
+    op.cid===projectConversation&&op.generation===projectGeneration&&!op.controller.signal.aborted
+}
+function projectAppendParse(raw){
+  if(!projectBytes(raw,2048))throw Error('HOLD');
+  const j=JSON.parse(raw);
+  const lex=raw.match(/"(?:\\.|[^"\\])*"|[{}:\[\],]/g)||[],keys=new Set();
+  for(let i=0;i<lex.length-1;i++)if(lex[i][0]==='"'&&lex[i+1]===':'){
+    const key=JSON.parse(lex[i]);if(keys.has(key))throw Error('HOLD');keys.add(key)
+  }
+  return j
+}
+async function projectAppendSubmit(event){
+  event.preventDefault();
+  if(!projectAppendReady()||projectMutationBusy())return;
+  const input=$('project-append-text');if(!input)return;
+  let note=input.value;
+  if(!projectBytes(note,16384)||!note.trim()){projectAppendNote='Notă nevalidă: maximum 16 KiB UTF-8, text nevid.';projectCreateControls();return}
+  const h=projectHistory,body=JSON.stringify({expected_revision:h.revision,text:note});
+  if(new TextEncoder().encode(body).length>100000){projectAppendNote='Notă prea lungă.';projectCreateControls();return}
+  const op={history:h,project:h.project,cid:h.cid,revision:h.revision,name:h.name,seq:h.count+1,
+    session:token,generation:projectGeneration,controller:new AbortController()};
+  projectAppendFlight=op;input.value='';projectAppendNote='';projectCreateControls();
+  const deadline=setTimeout(()=>{if(projectAppendFlight===op){projectAppendMarkUncertain(op);op.controller.abort()}},10000);
+  const path='/api/projects/'+op.project+'/conversations/'+op.cid;
+  try{
+    const r=await fetch(path+'/messages',{method:'POST',cache:'no-store',redirect:'error',signal:op.controller.signal,
+      headers:{'Content-Type':'application/json','X-Studio-Token':op.session},body});
+    if(!projectAppendCurrent(op)){projectAppendMarkUncertain(op);return}
+    const raw=await r.text();
+    if(!projectAppendCurrent(op)){projectAppendMarkUncertain(op);return}
+    const j=projectAppendParse(raw);
+    if(r.status===201&&r.ok&&projectObject(j,['conversation','message'])&&projectChatRow(j.conversation,op.project)&&
+        j.conversation.id===op.cid&&j.conversation.name===op.name&&j.conversation.revision===op.revision+1&&
+        projectObject(j.message,['seq'])&&j.message.seq===op.seq){
+      // No optimistic render. Existing exact scoped read helper and abort
+      // checks; one read only, entire history validated before publication.
+      const current=await api(path,undefined,op.controller.signal);
+      if(!projectAppendCurrent(op)){projectAppendMarkUncertain(op);return}
+      projectValidateHistory(current,op.project,op.cid,projectChats.get(op.cid));
+      if(current.conversation.revision!==op.revision+1||current.messages.length!==op.seq||
+          current.messages[op.seq-1].text!==note)throw Error('HOLD');
+      projectRenderHistory(current,op.cid);projectAppendNote='Notă locală adăugată și verificată.';
+      return
+    }
+    if(projectObject(j,['error'])){
+      const known={400:'INVALID',404:'NOT_FOUND',409:'CONFLICT',413:'LIMIT'};
+      const labels={INVALID:'Notă sau cerere nevalidă.',NOT_FOUND:'Conversație indisponibilă. Citește manual.',LIMIT:'Limita fixture-ului a fost atinsă.'};
+      if(known[r.status]===j.error&&typeof j.error==='string'){
+        if(r.status===409||r.status===404)projectAppendConflict={project:op.project,cid:op.cid,session:op.session};
+        else projectAppendNote=labels[j.error];
+        return
+      }
+      if(r.status===403&&j.error==='HOLD_DENIED'){projectAppendUnavailable=true;return}
+      if(r.status===403&&j.error==='Token invalid'){lockSession();return}
+    }
+    projectAppendMarkUncertain(op)
+  }catch{projectAppendMarkUncertain(op)}
+  finally{
+    note='';clearTimeout(deadline);
+    if(projectAppendFlight===op)projectAppendFlight=null;
+    projectCreateControls()
+  }
+}
+async function projectAppendReconcile(){
+  const target=projectAppendUncertain||projectAppendConflict;
+  if(!projectAppendContext()||!target||projectMutationBusy()||projectAppendReconcileRun||
+      target.session!==token||target.project!==projectSelected||target.cid!==projectConversation)return;
+  const button=$('project-append-reconcile');if(!button||button.disabled)return;
+  // Exact selected GET through the existing read-only navigation function.
+  // Never unlock uncertain mutation even on positive manual read.
+  const pending=projectOpenChat(target.project,target.cid),run=projectRun;
+  projectAppendReconcileRun=run;button.disabled=true;
+  try{
+    await pending;
+    if(projectCurrent(run)&&projectHistory?.project===target.project&&projectHistory?.cid===target.cid&&
+        projectAppendUncertain===target)projectAppendReconciled=true
+  }finally{if(projectAppendReconcileRun===run)projectAppendReconcileRun=null;projectCreateControls()}
+}
+$('project-append-form').onsubmit=projectAppendSubmit;
+$('project-append-reconcile').onclick=projectAppendReconcile;
 
 function projectObject(v,keys){
   return v!==null&&typeof v==='object'&&!Array.isArray(v)&&
@@ -658,10 +807,10 @@ function projectText(id,text){const node=$(id);if(node)node.textContent=text}
 function projectEmpty(id){$(id)?.replaceChildren()}
 function projectStatus(message){projectText('project-read-status',message)}
 function projectClearHistory(){
-  projectConversation=null;
+  projectConversation=null;projectHistory=null;
   projectText('project-conversation-heading','Alege o conversație');
   projectText('project-conversation-revision','');
-  projectEmpty('project-messages')
+  projectEmpty('project-messages');projectCreateControls()
 }
 function projectClearSelection(){
   projectSelected=null;projectChats=new Map();
@@ -755,6 +904,31 @@ async function projectOpen(id){
     projectStatus(projectChats.size?'Alege o conversație din stânga.':'Proiectul nu are conversații.')
   }catch(e){projectFailure(run,e)}
 }
+function projectValidateHistory(j,p,id,old){
+  if(!old||!projectObject(j,['conversation','messages'])||!projectChatRow(j.conversation,p)||j.conversation.id!==id||
+      j.conversation.name!==old.name||j.conversation.revision<old.revision||
+      !Array.isArray(j.messages)||j.messages.length>256||j.conversation.revision<j.messages.length)throw Error('HOLD');
+  for(let i=0;i<j.messages.length;i++){
+    const m=j.messages[i];
+    if(!projectObject(m,['seq','text'])||m.seq!==i+1||!projectBytes(m.text,16384)||!m.text.trim())throw Error('HOLD')
+  }
+}
+function projectRenderHistory(j,id){
+  // Only fully validated, current GETs reach this literal-text renderer.
+  projectConversation=id;projectChats.set(id,j.conversation);
+  projectHistory={project:j.conversation.project_id,cid:id,name:j.conversation.name,revision:j.conversation.revision,
+    count:j.messages.length,session:token,generation:projectGeneration};
+  $('project-conversation-heading').textContent=j.conversation.name;
+  $('project-conversation-revision').textContent='Revizia '+j.conversation.revision;
+  projectChatRail();projectEmpty('project-messages');
+  for(const m of j.messages){
+    const item=el('li',undefined,'project-message');
+    item.append(el('small','Mesaj '+m.seq),el('p',m.text));
+    $('project-messages').append(item)
+  }
+  projectStatus(j.messages.length?'Istoric doar în citire.':'Conversația este goală.');
+  projectCreateControls()
+}
 async function projectOpenChat(p,id){
   if(offlineDemoActive()||!projectMode||!token)return;
   const run=projectBegin();projectClearHistory();projectChatRail();projectStatus('Se încarcă istoricul…');
@@ -763,25 +937,11 @@ async function projectOpenChat(p,id){
     const old=projectChats.get(id);
     const j=await projectGet(run,'/api/projects/'+p+'/conversations/'+id);
     if(!projectCurrent(run))return;
-    if(!projectObject(j,['conversation','messages'])||!projectChatRow(j.conversation,p)||j.conversation.id!==id||
-        j.conversation.name!==old.name||j.conversation.revision<old.revision||
-        !Array.isArray(j.messages)||j.messages.length>256||j.conversation.revision<j.messages.length)throw Error('HOLD');
-    for(let i=0;i<j.messages.length;i++){
-      const m=j.messages[i];
-      if(!projectObject(m,['seq','text'])||m.seq!==i+1||!projectBytes(m.text,16384)||!m.text.trim())throw Error('HOLD')
+    projectValidateHistory(j,p,id,old);
+    projectRenderHistory(j,id);
+    if(projectAppendConflict&&projectAppendConflict.project===p&&projectAppendConflict.cid===id&&projectAppendConflict.session===token){
+      projectAppendConflict=null;projectCreateControls()
     }
-    // Render only after the entire bounded response validates. Text is data:
-    // no HTML, markup, linkification, automatic scrolling to external URLs.
-    projectConversation=id;projectChats.set(id,j.conversation);
-    $('project-conversation-heading').textContent=j.conversation.name;
-    $('project-conversation-revision').textContent='Revizia '+j.conversation.revision;
-    projectChatRail();
-    for(const m of j.messages){
-      const item=el('li',undefined,'project-message');
-      item.append(el('small','Mesaj '+m.seq),el('p',m.text));
-      $('project-messages').append(item)
-    }
-    projectStatus(j.messages.length?'Istoric doar în citire.':'Conversația este goală.')
   }catch(e){projectFailure(run,e)}
 }
 function projectShell(active,restoreLegacy){
@@ -833,10 +993,13 @@ function showOfflineDemo(){
   for(const node of document.querySelectorAll('body > aside')){node.hidden=true;node.inert=true}
   const main=document.querySelector('body > main');
   const button=document.createElement('button'), result=document.createElement('pre');
+  const priorHold=projectCreateLockWarning?'HOLD · operație fixture anterioară neconfirmată. Verifică manual datele inițiale; nu retrimite.':'';
+  const demoText=text=>[priorHold,text].filter(Boolean).join('\n');
+  result.textContent=priorHold;
   button.textContent='Demo ISA · Restricted · Learning OFF · Free-only';
   button.onclick=async()=>{
     button.disabled=true;
-    result.textContent='Verificare autoritate';
+    result.textContent=demoText('Verificare autoritate');
     try{
       const state=await api('/api/security/status');
       if(state.available!==true||state.stopped!==false||stopPending||$('emergency-stop').disabled)
@@ -846,8 +1009,8 @@ function showOfflineDemo(){
         const p=101325*(t/288.15)**(9.80665/(287.05287*0.0065));
         return h+' m · '+(p/(287.05287*t)).toFixed(4)+' kg/m³';
       });
-      result.textContent=['ISA sintetic · fără măsurători',...rows].join('\n');
-    }catch{result.textContent='Demo blocat'}
+      result.textContent=demoText(['ISA sintetic · fără măsurători',...rows].join('\n'));
+    }catch{result.textContent=demoText('Demo blocat')}
   };
   main.replaceChildren(main.querySelector('header'),button,result);
   main.inert=false;main.hidden=false;

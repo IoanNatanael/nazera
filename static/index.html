@@ -40,6 +40,12 @@
       <p id="project-create-status" class="project-read-status" role="status" aria-live="polite" hidden></p>
       <button id="project-create-reconcile" type="button" class="quiet" hidden>Verifică manual lista</button>
     </div>
+    <section id="selected-offline-rail" hidden inert aria-label="Selecție fixture">
+      <div class="eyebrow">PROIECT SELECTAT</div>
+      <p class="muted">O conversație · o misiune demo</p>
+      <p id="selected-offline-scope" class="muted"></p>
+      <p class="muted">Navigarea și instrumentele generale sunt blocate.</p>
+    </section>
     <div id="legacy-navigation">
     <button id="new" class="primary">＋ Misiune nouă</button>
     <button id="agent-nav" class="agent-nav">NAZENT · Autonom</button>
@@ -59,6 +65,33 @@
       <span>Spațiu de lucru</span>
       <span class="active-agent"><span class="dot" aria-hidden="true"></span> <span id="security-state" role="status">Verificare autoritate</span> <button id="emergency-stop" type="button" class="quiet">Oprire de urgență</button></span>
     </header>
+    <section id="selected-offline-panel" hidden inert aria-labelledby="selected-offline-title">
+      <div class="eyebrow">ACTIVITATE · FIXTURE OFFLINE</div>
+      <h1 id="selected-offline-title">Demo ingineresc selectat</h1>
+      <p class="muted">Misiune pregătită în fixture sintetic. START operațional indisponibil. Fără AI, furnizori sau măsurători reale.</p>
+      <div class="selected-offline-grid">
+        <section class="project-draft-panel" aria-label="Plan și acord explicit">
+          <h2>Plan determinist</h2>
+          <ol class="muted"><li>Control numeric negativ: 1/0</li><li>Atmosferă ISA: 0 / 1000 / 2000 m</li><li>Raport și închidere locală</li></ol>
+          <label for="selected-offline-handle">Handle de consimțământ preemis (32 hex)</label>
+          <input id="selected-offline-handle" type="password" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" disabled>
+          <label class="project-handoff-consent"><input id="selected-offline-confirm" type="checkbox" autocomplete="off" disabled>Confirm o singură execuție demo, fără modele.</label>
+          <button id="selected-offline-run" type="button" class="primary" disabled>Execută demo offline</button>
+        </section>
+        <section class="project-draft-panel" aria-label="Activitate și rezultate">
+          <h2>Rezultat și utilizare</h2>
+          <p id="selected-offline-status" class="project-read-status" role="status" aria-live="polite"></p>
+          <button id="selected-offline-verify" type="button" class="quiet" disabled>Verifică manual rezultatul</button>
+          <div id="selected-offline-values" class="agent-usage" aria-live="polite"></div>
+          <p class="muted">Descărcări numai după verificarea istorică independentă. Rezultatul nu este validat științific.</p>
+          <div class="selected-offline-downloads">
+            <button id="selected-offline-parameters" type="button" class="quiet" disabled>parameters.json</button>
+            <button id="selected-offline-wind" type="button" class="quiet" disabled>wind.csv</button>
+            <button id="selected-offline-report" type="button" class="quiet" disabled>report.md</button>
+          </div>
+        </section>
+      </div>
+    </section>
     <section id="project-workspace" hidden inert aria-label="Proiecte, fixture local">
       <div class="eyebrow">PROIECTE · FIXTURE LOCAL</div>
       <h1 id="project-heading">Proiecte</h1>

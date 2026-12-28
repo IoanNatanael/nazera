@@ -200,3 +200,53 @@ def release(c,data,proof,current):
             raw=execution.download_selected(*_args(c),c.artifact)
         return type(raw) is bytes and raw==data and pinned(c) and current() is True
     except Exception:return False
+
+def presentation(server,session,current):
+    """Private non-content fixture marker only, never issue/read/run/consume.
+    Exact initial one-shot approval and independent permit, current paired host.
+    """
+    import time
+    import execution_authority as authority
+    try:
+        b=getattr(server,ATTR,None);p=getattr(server,READ_ATTR,None)
+        if (type(b) is not Binding or type(p) is not hand.ReadPermit or type(session) is not str
+                or not session or current() is not True):return None
+        c=Capture(b,p,False,None,session)
+        def live():
+            with _LOCK:
+                if b.pin in _ATTEMPTED:return False
+            with execution._LOCK:
+                if b.pin in execution._RUN_SPENT or b.pin in execution._SPENT:return False
+            return (current() is True and pinned(c) and not authority._STOP.is_set()
+                    and not b.pin.metadata_stop_observed())
+        if not live():return None
+        a=b.approval;cb=b.claim_binding;ea=cb.approval;h=b.handoff;ha=h.approval
+        ga=h.goal.approval;s=ga.selection
+        store=hand._common(h)  # metadata/pin/current only, not selected content or root lookup
+        def observed():
+            ro=b.owner.observe_run();eo=cb.owner.observe_execution()
+            return (type(a) is execution.RunApproval and a.recipe==execution.CLOSURE_RECIPE
+                and type(a.expires_ns) is int and time.monotonic_ns()<a.expires_ns<=time.monotonic_ns()+300_000_000_000
+                and mh.hexvalue(a.consent_id,32) and b.owner.approved_run() is a
+                and type(ro) is execution.RunApproval and ro is not a and ro==a and ro.binding is cb
+                and type(ea) is execution.Approval and cb.owner._binding is cb and cb.owner.approved_execution() is ea
+                and type(eo) is execution.Approval and eo is not ea and eo==ea and eo.binding is h and eo.permit is p
+                and type(ea.expires_ns) is int and time.monotonic_ns()<ea.expires_ns<=time.monotonic_ns()+300_000_000_000
+                and type(ha) is hand.Approval and h.owner.approved_handoff() is ha
+                and hand._same(ha,h.owner.observe_handoff(),hand.Approval)
+                and p is ea.permit and h.owner.approved_read() is p and hand._same(p,h.owner.observe_read(),hand.ReadPermit)
+                and type(p.expires_ns) is int and p.expires_ns>time.monotonic_ns()
+                and type(p.session) is hand.Session and p.session.token==session
+                and type(ea.session) is hand.Session and ea.session.token==session
+                and p.workspace_exclusion is ha.workspace_exclusion and p.parent_identity==ha.parent_identity
+                and any(x is p.workspace_exclusion for x in ga.exclusions)
+                and (b.claim.project_id,b.claim.conversation_id,b.claim.saved_revision,b.claim.draft_sha256,b.claim.owner_generation)==
+                    (s.project_id,s.conversation_id,s.revision,s.draft_sha256,ga.generation)
+                and hand._claim(h,ha,store)==b.claim)
+        if not observed():return None
+        mh.claim_fields(b.claim,b.pin)
+        hand._session(h.owner,p.session);hand._session(h.owner,ea.session)
+        if not live() or hand._common(h) is not store or not observed() or not live():return None
+        ids=(b.claim.project_id,b.claim.conversation_id,b.claim.mission_id)
+        return ids if all(mh.hexvalue(x,32) for x in ids) else None
+    except Exception:return None

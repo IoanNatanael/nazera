@@ -424,6 +424,27 @@ def render_index(server=None):
     return page
 
 
+def _render_selected_offline_fixture(server):
+    """Private in-process presentation. Not a route, pairing or launch path."""
+    from project_mission_execution_http import presentation,isolated
+    session=_session_token
+    def current():
+        return (not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+                and isinstance(session,str) and _valid_token(session) and isolated(server))
+    if not current():return None
+    ids=presentation(server,session,current)
+    if ids is None:return None
+    page=(e.ROOT/'static/index.html').read_text(encoding='utf-8')
+    if page.count('<html ')!=1 or presentation(server,session,current)!=ids or not current():return None
+    p,c,mid=ids
+    page=page.replace('<html ',f'<html data-selected-offline-fixture="1" data-selected-offline-project="{p}" data-selected-offline-conversation="{c}" data-selected-offline-mid="{mid}" ',1)
+    for key,value in {'PROJECT_NAME':PROJECT_NAME,'PROJECT_MARK':PROJECT_NAME[0],
+                      'AGENT_NAME':AGENT_NAME,'APP_VERSION':VERSION,'SLOGAN':SLOGAN,
+                      'ORIGIN_SLOGAN':ORIGIN_SLOGAN}.items():
+        page=page.replace(f'__{key}__',escape(value))
+    return page if presentation(server,session,current)==ids and current() else None
+
+
 MAX_HTTP_WORKERS=12
 STOP_PATH='/api/security/emergency-stop'
 STOP_PREFIX=b'POST /api/security/emergency-stop '

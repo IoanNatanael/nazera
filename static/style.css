@@ -298,3 +298,13 @@ body.project-workspace .active-agent{max-width:100%;flex-wrap:wrap;flex-shrink:1
 .project-handoff-panel hr{width:100%;border:0;border-top:1px solid var(--border)}
 #project-handoff-values{display:grid;gap:6px;overflow-wrap:anywhere}
 #project-handoff-warning[hidden],.project-handoff-panel[hidden]{display:none!important}
+
+/* Private selected execution candidate: same Graphite/Mint activity surfaces. */
+.selected-offline-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px;align-items:start}
+#selected-offline-panel .project-draft-panel{margin:0;min-width:0}
+#selected-offline-panel h2{margin-bottom:10px}
+#selected-offline-handle{width:100%;margin:7px 0 12px;color:var(--text);background:var(--field);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit}
+#selected-offline-run{margin-top:12px}
+.selected-offline-downloads{display:flex;flex-wrap:wrap;gap:12px}
+#selected-offline-rail{border-top:1px solid var(--line);padding-top:12px}
+@media(max-width:850px){.selected-offline-grid{grid-template-columns:minmax(0,1fr)}}

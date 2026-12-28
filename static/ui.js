@@ -1,10 +1,16 @@
 const identity = document.documentElement.dataset;
+const selectedOfflineKeys=['selectedOfflineFixture','selectedOfflineProject','selectedOfflineConversation','selectedOfflineMid'];
+const selectedOfflineInitial=selectedOfflineKeys.map(k=>identity[k]);
+const selectedOfflinePresented=selectedOfflineKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
+function selectedOfflineRestricted(){return selectedOfflinePresented||selectedOfflineKeys.some(k=>Object.prototype.hasOwnProperty.call(document.documentElement.dataset,k))}
+
 const $=id=>document.getElementById(id); let token=null, pairingBusy=false, pairingInvalid=false; let selected=null, providers={}, polling=false; let projectMode=false, offlineView=identity.offlineDemo==='1';
 const labels={planning:'Planificare',approval:'Așteaptă aprobarea',running:'În execuție',done:'Finalizat',failed:'Eșuat',interrupted:'Întrerupt',pending:'În așteptare',waiting:'Așteaptă ChatGPT'};
-async function downloadFile(path,name){if(offlineDemoActive())throw Error('HOLD · demo offline');if(typeof projectMode!=='undefined'&&projectMode)throw Error('HOLD · vizualizare doar în citire');const current=requireSession();let r=await fetch(path,{headers:{'X-Studio-Token':current},cache:'no-store',redirect:'error'});if(offlineDemoActive()||current!==token||typeof projectMode!=='undefined'&&projectMode)throw Error('Sesiune închisă');if(r.status===503)throw Error('Server local ocupat; reîncearcă manual.');if(!r.ok){let j=await r.json();checkSessionResponse(r,j,current);throw Error(j.error||'Export blocat')}let blob=await r.blob();if(offlineDemoActive()||current!==token||typeof projectMode!=='undefined'&&projectMode)throw Error('Sesiune închisă');let href=URL.createObjectURL(blob);let a=document.createElement('a');a.href=href;a.download=name||'export';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),1000)}
+async function downloadFile(path,name){if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())throw Error('HOLD · fixture selectat');if(offlineDemoActive())throw Error('HOLD · demo offline');if(typeof projectMode!=='undefined'&&projectMode)throw Error('HOLD · vizualizare doar în citire');const current=requireSession();let r=await fetch(path,{headers:{'X-Studio-Token':current},cache:'no-store',redirect:'error'});if(offlineDemoActive()||current!==token||typeof projectMode!=='undefined'&&projectMode)throw Error('Sesiune închisă');if(r.status===503)throw Error('Server local ocupat; reîncearcă manual.');if(!r.ok){let j=await r.json();checkSessionResponse(r,j,current);throw Error(j.error||'Export blocat')}let blob=await r.blob();if(offlineDemoActive()||current!==token||typeof projectMode!=='undefined'&&projectMode)throw Error('Sesiune închisă');let href=URL.createObjectURL(blob);let a=document.createElement('a');a.href=href;a.download=name||'export';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),1000)}
 function offlineDemoActive(){return (typeof offlineView!=='undefined'&&offlineView)||document.documentElement?.dataset?.offlineDemo==='1'}
 function requireSession(){if(!token)throw Error('LOCKED · asociere necesară');return token}
 function lockSession(){
+  if(typeof selectedOfflineInvalidate==='function'&&typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())selectedOfflineInvalidate();
   token=null;pairingInvalid=true;cancelObservation();if(typeof offlineIsaClear==='function')offlineIsaClear();
   if(typeof projectSessionClear==='function')projectSessionClear();
   for(const node of document.querySelectorAll('body > aside, body > main')){node.inert=true;node.hidden=true}
@@ -25,6 +31,7 @@ async function api(path,body,signal){
   const globalStop=path==='/api/security/status'&&body===undefined||path==='/api/security/emergency-stop'&&body!==undefined;
   const checkView=()=>{
     if(current!==token||projectRead&&signal?.aborted)throw Error('Sesiune închisă');
+    if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted()&&!(path==='/api/security/emergency-stop'&&body!==undefined))throw Error('HOLD · fixture selectat');
     if(offlineDemoActive()&&!globalStop)throw Error('HOLD · demo offline');
     if(typeof projectMode!=='undefined'&&(projectMode?!projectRead&&!globalStop:projectRead))throw Error('HOLD · vizualizare doar în citire');
   };
@@ -88,7 +95,7 @@ function compose(){if(offlineDemoActive())return;if(projectMode&&!projectExit())
 async function refreshMissions(){if(typeof offlineDemoActive==='function'&&offlineDemoActive())return;if(typeof projectMode!=='undefined'&&projectMode)return;let ms=await api('/api/missions');if(typeof offlineDemoActive==='function'&&offlineDemoActive())return;if(typeof projectMode!=='undefined'&&projectMode)return;$('missions').replaceChildren();for(let m of ms){let b=el('button',shortTitle(m),'navitem'+(selected===m.id?' active':''));b.title=shortTitle(m);b.onclick=()=>openMission(m.id).catch(err);$('missions').append(b)}}
 async function openMission(id){if(offlineDemoActive()||projectMode||!token)return;hideAgent();$('ecosystem').hidden=true;$('intelligence').hidden=true;if(selected!==id){$('manual').hidden=true;manualTask=null;}selected=id;$('compose').hidden=true;$('detail').hidden=false;await render(id);await refreshMissions()}
 async function render(id){if(typeof offlineDemoActive==='function'&&offlineDemoActive())return;if(typeof projectMode!=='undefined'&&projectMode)return;let m=await api('/api/missions/'+id);if(typeof offlineDemoActive==='function'&&offlineDemoActive())return;if(selected!==id||typeof projectMode!=='undefined'&&projectMode)return;$('external').hidden=true;activeMission=m;$('datasets').hidden=!['approval','failed','interrupted'].includes(m.status);$('mission-config').hidden=!['approval','failed','interrupted','waiting'].includes(m.status);if(configMission!==id){configMission=id;$('mission-profile').value=m.profile||'balanced';$('mission-budget').value=m.budget||60;$('mission-model-refresh').checked=false;}$('mission-models').textContent='Modele autorizate la creare: '+(m.models||[]).join(', ');$('mode').textContent=m.mode==='demo'?'DEMO · DATE SINTETICE · FĂRĂ AI':'MISIUNE LIVE · '+identity.agent;$('title').textContent=shortTitle(m);if($('goal-full').textContent!==m.goal)$('goal-full').textContent=m.goal;$('status').textContent=labels[m.status]||m.status;let n=m.tasks.filter(t=>t.status==='done').length;$('bar').style.width=(m.tasks.length?n/m.tasks.length*100:0)+'%';$('count').textContent=n+' / '+m.tasks.length+' sarcini';$('approve').hidden=m.status!=='approval';$('retry').hidden=!['failed','interrupted'].includes(m.status)||!m.tasks.length;$('tasks').replaceChildren();if(m.revision){$('approve').hidden=true;$('retry').hidden=true;$('datasets').hidden=true;$('mission-config').hidden=true;$('count').textContent='1 sarcină logică · '+(m.revision.history?.[1]?.state||'HOLD');let card=entry($('tasks'),m.title,'Identitate logică: '+(m.revision.logical_id||'HOLD')+' · Misiune efectivă: '+m.id,m.revision.history?.[1]?.state||'HOLD');let d=el('details');d.append(el('summary','Versiuni și dovezi'),el('small','V1 · REVISE (istoric) / '+(m.revision.historical_id||'HOLD')),el('small','V2 · '+(m.revision.history?.[1]?.state||'HOLD')+' / '+m.id),el('small','Rute: '+(m.revision.routes||[]).join(' / ')),el('small','Buget rezidual: '+JSON.stringify(m.revision.remaining||{})));for(let t of m.tasks)d.append(el('small',t.title+' · '+t.kind+' · '+t.status));card.firstChild.append(d);if(m.revision.start_approval){let b=el('button','Aprobă pornirea versiunii 2');b.onclick=async()=>{if(!confirm('Autorizezi execuția versiunii 2 cu bugetul rezidual afișat și transmiterea către Gemini a datelor istorice verificate?'))return;await api('/api/missions/'+m.id+'/revision-start',{approval:m.revision.start_approval});await render(m.id)};$('tasks').append(b)}}else if(m.status==='interrupted'&&m.tasks.some(t=>t.review?.verdict==='revise')){let b=el('button','Pregătește revizuire B+');b.onclick=async()=>{try{let p=await api('/api/missions/'+m.id+'/revision-preview',{});if(!confirm('Aprobi planul exact (fără execuție)?\n'+JSON.stringify(p)))return;let next=await api('/api/missions/'+m.id+'/revision-prepare',{approval:p.proposal_sha256});await openMission(next.id)}catch(e){err(e)}};$('tasks').append(b)}for(let t of m.revision?[]:m.tasks){let r=entry($('tasks'),t.title,t.provider+(t.actual_model?' / '+t.actual_model:'')+' · '+(t.deps.length?'După: '+t.deps.join(', '):'Independentă')+(t.error?'\n'+t.error:''),t.status);if(t.provenance==='INPUT_ONLY')r.firstChild.append(el('small','INPUT_ONLY · date furnizate, autor neconfirmat'));if(t.status==='waiting'&&m.status==='waiting'){let b=el('button','Deschide sarcina');b.onclick=()=>openManual(id,t.id).catch(err);r.append(b)}if(t.provider==='python'&&t.status!=='done'&&['approval','failed','interrupted'].includes(m.status)){let b=el('button','Editează parametrii');b.onclick=()=>editParams(id,t);r.append(b)}if(['approval','failed','interrupted'].includes(m.status)){let d=el('details');d.append(el('summary','Vezi instrucțiunea'),el('small',t.prompt+(t.provider==='python'?'\n'+JSON.stringify(t.params,null,2):'')));r.firstChild.append(d)}}$('files').replaceChildren();if(m.aggregate_provenance==='DERIVED_CONFIRMED')$('files').append(el('small','DERIVED_CONFIRMED · ROOT_PROMPT_FRESHNESS_UNCONFIRMED \u00b7 Reconstruc\u021bie f\u0103r\u0103 certificarea obiectivului sau a validit\u0103\u021bii \u0219tiin\u021bifice.'));for(let f of m.artifacts){let name=m.artifact_names?.[f];if(!/^artifact-v1-[0-9a-f]{64}$/.test(f)||!['result.md','sources.json','wind.csv','parameters.json','report.md'].includes(name))continue;let a=el('a',name);a.href='#';a.onclick=ev=>{ev.preventDefault();downloadFile('/api/missions/'+id+'/files/'+encodeURIComponent(f),name).catch(err)};let r=el('div',undefined,'entry');r.append(a);$('files').append(r)}if(!m.artifacts.length)$('files').append(el('p','Rezultatele vor apărea aici.','muted'));$('events').replaceChildren();for(let ev of [...m.events].reverse())entry($('events'),ev.time+' · '+ev.text)}
-$('new').onclick=compose;$('refresh').onclick=()=>refreshProviders().catch(err);$('example').onclick=()=>{$('goal').value='Evaluează energia eoliană aeriană între 100 m și 10 km. Calculează densitatea ISA și puterea brută pentru viteze ipotetice; separă datele reale de ipoteze și documentează limitele.';goalLength()};document.querySelectorAll('input[name=mode]').forEach(x=>x.onchange=()=>{$('advisor').checked=false;$('providerselect').hidden=x.value!=='live'});$('form').onsubmit=async ev=>{ev.preventDefault();let b=ev.submitter;b.disabled=true;try{let mode=document.querySelector('input[name=mode]:checked').value;if(mode==='live'&&!providers.ollama)throw Error('Pornește Ollama și descarcă modelul înainte de o misiune live.');let ps=[...$('checks').querySelectorAll('input:checked')].map(x=>x.value);let advisor=mode==='live'&&$('advisor').checked;if(advisor&&!ps.includes('gemini'))throw Error('Selectează Gemini pentru consilier.');$('advisor').checked=false;let m=await api('/api/missions',{goal:$('goal').value,mode,providers:ps,profile:document.querySelector('input[name=profile]:checked').value,advisor,advisor_confirmed:advisor,budget:Number($('budget').value)});await openMission(m.id)}catch(e){err(e)}finally{b.disabled=false}};for(let [id,action] of [['approve','start'],['retry','retry']])$(id).onclick=async()=>{let b=$(id);b.disabled=true;try{await api('/api/missions/'+selected+'/'+action,{});await render(selected)}catch(e){err(e)}finally{b.disabled=false}};setInterval(async()=>{if(offlineDemoActive())return;if(!token||polling||!selected)return;polling=true;try{await render(selected)}catch(e){err(e)}finally{polling=false}},1800);
+$('new').onclick=compose;$('refresh').onclick=()=>refreshProviders().catch(err);$('example').onclick=()=>{$('goal').value='Evaluează energia eoliană aeriană între 100 m și 10 km. Calculează densitatea ISA și puterea brută pentru viteze ipotetice; separă datele reale de ipoteze și documentează limitele.';goalLength()};document.querySelectorAll('input[name=mode]').forEach(x=>x.onchange=()=>{$('advisor').checked=false;$('providerselect').hidden=x.value!=='live'});$('form').onsubmit=async ev=>{ev.preventDefault();let b=ev.submitter;b.disabled=true;try{let mode=document.querySelector('input[name=mode]:checked').value;if(mode==='live'&&!providers.ollama)throw Error('Pornește Ollama și descarcă modelul înainte de o misiune live.');let ps=[...$('checks').querySelectorAll('input:checked')].map(x=>x.value);let advisor=mode==='live'&&$('advisor').checked;if(advisor&&!ps.includes('gemini'))throw Error('Selectează Gemini pentru consilier.');$('advisor').checked=false;let m=await api('/api/missions',{goal:$('goal').value,mode,providers:ps,profile:document.querySelector('input[name=profile]:checked').value,advisor,advisor_confirmed:advisor,budget:Number($('budget').value)});await openMission(m.id)}catch(e){err(e)}finally{b.disabled=false}};for(let [id,action] of [['approve','start'],['retry','retry']])$(id).onclick=async()=>{let b=$(id);b.disabled=true;try{await api('/api/missions/'+selected+'/'+action,{});await render(selected)}catch(e){err(e)}finally{b.disabled=false}};if(!selectedOfflineRestricted())setInterval(async()=>{if(offlineDemoActive()||selectedOfflineRestricted())return;if(!token||polling||!selected)return;polling=true;try{await render(selected)}catch(e){err(e)}finally{polling=false}},1800);
 
 $('dataset-add').onclick=async()=>{let b=$('dataset-add'),f=$('dataset-file').files[0],id=selected;if(!f||!id)return;if(f.size>8*1024*1024){err(Error('Maximum 8 MiB'));return;}b.disabled=true;try{let content=await new Promise((resolve,reject)=>{let r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=()=>reject(Error('Fișierul nu poate fi citit'));r.readAsDataURL(f)});await api('/api/missions/'+id+'/dataset',{name:f.name,content});$('dataset-file').value='';await render(id)}catch(e){err(e)}finally{b.disabled=false}};
 
@@ -609,7 +616,7 @@ $('agent-pause').onclick=async()=>{
   try{await api('/api/autonomous/'+m.id+'/pause',{});await agentRender(m.id)}catch(e){err(e)}
   finally{agentBusy=false;$('agent-pause').disabled=false}
 };
-setInterval(async()=>{if(offlineDemoActive())return;if(!token||agentPolling||!agentSelected||$('autonomous').hidden)return;agentPolling=true;try{await agentRender(agentSelected)}catch(e){err(e)}finally{agentPolling=false}},1800);
+if(!selectedOfflineRestricted())setInterval(async()=>{if(offlineDemoActive()||selectedOfflineRestricted())return;if(!token||agentPolling||!agentSelected||$('autonomous').hidden)return;agentPolling=true;try{await agentRender(agentSelected)}catch(e){err(e)}finally{agentPolling=false}},1800);
 agentMode();
 
 for(const link of document.querySelectorAll('a[href^="/api/intelligence/export/"]')){let path=link.getAttribute('href');link.onclick=ev=>{ev.preventDefault();downloadFile(path,'nazera-benchmark.'+(path.endsWith('/blind')?'blind.json':path.split('/').pop())).catch(err)}}
@@ -624,6 +631,12 @@ function cancelObservation(){
   observation=null
 }
 function observeStop(accepted){
+  if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted()){
+    cancelObservation();
+    $('security-state').textContent=accepted?'STOP solicitat; persistență și terminare neconfirmate':'Fixture selectat · START operațional indisponibil';
+    if(accepted)$('emergency-stop').disabled=true;
+    return
+  }
   projectCreateStopReady=false;projectCreateInvalidate();if(typeof budgetClear==='function')budgetClear();
   cancelObservation()
   const run=observation={controller:new AbortController(),reads:0}
@@ -717,6 +730,7 @@ $('emergency-stop').onclick=async()=>{
   if(stopPending||button.disabled||!confirm('Soliciți blocarea execuțiilor? Persistența și terminarea necesită confirmare.'))return
   cancelObservation()
   stopPending=button.disabled=true
+  if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())selectedOfflineInvalidate();
   if(typeof offlineIsaClear==='function')offlineIsaClear();
   projectCreateStopReady=false;projectCreateInvalidate();if(typeof budgetClear==='function')budgetClear();
   try{
@@ -2213,7 +2227,7 @@ function projectShell(active,restoreLegacy){
   document.body.classList.toggle('project-workspace',active)
 }
 function projectEnter(){
-  if(offlineDemoActive()||!token||!projectDraftNavigation())return;
+  if(selectedOfflineRestricted()||offlineDemoActive()||!token||!projectDraftNavigation())return;
   // Do not cancel or restart an engine mission. Remove its UI selection so
   // legacy pollers cannot publish a global detail into the project view.
   selected=null;activeMission=null;configMission=null;manualTask=null;editingTask=null;
@@ -2372,7 +2386,10 @@ function showOfflineDemo(){
 
 // Pairing is the sole unauthenticated UI request; no storage or automatic retries.
 $('pairing-form').onsubmit=async ev=>{
-  ev.preventDefault();if(pairingBusy||token||pairingInvalid)return;
+  ev.preventDefault();if(selectedOfflineRestricted()){
+    $('pairing-code').value='';$('pairing-status').textContent='HOLD · fixture privat, asocierea este furnizată independent.';return
+  }
+  if(pairingBusy||token||pairingInvalid)return;
   const input=$('pairing-code'),button=$('pairing-submit');
   let code=input.value;input.value='';
   pairingBusy=true;button.disabled=true;
@@ -2393,5 +2410,208 @@ $('pairing-form').onsubmit=async ev=>{
     $('pairing-status').textContent='Asociere nereușită sau răspuns pierdut. Cere manual un cod nou în consolă.';
   }finally{code='';pairingBusy=false;button.disabled=false}
 };
-window.addEventListener('pagehide',()=>{token=null;pairingInvalid=true;cancelObservation();if(typeof offlineIsaClear==='function')offlineIsaClear();if(typeof projectSessionClear==='function')projectSessionClear()});
+window.addEventListener('pagehide',()=>{if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())selectedOfflineInvalidate();token=null;pairingInvalid=true;cancelObservation();if(typeof offlineIsaClear==='function')offlineIsaClear();if(typeof projectSessionClear==='function')projectSessionClear()});
 window.addEventListener('pageshow',event=>{if(event.persisted)lockSession()});
+
+// NZ503 private candidate surface. The actual isolated HTTP server still
+// refuses shell/static routes. A trusted in-process presentation harness may
+// mount the already-paired lexical session; this code never mints a token.
+const selectedOfflineNames=Object.freeze({
+  parameters:['parameters.json','application/json; charset=utf-8'],
+  wind:['wind.csv','text/csv; charset=utf-8'],
+  report:['report.md','text/markdown; charset=utf-8']
+});
+const selectedOfflineReceipt=Object.freeze({
+  status:'completed_unreviewed',execution:'TERMINAL_NO_FURTHER_DISPATCH',mode:'demo',
+  operational_authority:false,events:15,receipts:3,used:{steps:3,tool:2,local:0,cloud:0},
+  artifacts:['parameters.json','wind.csv','report.md']
+});
+const selectedOfflineIds=['panel','rail','scope','handle','confirm','run','verify','status','values','parameters','wind','report'];
+let selectedOfflineView=null,selectedOfflineFlight=null,selectedOfflineAttempted=false,
+    selectedOfflineUncertain=false,selectedOfflineVerified=false,selectedOfflineClosed=false;
+let selectedOfflineUrls=new Set();
+function selectedOfflineMarker(){
+  const ds=document.documentElement.dataset;
+  return selectedOfflinePresented&&!selectedOfflineClosed&&ds===identity&&
+    selectedOfflineInitial[0]==='1'&&selectedOfflineInitial.slice(1).every(projectId)&&
+    selectedOfflineKeys.every((k,i)=>ds[k]===selectedOfflineInitial[i])&&
+    !['offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture',
+      'projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture']
+      .some(k=>Object.prototype.hasOwnProperty.call(ds,k))
+}
+function selectedOfflineNodes(){
+  const pairs=selectedOfflineIds.map(k=>[k,$('selected-offline-'+k)]);
+  return pairs.every(([,n])=>n&&n.isConnected)?Object.fromEntries(pairs):null
+}
+function selectedOfflineCurrent(){
+  const v=selectedOfflineView,n=selectedOfflineNodes();
+  return !!v&&!!n&&selectedOfflineMarker()&&!pairingInvalid&&!!token&&token===v.session&&
+    !stopPending&&!v.stop.disabled&&!document.hidden&&v.main.isConnected&&v.header.isConnected&&
+    v.header.parentNode===v.main&&n.panel.parentNode===v.main&&!v.main.hidden&&!v.main.inert&&
+    !n.panel.hidden&&!n.panel.inert&&$('emergency-stop')===v.stop&&selectedOfflineIds.every(k=>n[k]===v.nodes[k])
+}
+function selectedOfflineRevoke(){
+  for(const url of selectedOfflineUrls){try{URL.revokeObjectURL(url)}catch(_){}}
+  selectedOfflineUrls.clear()
+}
+function selectedOfflineAbort(){
+  const op=selectedOfflineFlight;selectedOfflineFlight=null;
+  if(op){clearTimeout(op.timer);op.controller.abort();if(op.write)selectedOfflineUncertain=true}
+  selectedOfflineVerified=false;selectedOfflineRevoke();
+  for(const n of [selectedOfflineView?.nodes,selectedOfflineNodes()]){
+    if(n){n.handle.value='';n.confirm.checked=false;n.values.replaceChildren()}
+  }
+}
+function selectedOfflineControls(message){
+  const n=selectedOfflineView?.nodes||selectedOfflineNodes();
+  if(!n)return;
+  const ready=selectedOfflineCurrent(),busy=!!selectedOfflineFlight,canRun=ready&&!busy&&!selectedOfflineAttempted&&!selectedOfflineUncertain;
+  if(!canRun){n.handle.value='';n.confirm.checked=false}
+  n.handle.disabled=!canRun;n.confirm.disabled=!canRun||!projectId(n.handle.value);
+  n.run.disabled=!canRun||!projectId(n.handle.value)||n.confirm.checked!==true;
+  n.verify.disabled=!ready||busy;
+  for(const key of Object.keys(selectedOfflineNames))n[key].disabled=!ready||busy||!selectedOfflineVerified;
+  if(message!==undefined)n.status.textContent=message;
+  else if(!ready)n.status.textContent='HOLD · contextul nu mai este confirmat. Nu retrimite.';
+  else if(selectedOfflineUncertain&&!busy)n.status.textContent='UNCERTAIN · verifică manual rezultatul. Nu retrimite.';
+}
+function selectedOfflineInvalidate(){
+  selectedOfflineClosed=true;selectedOfflineAbort();if(selectedOfflineView)selectedOfflineView.nodes.scope.textContent='';selectedOfflineControls('HOLD · context invalidat. O încercare nu se repetă.');
+  // Even if controls were detached, wipe their previous input and values;
+  // STOP in the existing header stays available independently.
+}
+function selectedOfflineMount(){
+  if(selectedOfflineView||!selectedOfflineMarker()||pairingInvalid||typeof token!=='string'||
+    !/^[A-Za-z0-9_-]{43}$/.test(token)||typeof MutationObserver!=='function'||document.hidden)return false;
+  const nodes=selectedOfflineNodes(),main=document.querySelector('main'),aside=document.querySelector('aside'),
+    header=main?.querySelector('header'),stop=$('emergency-stop');
+  if(!nodes||!main||!aside||!header||!stop||nodes.panel.parentNode!==main||nodes.rail.parentNode!==aside||
+    stopPending||stop.disabled)return false;
+  selectedOfflineView={nodes,main,aside,header,stop,session:token,scope:selectedOfflineInitial.slice(1)};
+  // Preserve the actual shell/header and typography, isolate one panel and
+  // a static rail; never navigate into another project, legacy, lab or settings.
+  for(const child of main.children){const keep=child===header||child===nodes.panel;child.hidden=!keep;child.inert=!keep}
+  for(const child of aside.children){const keep=child===nodes.rail||['brand','brand-origin'].includes(child.className);child.hidden=!keep;child.inert=!keep}
+  main.hidden=aside.hidden=false;main.inert=aside.inert=false;
+  const [p,c,mid]=selectedOfflineView.scope;nodes.scope.textContent='P '+p.slice(0,8)+' · C '+c.slice(0,8)+' · MID '+mid.slice(0,8);
+  $('pairing-panel').hidden=true;$('security-state').textContent='Fixture selectat · START operațional indisponibil';
+  selectedOfflineControls('Demo pregătit; autorizează o singură încercare sau verifică manual.');
+  return selectedOfflineCurrent()
+}
+function selectedOfflineOpCurrent(op){
+  return selectedOfflineFlight===op&&!op.controller.signal.aborted&&selectedOfflineCurrent()
+}
+async function selectedOfflineBytes(r,op,limit,mime,filename){
+  const length=r.headers?.get('Content-Length');
+  if(r.status!==200||!r.ok||r.redirected===true||
+    r.headers?.get('Content-Type')!==mime||typeof length!=='string'||!/^[1-9][0-9]{0,4}$/.test(length)||
+    Number(length)>limit||!r.body||typeof r.body.getReader!=='function'||
+    (filename!==undefined?r.headers?.get('Content-Disposition')!=='attachment; filename="'+filename+'"':
+      r.headers?.get('Content-Disposition')!==null))throw Error('HOLD');
+  const want=Number(length),bytes=new Uint8Array(want),reader=r.body.getReader();let size=0,done=false;
+  try{
+    while(!done){
+      const part=await reader.read();if(!selectedOfflineOpCurrent(op))throw Error('HOLD');
+      done=part.done===true;if(done)break;
+      if(!(part.value instanceof Uint8Array)||!part.value.byteLength||size+part.value.byteLength>want)throw Error('HOLD');
+      bytes.set(part.value,size);size+=part.value.byteLength
+    }
+    if(size!==want||!selectedOfflineOpCurrent(op))throw Error('HOLD');
+    const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+    if(text.includes('\u0000'))throw Error('HOLD');
+    return {bytes,text}
+  }finally{
+    if(!done){try{Promise.resolve(reader.cancel()).catch(()=>{})}catch(_){}}
+    reader.releaseLock()
+  }
+}
+function selectedOfflineShow(n,verified){
+  n.values.replaceChildren(el('div','completed_unreviewed','state'),el('div','15 evenimente · 3 receipt-uri'),
+    el('div','3 pași · 2 instrumente · 0 modele'),el('div','Execuție închisă; nerevizuită științific.','muted'));
+  n.status.textContent=verified?'Verificare istorică pozitivă · descărcările fixe sunt disponibile.':
+    'Receipt pozitiv; verifică manual înainte de descărcări.'
+}
+async function selectedOfflineRequest(kind){
+  if(!selectedOfflineCurrent()||selectedOfflineFlight)return;
+  const n=selectedOfflineView.nodes,write=kind==='run',verify=kind==='verify',
+    artifact=Object.prototype.hasOwnProperty.call(selectedOfflineNames,kind)?selectedOfflineNames[kind]:null;
+  if(!write&&!verify&&!artifact)return;
+  if(write&&(selectedOfflineAttempted||selectedOfflineUncertain||n.run.disabled||!projectId(n.handle.value)||n.confirm.checked!==true))return;
+  if(artifact&&(!selectedOfflineVerified||n[kind].disabled))return;
+  if(verify&&n.verify.disabled)return;
+  let body=write?JSON.stringify({consent_handle:n.handle.value}):undefined;
+  if(write){selectedOfflineAttempted=true;selectedOfflineUncertain=true}
+  n.handle.value='';n.confirm.checked=false;
+  if(!artifact){selectedOfflineVerified=false;n.values.replaceChildren()}
+  const op=selectedOfflineFlight={controller:new AbortController(),write};
+  op.timer=setTimeout(()=>{
+    if(selectedOfflineFlight!==op)return;
+    selectedOfflineAbort();selectedOfflineControls(write?'UNCERTAIN · timeout. Verifică manual; nu retrimite.':'HOLD · verificare expirată.')
+  },write?185000:10000);
+  selectedOfflineControls(write?'Execuție solicitată · STOP rămâne accesibil.':'Verificare în curs…');
+  const [p,c,mid]=selectedOfflineView.scope;
+  const path='/api/projects/'+p+'/conversations/'+c+'/missions/'+mid+'/offline-demo'+(artifact?'/artifacts/'+artifact[0]:'');
+  try{
+    const options={signal:op.controller.signal,cache:'no-store',redirect:'error',headers:{'X-Studio-Token':selectedOfflineView.session}};
+    if(write){options.method='POST';options.headers['Content-Type']='application/json';options.body=body}
+    const pending=fetch(path,options);body='';if(write)delete options.body;
+    const r=await pending;if(!selectedOfflineOpCurrent(op))throw Error('HOLD');
+    const payload=await selectedOfflineBytes(r,op,artifact?65536:4096,artifact?artifact[1]:'application/json; charset=utf-8',artifact?.[0]);
+    if(!selectedOfflineOpCurrent(op))throw Error('HOLD');
+    if(artifact){
+      const url=URL.createObjectURL(new Blob([payload.bytes],{type:artifact[1]}));selectedOfflineUrls.add(url);
+      const a=el('a');a.href=url;a.download=artifact[0];
+      try{
+        if(typeof url!=='string'||!url.startsWith('blob:')||!selectedOfflineOpCurrent(op))throw Error('HOLD');
+        document.body.append(a);a.click()
+      }finally{
+        a.remove();setTimeout(()=>{if(selectedOfflineUrls.delete(url))URL.revokeObjectURL(url)},1000)
+      }
+      n.status.textContent='Fișier verificat · '+artifact[0];
+    }else{
+      // Exact ordered canonical server shape rejects duplicate keys, aliases,
+      // non-true typed counters, extra IDs/paths and any untrusted text.
+      if(payload.text!==JSON.stringify(selectedOfflineReceipt))throw Error('HOLD');
+      selectedOfflineAttempted=true;selectedOfflineUncertain=false;selectedOfflineVerified=verify;
+      selectedOfflineShow(n,verify)
+    }
+  }catch(_){
+    if(selectedOfflineOpCurrent(op)){
+      selectedOfflineVerified=false;n.values.replaceChildren();
+      n.status.textContent=write?'UNCERTAIN · verifică manual rezultatul; nu retrimite.':'HOLD · rezultat sau fișier indisponibil.'
+    }
+  }finally{
+    body='';
+    if(selectedOfflineFlight===op){
+      if(!selectedOfflineOpCurrent(op)){selectedOfflineAbort();selectedOfflineControls()}
+      else{clearTimeout(op.timer);selectedOfflineFlight=null;selectedOfflineControls()}
+    }
+  }
+}
+if(selectedOfflinePresented){
+  $('pairing-form').hidden=true;$('pairing-status').textContent='HOLD · prezentare privată; sesiune asociată independent necesară.';
+  const n=selectedOfflineNodes();
+  if(n){
+    n.handle.oninput=()=>{n.confirm.checked=false;selectedOfflineControls()};
+    n.confirm.onchange=()=>selectedOfflineControls();
+    n.run.onclick=()=>selectedOfflineRequest('run');
+    n.verify.onclick=()=>selectedOfflineRequest('verify');
+    for(const key of Object.keys(selectedOfflineNames))n[key].onclick=()=>selectedOfflineRequest(key)
+  }
+  if(typeof MutationObserver==='function'){
+    new MutationObserver(records=>{
+      if(!selectedOfflineView)return;
+      if(records.some(r=>r.target===document.documentElement&&r.attributeName?.startsWith('data-'))||!selectedOfflineCurrent()){
+        if(!document.hidden)selectedOfflineInvalidate()
+      }
+    }).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:[
+      'data-selected-offline-fixture','data-selected-offline-project','data-selected-offline-conversation','data-selected-offline-mid',
+      'data-offline-demo','data-budget-preview-fixture','data-budget-preview-kind','data-project-mission-handoff-fixture',
+      'data-project-create-fixture','data-project-append-fixture','data-project-draft-fixture','data-project-context-fixture',
+      'data-project-goal-preflight-fixture','data-project-register-fixture','hidden','inert']})
+  }
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){selectedOfflineAbort();selectedOfflineControls('HOLD · vizualizare ascunsă. Nu retrimite.')}
+    else if(selectedOfflineView)selectedOfflineControls('Verifică manual rezultatul dacă încercarea a fost efectuată.')
+  })
+}

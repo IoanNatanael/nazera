@@ -5,7 +5,7 @@ async function downloadFile(path,name){if(offlineDemoActive())throw Error('HOLD 
 function offlineDemoActive(){return (typeof offlineView!=='undefined'&&offlineView)||document.documentElement?.dataset?.offlineDemo==='1'}
 function requireSession(){if(!token)throw Error('LOCKED · asociere necesară');return token}
 function lockSession(){
-  token=null;pairingInvalid=true;cancelObservation();
+  token=null;pairingInvalid=true;cancelObservation();if(typeof offlineIsaClear==='function')offlineIsaClear();
   if(typeof projectSessionClear==='function')projectSessionClear();
   for(const node of document.querySelectorAll('body > aside, body > main')){node.inert=true;node.hidden=true}
   $('pairing-panel').hidden=false;$('pairing-form').hidden=true;
@@ -641,6 +641,7 @@ $('emergency-stop').onclick=async()=>{
   if(stopPending||button.disabled||!confirm('Soliciți blocarea execuțiilor? Persistența și terminarea necesită confirmare.'))return
   cancelObservation()
   stopPending=button.disabled=true
+  if(typeof offlineIsaClear==='function')offlineIsaClear();
   projectCreateStopReady=false;projectCreateInvalidate();if(typeof budgetClear==='function')budgetClear();
   try{
     const r=await api('/api/security/emergency-stop',{})
@@ -1151,34 +1152,128 @@ $('projects-nav').onclick=projectEnter;
 $('project-refresh').onclick=projectReload;
 $('legacy-nav').onclick=()=>{if(token&&!offlineDemoActive())compose()};
 
+// NZ466: browser-local synthetic reference only. No server artifact or generic export.
+let offlineIsaView=null;
+const offlineIsaCsv='# SYNTHETIC_ISA_REFERENCE; dry standard atmosphere; no measurements; T0=288.15 K; p0=101325 Pa; lapse=0.0065 K/m; g=9.80665 m/s^2; R=287.05287 J/(kg K)\r\n'+
+  'altitude_m,density_kg_m3\r\n0,1.2250\r\n1000,1.1116\r\n2000,1.0065\r\n';
+function offlineIsaCurrent(v){
+  return !!v&&v===offlineIsaView&&identity.offlineDemo==='1'&&offlineDemoActive()&&!projectMode&&
+    identity.projectCreateFixture!=='1'&&identity.projectAppendFixture!=='1'&&identity.budgetPreviewFixture!=='1'&&
+    !!token&&token===v.session&&!pairingInvalid&&document.querySelector('body > main')===v.main&&
+    !v.main.hidden&&!v.main.inert&&v.main.isConnected===true&&v.button.parentNode===v.main&&
+    v.result.parentNode===v.main&&v.save.parentNode===v.main&&$('emergency-stop')===v.stop
+}
+function offlineIsaReady(v){
+  return offlineIsaCurrent(v)&&!!v.stop&&!v.stop.disabled&&!stopPending&&projectCreateStopReady===true
+}
+function offlineIsaRelease(v,expected=v.url){
+  if(v.url===null||v.url!==expected)return;
+  clearTimeout(v.revokeTimer);
+  const url=v.url;v.url=null;
+  try{URL.revokeObjectURL(url)}catch{}
+}
+function offlineIsaClear(){
+  const v=offlineIsaView;if(!v)return;
+  offlineIsaView=null;
+  if(v.flight){v.flight.abort();v.flight=null}
+  offlineIsaRelease(v);
+  if(v.save.parentNode===v.main&&v.main.isConnected===true){v.save.hidden=true;v.save.disabled=true}
+}
+async function offlineIsaDownload(v,event){
+  if(event?.isTrusted!==true||!offlineIsaReady(v)||!v.calculated||v.save.hidden||v.save.disabled||v.flight)return;
+  if(typeof Blob!=='function'||typeof URL==='undefined'||typeof URL.createObjectURL!=='function'||typeof URL.revokeObjectURL!=='function'||
+    typeof performance==='undefined'||typeof performance.now!=='function'){offlineIsaClear();return}
+  const link=document.createElement('a');
+  if(typeof link.download!=='string'){offlineIsaClear();return}
+  offlineIsaRelease(v);
+  const controller=v.flight=new AbortController();
+  const expires=performance.now()+3000;
+  const current=()=>offlineIsaReady(v)&&v.flight===controller&&!controller.signal.aborted&&performance.now()<expires;
+  v.save.disabled=true;
+  const deadline=setTimeout(()=>{if(v===offlineIsaView&&v.flight===controller)offlineIsaClear()},3000);
+  let reader=null,initiated=false;
+  try{
+    const r=await fetch('/api/security/status',{signal:controller.signal,cache:'no-store',redirect:'error',
+      headers:{'X-Studio-Token':v.session}});
+    if(!current())return;
+    if(r.status===403){checkSessionResponse(r,null,v.session);return}
+    if(r.status!==200||!r.ok||!r.body)throw Error('HOLD');
+    // Actual authority.status() positive shape: stopped, pending, available.
+    // Bound the bytes before decoding; exact positive wire shape also rejects
+    // duplicate keys, unknowns, nonzero pending work and STOP_REQUESTED.
+    reader=r.body.getReader();
+    let raw='',size=0;
+    for(;;){
+      const part=await reader.read();
+      if(!current())return;
+      if(part.done)break;
+      if(!(part.value instanceof Uint8Array)||!part.value.length||(size+=part.value.length)>256)throw Error('HOLD');
+      for(const byte of part.value){if(byte>127)throw Error('HOLD');raw+=String.fromCharCode(byte)}
+    }
+    if(!/^\{\s*"stopped"\s*:\s*false\s*,\s*"pending"\s*:\s*0\s*,\s*"available"\s*:\s*true\s*\}$/.test(raw)||!current())throw Error('HOLD');
+    const blob=new Blob([offlineIsaCsv],{type:'text/csv;charset=utf-8'});
+    if(blob.size!==offlineIsaCsv.length||blob.size>256||!current())throw Error('HOLD');
+    v.url=URL.createObjectURL(blob);
+    if(typeof v.url!=='string'||!v.url.startsWith('blob:')||!current())throw Error('HOLD');
+    link.href=v.url;link.download='isa-synthetic-reference.csv';
+    document.body.append(link);
+    if(!current())throw Error('HOLD');
+    link.click();initiated=true;
+    const downloadedUrl=v.url;v.revokeTimer=setTimeout(()=>offlineIsaRelease(v,downloadedUrl),1000);
+  }catch{}finally{
+    clearTimeout(deadline);
+    if(!initiated)controller.abort();
+    if(reader){try{Promise.resolve(reader.cancel()).catch(()=>{})}catch{}try{reader.releaseLock()}catch{}}
+    if(link.parentNode)link.remove();
+    if(v===offlineIsaView&&v.flight===controller){
+      v.flight=null;
+      if(initiated&&offlineIsaReady(v))v.save.disabled=false;
+      else offlineIsaClear();
+    }else if(!initiated)offlineIsaRelease(v)
+  }
+}
 function showOfflineDemo(){
+  offlineIsaClear();
   offlineView=true;projectSessionClear();
   selected=null;activeMission=null;configMission=null;manualTask=null;editingTask=null;
   agentSelected=null;agentCurrent=null;
   document.body?.classList?.toggle('project-workspace',false);
   for(const node of document.querySelectorAll('body > aside')){node.hidden=true;node.inert=true}
   const main=document.querySelector('body > main');
-  const button=document.createElement('button'), result=document.createElement('pre');
+  const button=document.createElement('button'), result=document.createElement('pre'), save=document.createElement('button');
+  save.type='button';save.textContent='Salvează referința ISA (CSV, sintetic)';save.hidden=true;save.disabled=true;
+  const view=offlineIsaView={main,button,result,save,stop:$('emergency-stop'),session:token,calculated:false,flight:null,url:null};
+  save.onclick=event=>offlineIsaDownload(view,event);
   const priorHold=projectCreateLockWarning?'HOLD · operație fixture anterioară neconfirmată. Verifică manual datele inițiale; nu retrimite.':'';
   const demoText=text=>[priorHold,text].filter(Boolean).join('\n');
   result.textContent=priorHold;
   button.textContent='Demo ISA · Restricted · Learning OFF · Free-only';
+  const calculationCurrent=()=>view===offlineIsaView&&token===view.session&&!!token&&!pairingInvalid&&
+    document.querySelector('body > main')===main&&!main.hidden&&!main.inert&&
+    Array.from(main.children).includes(button)&&Array.from(main.children).includes(result);
   button.onclick=async()=>{
+    if(!calculationCurrent())return;
     button.disabled=true;
     result.textContent=demoText('Verificare autoritate');
     try{
       const state=await api('/api/security/status');
+      if(!calculationCurrent())return;
       if(state.available!==true||state.stopped!==false||stopPending||$('emergency-stop').disabled)
         throw Error('STOP');
+      const densities=[];
       const rows=[0,1000,2000].map(h=>{
         const t=288.15-0.0065*h;
         const p=101325*(t/288.15)**(9.80665/(287.05287*0.0065));
-        return h+' m · '+(p/(287.05287*t)).toFixed(4)+' kg/m³';
+        const density=(p/(287.05287*t)).toFixed(4);densities.push(density);
+        return h+' m · '+density+' kg/m³';
       });
       result.textContent=demoText(['ISA sintetic · fără măsurători',...rows].join('\n'));
-    }catch{result.textContent=demoText('Demo blocat')}
+      if(offlineIsaReady(view)&&densities.join(',')==='1.2250,1.1116,1.0065'){
+        view.calculated=true;save.hidden=false;save.disabled=false
+      }
+    }catch{if(calculationCurrent())result.textContent=demoText('Demo blocat')}
   };
-  main.replaceChildren(main.querySelector('header'),button,result);
+  main.replaceChildren(main.querySelector('header'),button,result,save);
   main.inert=false;main.hidden=false;
 }
 
@@ -1205,5 +1300,5 @@ $('pairing-form').onsubmit=async ev=>{
     $('pairing-status').textContent='Asociere nereușită sau răspuns pierdut. Cere manual un cod nou în consolă.';
   }finally{code='';pairingBusy=false;button.disabled=false}
 };
-window.addEventListener('pagehide',()=>{token=null;pairingInvalid=true;cancelObservation();if(typeof projectSessionClear==='function')projectSessionClear()});
+window.addEventListener('pagehide',()=>{token=null;pairingInvalid=true;cancelObservation();if(typeof offlineIsaClear==='function')offlineIsaClear();if(typeof projectSessionClear==='function')projectSessionClear()});
 window.addEventListener('pageshow',event=>{if(event.persisted)lockSession()});

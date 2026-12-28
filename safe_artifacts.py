@@ -33,7 +33,7 @@ class ResultCapture:
         if getattr(self,'_selected_run',None) is not None:
             from project_mission_execution import _capture_check
             _capture_check(self._selected_run)
-            if role!='diagnostic':raise ValueError('Selected role denied')
+            if role!=('evidence' if self._selected_run.phase=='dispatched2' else 'diagnostic'):raise ValueError('Selected role denied')
         if not self.closed or self.invalid or not self.execution or self._identity()!=self.folder_identity:
             raise ValueError('Result capture unconfirmed')
         names=list_files(self.root,self.prefix,maximum=40,strict=True)
@@ -525,9 +525,9 @@ def write_snapshot(root,name,raw,*,exclusive=False,limit=MAX_TEXT):
         selected=getattr(result_capture,'_selected_run',None)
         if selected is not None:
             from project_mission_execution import _capture_write
-            if published!=result_capture.root/result_capture.prefix/'action.json':
-                result_capture.invalid=True;raise ValueError('Selected write outside fixed descriptor')
-            _capture_write(selected,result_capture.root,published.relative_to(result_capture.root).as_posix(),raw)
+            try:_capture_write(selected,result_capture.root,published.relative_to(result_capture.root).as_posix(),raw)
+            except Exception:
+                result_capture.invalid=True;raise
         if published.is_relative_to(result_capture.root/result_capture.prefix):
             capture_path=published.relative_to(result_capture.root).as_posix()
             if capture_path in result_capture.entries or len(result_capture.entries)>=40 or len(raw)>16*1024*1024:

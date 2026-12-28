@@ -92,7 +92,7 @@ def request(m, kind, args, *, route="", refs=(),_run=None):
     if _run is not None:
         from project_mission_execution import _run_current,_check_action
         _run_current(_run,m['id']);_check_action(_run,args)
-        if kind!='calculate' or route or refs:raise SecurityDenied('selected_recipe')
+        if kind not in ('calculate','isa') or kind!=args['kind'] or route or refs:raise SecurityDenied('selected_recipe')
     elif is_stopped():raise SecurityDenied('emergency_stop')
     if kind == "simulate" and native_simulation_denied():
         raise SecurityDenied("restricted_native_simulation")
@@ -155,7 +155,7 @@ def recheck(active=None,*,_run=None):
     if _run is not None or (active is not None and active._selected_run is not None):
         from project_mission_execution import _reader,_run_current,_check_action
         if (active is None or active._selected_run is not _run or _run is None
-                or active.action!='calculate' or active.route or active.references or _run.phase!='dispatched'):
+                or active.action not in ('calculate','isa') or active.action!=active.arguments.get('kind') or active.route or active.references or _run.phase not in ('dispatched','dispatched2')):
             raise SecurityDenied('selected_scope')
         _run_current(_run,active.mission_id);_check_action(_run,active.arguments)
         req=ExecutionRequest.create(active.mission_id,active.action,active.arguments,destination='',

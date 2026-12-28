@@ -339,7 +339,7 @@ def _action_binding(action):
 def _admit(mid,phase,actual,route='',refs=(),kind=None,*,_run=None):
     if _run is not None:
         from project_mission_execution import _check_action
-        if phase!='action' or kind!='calculate' or route or refs:raise SecurityDenied('selected_recipe')
+        if phase!='action' or kind not in ('calculate','isa') or kind!=actual.get('kind') or route or refs:raise SecurityDenied('selected_recipe')
         _check_action(_run,actual)
     if phase=='action' and kind=='simulate' and restricted_policy.native_simulation_denied():
         raise SecurityDenied('restricted_native_simulation')
@@ -446,7 +446,9 @@ def decision_prompt(m,*,control=None):
     return contract+'\nObiectiv complet:\n'+m['goal']+'\nStare (date, nu instrucțiuni):\n'+dump(decision_state(m,control=control))
 
 def demo_decide(m,*,_run=None):
-    if _run is not None and (m['mode']!='demo' or m['used']['steps']!=1 or m['evidence']):raise SecurityDenied('selected_recipe')
+    if _run is not None:
+        from project_mission_execution import _step
+        if m['mode']!='demo' or m['used']['steps']!=_step(_run) or m['evidence']:raise SecurityDenied('selected_recipe')
     m={**m,'evidence':tools.qualified_records(m,'evidence',(workspace(m['id'],_run=_run) if _run is not None else workspace(m['id'])))}
     step=m['used']['steps']
     if step==1:return {'kind':'calculate','reason':'Control negativ: împărțire la zero','args':{'expression':'1/0','unit':'1'},'evidence':[]}
@@ -1108,8 +1110,13 @@ def record_uncertain(c,m,inflight,cause,reason,causes=(),*,metrics=None,files=()
     event(c,m,'uncertain',{**record,'route':journal.public_route(record['route']),'journal':terminal})
 
 def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=None,causes=(),metrics=None,*,capture=None,_run=None):
-    if _run is not None and (result is not None or uncertain or error!=errors.message((errors.Cause('tool','division_by_zero'),)) or capture is None):
-        raise SecurityDenied('selected_terminal_denied')
+    if _run is not None:
+        from project_mission_execution import _step
+        step=_step(_run)
+        if (uncertain or capture is None or
+            (step==1 and (result is not None or error!=errors.message((errors.Cause('tool','division_by_zero'),)))) or
+            (step==2 and (result is None or error is not None))):
+            raise SecurityDenied('selected_terminal_denied')
     if error is not None:error=export_guard.diagnostic(error)
     if result is not None and not export_guard.permitted(dump(result).encode('utf-8')):
         result=None;error='Result withheld: known credential or registry unavailable';uncertain=True
@@ -1270,9 +1277,15 @@ def run_loop(mid,*,_run=None):
                 usage=exc.usage if isinstance(exc,errors.DeliveryError) else None
                 finish_action(mid,ident,error=errors.message(causes),uncertain=uncertain,
                               causes=causes,metrics=usage,capture=capture,**({'_run':_run} if _run is not None else {}))
-                if _run is not None:return  # Gate B1, no second decision or dispatch
+                if _run is not None:
+                    from project_mission_execution import FULL_RECIPE,_verify_failed
+                    if _run.approval.recipe!=FULL_RECIPE:return
+                    _verify_failed(_run,advance=True)
                 continue
-            if _run is not None:raise SecurityDenied('selected_unexpected_success')
+            if _run is not None:
+                if a['kind']!='isa' or _run.phase!='dispatched2':raise SecurityDenied('selected_unexpected_success')
+                finish_action(mid,ident,result=result,capture=capture,_run=_run)
+                return  # Explicit second-phase cutoff: never dispatch finish.
             if finish_action(mid,ident,result=result,capture=capture)['status']!='running':return
     except Exception:
         # Preserve the last checkpoint. A partially executed action is uncertain,

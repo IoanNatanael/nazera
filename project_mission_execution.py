@@ -1,5 +1,5 @@
-"""Private Gate A only: independently authorized preparation -> actual claim.
-No dispatch, loop, thread, resume, public START, result or download capability.
+"""Private claim and separately approved bounded selected offline recipe.
+No public START, resume, arbitrary result or download capability.
 """
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, replace
@@ -200,6 +200,8 @@ class RunApproval:
     expires_ns: int
     recipe: str='CALCULATE_FAILURE_ONLY'
 
+FULL_RECIPE='CALCULATE_ISA_FINISH'  # bounded here through ISA; finish is HOLD
+
 @dataclass(frozen=True,slots=True)
 class RunSpent:
     approval: RunApproval
@@ -224,26 +226,42 @@ class _Run:
     action: str|None=None
     folder_identity: tuple|None=None
     steps_identity: tuple|None=None
+    prior: tuple|None=None
 
     @property
     def mid(self):return self.approval.binding.approval.claim.mission_id
 
 def _run_approval(owner,a):
     if (not isinstance(owner,RunOwner) or type(a) is not RunApproval or type(a.binding) is not Binding
-            or a.recipe!='CALCULATE_FAILURE_ONLY' or not mh.hexvalue(a.consent_id,32)
+            or type(a.recipe) is not str or a.recipe not in ('CALCULATE_FAILURE_ONLY',FULL_RECIPE) or not mh.hexvalue(a.consent_id,32)
             or type(a.expires_ns) is not int or not time.monotonic_ns()<a.expires_ns<=time.monotonic_ns()+300_000_000_000
             or owner.approved_run() is not a):_deny()
     observed=owner.observe_run()
     if type(observed) is not RunApproval or observed is a or observed!=a or observed.binding is not a.binding:_deny()
     b=a.binding; c=b.approval.claim
     if a.consent_id in (c.mission_id,c.approval_id,b.approval.consent_id):_deny()
-    return _current(b)
+    st=_current(b)
+    if a.consent_id==st._lease.integrity._handoff_source:_deny()
+    return st
 
 def _run_current(run,mid=None):
     if type(run) is not _Run or _RUNS.get(run.pin) is not run or (mid is not None and mid!=run.mid):_deny()
     st=_run_approval(run.owner,run.approval)
     if st._lease.integrity is not run.pin or run.pin.metadata_stop_observed():_deny()
     return st
+
+def _inventory(root,sub,names):
+    import os
+    import safe_artifacts as safe
+    with safe._directory(root,sub) as (_,fd):
+        if fd is None:_deny()
+        # At most the expected tiny catalogue plus one sentinel entry.
+        with os.scandir(fd) as entries:
+            seen=set()
+            for item in entries:
+                if item.name not in names or item.name in seen:_deny()
+                seen.add(item.name)
+        if seen!=names:_deny()
 
 def _run_root(run,mid=None):
     st=_run_current(run,mid);a=run.approval.binding.approval
@@ -253,6 +271,14 @@ def _run_root(run,mid=None):
             import safe_artifacts as safe
             if (safe.result_folder_identity(folder,'steps/'+run.action)!=run.folder_identity
                     or safe.result_folder_identity(folder,'steps')!=run.steps_identity):_deny()
+        if run.prior is not None:
+            import safe_artifacts as safe
+            prior_id,identity,entry,raw=run.prior
+            _inventory(folder,('steps',prior_id),{'action.json'})
+            if (safe.result_folder_identity(folder,'steps')!=run.steps_identity
+                    or safe.result_folder_identity(folder,'steps/'+prior_id)!=identity
+                    or safe.read_snapshot(folder,entry['path'],65536,digest=entry['sha256'],
+                        size=entry['size'],identity=(entry['dev'],entry['ino']))!=raw):_deny()
         return folder
 
 def _run_state(run,st,db):
@@ -267,7 +293,10 @@ def _run_state(run,st,db):
 def _run_connect(run,path,component,pin):
     st=_run_current(run)
     pairs=dict(zip(schema.PHASES,('claimed','decision','action','dispatched')))
-    if pin is not run.pin or path!=st._lease.db or pairs.get(component)!=run.phase:_deny()
+    if run.approval.recipe==FULL_RECIPE and run.prior is not None:
+        pairs={key:(value,second) for key,value,second in zip(schema.PHASES,pairs.values(),('failed','decision2','action2','dispatched2'))}
+    else:pairs={k:(v,) for k,v in pairs.items()}
+    if pin is not run.pin or path!=st._lease.db or run.phase not in pairs.get(component,()):_deny()
     if host._anchor_bytes(path)!=run.anchor:_deny()
 
 def _phase_fence(db,run):
@@ -322,37 +351,63 @@ def _reader(run):
     _run_current(run)
     if host._anchor_bytes(st._lease.db)!=run.anchor:_deny()
 
+def _step(run):
+    if run.phase in ('decision','action','dispatched'):return 1
+    if (run.approval.recipe==FULL_RECIPE and run.prior is not None
+            and run.phase in ('decision2','action2','dispatched2')):return 2
+    _deny()
+
 def _check_action(run,action):
     _run_current(run)
-    if action!=schema.action() or type(action) is not dict:_deny()
+    from autonomous_ready import dump
+    if type(action) is not dict or dump(action)!=dump(schema.action(_step(run))):_deny()
 
 def _capture_begin(run,root,mid,action):
-    if run.phase!='action' or run.action is not None or not mh.hexvalue(action,32) or _run_root(run,mid)!=root:_deny()
+    if run.phase not in ('action','action2') or run.action is not None or not mh.hexvalue(action,32) or _run_root(run,mid)!=root:_deny()
     with _reader(run) as db:
         import json
         m=json.loads(db.execute('SELECT payload FROM agent_missions WHERE id=?',(mid,)).fetchone()[0])
         if m['inflight']['id']!=action:_deny()
-    if (root/'steps').exists() or (root/'steps').is_symlink():_deny()
+    if run.phase=='action':
+        if (root/'steps').exists() or (root/'steps').is_symlink():_deny()
+    else:
+        import safe_artifacts as safe
+        if run.prior is None:_deny()
+        _inventory(root,('steps',),{run.prior[0]})
+        if (run.approval.recipe!=FULL_RECIPE
+                or safe.result_folder_identity(root,'steps')!=run.steps_identity
+                or set(safe.list_files(root,'steps',maximum=5,strict=True))!={run.prior[2]['path']}
+                or (root/'steps'/action).exists()):_deny()
     run.action=action
 
 def _capture_ready(run,root,identity):
     if _run_root(run)!=root or run.folder_identity is not None:_deny()
     import safe_artifacts as safe
-    run.steps_identity=safe.result_folder_identity(root,'steps')
+    identity_steps=safe.result_folder_identity(root,'steps')
+    if run.steps_identity is not None and run.steps_identity!=identity_steps:_deny()
+    run.steps_identity=identity_steps
     run.folder_identity=identity
     _run_root(run)
 
 def _capture_write(run,root,path,raw):
     from experience_journal import action_summary
     from autonomous_ready import dump
-    if (run.phase!='action' or _run_root(run)!=root or path!='steps/'+run.action+'/action.json'
-            or raw!=dump(action_summary(schema.action())).encode('utf-8')):_deny()
+    if _run_root(run)!=root or type(raw) is not bytes or not 0<len(raw)<=65536:_deny()
+    prefix='steps/'+run.action+'/'
+    if path==prefix+'action.json':
+        if run.phase not in ('action','action2') or raw!=dump(action_summary(schema.action(_step(run)))).encode('utf-8'):_deny()
+    elif run.phase=='dispatched2' and run.approval.recipe==FULL_RECIPE and path in {
+            prefix+'parameters.json',prefix+'wind.csv',prefix+'result.txt'}:
+        import execution_authority as authority,hashlib
+        if (len(raw),hashlib.sha256(raw).hexdigest())!=schema.ISA_FILES[path[len(prefix):]]:_deny()
+        authority.recheck(_run=run)
+    else:_deny()
 
 def _capture_check(run):
     _run_root(run)
-    if run.folder_identity is None:_deny()
+    if run.folder_identity is None or host._anchor_bytes(_run_current(run)._lease.db)!=run.anchor:_deny()
 
-def _verify_failed(run):
+def _verify_failed(run,*,advance=False):
     from security_control import SecurityControl
     import autonomous_engine as ae
     import autonomous_tools as tools
@@ -372,10 +427,41 @@ def _verify_failed(run):
         if raw!=snapshots[entry['path']]:_deny()
     _capture_check(run)
     if host._anchor_bytes(_run_current(run)._lease.db)!=run.anchor:_deny()
+    if advance:
+        if run.approval.recipe!=FULL_RECIPE or run.prior is not None:_deny()
+        run.prior=(run.action,run.folder_identity,receipt['files'][0],snapshots[receipt['files'][0]['path']])
+        run.action=None;run.folder_identity=None
+        _run_root(run)
     return Receipt('CALCULATOR_FAILED_VERIFIED','HOLD_NO_LATER_DISPATCH',mission_id=run.mid)
 
+def _verify_isa(run):
+    from security_control import SecurityControl
+    import autonomous_engine as ae
+    import autonomous_tools as tools
+    import safe_artifacts as safe
+    if run.phase!='isa_done' or run.approval.recipe!=FULL_RECIPE or run.prior is None:_deny()
+    def inventory():
+        root=_run_root(run)
+        _inventory(root,('steps',),{run.prior[0],run.action})
+        _inventory(root,('steps',run.action),{'action.json','parameters.json','wind.csv','result.txt'})
+    inventory()
+    with _reader(run) as db:
+        m=ae.load(db,run.mid);record=m['evidence'][0]
+        control=SecurityControl.in_transaction(db)
+        root=_run_root(run)
+        snapshots=tools.verified_record(m,record,'evidence',root,control=control,_run=run)
+        receipt=control.result_receipt(run.mid,record['execution_id'],record['id'],'evidence')
+        if set(snapshots)!={'steps/'+run.action+'/'+n for n in ('action.json','parameters.json','wind.csv','result.txt')}:_deny()
+    for entry in receipt['files']:
+        raw=safe.read_snapshot(_run_root(run),entry['path'],65536,digest=entry['sha256'],
+                               size=entry['size'],identity=(entry['dev'],entry['ino']))
+        if raw!=snapshots[entry['path']]:_deny()
+    inventory();_capture_check(run)
+    if host._anchor_bytes(_run_current(run)._lease.db)!=run.anchor:_deny()
+    return Receipt('ISA_EVIDENCE_VERIFIED','HOLD_NO_FINISH_DISPATCH',mission_id=run.mid)
+
 def run_selected(owner,approval):
-    """First phase only. Missing/uncertain result is never a replay ticket."""
+    """Fixed recipe cutoff; missing/uncertain result is never a replay ticket."""
     attempted=False;run=None
     try:
         st=_run_approval(owner,approval);pin=st._lease.integrity
@@ -396,7 +482,7 @@ def run_selected(owner,approval):
         with _LOCK:_RUNS[pin]=run
         import autonomous_engine as ae
         ae.run_loop(run.mid,_run=run)
-        return _verify_failed(run)
+        return _verify_isa(run) if approval.recipe==FULL_RECIPE else _verify_failed(run)
     except Exception:
         return UNCERTAIN if attempted else HOLD
     finally:

@@ -242,6 +242,10 @@ class _FixtureStore(Store):
                 self._lease.integrity.metadata_policy==host.PROJECT_MISSION_HANDOFF_V1):
             from project_mission_handoff_schema import CATALOG
             full=_FULL | CATALOG
+        elif (self._lease.integrity is not None and
+                self._lease.integrity.metadata_policy==host.PROJECT_MISSION_DEMO_EXECUTION_V1):
+            from project_mission_execution_schema import FULL
+            full=FULL
         rows = db.execute("SELECT type,name,tbl_name,sql FROM main.sqlite_schema").fetchmany(len(full)+1)
         catalog = frozenset(rows)
         require(len(rows) == len(catalog) and

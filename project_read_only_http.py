@@ -51,7 +51,7 @@ def _checked_store(binding):
     if (type(lease) is not expected_lease or type(pin) is not host.FixturePin
             or lease.integrity is not pin or type(pin.mode) is not int
             or pin.mode != 2 or not (pin.metadata_policy == host.PROJECT_METADATA_BOUNDS_V1
-                or (type(store) is ProtectedFixtureStore and pin.metadata_policy == host.PROJECT_MISSION_HANDOFF_V1))
+                or (type(store) is ProtectedFixtureStore and pin.metadata_policy in host._HANDOFF_POLICIES))
             or pin._failed):
         raise ScopeError("HOLD_DENIED")
     # Independent existing owner and actual registered bounded fixture pin.
@@ -137,6 +137,8 @@ def fixture_get(route, binding):
         if binding is None:
             return 403, _encoded({"error": "HOLD_DENIED"})
         store = _checked_store(binding)
+        if binding.pin.metadata_policy==host.PROJECT_MISSION_DEMO_EXECUTION_V1:
+            raise ScopeError("HOLD_DENIED")
         parts = route.parts
         if len(parts) == 2:
             value = {"projects": [_project(v) for v in store.list_projects()]}

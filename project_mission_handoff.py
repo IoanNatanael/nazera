@@ -21,10 +21,26 @@ from project_scope import RootProof, ScopeError, _anchor
 # server loses attributes. Weak references retain no server beyond its life.
 _SERVERS=weakref.WeakSet()
 _SERVERS_LOCK=threading.Lock()
+_EXECUTION_SERVERS=weakref.WeakSet()
 _ATTR='_project_mission_handoff_fixture'
+
+def execution_isolated(server):
+    if server is None:return False
+    read=getattr(server,'_project_read_only_fixture',None)
+    pin=getattr(read,'pin',None)
+    with _SERVERS_LOCK:
+        try:seen=server in _EXECUTION_SERVERS
+        except TypeError:seen=False
+        yes=(seen or hasattr(server,'_project_mission_execution_fixture')
+             or (type(pin) is host.FixturePin and pin.metadata_policy==host.PROJECT_MISSION_DEMO_EXECUTION_V1))
+        if yes:
+            try:_EXECUTION_SERVERS.add(server)
+            except TypeError:pass
+        return yes
 
 def isolated_server(server):
     if server is None:return False
+    if execution_isolated(server):return True
     read=getattr(server,'_project_read_only_fixture',None)
     pin=getattr(read,'pin',None)
     with _SERVERS_LOCK:
@@ -99,6 +115,10 @@ class Binding:
     approval: Approval | None
 
 @dataclass(frozen=True,slots=True)
+class _DemoBinding(Binding):
+    """Private new-policy preparation only, no old HTTP marker/route."""
+
+@dataclass(frozen=True,slots=True)
 class Receipt:
     status: str
     execution: str='HOLD_NOT_STARTED'
@@ -128,12 +148,21 @@ HOLD=Hold()
 def bind(owner,goal_binding,approval=None):
     """One explicit binding per owner; None is a read-only binding."""
     if not isinstance(owner,Owner) or type(goal_binding) is not goal.GoalBinding:_deny()
-    b=Binding(owner,goal_binding,approval)
+    return _bind(owner,goal_binding,approval,Binding)
+
+def _bind_demo(owner,goal_binding,approval):
+    if not isinstance(owner,Owner) or type(goal_binding) is not goal.GoalBinding:_deny()
+    return _bind(owner,goal_binding,approval,_DemoBinding)
+
+def _bind(owner,goal_binding,approval,cls):
+    b=cls(owner,goal_binding,approval)
     with owner._lock:
         if owner._binding is not None:_deny()
         server=goal_binding.approval.server
         # Sticky classification is recorded even if subsequent approval fails.
-        with _SERVERS_LOCK:_SERVERS.add(server)
+        with _SERVERS_LOCK:
+            _SERVERS.add(server)
+            if cls is _DemoBinding:_EXECUTION_SERVERS.add(server)
         if hasattr(server,_ATTR):_deny()
         _common(b,bound=False)
         if approval is not None:_approval(b,approval,bound=False)
@@ -148,10 +177,11 @@ def _session(owner,approved):
             or type(s.token) is not str or not s.token or not s.token.isascii() or len(s.token)>128):_deny()
 
 def _common(b,*,bound=True):
-    if type(b) is not Binding or not isinstance(b.owner,Owner) or type(b.goal) is not goal.GoalBinding:_deny()
+    if type(b) not in (Binding,_DemoBinding) or not isinstance(b.owner,Owner) or type(b.goal) is not goal.GoalBinding:_deny()
     a=b.goal.approval
     if bound and (b.owner._binding is not b or getattr(a.server,_ATTR,None) is not b):_deny()
-    if (a.read.pin.metadata_policy!=host.PROJECT_MISSION_HANDOFF_V1 or
+    policy=host.PROJECT_MISSION_DEMO_EXECUTION_V1 if type(b) is _DemoBinding else host.PROJECT_MISSION_HANDOFF_V1
+    if (a.read.pin.metadata_policy!=policy or
             a.selection.category!='ENGINEERING' or a.selection.draft_sha256!=mh.digest(ready.DEMO_GOAL)
             or os.name!='posix'):_deny()
     return goal._current(b.goal,a.selection,'P')
@@ -410,6 +440,7 @@ def verify_current_ready(binding,approval,permit,mid):
 def project_allowed(server,token):
     """Existing P routes only; classification alone never grants access."""
     try:
+        if execution_isolated(server):return False
         b=getattr(server,_ATTR,None)
         _common(b)
         s=b.owner.observe_session()

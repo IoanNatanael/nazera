@@ -231,6 +231,8 @@ def _handoff_project_allowed(server):
     return project_allowed(server,_session_token)
 
 def render_index(server=None):
+    from project_mission_handoff import execution_isolated
+    if execution_isolated(server):raise RuntimeError('Private claim-only fixture')
     page = (e.ROOT / 'static/index.html').read_text(encoding='utf-8')
     if OFFLINE_DEMO:
         if page.count('<html ') != 1:raise RuntimeError('Offline UI unavailable')
@@ -931,6 +933,8 @@ class Handler(BaseHTTPRequestHandler):
             route=self.validated_route();self.guard();path=route.path;parts=list(route.parts)
             if route.private and not _valid_token(_header_token(self.headers)):return self.respond(403,{'error':'Token invalid'})
             server=getattr(self,'server',None)
+            from project_mission_handoff import execution_isolated
+            if execution_isolated(server):return self.respond(403,{'error':'HOLD_DENIED'})
             handoff=_handoff_session(server)
             if path=='/': return self.respond(200,render_index(server),'text/html; charset=utf-8')
             if path in STATIC:return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),STATIC[path])
@@ -1155,6 +1159,8 @@ class Handler(BaseHTTPRequestHandler):
             if not _valid_token(_header_token(self.headers)): return self.respond(403,{'error':'Token invalid'})
             # Canonical pairing and STOP are handled before ordinary dispatch.
             server=getattr(self,'server',None)
+            from project_mission_handoff import execution_isolated
+            if execution_isolated(server):return self.respond(403,{'error':'HOLD_DENIED'})
             if (len(route.parts)==6 and route.parts[:2]==('api','projects')
                     and route.parts[3]=='conversations' and route.parts[5]=='mission-preparation'):
                 return self._mission_preparation_request(route,write=True)

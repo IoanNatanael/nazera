@@ -481,7 +481,9 @@ class FixtureIdentity:
 
 PROJECT_METADATA_BOUNDS_V1 = 'PROJECT_METADATA_BOUNDS_V1'
 PROJECT_MISSION_HANDOFF_V1 = 'PROJECT_MISSION_HANDOFF_V1'
-_PROJECT_POLICIES = (PROJECT_METADATA_BOUNDS_V1,PROJECT_MISSION_HANDOFF_V1)
+PROJECT_MISSION_DEMO_EXECUTION_V1 = 'PROJECT_MISSION_DEMO_EXECUTION_V1'
+_HANDOFF_POLICIES = (PROJECT_MISSION_HANDOFF_V1,PROJECT_MISSION_DEMO_EXECUTION_V1)
+_PROJECT_POLICIES = (PROJECT_METADATA_BOUNDS_V1,*_HANDOFF_POLICIES)
 _BOUNDS_TEXT_CAP = 4194304
 _BOUNDS_STREAM_CAP = 4812154
 _BOUNDS_CONVERSATIONS = 16
@@ -542,7 +544,7 @@ class FixturePin:
         self._failed = False
         self._enable_spent = False
         self._enable_lock = threading.Lock()
-        if identity.metadata_policy==PROJECT_MISSION_HANDOFF_V1 and stop_latch is None:raise deny()
+        if identity.metadata_policy in _HANDOFF_POLICIES and stop_latch is None:raise deny()
         self._handoff_source=None
         if identity.metadata_policy in _PROJECT_POLICIES:
             import profile_guard
@@ -559,10 +561,26 @@ class FixturePin:
                 if raw is None or type(_decode_anchor(raw)) is not str:raise deny()
                 with read_transaction(path,timeout=.1) as read:
                     if read._before!=_decode_anchor(raw) or _continuation_schema(read):raise deny()
-                    if identity.metadata_policy==PROJECT_MISSION_HANDOFF_V1:
+                    if identity.metadata_policy in _HANDOFF_POLICIES:
                         from project_native_transaction_owner import _CLASSIC
                         from project_mission_handoff_schema import empty_ledger
-                        _catalog(read,_CLASSIC);empty_ledger(read)
+                        if identity.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1:
+                            # Only a private POSIX disposable host can select this
+                            # policy, never a native or ambient workspace.
+                            import stat
+                            if os.name!='posix' or os.geteuid()==0:raise deny()
+                            profile,workspace=Path(identity.profile),Path(identity.workspace)
+                            if workspace!=profile/'workspace' or path!=workspace/'studio.sqlite':raise deny()
+                            for obj,expected,directory in ((profile,identity.profile_identity,True),
+                                    (workspace,identity.workspace_identity,True),(path,identity.database_identity,False)):
+                                info=obj.lstat()
+                                if (obj.resolve(strict=True)!=obj or info.st_uid!=os.geteuid()
+                                        or info.st_mode&0o077 or (info.st_dev,info.st_ino,info.st_uid)!=expected
+                                        or not (stat.S_ISDIR(info.st_mode) if directory else
+                                                stat.S_ISREG(info.st_mode) and info.st_nlink==1)):raise deny()
+                            from project_mission_execution_schema import bootstrap_check
+                            bootstrap_check(read)
+                        else:_catalog(read,_CLASSIC);empty_ledger(read)
                 with profile_guard._LOCK:
                     if str(path) in _BOUNDED_FIXTURES or path.name!='studio.sqlite':raise deny()
                     fresh=observe()
@@ -585,6 +603,9 @@ class FixturePin:
     def metadata_stop_observed(self):
         # Optional already-owned in-memory fixture latch, not a new STOP
         # dependency. No marker IO or lock, no reset, never used by ledger.
+        if (self.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
+                and __import__('stop_signal').requested(Path(self.identity.workspace))):
+            self._stop_seen=True
         if self._stop_latch is not None and self._stop_latch.is_set():
             self._stop_seen=True
         return self._stop_seen
@@ -686,9 +707,12 @@ def _metadata_parts(db):
         pin=getattr(db,'_fixture',None)
         _require_policy_owner(db.host_path,pin)
         bounded=pin is not None and pin.metadata_policy in _PROJECT_POLICIES
-        handoff=pin is not None and pin.metadata_policy==PROJECT_MISSION_HANDOFF_V1
+        handoff=pin is not None and pin.metadata_policy in _HANDOFF_POLICIES
         if handoff:
             import project_mission_handoff_schema as mh
+        demo=handoff and pin.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
+        if demo:
+            import project_mission_execution_schema as ex
         stream_cap=_BOUNDS_STREAM_CAP if bounded else _METADATA_STREAM_CAP
         text_cap=_BOUNDS_TEXT_CAP if bounded else _METADATA_TEXT_CAP
         conv_cap=_BOUNDS_CONVERSATIONS if bounded else MAX_PROJECTS*MAX_CONVERSATIONS
@@ -696,9 +720,9 @@ def _metadata_parts(db):
         def overflow():
             if bounded:raise _MetadataCapacity()
             raise deny()
-        _catalog(db,_FULL | mh.CATALOG if handoff else _FULL)
+        _catalog(db,ex.FULL if demo else _FULL | mh.CATALOG if handoff else _FULL)
         h=hashlib.sha256(_METADATA_PREFIX)
-        new=hashlib.sha256(mh.DOMAIN+_METADATA_PREFIX) if handoff else None
+        new=hashlib.sha256((ex.DOMAIN if demo else mh.DOMAIN)+_METADATA_PREFIX) if handoff else None
         size=len(_METADATA_PREFIX)
         def record(kind,table,row):
             nonlocal size
@@ -767,8 +791,9 @@ def _metadata_parts(db):
         if db.execute("PRAGMA foreign_key_check").fetchone() is not None:raise deny()
         project=h.hexdigest()
         if handoff:
-            state=mh.state(db,pin)
-            mh.frame(new,state)
+            schema=ex if demo else mh
+            state=schema.state(db,pin)
+            schema.frame(new,state)
             return new.hexdigest(),project,state
         return project,project,None
     except _MetadataCapacity:
@@ -868,7 +893,11 @@ def enable_project_metadata(db, approval, authority):
         pin._enable_spent=True
         try:
             pin.check(db.host_path)
-            _catalog(db,_CLASSIC)
+            demo=pin.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
+            if demo:
+                from project_mission_execution_schema import bootstrap_check, DDL as execution_ddl
+                bootstrap_check(db)
+            else:_catalog(db,_CLASSIC)
             raw=db._anchor_before
             if (type(approval) is not EnableApproval or raw is None
                     or approval.identity!=pin.identity or not _hex(approval.approval_id,32)
@@ -877,7 +906,7 @@ def enable_project_metadata(db, approval, authority):
                     or type(approval.expires_ns) is not int or approval.expires_ns<=time.monotonic_ns()
                     or _validate_pair(db,db.host_path)!=(db._before,raw)):
                 raise deny()
-            handoff=pin.metadata_policy==PROJECT_MISSION_HANDOFF_V1
+            handoff=pin.metadata_policy in _HANDOFF_POLICIES
             if handoff:
                 import project_mission_handoff_schema as mh
                 mh.empty_ledger(db)
@@ -893,6 +922,7 @@ def enable_project_metadata(db, approval, authority):
                 db.execute("INSERT INTO project_scope_version VALUES (1)")
                 if handoff:
                     for sql in mh.DDL:db.execute(sql)
+                    if demo:db.execute(execution_ddl)
                     # Independently issued enable approval supplies the fixed
                     # source identity; no autonomous/journal initialization.
                     pin._handoff_source=approval.approval_id
@@ -945,6 +975,7 @@ class HostConnection(sqlite3.Connection):
     _transaction_sql=False
     _handoff_sql=False
     _handoff_before=None
+    _selected_admission=None
 
     def _fixture_guard(self, action, arg1, arg2, database, trigger):
         # Defense in depth for the cooperating fixture API, including Cursor.
@@ -955,7 +986,13 @@ class HostConnection(sqlite3.Connection):
             return ok if self._transaction_sql else no
         if action in (sqlite3.SQLITE_ATTACH,sqlite3.SQLITE_DETACH,sqlite3.SQLITE_SAVEPOINT):
             return no
-        handoff=self._fixture.metadata_policy==PROJECT_MISSION_HANDOFF_V1
+        handoff=self._fixture.metadata_policy in _HANDOFF_POLICIES
+        demo=handoff and self._fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
+        if demo and self._component=='selected_claim' and action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
+            if not self._handoff_sql or not self._checked or database!='main' or trigger is not None:return no
+            if action==sqlite3.SQLITE_INSERT:return ok if arg1 in ('grants','execution_activity','agent_events','project_agent_execution_claim') else no
+            if action==sqlite3.SQLITE_UPDATE:return ok if arg1=='agent_missions' and arg2=='payload' else no
+            return no
         if handoff and action==sqlite3.SQLITE_REINDEX:
             # SQLite emits REINDEX while building this one fixed new index.
             return ok if (self._component=='enable' and self._handoff_sql and self._checked
@@ -969,7 +1006,7 @@ class HostConnection(sqlite3.Connection):
                 if self._component=='enable':
                     if action in (sqlite3.SQLITE_CREATE_TABLE,sqlite3.SQLITE_CREATE_INDEX):
                         name=arg1 if action==sqlite3.SQLITE_CREATE_TABLE else arg2
-                        return ok if name in (*SCHEMA_MAP,*mh.TABLE_NAMES) else no
+                        return ok if name in (*SCHEMA_MAP,*mh.TABLE_NAMES,*(['project_agent_execution_claim'] if demo else [])) else no
                     return ok if arg1 in (*SCHEMA_MAP,'agent_journal_meta','sqlite_master','sqlite_schema') else no
                 if action!=sqlite3.SQLITE_INSERT:return no
                 allowed={'handoff_claim':(mh.CLAIM_TABLE,),
@@ -978,7 +1015,9 @@ class HostConnection(sqlite3.Connection):
         if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
             if not self._checked or database!='main' or trigger is not None:return no
             from project_scope import SCHEMA_MAP
-            if self._component=='metadata':return ok if arg1 in SCHEMA_MAP else no
+            if self._component=='metadata':
+                if demo and self._handoff_before is not None and self._handoff_before[2][6]:return no
+                return ok if arg1 in SCHEMA_MAP else no
             if self._component=='ledger':return ok if arg1 in (*TABLES,'missions') else no
             if self._component=='enable':return ok if arg1 in (*SCHEMA_MAP,'sqlite_master','sqlite_schema') else no
             return no
@@ -1013,7 +1052,7 @@ class HostConnection(sqlite3.Connection):
     def _begin_immediate(self,sql,parameters,*,operator_existing=None):
         # Only the actual SQLite writer reservation in the explicitly scoped
         # operator path gets the short busy wait and typed contention refusal.
-        if self._fixture is not None and self._fixture.metadata_policy==PROJECT_MISSION_HANDOFF_V1:
+        if self._fixture is not None and self._fixture.metadata_policy in _HANDOFF_POLICIES:
             self._fixture.check(self.host_path)
             if self._fixture.metadata_stop_observed():raise deny()
         if operator_existing is not None:
@@ -1038,12 +1077,12 @@ class HostConnection(sqlite3.Connection):
                 except Exception:raise deny() from None
             self._continuation_before=(_continuation_rows(self) if self._fixture is None
                                        and self.host_path.name not in RELATED else None)
-            if self._fixture is not None and self._fixture.metadata_policy==PROJECT_MISSION_HANDOFF_V1:
+            if self._fixture is not None and self._fixture.metadata_policy in _HANDOFF_POLICIES:
                 if self._fixture.metadata_stop_observed():raise deny()
                 if self._fixture.mode==2:self._handoff_before=_metadata_parts(self)
             self._checked=True
         except BaseException:
-            if self._fixture is not None and self._fixture.metadata_policy==PROJECT_MISSION_HANDOFF_V1:
+            if self._fixture is not None and self._fixture.metadata_policy in _HANDOFF_POLICIES:
                 self._fixture.poison()
             self._control(super().rollback)
             raise
@@ -1099,7 +1138,8 @@ class HostConnection(sqlite3.Connection):
             if _anchor_bytes(self.host_path)!=self._anchor_before:raise deny()
             before=self._before
             if _continuation_schema(self):raise deny()
-            handoff=pin.metadata_policy==PROJECT_MISSION_HANDOFF_V1
+            handoff=pin.metadata_policy in _HANDOFF_POLICIES
+            demo=handoff and pin.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
             if handoff:meta,project,state=_metadata_parts(self)
             else:meta=metadata_digest(self)
             after=SnapshotPair(ledger_v1(self),meta)
@@ -1108,9 +1148,14 @@ class HostConnection(sqlite3.Connection):
                 if pin.metadata_stop_observed():raise deny()
                 if self._component!='enable':
                     old_meta,old_project,old_state=self._handoff_before
-                    if old_meta!=before.metadata_sha256 or after.ledger_sha256!=before.ledger_sha256:raise deny()
+                    if old_meta!=before.metadata_sha256:raise deny()
+                    if not (demo and self._component=='selected_claim') and after.ledger_sha256!=before.ledger_sha256:raise deny()
+                    if demo and self._component=='selected_claim' and after.ledger_sha256==before.ledger_sha256:raise deny()
                     if self._component!='metadata' and project!=old_project:raise deny()
-                    mh.transition(self,pin,self._component,old_state,state)
+                    if demo:
+                        from project_mission_execution_schema import transition
+                        transition(self,pin,self._component,old_state,state)
+                    else:mh.transition(self,pin,self._component,old_state,state)
             if self._component=='enable':
                 if (pin.mode!=1 or self._enable_pair!=after or before!=after.ledger_sha256
                         or type(self._enable_expires) is not int
@@ -1122,8 +1167,11 @@ class HostConnection(sqlite3.Connection):
                 if after.ledger_sha256!=before.ledger_sha256:raise deny()
             elif self._component=='ledger':
                 if after.metadata_sha256!=before.metadata_sha256:raise deny()
-            elif not (handoff and self._component in ('handoff_claim','handoff_publish')):raise deny()
+            elif not (handoff and self._component in ('handoff_claim','handoff_publish') or demo and self._component=='selected_claim'):raise deny()
             pin.check(self.host_path)
+            if demo and self._component=='selected_claim':
+                from project_mission_execution import _release_fence
+                _release_fence(self,self._selected_admission)
             if _anchor_bytes(self.host_path)!=self._anchor_before:raise deny()
             if (pin.metadata_policy==PROJECT_METADATA_BOUNDS_V1 and self._component=='metadata'
                     and pin.metadata_stop_observed()):raise deny()
@@ -1131,6 +1179,7 @@ class HostConnection(sqlite3.Connection):
             if after!=before:
                 write_anchor(self.host_path,after)
             if handoff and pin.metadata_stop_observed():raise deny()
+            if demo and self._component=='selected_claim':_release_fence(self,self._selected_admission)
             # Never restore the anchor if the following commit or readback
             # fails. A failed publication may already have replaced it.
             self._control(super().commit)
@@ -1140,6 +1189,7 @@ class HostConnection(sqlite3.Connection):
                 if reader._before!=after:raise deny()
             pin.check(self.host_path)
             if handoff and pin.metadata_stop_observed():raise deny()
+            if demo and self._component=='selected_claim':_release_fence(self,self._selected_admission)
         except BaseException:
             pin.poison()
             # SQLite rollback only. A committed DB cannot be undone here.
@@ -1152,7 +1202,7 @@ class HostConnection(sqlite3.Connection):
             self._anchor_before=None
             self._enable_pair=None
             self._enable_expires=None
-            self._handoff_before=None;self._handoff_sql=False
+            self._handoff_before=None;self._handoff_sql=False;self._selected_admission=None
             self._continuation_before=None;self._continuation_transition=False;self._continuation_private=False;self._continuation_qualification=None
 
     def rollback(self):
@@ -1161,7 +1211,7 @@ class HostConnection(sqlite3.Connection):
         finally:
             self._checked=False;self._before=None
             self._anchor_before=None;self._enable_pair=None;self._enable_expires=None
-            self._handoff_before=None;self._handoff_sql=False
+            self._handoff_before=None;self._handoff_sql=False;self._selected_admission=None
             self._continuation_before=None;self._continuation_transition=False;self._continuation_private=False;self._continuation_qualification=None
 
     def __exit__(self,typ,value,tb):
@@ -1176,7 +1226,7 @@ class HostConnection(sqlite3.Connection):
 def _handoff_writer(db,component):
     pin=getattr(db,'_fixture',None)
     if (type(db) is not HostConnection or type(pin) is not FixturePin
-            or pin.metadata_policy!=PROJECT_MISSION_HANDOFF_V1 or pin.mode!=2
+            or pin.metadata_policy not in _HANDOFF_POLICIES or pin.mode!=2
             or db._component!=component or not db._checked or not db.in_transaction
             or db._handoff_sql or db.execute('PRAGMA foreign_keys').fetchone()!=(1,)):
         raise deny()
@@ -1218,6 +1268,33 @@ def handoff_publish(db,claim,checkpoint,event_created,association):
     finally:db._handoff_sql=False
 
 
+def selected_claim(db,admission):
+    from project_mission_execution import _writer_admission, _finish_admission
+    from project_mission_execution_schema import ExecutionClaim
+    import project_mission_handoff_schema as mh
+    pin=_handoff_writer(db,'selected_claim')
+    if pin.metadata_policy!=PROJECT_MISSION_DEMO_EXECUTION_V1:raise deny()
+    claim,association,consent_id,consent_digest=_writer_admission(db,admission)
+    db._selected_admission=admission
+    import autonomous_engine as ae
+    from security_control import SecurityControl
+    m=ae.load(db,claim.mission_id)
+    if m['status']!='ready' or pin.metadata_stop_observed():raise deny()
+    db._handoff_sql=True
+    try:
+        # Fixed actual shared claim core, joined ledger, no DDL or ambient STOP.
+        ae._claim_body(db,m,claim.mission_id,False,
+                       _selected_control=SecurityControl.in_transaction(db,install=False),
+                       _selected_pin=pin)
+        ae.save(db,m)
+        ex=ExecutionClaim(claim.mission_id,consent_id,mh.digest(mh.canonical(claim.row())),
+                          association.checkpoint_sha256,consent_digest,m['deadline'])
+        db.execute("INSERT INTO project_agent_execution_claim VALUES (?,?,?,?,?,?)",ex.row())
+    finally:db._handoff_sql=False
+    _finish_admission(db,admission)
+    return ex
+
+
 def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_operator_existing=None,
             fixture=None,component=None):
     if _operator_existing is not None and (type(_operator_existing) is not bool or _operator_existing!=must_exist):
@@ -1228,10 +1305,11 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_opera
     if fixture is not None:
         if (type(fixture) is not FixturePin or not must_exist or _operator_existing is not None
                 or (fixture.mode==1 and component!='enable')
-                or (fixture.mode==2 and component not in (('metadata','handoff_claim','handoff_publish')
-                    if fixture.metadata_policy==PROJECT_MISSION_HANDOFF_V1 else ('ledger','metadata')))):raise deny()
+                or (fixture.mode==2 and component not in (('metadata','handoff_claim','handoff_publish','selected_claim')
+                     if fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1 else
+                     ('metadata','handoff_claim','handoff_publish') if fixture.metadata_policy==PROJECT_MISSION_HANDOFF_V1 else ('ledger','metadata')))):raise deny()
         fixture.check(path)
-        if fixture.metadata_policy==PROJECT_MISSION_HANDOFF_V1 and fixture.metadata_stop_observed():raise deny()
+        if fixture.metadata_policy in _HANDOFF_POLICIES and fixture.metadata_stop_observed():raise deny()
     elif component is not None:raise deny()
     if path.is_symlink() or marker.is_symlink() or ((must_exist or marker.exists()) and not path.is_file()):
         raise deny()
@@ -1244,6 +1322,9 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_opera
         # Validate before any DDL, using the same serialized snapshot.
         if _operator_existing is None:db.execute('BEGIN IMMEDIATE')
         else:db.begin_operator_admission(existing=_operator_existing)
+        if (fixture is not None and fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
+                and fixture.mode==2 and db._handoff_before[2][6]):
+            db.rollback();raise deny()
         db.rollback()
         return db
     except BaseException:

@@ -224,27 +224,41 @@ def create(goal,mode='live',limits=None,routes=None,director='local',cloud_confi
         event(c,m,'created',created_detail(m))
     return m
 
-def claim(mid,acknowledge=False):
-    def op(c,m):
-        if m['status'] not in ('ready','paused','interrupted'):raise ValueError('Misiunea nu poate fi pornită din această stare')
-        if m['status']=='interrupted' and acknowledge is not True:raise ValueError('Confirmă reluarea după întrerupere; acțiunile incerte nu se repetă')
-        if m['inflight'] is not None:raise ValueError('Checkpoint neclar; recuperare necesară')
-        for row, in c.execute('SELECT payload FROM agent_missions WHERE id<>?',(mid,)):
-            if json.loads(row)['status']=='running':raise ValueError('O altă misiune autonomă este activă')
-        if m['deadline'] is None:m['deadline']=time.time()+m['limits']['seconds']
+def _claim_body(c,m,mid,acknowledge,*,_selected_control=None,_selected_pin=None):
+    if m['status'] not in ('ready','paused','interrupted'):raise ValueError('Misiunea nu poate fi pornită din această stare')
+    if m['status']=='interrupted' and acknowledge is not True:raise ValueError('Confirmă reluarea după întrerupere; acțiunile incerte nu se repetă')
+    if m['inflight'] is not None:raise ValueError('Checkpoint neclar; recuperare necesară')
+    for row, in c.execute('SELECT payload FROM agent_missions WHERE id<>?',(mid,)):
+        if json.loads(row)['status']=='running':raise ValueError('O altă misiune autonomă este activă')
+    if m['deadline'] is None:m['deadline']=time.time()+m['limits']['seconds']
+    if _selected_pin is None:
         if authority.is_stopped():raise SecurityDenied('emergency_stop')
         control=authority.install_for_mission(c,m)
-        if m.get('security_granted'):
-            if not control.grant_exists(mid):raise SecurityDenied('grant_unavailable')
-        else:
-            if any(m['used'].values()):raise SecurityDenied('legacy_mission_requires_new_authorization')
-            control.register_grant(authority.autonomous_grant(m))
-            m['security_granted']=True
-        if any(json.loads(row[0])['status'] in ('planning','running') for row in c.execute('SELECT payload FROM missions')):
-            raise SecurityDenied('activity_busy')
-        control.acquire_activity(mid,'autonomous')
-        m.update(status='running',pause_requested=False,reason='')
-        event(c,m,'started',{'acknowledged_interruption':acknowledge is True})
+    else:
+        from security_state import HostConnection, FixturePin, PROJECT_MISSION_DEMO_EXECUTION_V1
+        if (type(c) is not HostConnection or type(_selected_pin) is not FixturePin
+                or c._fixture is not _selected_pin or _selected_pin.metadata_policy!=PROJECT_MISSION_DEMO_EXECUTION_V1
+                or c._component!='selected_claim' or not c._handoff_sql or not c._checked
+                or c._selected_admission is None or type(_selected_control) is not SecurityControl
+                or _selected_control._connection is not c or m['status']!='ready'
+                or _selected_pin.metadata_stop_observed()):
+            raise SecurityDenied('selected_claim_denied')
+        control=_selected_control
+    if m.get('security_granted'):
+        if not control.grant_exists(mid):raise SecurityDenied('grant_unavailable')
+    else:
+        if any(m['used'].values()):raise SecurityDenied('legacy_mission_requires_new_authorization')
+        control.register_grant(authority.autonomous_grant(m))
+        m['security_granted']=True
+    if any(json.loads(row[0])['status'] in ('planning','running') for row in c.execute('SELECT payload FROM missions')):
+        raise SecurityDenied('activity_busy')
+    control.acquire_activity(mid,'autonomous')
+    m.update(status='running',pause_requested=False,reason='')
+    event(c,m,'started',{'acknowledged_interruption':acknowledge is True})
+
+def claim(mid,acknowledge=False):
+    def op(c,m):
+        _claim_body(c,m,mid,acknowledge)
     with LAUNCH_GATE:return change(mid,op)
 
 def start(mid,acknowledge=False):

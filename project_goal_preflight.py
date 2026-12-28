@@ -191,6 +191,9 @@ def _read(store,s):
     # Actual NZ470 selected read: composite ownership before scope or draft,
     # one protected read transaction, positive reader exit, no history.
     summary,view=_selected(store,s.project_id,s.conversation_id)
+    return _validate_selected(summary,view,s)
+
+def _validate_selected(summary,view,s):
     if (type(summary) is not ConversationSummary or type(view) is not ConversationView
             or summary.id!=s.conversation_id or summary.project_id!=s.project_id
             or view.id!=s.conversation_id or view.project_id!=s.project_id

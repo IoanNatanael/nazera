@@ -21,13 +21,11 @@ import safe_artifacts as safe
 import restricted_policy
 from security_control import SecurityControl, SecurityDenied, ExecutionOutcome, LAUNCH_GATE
 
-SCHEMA=1
+from autonomous_ready import SCHEMA, DEMO_GOAL, LIMITS, dump, checkpoint as ready_checkpoint, created_detail
 ACTIVE=set()
 LOCK=threading.RLock()
 FINAL={'completed','completed_unreviewed','inconclusive','budget_exhausted'}
 ACTIONS=set(tools.CAPABILITIES)
-DEMO_GOAL='DEMO offline: calculează densitatea ISA la 0, 1000 și 2000 m; demonstrează recuperarea după o operație numerică invalidă. Nu sunt date măsurate.'
-LIMITS={'steps':(4,40,16),'local':(0,40,16),'cloud':(0,30,0),'tool':(1,24,10),'seconds':(60,7200,1800)}
 MAX_GOAL=5000
 MAX_EVENTS=500
 MAX_INVALID=3
@@ -45,9 +43,6 @@ def db():
         journal.initialize(c)
         with c:yield c
     finally:c.close()
-
-def dump(obj):
-    return json.dumps(obj,ensure_ascii=False,allow_nan=False,sort_keys=True)
 
 def workspace(mid):
     if not isinstance(mid,str) or not re.fullmatch('[0-9a-f]{32}',mid):
@@ -220,17 +215,13 @@ def create(goal,mode='live',limits=None,routes=None,director='local',cloud_confi
     allowed_engineering=tools.engineering.available_models() if engineering and not restricted_policy.native_simulation_denied() else []
     if engineering and not allowed_engineering:raise ValueError('Niciun șablon ingineresc detectat; verifică instalarea')
     mid=uuid.uuid4().hex;now=time.time()
-    m={'schema':SCHEMA,'id':mid,'title':'Demo ISA · recuperare după eroare' if mode=='demo' else goal.strip().splitlines()[0][:100],'goal':goal,'mode':mode,
-       'director':director,'local_model':tools.engine.MODEL,'routes':routes,'cloud_confirmed':cloud_confirmed,'public_network':public_network,
-       'lab':lab,'require_review':require_review,'engineering_models':allowed_engineering,'limits':cfg,'used':{'steps':0,'local':0,'cloud':0,'tool':0},
-       'status':'ready','created':now,'updated':now,'deadline':None,'pause_requested':False,
-       'inflight':None,'invalid':0,'attempts':{},'evidence':[],'reviews':[],'observations':[],
-       'uncertain':[],'diagnostics':[],'report':None,'reason':''}
+    m=ready_checkpoint(mid,now,goal,mode,director,tools.engine.MODEL,routes,cloud_confirmed,
+                       public_network,lab,require_review,allowed_engineering,cfg)
     folder=workspace(mid)
     safe.write_text(folder,'mission.md',goal,exclusive=True)
     with db() as c:
         c.execute('INSERT INTO agent_missions VALUES (?,?)',(mid,export_guard.checked_text(dump(m))))
-        event(c,m,'created',{'director':director,'limits':cfg,'routes':routes,'mode':mode,'engineering_models':allowed_engineering})
+        event(c,m,'created',created_detail(m))
     return m
 
 def claim(mid,acknowledge=False):

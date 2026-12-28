@@ -50,7 +50,8 @@ def _checked_store(binding):
     lease = store._lease
     if (type(lease) is not expected_lease or type(pin) is not host.FixturePin
             or lease.integrity is not pin or type(pin.mode) is not int
-            or pin.mode != 2 or pin.metadata_policy != host.PROJECT_METADATA_BOUNDS_V1
+            or pin.mode != 2 or not (pin.metadata_policy == host.PROJECT_METADATA_BOUNDS_V1
+                or (type(store) is ProtectedFixtureStore and pin.metadata_policy == host.PROJECT_MISSION_HANDOFF_V1))
             or pin._failed):
         raise ScopeError("HOLD_DENIED")
     # Independent existing owner and actual registered bounded fixture pin.

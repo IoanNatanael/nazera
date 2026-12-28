@@ -1203,9 +1203,10 @@ def handoff_publish(db,claim,checkpoint,event_created,association):
     state=mh.state(db,pin)
     if type(claim) is not mh.Claim or state[1]!=(claim.row(),) or any(state[2:]):raise deny()
     mh.selected(db,claim,pin,current=True)
+    from autonomous_ready import created_payload, fixture_checkpoint
+    # The canonical checkpoint is validated by mh.association below.
     event=(1,claim.mission_id,event_created,'created',
-           mh.dump({'director':'local','limits':{'steps':4,'local':0,'cloud':0,'tool':3,'seconds':180},
-                    'routes':[],'mode':'demo','engineering_models':[]}))
+           created_payload(fixture_checkpoint(claim.mission_id,event_created)))
     mh.association(claim,checkpoint,event,association)
     if pin.metadata_stop_observed():raise deny()
     db._handoff_sql=True

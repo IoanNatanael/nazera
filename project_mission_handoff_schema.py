@@ -3,11 +3,11 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 import math
+from autonomous_ready import DEMO_GOAL, dump, fixture_checkpoint, created_payload
 from project_scope_adapter import LEGACY_CATALOG, LEGACY_TABLES
 
 POLICY = "PROJECT_MISSION_HANDOFF_V1"
 DOMAIN = b'NAZERA/project-mission-handoff/1\n'
-DEMO_GOAL = 'DEMO offline: calculează densitatea ISA la 0, 1000 și 2000 m; demonstrează recuperarea după o operație numerică invalidă. Nu sunt date măsurate.'
 CLAIMS = """CREATE TABLE project_agent_claims (
     approval_id TEXT PRIMARY KEY NOT NULL,
     mission_id TEXT NOT NULL UNIQUE,
@@ -49,9 +49,6 @@ def check(ok):
 
 def digest(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
-
-def dump(value):
-    return json.dumps(value,ensure_ascii=False,allow_nan=False,sort_keys=True)
 
 def canonical(value):
     return json.dumps(value,ensure_ascii=True,allow_nan=False,sort_keys=True,separators=(',',':'))
@@ -136,22 +133,14 @@ def payloads(c,checkpoint,event):
         m=json.loads(checkpoint)
         now=m['created']
         check(positive_time(now))
-        config={'steps':4,'local':0,'cloud':0,'tool':3,'seconds':180}
-        expected={'schema':1,'id':c.mission_id,'title':'Demo ISA · recuperare după eroare',
-                  'goal':DEMO_GOAL,'mode':'demo','director':'local','local_model':'fixture-inert',
-                  'routes':[],'cloud_confirmed':False,'public_network':False,'lab':False,
-                  'require_review':False,'engineering_models':[],'limits':config,
-                  'used':{'steps':0,'local':0,'cloud':0,'tool':0},'status':'ready',
-                  'created':now,'updated':now,'deadline':None,'pause_requested':False,
-                  'inflight':None,'invalid':0,'attempts':{},'evidence':[],'reviews':[],
-                  'observations':[],'uncertain':[],'diagnostics':[],'report':None,'reason':''}
+        expected=fixture_checkpoint(c.mission_id,now)
         # Canonical byte equality also rejects duplicates, bool/int substitutions,
         # additional fields, variants and unknown/nonfinite values.
         check(checkpoint==dump(expected))
         seq,mid,created,kind,raw=event
         check(type(seq) is int and seq==1 and mid==c.mission_id and
               positive_time(created) and created>=now and kind=='created' and
-              raw==dump({'director':'local','limits':config,'routes':[],'mode':'demo','engineering_models':[]}))
+              raw==created_payload(expected))
     except (ValueError,TypeError,KeyError,RecursionError,OverflowError):
         check(False)
 

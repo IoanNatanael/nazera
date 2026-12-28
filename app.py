@@ -214,6 +214,15 @@ def check_agent_idle():
         raise ValueError('NAZENT este activ; oprește sau așteaptă misiunea autonomă')
 
 
+def _handoff_session(server):
+    from project_mission_handoff import isolated_server
+    return isolated_server(server)
+
+def _handoff_project_allowed(server):
+    if OFFLINE_DEMO or _closing:return False
+    from project_mission_handoff import project_allowed
+    return project_allowed(server,_session_token)
+
 def render_index(server=None):
     page = (e.ROOT / 'static/index.html').read_text(encoding='utf-8')
     if OFFLINE_DEMO:
@@ -338,8 +347,8 @@ def render_index(server=None):
     # NZ463: non-sensitive C presentation marker only. Never read a ledger,
     # evaluate a preview, discover an owner or co-enable a P fixture here.
     p_attrs=('_project_read_only_fixture','_project_create_conversation_fixture',
-             '_project_append_note_fixture','_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture')
-    if not OFFLINE_DEMO and not any(hasattr(server,key) for key in p_attrs):
+             '_project_append_note_fixture','_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture','_project_mission_handoff_fixture')
+    if not OFFLINE_DEMO and not _handoff_session(server) and not any(hasattr(server,key) for key in p_attrs):
         binding=getattr(server,'_adaptive_budget_preview_fixture',None)
         if binding is not None:
             try:
@@ -350,7 +359,7 @@ def render_index(server=None):
                     native._owner(binding.owner,binding.permit.identity)
                     if (_valid(binding) and not binding.stop_latch.is_set()
                             and getattr(server,'_adaptive_budget_preview_fixture',None) is binding
-                            and not any(hasattr(server,key) for key in p_attrs)
+                            and not _handoff_session(server) and not any(hasattr(server,key) for key in p_attrs)
                             and page.count('<html ')==1):
                         page=page.replace('<html ', '<html data-budget-preview-fixture="1" ')
                 else:
@@ -371,7 +380,7 @@ def render_index(server=None):
                                 and not OFFLINE_DEMO and not _closing and _session_token==session
                                 and _valid_token(session) and not authority._STOP.is_set()
                                 and getattr(server,'_adaptive_budget_preview_fixture',None) is binding
-                                and not any(hasattr(server,key) for key in p_attrs)
+                                and not _handoff_session(server) and not any(hasattr(server,key) for key in p_attrs)
                                 and page.count('<html ')==1):
                             page=page.replace('<html ', '<html data-budget-preview-fixture="1" data-budget-preview-kind="initial" ')
             except Exception:
@@ -839,9 +848,19 @@ class Handler(BaseHTTPRequestHandler):
         try:
             route=self.validated_route();self.guard();path=route.path;parts=list(route.parts)
             if route.private and not _valid_token(_header_token(self.headers)):return self.respond(403,{'error':'Token invalid'})
-            if path=='/': return self.respond(200,render_index(getattr(self,'server',None)),'text/html; charset=utf-8')
+            server=getattr(self,'server',None)
+            handoff=_handoff_session(server)
+            if path=='/': return self.respond(200,render_index(server),'text/html; charset=utf-8')
             if path in STATIC:return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),STATIC[path])
-            if path=='/api/security/status':return self.respond(200,authority.status())
+            if path=='/api/security/status':
+                if handoff:
+                    # No ambient status/ledger lookup on READY_ONLY. STOP
+                    # admission remains in its existing separate handler.
+                    return self.respond(200,{'stopped':True,'available':False,'pending':None})
+                return self.respond(200,authority.status())
+            if handoff and path!='/api/health':
+                if parts[:2]!=['api','projects'] or not _handoff_project_allowed(server):
+                    return self.respond(403,{'error':'HOLD_DENIED'})
             if OFFLINE_DEMO:return self.respond(403,{'error':'Offline demo'})
             if path=='/api/projects/registration-slot':return self._registration_request(route,write=False)
             if len(parts)==4 and parts[:2]==['api','autonomous'] and parts[3]=='budget-preview':
@@ -859,7 +878,7 @@ class Handler(BaseHTTPRequestHandler):
                 server=getattr(self,'server',None)
                 if any(hasattr(server,key) for key in ('_project_read_only_fixture',
                         '_project_create_conversation_fixture','_project_append_note_fixture',
-                        '_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture')):
+                        '_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture','_project_mission_handoff_fixture')):
                     return self.respond(403,{'error':'HOLD_DENIED'})
                 binding=getattr(server,'_adaptive_budget_preview_fixture',None)
                 if binding is None:return self.respond(403,{'error':'HOLD_DENIED'})
@@ -878,9 +897,9 @@ class Handler(BaseHTTPRequestHandler):
                                 and _valid_token(token) and _header_token(self.headers)==token
                                 and getattr(self,'server',None) is server
                                 and getattr(server,'_adaptive_budget_preview_fixture',None) is binding
-                                and not any(hasattr(server,key) for key in ('_project_read_only_fixture',
+                                and not _handoff_session(server) and not any(hasattr(server,key) for key in ('_project_read_only_fixture',
                                    '_project_create_conversation_fixture','_project_append_note_fixture',
-                                   '_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture')))
+                                   '_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture','_project_mission_handoff_fixture')))
                     def fence():
                         return current() and current_binding(binding,pinned) and current()
                     status,data=initial_preview(route,binding,pinned,current)
@@ -1032,6 +1051,9 @@ class Handler(BaseHTTPRequestHandler):
             if route.path==PAIR_PATH:return self.respond(400,{'error':'Pairing rejected'})
             if not _valid_token(_header_token(self.headers)): return self.respond(403,{'error':'Token invalid'})
             # Canonical pairing and STOP are handled before ordinary dispatch.
+            server=getattr(self,'server',None)
+            if _handoff_session(server) and (route.parts[:2]!=('api','projects') or not _handoff_project_allowed(server)):
+                return self.respond(403,{'error':'HOLD_DENIED'})
             if OFFLINE_DEMO:return self.respond(403,{'error':'Offline demo'})
             if route.path=='/api/projects':return self._registration_request(route,write=True)
             if (route.parts[:2]==('api','projects') and len(route.parts)==6
@@ -1247,6 +1269,7 @@ def run_offline_demo(paths):
 
 def _serve(server, paths):
     try:
+        if _handoff_session(server):raise RuntimeError('READY_ONLY fixture cannot start')
         e.recover()
         ae.recover()
         authority.startup_recover()

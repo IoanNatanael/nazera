@@ -254,10 +254,20 @@ class ExperienceReader:
 
     @contextmanager
     def _snapshot(self):
+        # No raw experience projection from an independently protected project
+        # fixture, even if a handoff binding is lost or only partly installed.
+        import security_state as host
+        if str(self.path) in host._BOUNDED_FIXTURES:
+            raise ValueError('Protected project journal unavailable')
+        raw=host._anchor_bytes(self.path)
+        if raw is not None and type(host._decode_anchor(raw)) is host.SnapshotPair:
+            raise ValueError('Protected project journal unavailable')
         with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True, timeout=20)) as connection:
             connection.row_factory = sqlite3.Row
             connection.execute('PRAGMA query_only=ON')
             connection.execute('BEGIN')
+            if connection.execute("SELECT 1 FROM sqlite_schema WHERE name IN ('project_agent_claims','project_agent_ready') LIMIT 1").fetchone():
+                raise ValueError('Protected project journal unavailable')
             expected = getattr(self, 'source_id', None)
             if expected is not None and self._identity(connection) != expected:
                 raise ValueError('Experience journal source changed')

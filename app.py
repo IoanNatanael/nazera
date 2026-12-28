@@ -243,7 +243,7 @@ def render_index(server=None):
     # NZ463: non-sensitive C presentation marker only. Never read a ledger,
     # evaluate a preview, discover an owner or co-enable a P fixture here.
     p_attrs=('_project_read_only_fixture','_project_create_conversation_fixture',
-             '_project_append_note_fixture')
+             '_project_append_note_fixture','_project_draft_fixture')
     if not OFFLINE_DEMO and not any(hasattr(server,key) for key in p_attrs):
         binding=getattr(server,'_adaptive_budget_preview_fixture',None)
         if binding is not None:
@@ -568,7 +568,7 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection=True
         super().send_error(code,'Invalid or unsupported HTTP request','Request rejected')
 
-    def respond(self,status,data,mime='application/json; charset=utf-8',extra=None,csp=PAGE_CSP,*,mutation_effect_possible=False):
+    def respond(self,status,data,mime='application/json; charset=utf-8',extra=None,csp=PAGE_CSP,*,mutation_effect_possible=False,draft_fence=None):
         if isinstance(data,(dict,list)): data=json.dumps(data,ensure_ascii=False).encode()
         if isinstance(data,str): data=data.encode()
         # Private responses remain under the existing export boundary.
@@ -582,6 +582,14 @@ class Handler(BaseHTTPRequestHandler):
                     status=503;data=b'{"error":"HOLD_DENIED","outcome":"UNCERTAIN"}'
                 else:
                     status=403;data=b'{"error":"Export blocat: credentiale cunoscute sau verificare indisponibila"}'
+                mime='application/json; charset=utf-8';extra=None;csp=PAGE_CSP
+        if draft_fence is not None and status==200:
+            try: current=draft_fence()
+            except Exception: current=False
+            if current is not True:
+                status=503
+                data=(b'{"error":"HOLD_DENIED","outcome":"UNCERTAIN"}' if mutation_effect_possible
+                      else b'{"error":"HOLD_DENIED"}')
                 mime='application/json; charset=utf-8';extra=None;csp=PAGE_CSP
         self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer')
         self.send_header('Content-Security-Policy',csp)
@@ -598,6 +606,62 @@ class Handler(BaseHTTPRequestHandler):
         return self.respond(200,data,mime,{'Content-Disposition':disposition},csp=DOWNLOAD_CSP)
     def guard(self):
         _guard_headers(self.headers)
+    def _draft_request(self,route,*,write):
+        # NZ470: separate explicitly trusted P fixture, no draft in any old GET.
+        # Authentication and OFFLINE_DEMO were checked before this dispatch.
+        self.close_connection=True
+        try:
+            lengths=self.headers.get_all('Content-Length',[])
+            types=self.headers.get_all('Content-Type',[])
+            if (len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1
+                    or len(self.headers.get_all('Sec-Fetch-Site',[]))>1
+                    or self.headers.get_all('Transfer-Encoding',[])
+                    or self.headers.get_all('Content-Encoding',[])
+                    or self.headers.get_all('Expect',[])):
+                return self.respond(400,{'error':'INVALID'})
+            if write:
+                if (len(lengths)!=1 or not re.fullmatch(r'[1-9][0-9]{0,8}',lengths[0])
+                        or types not in (['application/json'],['application/json; charset=utf-8'])):
+                    return self.respond(400,{'error':'INVALID'})
+                n=int(lengths[0])
+                if n>100000:return self.respond(413,{'error':'LIMIT'})
+            elif lengths not in ([],['0']) or types:
+                return self.respond(400,{'error':'INVALID'})
+            server=getattr(self,'server',None)
+            if OFFLINE_DEMO or hasattr(server,'_adaptive_budget_preview_fixture'):
+                return self.respond(403,{'error':'HOLD_DENIED'})
+            binding=getattr(server,'_project_draft_fixture',None)
+            read_binding=getattr(server,'_project_read_only_fixture',None)
+            if binding is None:return self.respond(403,{'error':'HOLD_DENIED'})
+            token=_header_token(self.headers)
+            def current():
+                return (not OFFLINE_DEMO and not authority._STOP.is_set()
+                        and _valid_token(token) and getattr(self,'server',None) is server
+                        and not hasattr(server,'_adaptive_budget_preview_fixture')
+                        and getattr(server,'_project_draft_fixture',None) is binding
+                        and getattr(server,'_project_read_only_fixture',None) is read_binding)
+            if not current():return self.respond(503,{'error':'HOLD_DENIED'})
+            from project_fixture_draft_http import fixture_get,fixture_save,_store
+            def fence():
+                if not current():return False
+                _store(binding,read_binding)
+                return current()
+            if write:
+                raw=self.rfile.read(n)
+                if len(raw)!=n:return self.respond(400,{'error':'INVALID'})
+                if not current():return self.respond(503,{'error':'HOLD_DENIED'})
+                status,data=fixture_save(route,binding,read_binding,raw)
+            else:
+                status,data=fixture_get(route,binding,read_binding)
+            # If binding, pairing, STOP or owner changes during export, withhold
+            # positive bytes; a possibly committed save must remain UNCERTAIN.
+            return self.respond(status,data,mutation_effect_possible=write and status in (200,503),
+                                draft_fence=fence)
+        except Exception:
+            # Wire/export loss can follow a committed CAS. Never emit a second
+            # response, retry, or fall back to another store.
+            self.close_connection=True
+            return
     def do_GET(self):
         try:
             route=self.validated_route();self.guard();path=route.path;parts=list(route.parts)
@@ -620,7 +684,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(400,{'error':'INVALID'})
                 server=getattr(self,'server',None)
                 if any(hasattr(server,key) for key in ('_project_read_only_fixture',
-                        '_project_create_conversation_fixture','_project_append_note_fixture')):
+                        '_project_create_conversation_fixture','_project_append_note_fixture',
+                        '_project_draft_fixture')):
                     return self.respond(403,{'error':'HOLD_DENIED'})
                 binding=getattr(server,'_adaptive_budget_preview_fixture',None)
                 if binding is None:return self.respond(403,{'error':'HOLD_DENIED'})
@@ -630,6 +695,9 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:
                     self.close_connection=True
                     return
+            if (route.parts[:2]==('api','projects') and len(route.parts)==6
+                    and route.parts[3]=='conversations' and route.parts[5]=='draft'):
+                return self._draft_request(route,write=False)
             if parts[:2]==['api','projects']:
                 # Existing request-line, Host/Origin and pairing guard already
                 # ran. New GETs have no body, path/config selector or real store.
@@ -690,6 +758,9 @@ class Handler(BaseHTTPRequestHandler):
             if not _valid_token(_header_token(self.headers)): return self.respond(403,{'error':'Token invalid'})
             # Canonical pairing and STOP are handled before ordinary dispatch.
             if OFFLINE_DEMO:return self.respond(403,{'error':'Offline demo'})
+            if (route.parts[:2]==('api','projects') and len(route.parts)==6
+                    and route.parts[3]=='conversations' and route.parts[5]=='draft'):
+                return self._draft_request(route,write=True)
             if (route.parts[:2]==('api','projects') and len(route.parts)==6
                     and route.parts[3]=='conversations' and route.parts[5]=='messages'):
                 # NZ460 local note only, separate explicit fixture binding.

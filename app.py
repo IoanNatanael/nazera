@@ -240,6 +240,26 @@ def render_index(server=None):
                 page=page.replace('<html ', '<html data-project-append-fixture="1" ')
         except Exception:
             pass
+    # NZ471: independent non-content marker, never a draft read or permission.
+    draft=getattr(server,'_project_draft_fixture',None)
+    read=getattr(server,'_project_read_only_fixture',None)
+    current=_session_token
+    if (not OFFLINE_DEMO and not _closing and current and _valid_token(current)
+            and not authority._STOP.is_set()
+            and not hasattr(server,'_adaptive_budget_preview_fixture')
+            and draft is not None and read is not None):
+        try:
+            from project_fixture_draft_http import _store as draft_store
+            draft_store(draft,read)
+            if (not OFFLINE_DEMO and not _closing and _session_token==current
+                    and _valid_token(current) and not authority._STOP.is_set()
+                    and getattr(server,'_project_draft_fixture',None) is draft
+                    and getattr(server,'_project_read_only_fixture',None) is read
+                    and not hasattr(server,'_adaptive_budget_preview_fixture')
+                    and page.count('<html ')==1):
+                page=page.replace('<html ', '<html data-project-draft-fixture="1" ')
+        except Exception:
+            pass  # No marker on uncertain, stopped, mismatched or unpaired fixture.
     # NZ463: non-sensitive C presentation marker only. Never read a ledger,
     # evaluate a preview, discover an owner or co-enable a P fixture here.
     p_attrs=('_project_read_only_fixture','_project_create_conversation_fixture',

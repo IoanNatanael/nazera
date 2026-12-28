@@ -68,6 +68,20 @@
       </div>
       <p id="project-read-status" class="project-read-status" role="status" aria-live="polite"></p>
       <ol id="project-messages" aria-label="Istoricul conversației"></ol>
+      <section id="project-draft-panel" class="project-draft-panel" hidden inert aria-label="Draft local protejat">
+        <h3>Draft local · fixture, fără AI</h3>
+        <button id="project-draft-load" type="button" class="quiet">Încarcă draft</button>
+        <label for="project-draft-text">Textul draftului</label>
+        <textarea id="project-draft-text" rows="5" maxlength="16384" autocomplete="off" spellcheck="false" disabled aria-describedby="project-draft-help"></textarea>
+        <small id="project-draft-help">Maximum 16 KiB UTF-8. Salvarea este explicită; nu trimite mesaje către AI.</small>
+        <div class="project-draft-actions">
+          <button id="project-draft-save" type="button" class="primary" disabled>Salvează draft</button>
+          <button id="project-draft-discard" type="button" class="quiet" disabled>Golește draftul salvat</button>
+          <button id="project-draft-cancel" type="button" class="quiet" disabled>Anulează modificările locale</button>
+          <button id="project-draft-reconcile" type="button" class="quiet" hidden disabled>Verifică manual draftul inițial</button>
+        </div>
+        <p id="project-draft-status" class="project-read-status" role="status" aria-live="polite"></p>
+      </section>
       <form id="project-append-form" class="project-append-form" hidden inert autocomplete="off">
         <label for="project-append-text">Notă locală (fixture, fără AI)</label>
         <textarea id="project-append-text" rows="4" required maxlength="16384" autocomplete="off" spellcheck="false" aria-describedby="project-append-help"></textarea>
@@ -76,7 +90,7 @@
       </form>
       <p id="project-append-status" class="project-read-status" role="status" aria-live="polite" hidden></p>
       <button id="project-append-reconcile" type="button" class="quiet" hidden>Verifică manual conversația</button>
-      <p class="muted project-read-note">Vizualizare demonstrativă de tip fixture. Crearea conversațiilor și adăugarea notelor locale sunt disponibile numai cu bindingurile fixture explicite. Fără editarea mesajelor existente, editarea draftului, fișiere, memorie sau execuție AI. Misiunile rămân separat în Legacy.</p>
+      <p class="muted project-read-note">Vizualizare demonstrativă de tip fixture. Crearea conversațiilor, draftul local și adăugarea notelor sunt disponibile numai cu bindingurile fixture explicite. Fără editarea mesajelor existente, fișiere, memorie sau execuție AI. Misiunile rămân separat în Legacy.</p>
     </section>
     <div id="legacy-workspace">
     <details id="crossref-consent">

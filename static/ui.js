@@ -20,6 +20,7 @@ function projectReadPath(path){
 }
 async function api(path,body,signal){
   const current=requireSession(),projectRead=body===undefined&&projectReadPath(path);
+  if(typeof path==='string'&&path.startsWith('/api/projects/')&&!projectReadPath(path))throw Error('HOLD · operație fixture dedicată');
   if(body!==undefined&&typeof path==='string'&&(path==='/api/projects'||path.startsWith('/api/projects/')))throw Error('HOLD · operație fixture dedicată');
   const globalStop=path==='/api/security/status'&&body===undefined||path==='/api/security/emergency-stop'&&body!==undefined;
   const checkView=()=>{
@@ -83,7 +84,7 @@ $('manual-submit').onclick=async()=>{if(!manualTask)return;let b=$('manual-submi
 $('gemini-config').onsubmit=async ev=>{ev.preventDefault();let b=ev.submitter;b.disabled=true;try{let g=await api('/api/gemini/config',{key:$('gemini-key').value.trim(),model:$('gemini-model').value.trim(),enabled:[...$('model-choices').querySelectorAll('input:checked')].map(x=>x.value),free:$('free-confirm').checked});$('gemini-key').value='';$('gemini-info').textContent=g.persisted?'Salvat securizat. Se va încărca automat la următoarea pornire.':g.storage_warning;await refreshProviders()}catch(e){err(e)}finally{b.disabled=false}};
 $('gemini-forget').onclick=async()=>{if(!confirm(`Ștergi cheia Gemini din ${identity.project}? Misiunile active pot pierde accesul la API.`))return;try{await api('/api/gemini/forget',{});initialized=false;$('gemini-key').value='';$('gemini-model').value='';$('free-confirm').checked=false;await refreshProviders();$('gemini-info').textContent='Cheia a fost ștearsă din aplicație.'}catch(e){err(e)}};
 $('gemini-test').onclick=async()=>{let b=$('gemini-test');b.disabled=true;$('gemini-info').textContent='Test API în curs…';try{let r=await api('/api/gemini/test',{model:$('gemini-model').value});$('gemini-info').textContent='Răspuns API: '+r.answer+' · '+r.probe.last_seconds+'s · '+(r.probe.last_ok?'test trecut':'format neașteptat');await refreshProviders()}catch(e){$('gemini-info').textContent=e.message;err(e)}finally{b.disabled=false}};
-function compose(){if(offlineDemoActive())return;if(projectMode)projectExit();$('advisor').checked=false;hideAgent();$('ecosystem').hidden=true;$('external').hidden=true;$('intelligence').hidden=true;selected=null;$('manual').hidden=true;manualTask=null;$('compose').hidden=false;$('detail').hidden=true;refreshMissions().catch(err)}
+function compose(){if(offlineDemoActive())return;if(projectMode&&!projectExit())return;$('advisor').checked=false;hideAgent();$('ecosystem').hidden=true;$('external').hidden=true;$('intelligence').hidden=true;selected=null;$('manual').hidden=true;manualTask=null;$('compose').hidden=false;$('detail').hidden=true;refreshMissions().catch(err)}
 async function refreshMissions(){if(typeof offlineDemoActive==='function'&&offlineDemoActive())return;if(typeof projectMode!=='undefined'&&projectMode)return;let ms=await api('/api/missions');if(typeof offlineDemoActive==='function'&&offlineDemoActive())return;if(typeof projectMode!=='undefined'&&projectMode)return;$('missions').replaceChildren();for(let m of ms){let b=el('button',shortTitle(m),'navitem'+(selected===m.id?' active':''));b.title=shortTitle(m);b.onclick=()=>openMission(m.id).catch(err);$('missions').append(b)}}
 async function openMission(id){if(offlineDemoActive()||projectMode||!token)return;hideAgent();$('ecosystem').hidden=true;$('intelligence').hidden=true;if(selected!==id){$('manual').hidden=true;manualTask=null;}selected=id;$('compose').hidden=true;$('detail').hidden=false;await render(id);await refreshMissions()}
 async function render(id){if(typeof offlineDemoActive==='function'&&offlineDemoActive())return;if(typeof projectMode!=='undefined'&&projectMode)return;let m=await api('/api/missions/'+id);if(typeof offlineDemoActive==='function'&&offlineDemoActive())return;if(selected!==id||typeof projectMode!=='undefined'&&projectMode)return;$('external').hidden=true;activeMission=m;$('datasets').hidden=!['approval','failed','interrupted'].includes(m.status);$('mission-config').hidden=!['approval','failed','interrupted','waiting'].includes(m.status);if(configMission!==id){configMission=id;$('mission-profile').value=m.profile||'balanced';$('mission-budget').value=m.budget||60;$('mission-model-refresh').checked=false;}$('mission-models').textContent='Modele autorizate la creare: '+(m.models||[]).join(', ');$('mode').textContent=m.mode==='demo'?'DEMO · DATE SINTETICE · FĂRĂ AI':'MISIUNE LIVE · '+identity.agent;$('title').textContent=shortTitle(m);if($('goal-full').textContent!==m.goal)$('goal-full').textContent=m.goal;$('status').textContent=labels[m.status]||m.status;let n=m.tasks.filter(t=>t.status==='done').length;$('bar').style.width=(m.tasks.length?n/m.tasks.length*100:0)+'%';$('count').textContent=n+' / '+m.tasks.length+' sarcini';$('approve').hidden=m.status!=='approval';$('retry').hidden=!['failed','interrupted'].includes(m.status)||!m.tasks.length;$('tasks').replaceChildren();if(m.revision){$('approve').hidden=true;$('retry').hidden=true;$('datasets').hidden=true;$('mission-config').hidden=true;$('count').textContent='1 sarcină logică · '+(m.revision.history?.[1]?.state||'HOLD');let card=entry($('tasks'),m.title,'Identitate logică: '+(m.revision.logical_id||'HOLD')+' · Misiune efectivă: '+m.id,m.revision.history?.[1]?.state||'HOLD');let d=el('details');d.append(el('summary','Versiuni și dovezi'),el('small','V1 · REVISE (istoric) / '+(m.revision.historical_id||'HOLD')),el('small','V2 · '+(m.revision.history?.[1]?.state||'HOLD')+' / '+m.id),el('small','Rute: '+(m.revision.routes||[]).join(' / ')),el('small','Buget rezidual: '+JSON.stringify(m.revision.remaining||{})));for(let t of m.tasks)d.append(el('small',t.title+' · '+t.kind+' · '+t.status));card.firstChild.append(d);if(m.revision.start_approval){let b=el('button','Aprobă pornirea versiunii 2');b.onclick=async()=>{if(!confirm('Autorizezi execuția versiunii 2 cu bugetul rezidual afișat și transmiterea către Gemini a datelor istorice verificate?'))return;await api('/api/missions/'+m.id+'/revision-start',{approval:m.revision.start_approval});await render(m.id)};$('tasks').append(b)}}else if(m.status==='interrupted'&&m.tasks.some(t=>t.review?.verdict==='revise')){let b=el('button','Pregătește revizuire B+');b.onclick=async()=>{try{let p=await api('/api/missions/'+m.id+'/revision-preview',{});if(!confirm('Aprobi planul exact (fără execuție)?\n'+JSON.stringify(p)))return;let next=await api('/api/missions/'+m.id+'/revision-prepare',{approval:p.proposal_sha256});await openMission(next.id)}catch(e){err(e)}};$('tasks').append(b)}for(let t of m.revision?[]:m.tasks){let r=entry($('tasks'),t.title,t.provider+(t.actual_model?' / '+t.actual_model:'')+' · '+(t.deps.length?'După: '+t.deps.join(', '):'Independentă')+(t.error?'\n'+t.error:''),t.status);if(t.provenance==='INPUT_ONLY')r.firstChild.append(el('small','INPUT_ONLY · date furnizate, autor neconfirmat'));if(t.status==='waiting'&&m.status==='waiting'){let b=el('button','Deschide sarcina');b.onclick=()=>openManual(id,t.id).catch(err);r.append(b)}if(t.provider==='python'&&t.status!=='done'&&['approval','failed','interrupted'].includes(m.status)){let b=el('button','Editează parametrii');b.onclick=()=>editParams(id,t);r.append(b)}if(['approval','failed','interrupted'].includes(m.status)){let d=el('details');d.append(el('summary','Vezi instrucțiunea'),el('small',t.prompt+(t.provider==='python'?'\n'+JSON.stringify(t.params,null,2):'')));r.firstChild.append(d)}}$('files').replaceChildren();if(m.aggregate_provenance==='DERIVED_CONFIRMED')$('files').append(el('small','DERIVED_CONFIRMED · ROOT_PROMPT_FRESHNESS_UNCONFIRMED \u00b7 Reconstruc\u021bie f\u0103r\u0103 certificarea obiectivului sau a validit\u0103\u021bii \u0219tiin\u021bifice.'));for(let f of m.artifacts){let name=m.artifact_names?.[f];if(!/^artifact-v1-[0-9a-f]{64}$/.test(f)||!['result.md','sources.json','wind.csv','parameters.json','report.md'].includes(name))continue;let a=el('a',name);a.href='#';a.onclick=ev=>{ev.preventDefault();downloadFile('/api/missions/'+id+'/files/'+encodeURIComponent(f),name).catch(err)};let r=el('div',undefined,'entry');r.append(a);$('files').append(r)}if(!m.artifacts.length)$('files').append(el('p','Rezultatele vor apărea aici.','muted'));$('events').replaceChildren();for(let ev of [...m.events].reverse())entry($('events'),ev.time+' · '+ev.text)}
@@ -253,7 +254,7 @@ const budgetReasons=new Set('STOP INVALID LIMIT BINDING STALE PROJECT_UNKNOWN AC
 const budgetProofReasons=new Set('STALE FIXTURE_IDENTITY ANCHOR SCHEMA CHECKPOINT JOURNAL GRANT STOP INFLIGHT UNCERTAIN USAGE_UNKNOWN INVENTORY RECEIPT ARTIFACT BINDING PROJECT_ACCOUNT_UNVERIFIED READBACK PREVIEW_SCOPE CONTINUATION NATIVE_IDENTITY_GAP HARD_CAP DEADLINE AUTHORITY'.split(' '));
 function budgetEligible(){
   return budgetPresented&&identity.budgetPreviewFixture==='1'&&identity.projectCreateFixture!=='1'&&
-    identity.projectAppendFixture!=='1'&&!offlineDemoActive()&&!projectMode&&!!token&&!pairingInvalid&&
+    identity.projectAppendFixture!=='1'&&identity.projectDraftFixture!=='1'&&!offlineDemoActive()&&!projectMode&&!!token&&!pairingInvalid&&
     !budgetStopBlocked&&projectCreateStopReady&&!stopPending&&$('emergency-stop')&&!$('emergency-stop').disabled&&
     document.querySelector('body > main')&&!document.querySelector('body > main').hidden&&!document.querySelector('body > main').inert&&
     $('legacy-workspace')&&!$('legacy-workspace').hidden&&!$('legacy-workspace').inert&&
@@ -679,16 +680,16 @@ function projectCreateContext(){
     projectId(projectSelected)&&projectInventory.get(projectSelected)?.root_status==='VERIFIED'
 }
 function projectCreateControls(){
-  projectAppendControls();
+  projectDraftControls();projectAppendControls();
   const form=$('project-create-form'),input=$('project-create-name'),submit=$('project-create-submit'),
     status=$('project-create-status'),reconcile=$('project-create-reconcile');
   if(!form||!input||!submit||!status||!reconcile)return;
   const context=projectCreateContext(),uncertain=projectMutationUncertain();
   const allowed=context&&projectCreateStopReady&&!stopPending&&$('emergency-stop')&&!$('emergency-stop').disabled&&
-    !projectCreateUnavailable&&!uncertain&&projectChats.size<16;
+    !projectCreateUnavailable&&!uncertain&&!projectDraftBlocksOther()&&projectChats.size<16;
   form.hidden=!allowed;form.inert=!allowed;
   input.disabled=submit.disabled=!allowed||projectMutationBusy();
-  const warning=projectAppendUncertain?'HOLD · altă operație fixture neconfirmată; nu retrimite.':uncertain?(projectCreateReconciled?
+  const warning=projectDraftUncertain?'HOLD · draft neconfirmat; nu retrimite.':projectAppendUncertain?'HOLD · altă operație fixture neconfirmată; nu retrimite.':uncertain?(projectCreateReconciled?
       'HOLD · lista a fost citită manual; rezultatul cererii rămâne neconfirmat. Nu retrimite.':
       'HOLD · rezultat neconfirmat. Verifică manual lista proiectului inițial; nu retrimite.'):
     projectCreateUnavailable?'HOLD · crearea în fixture este indisponibilă.':
@@ -705,7 +706,7 @@ function projectCreateMarkUncertain(op){
   projectCreateControls()
 }
 function projectCreateInvalidate(){
-  projectAppendInvalidate();
+  projectDraftInvalidate();projectAppendInvalidate();
   projectCreateNote='';
   const input=$('project-create-name');if(input)input.value='';
   if(projectCreateFlight){
@@ -716,7 +717,7 @@ function projectCreateInvalidate(){
   projectCreateControls()
 }
 function projectCreateSessionClear(){
-  projectAppendSessionClear();
+  projectDraftSessionClear();projectAppendSessionClear();
   if(projectCreateFlight||projectCreateUncertain)projectCreateLockWarning=true;
   projectCreateInvalidate();
   projectCreateUncertain=null;projectCreateReconciled=false;projectCreateReconcileRun=null;projectCreateStopReady=false;
@@ -729,7 +730,7 @@ function projectCreateCurrent(op){
 }
 function projectCreateMaySubmit(){
   return projectCreateContext()&&projectCreateStopReady&&!stopPending&&$('emergency-stop')&&!$('emergency-stop').disabled&&
-    !projectMutationBusy()&&!projectMutationUncertain()&&!projectCreateUnavailable&&projectChats.size<16
+    !projectMutationBusy()&&!projectMutationUncertain()&&!projectDraftBlocksOther()&&!projectCreateUnavailable&&projectChats.size<16
 }
 async function projectCreateSubmit(event){
   event.preventDefault();
@@ -798,8 +799,8 @@ $('project-create-reconcile').onclick=projectCreateReconcile;
 const projectAppendPresented=identity.projectAppendFixture==='1';
 let projectHistory=null,projectAppendFlight=null,projectAppendUncertain=null,projectAppendConflict=null;
 let projectAppendReconciled=false,projectAppendReconcileRun=null,projectAppendUnavailable=false,projectAppendNote='';
-function projectMutationBusy(){return !!(projectCreateFlight||projectAppendFlight)}
-function projectMutationUncertain(){return !!(projectCreateUncertain||projectAppendUncertain)}
+function projectMutationBusy(){return !!(projectCreateFlight||projectAppendFlight||projectDraftFlight)}
+function projectMutationUncertain(){return !!(projectCreateUncertain||projectAppendUncertain||projectDraftUncertain)}
 function projectAppendContext(){
   return projectAppendPresented&&identity.projectAppendFixture==='1'&&!offlineDemoActive()&&projectMode&&!!token&&
     projectId(projectSelected)&&projectInventory.get(projectSelected)?.root_status==='VERIFIED'
@@ -812,7 +813,7 @@ function projectAppendSelection(){
 }
 function projectAppendReady(){
   return projectAppendSelection()&&projectCreateStopReady&&!stopPending&&$('emergency-stop')&&!$('emergency-stop').disabled&&
-    !projectMutationUncertain()&&!projectAppendConflict&&!projectAppendUnavailable
+    !projectMutationUncertain()&&!projectDraftBlocksOther()&&!projectAppendConflict&&!projectAppendUnavailable
 }
 function projectAppendControls(){
   const form=$('project-append-form'),input=$('project-append-text'),submit=$('project-append-submit'),
@@ -825,7 +826,7 @@ function projectAppendControls(){
   const warning=unknown?(projectAppendReconciled?
       'HOLD · conversația a fost citită manual; rezultatul rămâne neconfirmat. Nu retrimite.':
       'HOLD · rezultat neconfirmat. Verifică manual conversația inițială; nu retrimite.'):
-    projectCreateUncertain?'HOLD · altă operație fixture neconfirmată; nu retrimite.':
+    (projectCreateUncertain||projectDraftUncertain)?'HOLD · altă operație fixture neconfirmată; nu retrimite.':
     conflict?'Revizie sau conversație schimbată. Citește din nou conversația înainte de o nouă notă.':
     projectAppendUnavailable?'HOLD · adăugarea notei este indisponibilă.':
     projectMutationBusy()?'Operație fixture în curs; nu retrimite.':projectAppendNote;
@@ -940,6 +941,286 @@ async function projectAppendReconcile(){
 $('project-append-form').onsubmit=projectAppendSubmit;
 $('project-append-reconcile').onclick=projectAppendReconcile;
 
+// NZ471: explicit protected fixture draft. Marker is presentation, not authority.
+const projectDraftPresented=identity.projectDraftFixture==='1';
+let projectDraftLoaded=null,projectDraftFlight=null,projectDraftUncertain=null,projectDraftConflict=null;
+let projectDraftReconciled=false,projectDraftUnavailable=false,projectDraftNote='';
+const projectDraftIds=['panel','load','text','save','discard','cancel','reconcile','status'];
+function projectDraftNodes(){
+  const nodes=projectDraftIds.map(k=>$('project-draft-'+k));
+  return nodes.every(Boolean)?Object.fromEntries(projectDraftIds.map((k,i)=>[k,nodes[i]])):null
+}
+function projectDraftContext(){
+  return projectDraftPresented&&identity.projectDraftFixture==='1'&&identity.budgetPreviewFixture!=='1'&&
+    !offlineDemoActive()&&projectMode&&!!token&&!pairingInvalid&&projectId(projectSelected)&&
+    projectInventory.get(projectSelected)?.root_status==='VERIFIED'
+}
+function projectDraftSelection(){
+  const h=projectHistory,row=projectChats.get(projectConversation),workspace=$('project-workspace');
+  return projectDraftContext()&&workspace&&!workspace.hidden&&!workspace.inert&&
+    h&&row&&projectId(projectConversation)&&h.project===projectSelected&&h.cid===projectConversation&&
+    h.session===token&&h.generation===projectGeneration&&h.name===row.name&&h.revision===row.revision&&
+    Number.isSafeInteger(h.revision)&&h.revision>=0?h:null
+}
+function projectDraftStop(){
+  const stop=$('emergency-stop');
+  return projectCreateStopReady&&!stopPending&&stop&&!stop.disabled
+}
+function projectDraftDirty(){
+  const l=projectDraftLoaded,n=projectDraftNodes();
+  return !!(l&&n&&l.history===projectHistory&&l.field===n.text&&n.text.value!==l.text)
+}
+function projectDraftBlocksOther(){return projectDraftDirty()||!!projectDraftConflict}
+function projectDraftForget(){
+  // Clear the captured old node too, even if it has been physically detached.
+  if(projectDraftLoaded)projectDraftLoaded.field.value='';
+  if(projectDraftFlight?.nodes?.text)projectDraftFlight.nodes.text.value='';
+  const field=$('project-draft-text');if(field)field.value='';
+  projectDraftLoaded=null
+}
+function projectDraftMarkUncertain(op){
+  if(op!==projectDraftFlight||!op.sent)return;
+  if(token===op.session&&!!token&&!pairingInvalid&&!offlineDemoActive()){
+    if(!projectDraftUncertain){projectDraftUncertain={project:op.project,cid:op.cid,session:op.session};projectDraftReconciled=false}
+  }else projectCreateLockWarning=true;
+  projectDraftForget();projectDraftNote=''
+}
+function projectDraftInvalidate(){
+  const op=projectDraftFlight;
+  if(op){projectDraftMarkUncertain(op);op.controller.abort();op.text=''}
+  projectDraftForget();projectDraftNote=''
+}
+function projectDraftSessionClear(){
+  if(projectDraftUncertain||projectDraftFlight?.sent)projectCreateLockWarning=true;
+  projectDraftInvalidate();projectDraftUncertain=null;projectDraftConflict=null;
+  projectDraftReconciled=false;projectDraftUnavailable=false
+}
+function projectDraftNavigation(){
+  if(projectDraftFlight?.sent)return true; // Already dispatched; invalidation records HOLD, never blocks navigation.
+  if(!projectDraftSelection()||!projectDraftStop()){projectDraftInvalidate();return true}
+  if(!projectDraftDirty())return true;
+  projectDraftNote='Modificări nesalvate. Salvează, golește explicit draftul sau anulează modificările locale înainte de a naviga.';
+  projectCreateControls();return false
+}
+function projectDraftControls(){
+  const n=projectDraftNodes(),h=projectDraftSelection(),stop=projectDraftStop();
+  if(!n||!h||!stop){
+    if(projectDraftLoaded||projectDraftFlight)projectDraftInvalidate();
+    if(n){n.panel.hidden=true;n.panel.inert=true;n.status.textContent='';n.text.disabled=true}
+    return
+  }
+  if(projectDraftFlight&&!projectDraftIds.every(k=>n[k]===projectDraftFlight.nodes[k]))projectDraftInvalidate();
+  if(projectDraftLoaded&&(projectDraftLoaded.history!==h||projectDraftLoaded.field!==n.text))projectDraftForget();
+  const target=projectDraftUncertain||projectDraftConflict,other=projectCreateUncertain||projectAppendUncertain;
+  const busy=projectMutationBusy(),dirty=projectDraftDirty();
+  const ready=!busy&&!projectMutationUncertain()&&!projectDraftConflict&&!projectDraftUnavailable&&!projectAppendConflict;
+  const loaded=projectDraftLoaded?.history===h;
+  n.panel.hidden=false;n.panel.inert=false;
+  n.load.disabled=!ready||dirty;
+  n.text.disabled=!ready||!loaded;
+  n.save.disabled=!ready||!loaded||!dirty||h.revision>=Number.MAX_SAFE_INTEGER;
+  n.discard.disabled=!ready||!loaded||h.revision>=Number.MAX_SAFE_INTEGER;
+  n.cancel.disabled=!ready||!loaded||!dirty;
+  n.reconcile.hidden=!(target&&target.project===h.project&&target.cid===h.cid&&target.session===token);
+  n.reconcile.disabled=n.reconcile.hidden||busy||dirty;
+  n.status.textContent=projectDraftUncertain?(projectDraftReconciled?
+      'HOLD · citire manuală efectuată; salvarea rămâne neconfirmată. Nu retrimite.':
+      'HOLD · salvare neconfirmată. Verifică manual conversația inițială; nu retrimite.'):
+    other?'HOLD · altă operație fixture neconfirmată; nu retrimite.':
+    projectDraftConflict?'Revizie schimbată. Citește manual draftul inițial; modificările locale nu au fost salvate.':
+    projectDraftUnavailable?'HOLD · draftul protejat este indisponibil.':
+    projectDraftNote||(dirty?'Modificări locale nesalvate.':loaded?'Draft citit; salvare explicită.':'Încarcă manual draftul.')
+}
+function projectDraftCurrent(op){
+  const n=projectDraftNodes();
+  return op===projectDraftFlight&&projectDraftSelection()===op.history&&projectDraftStop()&&
+    op.session===token&&op.project===projectSelected&&op.cid===projectConversation&&
+    op.generation===projectGeneration&&!op.controller.signal.aborted&&n&&projectDraftIds.every(k=>n[k]===op.nodes[k])
+}
+// Exact JSON grammar with object-local decoded-key uniqueness, bounded
+// depth/array count and nonnegative safe canonical integers; no prototype.
+function projectDraftJSON(raw){
+  let i=0;
+  const ws=()=>{while(i<raw.length&&' \t\r\n'.includes(raw[i]))i++};
+  function string(){
+    const m=/^"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/.exec(raw.slice(i));
+    if(!m)throw Error('HOLD');i+=m[0].length;return JSON.parse(m[0])
+  }
+  function value(depth){
+    if(depth>8)throw Error('HOLD');ws();
+    if(raw[i]==='"')return string();
+    if(raw[i]==='{'){
+      i++;ws();const obj=Object.create(null),keys=new Set();
+      if(raw[i]==='}'){i++;return obj}
+      while(true){
+        ws();const k=string();if(keys.has(k)||keys.size>=16)throw Error('HOLD');keys.add(k);
+        ws();if(raw[i++]!==':')throw Error('HOLD');obj[k]=value(depth+1);
+        ws();const next=raw[i++];if(next==='}')return obj;if(next!==',')throw Error('HOLD')
+      }
+    }
+    if(raw[i]==='['){
+      i++;ws();const arr=[];
+      if(raw[i]===']'){i++;return arr}
+      while(true){
+        if(arr.length>=256)throw Error('HOLD');arr.push(value(depth+1));
+        ws();const next=raw[i++];if(next===']')return arr;if(next!==',')throw Error('HOLD')
+      }
+    }
+    const m=/^(?:0|[1-9][0-9]*)/.exec(raw.slice(i));
+    if(!m)throw Error('HOLD');i+=m[0].length;const n=Number(m[0]);
+    if(!Number.isSafeInteger(n))throw Error('HOLD');return n
+  }
+  const obj=value(0);ws();if(i!==raw.length)throw Error('HOLD');return obj
+}
+async function projectDraftWire(op,history=false,body=undefined){
+  if(!projectDraftCurrent(op)||history&&body!==undefined)throw Error('HOLD');
+  const path='/api/projects/'+op.project+'/conversations/'+op.cid+(history?'':'/draft');
+  const cap=history?262144:100000,headers={'X-Studio-Token':op.session};
+  const options={cache:'no-store',redirect:'error',signal:op.controller.signal,headers};
+  if(body!==undefined){
+    if(new TextEncoder().encode(body).length>100000)throw Error('HOLD');
+    options.method='POST';options.body=body;headers['Content-Type']='application/json';op.sent=true
+  }
+  const r=await fetch(path,options);
+  if(!projectDraftCurrent(op))throw Error('HOLD');
+  const len=r.headers?.get('Content-Length');
+  if(r.headers?.get('Content-Type')!=='application/json; charset=utf-8'||
+      r.headers?.get('Content-Encoding')!==null||typeof len!=='string'||!/^[1-9][0-9]{0,5}$/.test(len)||
+      Number(len)>cap||!r.body||typeof r.body.getReader!=='function')throw Error('HOLD');
+  const reader=r.body.getReader(),dec=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+  let raw='',size=0,done=false;
+  try{
+    while(!done){
+      const p=await reader.read();if(!projectDraftCurrent(op))throw Error('HOLD');
+      done=p.done===true;if(done)break;
+      if(!(p.value instanceof Uint8Array)||!p.value.length||size+p.value.byteLength>cap)throw Error('HOLD');
+      size+=p.value.byteLength;raw+=dec.decode(p.value,{stream:true})
+    }
+    if(size!==Number(len))throw Error('HOLD');
+    const j=projectDraftJSON(raw+dec.decode());
+    if(!projectDraftCurrent(op))throw Error('HOLD');
+    if(r.status===403&&projectObject(j,['error'])&&j.error==='Token invalid'){
+      if(op.sent)projectDraftMarkUncertain(op);
+      lockSession();throw Error('HOLD')
+    }
+    return {r,j}
+  }finally{
+    if(!done){try{Promise.resolve(reader.cancel()).catch(()=>{})}catch{}}
+    reader.releaseLock()
+  }
+}
+function projectDraftValidate(j,op,revision){
+  if(!projectObject(j,['conversation','draft'])||!projectChatRow(j.conversation,op.project)||
+      j.conversation.id!==op.cid||j.conversation.name!==op.history.name||
+      j.conversation.revision<op.history.revision||
+      revision!==undefined&&j.conversation.revision!==revision||!projectBytes(j.draft,16384))throw Error('HOLD')
+}
+function projectDraftSet(op,j){
+  op.nodes.text.value=j.draft;
+  // Browser textarea can normalize CR/CRLF. Do not silently turn a loaded
+  // byte-distinct draft into a dirty edit or a different saved value.
+  if(op.nodes.text.value!==j.draft){projectDraftForget();throw Error('HOLD')}
+  projectDraftLoaded={history:projectHistory,field:op.nodes.text,text:j.draft}
+}
+function projectDraftStart(kind){
+  const h=projectDraftSelection(),n=projectDraftNodes();
+  if(!h||!n||!projectDraftStop()||projectMutationBusy())return null;
+  const op=projectDraftFlight={kind,history:h,nodes:n,project:h.project,cid:h.cid,session:token,
+    generation:projectGeneration,controller:new AbortController(),sent:false,text:''};
+  op.timer=setTimeout(()=>{
+    if(projectDraftFlight!==op)return;
+    projectDraftMarkUncertain(op);projectDraftForget();op.controller.abort();projectCreateControls()
+  },10000);projectDraftNote='';projectCreateControls();return op
+}
+function projectDraftEnd(op){
+  clearTimeout(op.timer);op.text='';
+  if(projectDraftFlight===op)projectDraftFlight=null;
+  projectCreateControls()
+}
+async function projectDraftRead(reconcile=false){
+  const h=projectDraftSelection(),n=projectDraftNodes(),target=projectDraftUncertain||projectDraftConflict;
+  if(!h||!n||projectDraftDirty()||projectMutationBusy()||
+      (reconcile?(!target||target.project!==h.project||target.cid!==h.cid||target.session!==token||n.reconcile.disabled):
+      (n.load.disabled||projectMutationUncertain()||projectDraftConflict||projectDraftUnavailable)))return;
+  const op=projectDraftStart(reconcile?'reconcile':'load');if(!op)return;
+  projectDraftForget();
+  try{
+    const {r,j}=await projectDraftWire(op);
+    if(r.status!==200||!r.ok){
+      if(r.status===403&&projectObject(j,['error'])&&j.error==='HOLD_DENIED')projectDraftUnavailable=true;
+      throw Error('HOLD')
+    }
+    projectDraftValidate(j,op,reconcile?undefined:h.revision);
+    if(reconcile){
+      const current=await projectDraftWire(op,true);
+      if(current.r.status!==200||!current.r.ok)throw Error('HOLD');
+      projectValidateHistory(current.j,op.project,op.cid,projectChats.get(op.cid));
+      if(current.j.conversation.revision!==j.conversation.revision||!projectDraftCurrent(op))throw Error('HOLD');
+      projectRenderHistory(current.j,op.cid);
+      projectDraftSet(op,j);
+      if(projectDraftUncertain===target)projectDraftReconciled=true;
+      if(projectDraftConflict===target)projectDraftConflict=null
+    }else{
+      if(!projectDraftCurrent(op))throw Error('HOLD');
+      projectDraftSet(op,j)
+    }
+    projectDraftNote='Draft citit explicit.'
+  }catch{
+    if(projectDraftCurrent(op)){projectDraftForget();projectDraftNote='HOLD · citire draft indisponibilă; reîncarcă manual.'}
+  }finally{projectDraftEnd(op)}
+}
+async function projectDraftSave(discard=false){
+  const h=projectDraftSelection(),n=projectDraftNodes(),l=projectDraftLoaded;
+  if(!h||!n||!l||l.history!==h||l.field!==n.text||projectMutationBusy()||projectMutationUncertain()||
+      projectDraftConflict||projectDraftUnavailable||(discard?n.discard.disabled:n.save.disabled))return;
+  if(discard&&!confirm('Golești explicit draftul local salvat?'))return;
+  const text=discard?'':n.text.value;
+  if(!projectBytes(text,16384)){projectDraftNote='Text nevalid: maximum 16 KiB UTF-8, fără NUL.';projectCreateControls();return}
+  const op=projectDraftStart('save');if(!op)return;op.text=text;
+  try{
+    const body=JSON.stringify({expected_revision:h.revision,text:op.text});
+    const {r,j}=await projectDraftWire(op,false,body);
+    if(r.status===200&&r.ok&&projectObject(j,['conversation'])&&
+        projectObject(j.conversation,['id','project_id','revision'])&&j.conversation.id===op.cid&&
+        j.conversation.project_id===op.project&&j.conversation.revision===h.revision+1){
+      const read=await projectDraftWire(op);
+      if(read.r.status!==200||!read.r.ok)throw Error('HOLD');
+      projectDraftValidate(read.j,op,h.revision+1);
+      if(read.j.draft!==op.text)throw Error('HOLD');
+      const current=await projectDraftWire(op,true);
+      if(current.r.status!==200||!current.r.ok)throw Error('HOLD');
+      projectValidateHistory(current.j,op.project,op.cid,projectChats.get(op.cid));
+      if(current.j.conversation.revision!==h.revision+1||current.j.messages.length!==h.count||
+          !projectDraftCurrent(op))throw Error('HOLD');
+      projectRenderHistory(current.j,op.cid);projectDraftSet(op,read.j);
+      projectDraftNote=discard?'Draft golit și verificat.':'Draft salvat și verificat.';op.sent=false;return
+    }
+    if(projectObject(j,['error'])){
+      const known={400:'INVALID',404:'NOT_FOUND',409:'CONFLICT',413:'LIMIT'};
+      if(known[r.status]===j.error){
+        op.sent=false;projectDraftForget();
+        if(r.status===409||r.status===404)projectDraftConflict={project:op.project,cid:op.cid,session:op.session};
+        else projectDraftNote='Cerere refuzată; încarcă manual înainte de a edita.';
+        return
+      }
+      if(r.status===403&&j.error==='HOLD_DENIED'){op.sent=false;projectDraftUnavailable=true;projectDraftForget();return}
+    }
+    projectDraftMarkUncertain(op)
+  }catch{projectDraftMarkUncertain(op)}
+  finally{projectDraftEnd(op)}
+}
+function projectDraftCancel(){
+  const n=projectDraftNodes(),l=projectDraftLoaded;
+  if(!n||!l||n.cancel.disabled||l.history!==projectDraftSelection()||l.field!==n.text)return;
+  n.text.value=l.text;projectDraftNote='Modificări locale anulate; draftul salvat nu a fost modificat.';projectCreateControls()
+}
+if($('project-draft-load'))$('project-draft-load').onclick=()=>projectDraftRead();
+if($('project-draft-save'))$('project-draft-save').onclick=()=>projectDraftSave();
+if($('project-draft-discard'))$('project-draft-discard').onclick=()=>projectDraftSave(true);
+if($('project-draft-cancel'))$('project-draft-cancel').onclick=projectDraftCancel;
+if($('project-draft-reconcile'))$('project-draft-reconcile').onclick=()=>projectDraftRead(true);
+if($('project-draft-text'))$('project-draft-text').oninput=()=>{projectDraftNote='';projectCreateControls()};
+
 function projectObject(v,keys){
   return v!==null&&typeof v==='object'&&!Array.isArray(v)&&
     Object.keys(v).length===keys.length&&keys.every(k=>Object.prototype.hasOwnProperty.call(v,k))
@@ -1038,7 +1319,7 @@ function projectChatRail(){
   }
 }
 async function projectReload(){
-  if(offlineDemoActive()||!projectMode||!token)return;
+  if(offlineDemoActive()||!projectMode||!token||!projectDraftNavigation())return;
   const run=projectBegin();projectClearAll();projectStatus('Se încarcă proiectele…');
   try{
     const j=await projectGet(run,'/api/projects');
@@ -1049,7 +1330,7 @@ async function projectReload(){
   }catch(e){projectFailure(run,e)}
 }
 async function projectOpen(id){
-  if(offlineDemoActive()||!projectMode||!token)return;
+  if(offlineDemoActive()||!projectMode||!token||!projectDraftNavigation())return;
   const run=projectBegin();projectClearSelection();projectRail();projectStatus('Se încarcă proiectul…');
   try{
     if(!projectId(id)||!projectInventory.has(id))throw Error('NOT_FOUND');
@@ -1080,6 +1361,7 @@ function projectValidateHistory(j,p,id,old){
   }
 }
 function projectRenderHistory(j,id){
+  projectDraftForget();
   // Only fully validated, current GETs reach this literal-text renderer.
   projectConversation=id;projectChats.set(id,j.conversation);
   projectHistory={project:j.conversation.project_id,cid:id,name:j.conversation.name,revision:j.conversation.revision,
@@ -1096,7 +1378,7 @@ function projectRenderHistory(j,id){
   projectCreateControls()
 }
 async function projectOpenChat(p,id){
-  if(offlineDemoActive()||!projectMode||!token)return;
+  if(offlineDemoActive()||!projectMode||!token||!projectDraftNavigation())return;
   const run=projectBegin();projectClearHistory();projectChatRail();projectStatus('Se încarcă istoricul…');
   try{
     if(!projectId(p)||!projectId(id)||p!==projectSelected||!projectChats.has(id))throw Error('NOT_FOUND');
@@ -1121,7 +1403,7 @@ function projectShell(active,restoreLegacy){
   document.body.classList.toggle('project-workspace',active)
 }
 function projectEnter(){
-  if(offlineDemoActive()||!token)return;
+  if(offlineDemoActive()||!token||!projectDraftNavigation())return;
   // Do not cancel or restart an engine mission. Remove its UI selection so
   // legacy pollers cannot publish a global detail into the project view.
   selected=null;activeMission=null;configMission=null;manualTask=null;editingTask=null;
@@ -1139,7 +1421,8 @@ function projectEnter(){
   projectMode=true;projectShell(true,false);return projectReload()
 }
 function projectExit(){
-  projectInvalidate();projectClearAll();projectMode=false;projectShell(false,true)
+  if(!projectDraftNavigation())return false;
+  projectInvalidate();projectClearAll();projectMode=false;projectShell(false,true);return true
 }
 function projectSessionClear(){
   if(typeof budgetClear==='function')budgetClear();
@@ -1158,7 +1441,7 @@ const offlineIsaCsv='# SYNTHETIC_ISA_REFERENCE; dry standard atmosphere; no meas
   'altitude_m,density_kg_m3\r\n0,1.2250\r\n1000,1.1116\r\n2000,1.0065\r\n';
 function offlineIsaCurrent(v){
   return !!v&&v===offlineIsaView&&identity.offlineDemo==='1'&&offlineDemoActive()&&!projectMode&&
-    identity.projectCreateFixture!=='1'&&identity.projectAppendFixture!=='1'&&identity.budgetPreviewFixture!=='1'&&
+    identity.projectCreateFixture!=='1'&&identity.projectAppendFixture!=='1'&&identity.projectDraftFixture!=='1'&&identity.budgetPreviewFixture!=='1'&&
     !!token&&token===v.session&&!pairingInvalid&&document.querySelector('body > main')===v.main&&
     !v.main.hidden&&!v.main.inert&&v.main.isConnected===true&&v.button.parentNode===v.main&&
     v.result.parentNode===v.main&&v.save.parentNode===v.main&&$('emergency-stop')===v.stop

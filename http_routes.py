@@ -34,6 +34,7 @@ _DYNAMIC_GET=(
     r'/api/projects/[a-f0-9]{32}/conversations',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/draft',
+    r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/mission-preparation/[a-f0-9]{32}',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/context-preview',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/goal-preflight/(software|engineering|research)',
     r'/api/intelligence/result/[a-f0-9]{32}',
@@ -43,6 +44,7 @@ _DYNAMIC_GET=(
     r'/api/missions/[a-f0-9]{12}/prompt/[a-z0-9_-]{1,24}',
 )
 _DYNAMIC_POST=(
+    r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/mission-preparation',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/messages',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/draft',
     r'/api/projects/[a-f0-9]{32}/conversations',

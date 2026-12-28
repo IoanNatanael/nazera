@@ -215,8 +215,15 @@ def check_agent_idle():
 
 
 def _handoff_session(server):
-    from project_mission_handoff import isolated_server
-    return isolated_server(server)
+    import project_mission_handoff as hand
+    # An independently injected receipt pointer without its handoff binding
+    # is also an orphan. Classification is sticky and grants no permission.
+    if hasattr(server,'_project_mission_handoff_read_permit'):
+        try:
+            with hand._SERVERS_LOCK:hand._SERVERS.add(server)
+        except TypeError:pass
+        return True
+    return hand.isolated_server(server)
 
 def _handoff_project_allowed(server):
     if OFFLINE_DEMO or _closing:return False
@@ -693,18 +700,20 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection=True
         super().send_error(code,'Invalid or unsupported HTTP request','Request rejected')
 
-    def respond(self,status,data,mime='application/json; charset=utf-8',extra=None,csp=PAGE_CSP,*,mutation_effect_possible=False,draft_fence=None):
+    def respond(self,status,data,mime='application/json; charset=utf-8',extra=None,csp=PAGE_CSP,*,mutation_effect_possible=False,draft_fence=None,handoff_wire=False):
         if isinstance(data,(dict,list)): data=json.dumps(data,ensure_ascii=False).encode()
         if isinstance(data,str): data=data.encode()
         # Private responses remain under the existing export boundary.
         if getattr(getattr(self,'route',None),'private',False):
             try: permitted=export_guard.permitted(data,extra=(_session_token,))
             except Exception:
-                if not mutation_effect_possible:raise
+                if not mutation_effect_possible and not handoff_wire:raise
                 permitted=False
             if not permitted:
                 if mutation_effect_possible:
                     status=503;data=b'{"error":"HOLD_DENIED","outcome":"UNCERTAIN"}'
+                elif handoff_wire:
+                    status=403;data=b'{"error":"HOLD_DENIED"}'
                 else:
                     status=403;data=b'{"error":"Export blocat: credentiale cunoscute sau verificare indisponibila"}'
                 mime='application/json; charset=utf-8';extra=None;csp=PAGE_CSP
@@ -844,6 +853,52 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection=True
             return
 
+    def _mission_preparation_request(self,route,*,write):
+        # Exact private route. Dispatch before generic P owner checks so a
+        # mismatched pair/mid never calls the owner or selected store.
+        self.close_connection=True
+        try:
+            from project_mission_handoff_http import (MAX_BODY_BYTES,capture,execute,release,
+                                                      HOLD,INVALID)
+            lengths=self.headers.get_all('Content-Length',[])
+            types=self.headers.get_all('Content-Type',[])
+            if (len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1
+                    or len(self.headers.get_all('Sec-Fetch-Site',[]))>1
+                    or self.headers.get_all('Transfer-Encoding',[])
+                    or self.headers.get_all('Content-Encoding',[])
+                    or self.headers.get_all('Expect',[])):
+                return self.respond(400,INVALID,handoff_wire=True)
+            raw=None
+            if write:
+                if (len(lengths)!=1 or not re.fullmatch(r'[1-9][0-9]{0,8}',lengths[0])
+                        or types not in (['application/json'],['application/json; charset=utf-8'])):
+                    return self.respond(400,INVALID,handoff_wire=True)
+                n=int(lengths[0])
+                if n>MAX_BODY_BYTES:return self.respond(413,{'error':'LIMIT'},handoff_wire=True)
+                raw=self.rfile.read(n)
+                if len(raw)!=n:return self.respond(400,INVALID,handoff_wire=True)
+            elif lengths not in ([],['0']) or types:
+                return self.respond(400,INVALID,handoff_wire=True)
+            server=getattr(self,'server',None)
+            token=_header_token(self.headers)
+            def current():
+                return (not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+                        and _valid_token(token) and _header_token(self.headers)==token
+                        and getattr(self,'server',None) is server
+                        and not hasattr(server,'_adaptive_budget_preview_fixture')
+                        and _handoff_session(server))
+            if not current():return self.respond(403,HOLD,handoff_wire=True)
+            status,data,pinned=capture(route,server,write,raw)
+            if pinned is None:return self.respond(status,data,handoff_wire=True)
+            status,data,effect=execute(pinned,current)
+            def fence():return release(pinned,data,current)
+            return self.respond(status,data,mutation_effect_possible=effect,draft_fence=fence,handoff_wire=True)
+        except Exception:
+            # Possible effect or wire loss: close, never send a second
+            # response, replay, or fall back to another owner/store.
+            self.close_connection=True
+            return
+
     def do_GET(self):
         try:
             route=self.validated_route();self.guard();path=route.path;parts=list(route.parts)
@@ -858,6 +913,9 @@ class Handler(BaseHTTPRequestHandler):
                     # admission remains in its existing separate handler.
                     return self.respond(200,{'stopped':True,'available':False,'pending':None})
                 return self.respond(200,authority.status())
+            if (len(route.parts)==7 and route.parts[:2]==('api','projects')
+                    and route.parts[3]=='conversations' and route.parts[5]=='mission-preparation'):
+                return self._mission_preparation_request(route,write=False)
             if handoff and path!='/api/health':
                 if parts[:2]!=['api','projects'] or not _handoff_project_allowed(server):
                     return self.respond(403,{'error':'HOLD_DENIED'})
@@ -1052,6 +1110,9 @@ class Handler(BaseHTTPRequestHandler):
             if not _valid_token(_header_token(self.headers)): return self.respond(403,{'error':'Token invalid'})
             # Canonical pairing and STOP are handled before ordinary dispatch.
             server=getattr(self,'server',None)
+            if (len(route.parts)==6 and route.parts[:2]==('api','projects')
+                    and route.parts[3]=='conversations' and route.parts[5]=='mission-preparation'):
+                return self._mission_preparation_request(route,write=True)
             if _handoff_session(server) and (route.parts[:2]!=('api','projects') or not _handoff_project_allowed(server)):
                 return self.respond(403,{'error':'HOLD_DENIED'})
             if OFFLINE_DEMO:return self.respond(403,{'error':'Offline demo'})

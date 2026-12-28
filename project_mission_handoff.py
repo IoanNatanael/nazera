@@ -382,6 +382,31 @@ def read_ready(binding,permit,mid):
     except Exception:
         return HOLD
 
+def verify_current_ready(binding,approval,permit,mid):
+    """Read-only release verifier for the exact initial preparation receipt.
+
+    Unlike historical read_ready, requires the original independently approved
+    mutation selection still current, plus a separate already issued read
+    permit. It never consumes approval, creates, repairs or writes.
+    """
+    b,a,p=binding,approval,permit
+    try:
+        store=_approval(b,a)
+        if _read_permit(b,p,mid) is not store:_deny()
+        c=_claim(b,a,store)
+        if p.claim!=c or c.mission_id!=mid:_deny()
+        with _directory(store,p,mid,create=False) as (folder,fd,parent,st):
+            with store._transaction():
+                association=_scoped(store._conn,store,b,c,current=True)
+                _file(folder,fd,st,c,association)
+            _file(folder,fd,st,c,association)
+            if _approval(b,a) is not store or _read_permit(b,p,mid) is not store:_deny()
+        if _approval(b,a) is not store or _read_permit(b,p,mid) is not store:_deny()
+        return _receipt(c)
+    except Exception:
+        return HOLD
+
+
 def project_allowed(server,token):
     """Existing P routes only; classification alone never grants access."""
     try:

@@ -278,6 +278,27 @@ def render_index(server=None):
                             and not any(hasattr(server,key) for key in p_attrs)
                             and page.count('<html ')==1):
                         page=page.replace('<html ', '<html data-budget-preview-fixture="1" ')
+                else:
+                    # NZ475 initial kind: presentation only, independently
+                    # pinned exact owner/approval and already paired page.
+                    from initial_director_budget_preview import FixtureBinding,_inputs,stop_signal
+                    from initial_director_budget_preview_http import capture
+                    session=_session_token
+                    if (type(binding) is FixtureBinding and session and _valid_token(session)
+                            and not _closing and not authority._STOP.is_set()):
+                        pins=capture(binding)
+                        permit,_,_=_inputs(binding,'C_INITIAL',False,False,False)
+                        path=native._owner(binding.owner,permit.identity)
+                        # Marker existence only: no ledger, anchor or payload read.
+                        if (not stop_signal.requested(path.parent)
+                                and all(x is y for x,y in zip(capture(binding),pins))
+                                and _inputs(binding,'C_INITIAL',False,False,False)
+                                and not OFFLINE_DEMO and not _closing and _session_token==session
+                                and _valid_token(session) and not authority._STOP.is_set()
+                                and getattr(server,'_adaptive_budget_preview_fixture',None) is binding
+                                and not any(hasattr(server,key) for key in p_attrs)
+                                and page.count('<html ')==1):
+                            page=page.replace('<html ', '<html data-budget-preview-fixture="1" data-budget-preview-kind="initial" ')
             except Exception:
                 pass  # No marker on invalid/foreign/unavailable C binding.
     for key, value in {

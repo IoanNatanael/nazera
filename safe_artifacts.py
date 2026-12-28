@@ -33,7 +33,7 @@ class ResultCapture:
         if getattr(self,'_selected_run',None) is not None:
             from project_mission_execution import _capture_check
             _capture_check(self._selected_run)
-            if role!=('evidence' if self._selected_run.phase=='dispatched2' else 'diagnostic'):raise ValueError('Selected role denied')
+            if role!=({'dispatched2':'evidence','dispatched3':'report'}.get(self._selected_run.phase,'diagnostic')):raise ValueError('Selected role denied')
         if not self.closed or self.invalid or not self.execution or self._identity()!=self.folder_identity:
             raise ValueError('Result capture unconfirmed')
         names=list_files(self.root,self.prefix,maximum=40,strict=True)

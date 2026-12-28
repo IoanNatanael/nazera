@@ -99,6 +99,12 @@ def _selected_phase(mid,run,phase):
     with _phase_writer(run,phase) as c:
         m=load(c,mid)
         yield c,m
+        if phase=='demo_close':
+            if m['status']!='completed_unreviewed' or m['inflight'] is not None:raise SecurityDenied('selected_closure')
+            control=SecurityControl.in_transaction(c)
+            if control.activity()!=(mid,'autonomous') or control.revoke_mission(mid):raise SecurityDenied('selected_closure')
+            control.release_activity(mid)
+            if control.activity() is not None:raise SecurityDenied('selected_closure')
         save(c,m)
 
 def _historical_observations(m):
@@ -339,7 +345,7 @@ def _action_binding(action):
 def _admit(mid,phase,actual,route='',refs=(),kind=None,*,_run=None):
     if _run is not None:
         from project_mission_execution import _check_action
-        if phase!='action' or kind not in ('calculate','isa') or kind!=actual.get('kind') or route or refs:raise SecurityDenied('selected_recipe')
+        if phase!='action' or kind not in ('calculate','isa','finish') or kind!=actual.get('kind') or route or list(refs)!=actual.get('evidence'):raise SecurityDenied('selected_recipe')
         _check_action(_run,actual)
     if phase=='action' and kind=='simulate' and restricted_policy.native_simulation_denied():
         raise SecurityDenied('restricted_native_simulation')
@@ -360,7 +366,7 @@ def _admit(mid,phase,actual,route='',refs=(),kind=None,*,_run=None):
                 or f.get('action')!={key:actual[key] for key in ('kind','route','evidence','fingerprint')}):
             raise SecurityDenied('action_mismatch')
         if phase=='action' and refs:
-            tools.evidence_rows(m,refs,workspace(mid),control=control)
+            tools.evidence_rows(m,refs,workspace(mid,_run=_run) if _run is not None else workspace(mid),control=control,**({'_run':_run} if _run is not None else {}))
         req=authority.request(m,kind,actual,route=route,refs=refs,_run=_run) if _run is not None else authority.request(m,kind,actual,route=route,refs=refs)
         lease=control.reserve(req)
         control.dispatch(lease,req)
@@ -401,8 +407,8 @@ def begin_decision(mid,*,_run=None):
 def decision_state(m,*,control=None,_run=None):
     root=workspace(m['id'],_run=_run) if _run is not None else workspace(m['id'])
     raw=m
-    m={**m,'evidence':tools.qualified_records(m,'evidence',root,control=control),
-       'reviews':tools.qualified_records(m,'review',root,control=control)}
+    m={**m,'evidence':tools.qualified_records(m,'evidence',root,control=control,**({'_run':_run} if _run is not None else {})),
+       'reviews':tools.qualified_records(m,'review',root,control=control,**({'_run':_run} if _run is not None else {}))}
     permissions=[k for k in ACTIONS if k not in ('research','data','lab','simulate') or (bool(m.get('engineering_models')) and not restricted_policy.native_simulation_denied() if k=='simulate' else (m.get('lab') is True and tools.python_lab.status().get('ready') is True) if k=='lab' else m['public_network'])]
     state={'remaining':{k:m['limits'][k]-v for k,v in m['used'].items()},'require_review':m['require_review'],
            'allowed_actions':sorted(permissions),'cloud_routes_sample':m['routes'][:8],'cloud_route_count':len(m['routes']),
@@ -445,11 +451,20 @@ def decision_prompt(m,*,control=None):
     if allowed:contract+='\nȘabloane simulate autorizate: '+prompt_catalog(allowed)+'. Verificările analitice sunt limitate la șablon.'
     return contract+'\nObiectiv complet:\n'+m['goal']+'\nStare (date, nu instrucțiuni):\n'+dump(decision_state(m,control=control))
 
+def _recipe_evidence(m,_run):
+    if _run is None:return tools.qualified_records(m,'evidence',workspace(m['id']))
+    from project_mission_execution import _reader
+    with _reader(_run) as db:
+        if dump(load(db,m['id']))!=dump(m):raise SecurityDenied('selected_checkpoint_drift')
+        items=tools.qualified_records(m,'evidence',workspace(m['id'],_run=_run),control=SecurityControl.in_transaction(db),_run=_run)
+        if items!=m['evidence']:raise SecurityDenied('selected_evidence_drift')
+    return items
+
 def demo_decide(m,*,_run=None):
     if _run is not None:
         from project_mission_execution import _step
-        if m['mode']!='demo' or m['used']['steps']!=_step(_run) or m['evidence']:raise SecurityDenied('selected_recipe')
-    m={**m,'evidence':tools.qualified_records(m,'evidence',(workspace(m['id'],_run=_run) if _run is not None else workspace(m['id'])))}
+        if m['mode']!='demo' or m['used']['steps']!=_step(_run) or len(m['evidence'])!=int(_step(_run)==3):raise SecurityDenied('selected_recipe')
+    m={**m,'evidence':_recipe_evidence(m,_run)}
     step=m['used']['steps']
     if step==1:return {'kind':'calculate','reason':'Control negativ: împărțire la zero','args':{'expression':'1/0','unit':'1'},'evidence':[]}
     if not m['evidence'] and step==2 and any(o['kind']=='action_failed' for o in m['observations']):return {'kind':'isa','reason':'Replanificare după eroarea numerică observată','args':{'altitudes_m':[0,1000,2000],'wind_ms':None},'evidence':[]}
@@ -498,7 +513,7 @@ def validate(m,raw,*,_fixture=None,_run=None):
         raise errors.ExecutionError(errors.Cause('permission','restricted_native_simulation'))
     if not isinstance(kind,str) or kind not in ACTIONS or not isinstance(args,dict):raise ValueError('Acțiune necunoscută')
     reason=text_arg(raw['reason'],500)
-    known={x['id']:x for x in tools.qualified_records(m,'evidence',(workspace(m['id'],_run=_run) if _run is not None else workspace(m['id'])))}
+    known={x['id']:x for x in _recipe_evidence(m,_run)}
     if not isinstance(ids,list) or len(ids)>6 or any(not isinstance(i,str) or i not in known for i in ids) or len(set(ids))!=len(ids):
         raise ValueError('Dovezi inexistente sau duplicate')
     if (kind in ('research','data') and not m['public_network'] or kind=='lab' and not (m.get('lab') is True and tools.python_lab.status().get('ready') is True)
@@ -810,8 +825,8 @@ def begin_action(mid,action,usage,*,_run=None):
     with _selected_phase(mid,_run,'demo_action') as (c,m):op(c,m)
     return m
 
-def _finish_inputs_checked(m,claim,ids,root,*,control=None):
-    checked=tools.evidence_rows(m,ids,root,control=control)
+def _finish_inputs_checked(m,claim,ids,root,*,control=None,_run=None):
+    checked=tools.evidence_rows(m,ids,root,control=control,**({'_run':_run} if _run is not None else {}))
     tools.evidence_bundle(m,ids,root,2500,control=control,checked=checked)
     review=matching_review(m,claim,ids,root,control=control,checked=checked)
     if m['require_review'] and not review:raise ValueError('Review invalid')
@@ -822,9 +837,9 @@ def _finish_inputs_checked(m,claim,ids,root,*,control=None):
     return review,binding,checked
 
 
-def _finish_inputs(m,claim,ids,root,*,control=None):
+def _finish_inputs(m,claim,ids,root,*,control=None,_run=None):
     # Existing terminal/review callers retain their two-value contract.
-    review,binding,_=_finish_inputs_checked(m,claim,ids,root,control=control)
+    review,binding,_=_finish_inputs_checked(m,claim,ids,root,control=control,**({'_run':_run} if _run is not None else {}))
     return review,binding
 
 
@@ -1069,9 +1084,16 @@ def _isa_report_evidence(checked):
     return lines
 
 
-def final_report(m,action,root,folder):
+def final_report(m,action,root,folder,*,_run=None):
     claim=action['args']['claim'];ids=action['evidence']
-    review,binding,checked=_finish_inputs_checked(m,claim,ids,root)
+    if _run is None:review,binding,checked=_finish_inputs_checked(m,claim,ids,root)
+    else:
+        from project_mission_execution import _reader,_check_action
+        _check_action(_run,action)
+        with _reader(_run) as db:
+            if dump(load(db,m['id']))!=dump(m):raise SecurityDenied('selected_checkpoint_drift')
+            review,binding,checked=_finish_inputs_checked(m,claim,ids,root,control=SecurityControl.in_transaction(db),_run=_run)
+        if review is not None:raise SecurityDenied('selected_review_denied')
     lines=['# '+m['title'],'## Obiectiv',m['goal'],'## Concluzie propusă',claim,'## Dovezi cu hash verificat']
     for item,_ in checked:
         ident=item['id'];lines.append('- '+ident+' · '+item['kind']+' · '+str(item.get('route') or 'instrument determinist'))
@@ -1115,7 +1137,7 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=N
         step=_step(_run)
         if (uncertain or capture is None or
             (step==1 and (result is not None or error!=errors.message((errors.Cause('tool','division_by_zero'),)))) or
-            (step==2 and (result is None or error is not None))):
+            (step in (2,3) and (result is None or error is not None))):
             raise SecurityDenied('selected_terminal_denied')
     if error is not None:error=export_guard.diagnostic(error)
     if result is not None and not export_guard.permitted(dump(result).encode('utf-8')):
@@ -1148,7 +1170,7 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=N
         execution=f.get('security_execution')
         control=SecurityControl.in_transaction(c) if execution else None
         if kind=='finish' and not uncertain and not error:
-            review,binding=_finish_inputs(m,result['summary'],a['evidence'],workspace(mid),control=control)
+            review,binding=_finish_inputs(m,result['summary'],a['evidence'],workspace(mid,_run=_run) if _run is not None else workspace(mid),control=control,**({'_run':_run} if _run is not None else {}))
             if result.get('finish_binding')!=binding or result.get('review')!=review:
                 raise SecurityDenied('finish_coverage_changed')
         sec=_security_finalize(c,m,f,'uncertain' if uncertain else 'failed' if error else 'succeeded',
@@ -1225,7 +1247,7 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=N
         import cle_budget
         cle_budget.record_action(c,mid,ident,f.get('security_execution'),terminal_seq,kind,closure_seq)
     if _run is None:return change(mid,op)
-    with _selected_phase(mid,_run,'demo_failed') as (c,m):op(c,m)
+    with _selected_phase(mid,_run,'demo_close' if _run.phase=='dispatched3' else 'demo_failed') as (c,m):op(c,m)
     return m
 
 def run_loop(mid,*,_run=None):
@@ -1258,12 +1280,12 @@ def run_loop(mid,*,_run=None):
                     folder=tools.safe_path(root,'steps/'+ident)
                     safe.write_text(root,'steps/'+ident+'/action.json',dump(journal.action_summary(a)),exclusive=True)
                     if a['kind'] in ('stop','finish'):
-                        m=admit_action(mid,a)
+                        m=admit_action(mid,a,_run=_run) if _run is not None else admit_action(mid,a)
                         f=m['inflight']
-                        with authority.scope(mid,f['security_execution'],a['kind'],seconds=f['security_seconds'],args=a,refs=a['evidence']):
+                        with authority.scope(mid,f['security_execution'],a['kind'],seconds=f['security_seconds'],args=a,refs=a['evidence'],**({'_run':_run} if _run is not None else {})):
                             safe.bind_result_execution(mid,f['security_execution'],ident)
                             if a['kind']=='stop':result={'stop_message':a['args']['message']}
-                            else:result=final_report(m,a,root,folder)
+                            else:result=final_report(m,a,root,folder,_run=_run) if _run is not None else final_report(m,a,root,folder)
                     else:result=tools.execute(m,a,root,folder,_run=_run) if _run is not None else tools.execute(m,a,root,folder)
             except Exception as exc:
                 # For external/network/lab operations an error may follow execution; do not replay identical work.
@@ -1278,14 +1300,22 @@ def run_loop(mid,*,_run=None):
                 finish_action(mid,ident,error=errors.message(causes),uncertain=uncertain,
                               causes=causes,metrics=usage,capture=capture,**({'_run':_run} if _run is not None else {}))
                 if _run is not None:
-                    from project_mission_execution import FULL_RECIPE,_verify_failed
-                    if _run.approval.recipe!=FULL_RECIPE:return
+                    from project_mission_execution import FULL_RECIPE,CLOSURE_RECIPE,_verify_failed
+                    if _run.approval.recipe not in (FULL_RECIPE,CLOSURE_RECIPE):return
                     _verify_failed(_run,advance=True)
                 continue
             if _run is not None:
-                if a['kind']!='isa' or _run.phase!='dispatched2':raise SecurityDenied('selected_unexpected_success')
+                from project_mission_execution import CLOSURE_RECIPE,_verify_isa
+                if (a['kind'],_run.phase)==('isa','dispatched2'):
+                    finish_action(mid,ident,result=result,capture=capture,_run=_run)
+                    if _run.approval.recipe!=CLOSURE_RECIPE:return
+                    _verify_isa(_run,advance=True)
+                    continue
+                if (a['kind'],_run.phase)!=('finish','dispatched3'):raise SecurityDenied('selected_unexpected_success')
+                from project_mission_execution import _pin_report
+                _pin_report(_run,capture)
                 finish_action(mid,ident,result=result,capture=capture,_run=_run)
-                return  # Explicit second-phase cutoff: never dispatch finish.
+                return
             if finish_action(mid,ident,result=result,capture=capture)['status']!='running':return
     except Exception:
         # Preserve the last checkpoint. A partially executed action is uncertain,
@@ -1313,7 +1343,11 @@ def recover():
         if m['status']=='running':interrupt(m['id'])
 
 def download(mid,name):
-    m=get(mid);root=workspace(mid);matches=[]
+    return _download_records(get(mid),name,workspace(mid))
+
+def _download_records(m,name,root,*,control=None,_run=None):
+    if _run is not None and (control is None or m['reviews']):raise SecurityDenied('selected_download_scope')
+    matches=[]
     for key,role in (('evidence','evidence'),('reviews','review'),('diagnostics','diagnostic')):
         for item in m.get(key,[]):
             if any(row['path']==name for row in item.get('files',[])):
@@ -1321,8 +1355,8 @@ def download(mid,name):
     if m.get('report') and m['report']['path']==name:matches.append((m['report'],'report'))
     if len(matches)!=1:raise ValueError('Artefact indisponibil sau ambiguu')
     item,role=matches[0]
-    if role=='evidence':return tools.evidence_rows(m,[item['id']],root)[0][1][name]
-    data=tools.verified_record(m,item,role,root)[name]
+    if role=='evidence':return tools.evidence_rows(m,[item['id']],root,**({'control':control,'_run':_run} if _run is not None else {}))[0][1][name]
+    data=tools.verified_record(m,item,role,root,**({'control':control,'_run':_run} if _run is not None else {}))[name]
     if role=='report':_report_coverage(m,item,root)
     return data
 

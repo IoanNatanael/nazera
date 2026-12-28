@@ -1,0 +1,72 @@
+{
+  "schema": "selected_offline_engineering_sample_v1",
+  "scope": "SYNTHETIC_PROTECTED_SELECTED_FIXTURE",
+  "mission_id": "480cc9a21f5541ff84d5d2737aca6736",
+  "status": "completed_unreviewed",
+  "operational_authority": false,
+  "claim": "MODEL_ASSUMPTIONS_NOT_MEASURED",
+  "events": 15,
+  "execution_receipts": 3,
+  "used": {
+    "steps": 3,
+    "tool": 2,
+    "local": 0,
+    "cloud": 0
+  },
+  "grant_revoked": true,
+  "activity_released": true,
+  "observed": [
+    [
+      0.0,
+      288.15,
+      101325.0,
+      1.225000018124288
+    ],
+    [
+      1000.0,
+      281.65,
+      89874.56291621955,
+      1.1116425003060326
+    ],
+    [
+      2000.0,
+      275.15,
+      79495.20193405099,
+      1.0064900974626037
+    ]
+  ],
+  "reference_deltas": [
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.8124287848308995e-08
+    ],
+    [
+      0.0,
+      0.0,
+      0.002916219556936994,
+      2.500306032660049e-06
+    ],
+    [
+      0.0,
+      0.0,
+      0.0019340509898029268,
+      9.746260354326353e-08
+    ]
+  ],
+  "files": {
+    "parameters.json": {
+      "bytes": 104,
+      "sha256": "f864d1c5d3eca997f8ed5349a7dc14ca4ae561fe9fbe9729f247c91e58832ae9"
+    },
+    "wind.csv": {
+      "bytes": 255,
+      "sha256": "37ac223d07192b46c1ae6256eec9eb85da1c69171f2113e689e5d0ba0a8aab15"
+    },
+    "report.md": {
+      "bytes": 2342,
+      "sha256": "a0aa1170c57eb0f48b3658ad9f14119e5e473b75dc9acf67e821e13e1c9abaa8"
+    }
+  }
+}

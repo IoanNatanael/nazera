@@ -1,4 +1,4 @@
-"""Exact Gate A and bounded selected calculator failure → ISA evidence."""
+"""Exact selected deterministic calculator failure → ISA → terminal report."""
 import json
 from dataclasses import dataclass
 import project_mission_handoff_schema as mh
@@ -68,8 +68,8 @@ def state(db,pin):
       CASE WHEN typeof(created)='real' THEN created END,
       CASE WHEN typeof(kind)='text' AND length(CAST(kind AS BLOB))<=32 THEN kind END,
       CASE WHEN typeof(payload)='text' AND length(CAST(payload AS BLOB))<=8192 THEN payload END
-      FROM main.agent_events ORDER BY seq LIMIT 11"""))
-    mh.check(len(c)==len(m)==len(r)==1 and len(e) in (2,3,5,6,7,9,10) and s==(('agent_events',len(e)),)
+      FROM main.agent_events ORDER BY seq LIMIT 16"""))
+    mh.check(len(c)==len(m)==len(r)==1 and len(e) in (2,3,5,6,7,9,10,11,13,15) and s==(('agent_events',len(e)),)
              and j==((1,pin._handoff_source,'1.0'),))
     claim=mh.Claim(*c[0]); a=mh.Association(*r[0]); ex=ExecutionClaim(*x[0])
     mh.selected(db,claim,pin,current=True)
@@ -95,10 +95,10 @@ def state(db,pin):
     grant=tuple(_bounded_rows(db,'grants',(('mission',32),('policy',128),('revoked',None),
         ('capabilities',1024),('routes',1024),('cloud_data',1024),('actions',None),('calls',None),
         ('tokens',None),('seconds',None),('crossref_approvals',1024)),'mission',1))
-    mh.check(grant==((claim.mission_id,POLICY.identity,0,_json(['calculate','finish','isa','stop']),
+    mh.check(grant==((claim.mission_id,POLICY.identity,int(len(e)==15),_json(['calculate','finish','isa','stop']),
                    '[]','["PUBLIC"]',8,0,0,180,'[]'),))
     mh.check(db.execute('SELECT deadline FROM grants LIMIT 2').fetchall()==[(ex.deadline,)]
-             and tuple(_bounded_rows(db,'execution_activity',(('singleton',None),('owner',32),('kind',16)),'singleton',1))==((1,claim.mission_id,'autonomous'),)
+             and tuple(_bounded_rows(db,'execution_activity',(('singleton',None),('owner',32),('kind',16)),'singleton',1))==(() if len(e)==15 else ((1,claim.mission_id,'autonomous'),))
              and db.execute('SELECT 1 FROM missions LIMIT 1').fetchone() is None)
     if len(e)==2:
         mh.check(m[0][1]==dump(expected) and db.execute('SELECT 1 FROM executions LIMIT 1').fetchone() is None)
@@ -109,14 +109,22 @@ def state(db,pin):
     else:
         first=tuple(r for r in all_rows if r[5]=='calculate')
         second=tuple(r for r in all_rows if r[5]=='isa')
-        mh.check(len(first)==1 and len(first)+len(second)==len(all_rows) and len(second)<=1)
+        third=tuple(r for r in all_rows if r[5]=='finish')
+        mh.check(len(first)==1 and len(first)+len(second)+len(third)==len(all_rows)
+                 and len(second)<=1 and len(third)<=1)
         _phase(db,claim,expected,payload,e[:6],ex,first,1,False)
-        _phase(db,claim,expected,payload,e,ex,second,2,True)
-        execution=first+second
+        if len(e)<=10:
+            mh.check(not third)
+            _phase(db,claim,expected,payload,e,ex,second,2,True)
+        else:
+            mh.check(len(second)==1)
+            _phase(db,claim,expected,payload,e[:10],ex,second,2,False)
+            _phase(db,claim,expected,payload,e,ex,third,3,True)
+        execution=first+second+third
     mh.check(m[0][1]==dump(payload))
     return j,c,m,e,r,s,x,execution
 
-# Two exact deterministic actions; no finish transition.
+# Exact deterministic recipe; older cutoffs enforced by the private run.
 # Independent fixed recipe byte references. Fail closed on serialization drift.
 ISA_FILES={
     'parameters.json':(104,'f864d1c5d3eca997f8ed5349a7dc14ca4ae561fe9fbe9729f247c91e58832ae9'),
@@ -124,7 +132,14 @@ ISA_FILES={
     'result.txt':(706,'6653a93eaf51a5b04fb3302120a473e03427d2f08a12cb0c1069ff8965816feb'),
 }
 
-def action(step=1):
+FINISH_CLAIM='Scenariile ISA au fost calculate fără a presupune viteze de vânt. Consultă wind.csv; nu sunt măsurători și nu demonstrează fezabilitatea.'
+def action(step=1,isa_id=None):
+    if step==3:
+        mh.check(mh.hexvalue(isa_id,32))
+        args={'claim':FINISH_CLAIM};ids=[isa_id]
+        return {'kind':'finish','args':args,'evidence':ids,'route':None,
+                'reason':'Rezultatul determinist este disponibil',
+                'fingerprint':mh.digest(dump({'kind':'finish','args':args,'evidence':ids}))}
     if step==2:
         args={'altitudes_m':[0,1000,2000],'wind_ms':None,'area_m2':None,'cp':None}
         return {'kind':'isa','args':args,'evidence':[],'route':None,
@@ -143,14 +158,14 @@ def _execution_rows(db):
     textcols={'id':32,'mission':32,'policy':64,'fingerprint':64,'binding':64,'action':16,'destination':8,'state':16,'result_binding':16384,
               'effect_binding':64,'effect_identity':64,'quota_receipt':1024}
     expressions=[("CASE WHEN typeof("+k+")='null' THEN NULL WHEN typeof("+k+")='text' AND length(CAST("+k+" AS BLOB))<="+str(textcols[k])+" THEN "+k+" ELSE -1 END") if k in textcols else ("CASE WHEN typeof("+k+")='null' THEN NULL WHEN typeof("+k+")='"+("real" if k in ("expiry","operation_deadline") else "integer")+"' THEN "+k+" ELSE 'INVALID' END") for k in cols]
-    rows=tuple(db.execute('SELECT '+','.join(expressions)+' FROM executions ORDER BY id LIMIT 3'))
+    rows=tuple(db.execute('SELECT '+','.join(expressions)+' FROM executions ORDER BY id LIMIT 4'))
     return rows
 
 def _phase(db,claim,expected,m,e,ex,rows,step,latest):
     import experience_journal as journal
     import experience_errors as errors
     from security_control import ExecutionRequest,result_record_digest,_validate_result_receipt
-    mid=claim.mission_id; a=action(step); fp=a['fingerprint'];kind=a['kind'];off=4*(step-1)
+    mid=claim.mission_id; a=action(step,expected['evidence'][0]['id'] if step==3 else None); fp=a['fingerprint'];kind=a['kind'];off=4*(step-1)
     cols=('id','mission','policy','fingerprint','binding','action','destination','calls','tokens','seconds','expiry','operation_deadline','effect_binding','effect_identity','quota_receipt','transport_started','state','cleanup','observed_calls','observed_tokens','result_binding')
     mh.check(all(type(row[0]) is int and row[0]==i and row[1]==mid
                  and mh.positive_time(row[2]) and row[2]<=m['updated'] and
@@ -160,7 +175,7 @@ def _phase(db,claim,expected,m,e,ex,rows,step,latest):
     expected['used']={**expected['used'],'steps':step}
     visible={'remaining':{k:expected['limits'][k]-v for k,v in expected['used'].items()},
              'allowed_actions':['calculate','delegate','finish','inspect','isa','review','stop'],
-             'evidence':[],'older_evidence_ids':[],'recent_observations':([{'kind':'history','provenance':'UNCONFIRMED'}] if step==2 else []),'reviews':[],'uncertain':[]}
+             'evidence':[{'id':x['id'],'summary':x['summary'][:500],'paths':[f['path'] for f in x['files'][:5]]} for x in expected['evidence']],'older_evidence_ids':[],'recent_observations':([{'kind':'history','provenance':'UNCONFIRMED'}] if step>=2 else []),'reviews':[],'uncertain':[]}
     ctx=journal.context(expected,'decision',visible=visible)
     mh.check(e[2+off][3:] == ('decision_started',dump({'phase':'decision','step':step,'route':'local','context':ctx})))
     expected['inflight']=d
@@ -171,10 +186,10 @@ def _phase(db,claim,expected,m,e,ex,rows,step,latest):
     accepted=json.loads(e[3+off][4]);aid=accepted.get('id')
     mh.check(mh.hexvalue(aid,32) and e[3+off][3:]==('decision_accepted',dump(
         {'id':aid,'kind':kind,'fingerprint':fp,'journal':journal.terminal(d,'succeeded',metrics={})})))
-    expected['used']={**expected['used'],'tool':step}
+    expected['used']={**expected['used'],'tool':min(step,2)}
     summary=journal.action_summary(a)
     mh.check(e[4+off][3:]==('action_started',dump({'id':aid,'step':step,'kind':kind,'route':summary['route'],
-        'evidence':[],'director_usage':{},'action':summary,'context':journal.context(expected,'action',a)})))
+        'evidence':summary['evidence'],'director_usage':{},'action':summary,'context':journal.context(expected,'action',a)})))
     checkpoint={k:a[k] for k in ('kind','route','evidence','fingerprint')}
     f={'phase':'action','step':step,'id':aid,'action':checkpoint,'started_event_seq':5+off,'security_action_binding':mh.digest(dump(a))}
     expected['inflight']=f; expected['attempts'][fp]=['running']
@@ -185,7 +200,7 @@ def _phase(db,claim,expected,m,e,ex,rows,step,latest):
     mh.check(len(rows)==1);r=dict(zip(cols,rows[0],strict=True))
     eid=r['id'];sec=r['seconds']
     mh.check(mh.hexvalue(eid,32) and type(sec) is int and 1<=sec<=5)
-    req=ExecutionRequest.create(mid,kind,a,destination='',references=(),data_class='LOCAL',calls=0,tokens=0,seconds=sec)
+    req=ExecutionRequest.create(mid,kind,a,destination='',references=tuple(a['evidence']),data_class='LOCAL',calls=0,tokens=0,seconds=sec)
     mh.check(all(r[k]==v for k,v in {'mission':mid,'policy':POLICY.identity,'fingerprint':req.fingerprint,'binding':req.binding,
              'action':kind,'destination':'','calls':0,'tokens':0,'effect_binding':None,'effect_identity':None,
              'quota_receipt':None,'transport_started':0}.items()) and all(type(r[k]) is int for k in ('calls','tokens','transport_started'))
@@ -221,9 +236,33 @@ def _phase(db,claim,expected,m,e,ex,rows,step,latest):
         mh.check(receipt['record_sha256']==result_record_digest(rec))
         expected['inflight']=None;expected['attempts'][fp]=['success'];expected['evidence']=[rec]
         expected['observations'].append({'step':2,'kind':'action_success','message':'isa '+aid})
-        mh.check(dump(m)==dump(expected) and e[9][3:]==('action_finished',dump({'id':aid,'kind':'isa','status':'running',
+        mh.check((not latest or dump(m)==dump(expected)) and e[9][3:]==('action_finished',dump({'id':aid,'kind':'isa','status':'running',
             'usage':{},'review_verdict':None,'evidence_metadata':meta,
             'journal':journal.terminal(f,'succeeded',metrics={},files=public,evidence_id=aid)})))
+        return rows
+    if step==3:
+        receipt=json.loads(r['result_binding']);_validate_result_receipt(receipt)
+        mh.check(r['state']=='succeeded' and all(type(r[k]) is int for k in ('cleanup','observed_calls','observed_tokens'))
+                 and (r['cleanup'],r['observed_calls'],r['observed_tokens'])==(1,0,0)
+                 and r['result_binding']==_json(receipt)
+                 and all(receipt[k]==v for k,v in {**pending,'terminal_state':'succeeded'}.items())
+                 and receipt['role']=='report')
+        files=receipt['files'];prefix='steps/'+aid+'/'
+        mh.check([x['path'] for x in files]==[prefix+'action.json',prefix+'report.md']
+                 and files[0]['sha256']==mh.digest(dump(summary)) and files[0]['size']==len(dump(summary).encode())
+                 and 0<files[1]['size']<=65536)
+        public=[{'path':x['path'],'bytes':x['size'],'sha256':x['sha256']} for x in files]
+        report={**public[1],'id':aid,'execution_id':eid,'files':public,
+                'evidence':a['evidence'],'review_id':None,'claim':FINISH_CLAIM}
+        mh.check(receipt['record_sha256']==result_record_digest(report))
+        reason='Raport salvat; validare științifică separată'
+        expected['inflight']=None;expected['attempts'][fp]=['success']
+        expected.update(report=report,status='completed_unreviewed',reason=reason,pause_requested=False)
+        mh.check(dump(m)==dump(expected)
+                 and e[13][3:]==('action_finished',dump({'id':aid,'kind':'finish','status':'completed_unreviewed',
+                     'usage':{},'review_verdict':None,'evidence_metadata':None,
+                     'journal':journal.terminal(f,'succeeded',metrics={},files=public)}))
+                 and e[14][3:]==('completed_unreviewed',dump({'reason':reason})))
         return rows
     # Only the observed exact failed arithmetic diagnostic can seal phase one.
     receipt=json.loads(r['result_binding']);_validate_result_receipt(receipt)
@@ -252,22 +291,26 @@ PHASES=('demo_decision','demo_action','demo_dispatch','demo_failed')
 def phase(s):
     if not s[6]:return None
     n=len(s[3])
-    return {2:'claimed',3:'decision',6:'failed',7:'decision2',10:'isa_done'}.get(n) or (('dispatched' if len(s[7])==1 else 'action') if n==5 else ('dispatched2' if len(s[7])==2 else 'action2'))
+    return {2:'claimed',3:'decision',6:'failed',7:'decision2',10:'isa_done',11:'decision3',15:'complete'}.get(n) or {5:('dispatched' if len(s[7])==1 else 'action'),9:('dispatched2' if len(s[7])==2 else 'action2'),13:('dispatched3' if len(s[7])==3 else 'action3')}[n]
 
 def transition(db,pin,component,before,after):
-    if component in PHASES:
+    if component in (*PHASES,'demo_close'):
         expected={'demo_decision':('claimed','decision'),'demo_action':('decision','action'),
                   'demo_dispatch':('action','dispatched'),'demo_failed':('dispatched','failed')}
         second={'demo_decision':('failed','decision2'),'demo_action':('decision2','action2'),
                 'demo_dispatch':('action2','dispatched2'),'demo_failed':('dispatched2','isa_done')}
-        mh.check((phase(before),phase(after)) in (expected[component],second[component]) and before[0:2]==after[0:2]
+        third={'demo_decision':('isa_done','decision3'),'demo_action':('decision3','action3'),
+               'demo_dispatch':('action3','dispatched3'),'demo_close':('dispatched3','complete')}
+        mh.check((phase(before),phase(after)) in (expected.get(component),second.get(component),third.get(component)) and before[0:2]==after[0:2]
                  and before[4]==after[4] and before[6]==after[6]
                  and after[3][:len(before[3])]==before[3])
         oldrows=before[7] if len(before)>7 else ()
         newrows=after[7] if len(after)>7 else ()
         if phase(before) in ('failed','decision2','action2','dispatched2'):
             mh.check(oldrows[0]==newrows[0])
-        if component=='demo_failed':
+        if phase(before) in ('isa_done','decision3','action3','dispatched3'):
+            mh.check(oldrows[:2]==newrows[:2])
+        if component in ('demo_failed','demo_close'):
             # Only terminal state/observations and result binding may change.
             old,new=oldrows[-1],newrows[-1]
             mh.check(all(old[i]==new[i] for i in range(len(old)) if i not in (16,17,18,19,20)))

@@ -200,7 +200,8 @@ class RunApproval:
     expires_ns: int
     recipe: str='CALCULATE_FAILURE_ONLY'
 
-FULL_RECIPE='CALCULATE_ISA_FINISH'  # bounded here through ISA; finish is HOLD
+FULL_RECIPE='CALCULATE_ISA_FINISH'  # legacy cutoff through ISA
+CLOSURE_RECIPE='CALCULATE_ISA_FINISH_CLOSE_V1'
 
 @dataclass(frozen=True,slots=True)
 class RunSpent:
@@ -227,13 +228,15 @@ class _Run:
     folder_identity: tuple|None=None
     steps_identity: tuple|None=None
     prior: tuple|None=None
+    isa_prior: tuple|None=None
+    report_pin: tuple|None=None
 
     @property
     def mid(self):return self.approval.binding.approval.claim.mission_id
 
 def _run_approval(owner,a):
     if (not isinstance(owner,RunOwner) or type(a) is not RunApproval or type(a.binding) is not Binding
-            or type(a.recipe) is not str or a.recipe not in ('CALCULATE_FAILURE_ONLY',FULL_RECIPE) or not mh.hexvalue(a.consent_id,32)
+            or type(a.recipe) is not str or a.recipe not in ('CALCULATE_FAILURE_ONLY',FULL_RECIPE,CLOSURE_RECIPE) or not mh.hexvalue(a.consent_id,32)
             or type(a.expires_ns) is not int or not time.monotonic_ns()<a.expires_ns<=time.monotonic_ns()+300_000_000_000
             or owner.approved_run() is not a):_deny()
     observed=owner.observe_run()
@@ -264,6 +267,7 @@ def _inventory(root,sub,names):
         if seen!=names:_deny()
 
 def _run_root(run,mid=None):
+    if type(run) is _Historical:return _historical_root(run,mid)
     st=_run_current(run,mid);a=run.approval.binding.approval
     with hand._directory(st,a.permit,run.mid,create=False) as (folder,fd,_,info):
         hand._file(folder,fd,info,a.claim,a.association)
@@ -279,7 +283,19 @@ def _run_root(run,mid=None):
                     or safe.result_folder_identity(folder,'steps/'+prior_id)!=identity
                     or safe.read_snapshot(folder,entry['path'],65536,digest=entry['sha256'],
                         size=entry['size'],identity=(entry['dev'],entry['ino']))!=raw):_deny()
+        for pinned in (run.isa_prior,run.report_pin):
+            if pinned is not None:_check_pinned(folder,pinned)
         return folder
+
+def _check_pinned(root,pinned):
+    import safe_artifacts as safe
+    aid,identity,entries,snapshots=pinned
+    _inventory(root,('steps',aid),{x['path'].rsplit('/',1)[1] for x in entries})
+    if safe.result_folder_identity(root,'steps/'+aid)!=identity:_deny()
+    for entry in entries:
+        if safe.read_snapshot(root,entry['path'],65536,digest=entry['sha256'],size=entry['size'],
+                              identity=(entry['dev'],entry['ino']))!=snapshots[entry['path']]:_deny()
+    if safe.result_folder_identity(root,'steps/'+aid)!=identity:_deny()
 
 def _run_state(run,st,db):
     a=run.approval.binding.approval
@@ -292,16 +308,20 @@ def _run_state(run,st,db):
 
 def _run_connect(run,path,component,pin):
     st=_run_current(run)
-    pairs=dict(zip(schema.PHASES,('claimed','decision','action','dispatched')))
-    if run.approval.recipe==FULL_RECIPE and run.prior is not None:
-        pairs={key:(value,second) for key,value,second in zip(schema.PHASES,pairs.values(),('failed','decision2','action2','dispatched2'))}
-    else:pairs={k:(v,) for k,v in pairs.items()}
-    if pin is not run.pin or path!=st._lease.db or run.phase not in pairs.get(component,()):_deny()
+    pairs={k:(v,) for k,v in zip(schema.PHASES,('claimed','decision','action','dispatched'))}
+    if run.approval.recipe in (FULL_RECIPE,CLOSURE_RECIPE) and run.prior is not None:
+        pairs={key:values+(second,) for (key,values),second in zip(pairs.items(),('failed','decision2','action2','dispatched2'))}
+    if run.approval.recipe==CLOSURE_RECIPE and run.isa_prior is not None:
+        for key,third in zip(schema.PHASES[:3],('isa_done','decision3','action3')):pairs[key]+= (third,)
+        pairs['demo_close']=('dispatched3',)
+    if (pin is not run.pin or path!=st._lease.db or run.phase not in pairs.get(component,())
+            or component=='demo_close' and run.report_pin is None):_deny()
     if host._anchor_bytes(path)!=run.anchor:_deny()
 
 def _phase_fence(db,run):
     st=_run_current(run)
-    if st._conn is not db or db._fixture is not run.pin or db._selected_run is not run:_deny()
+    if (st._conn is not db or db._fixture is not run.pin or db._selected_run is not run
+            or db._component=='demo_close' and run.report_pin is None):_deny()
     _run_root(run)
 
 @contextmanager
@@ -353,17 +373,19 @@ def _reader(run):
 
 def _step(run):
     if run.phase in ('decision','action','dispatched'):return 1
-    if (run.approval.recipe==FULL_RECIPE and run.prior is not None
+    if (run.approval.recipe in (FULL_RECIPE,CLOSURE_RECIPE) and run.prior is not None
             and run.phase in ('decision2','action2','dispatched2')):return 2
+    if (run.approval.recipe==CLOSURE_RECIPE and run.isa_prior is not None
+            and run.phase in ('decision3','action3','dispatched3')):return 3
     _deny()
 
 def _check_action(run,action):
     _run_current(run)
     from autonomous_ready import dump
-    if type(action) is not dict or dump(action)!=dump(schema.action(_step(run))):_deny()
+    if type(action) is not dict or dump(action)!=dump(schema.action(_step(run),run.isa_prior[0] if run.isa_prior is not None else None)):_deny()
 
 def _capture_begin(run,root,mid,action):
-    if run.phase not in ('action','action2') or run.action is not None or not mh.hexvalue(action,32) or _run_root(run,mid)!=root:_deny()
+    if run.phase not in ('action','action2','action3') or run.action is not None or not mh.hexvalue(action,32) or _run_root(run,mid)!=root:_deny()
     with _reader(run) as db:
         import json
         m=json.loads(db.execute('SELECT payload FROM agent_missions WHERE id=?',(mid,)).fetchone()[0])
@@ -373,10 +395,14 @@ def _capture_begin(run,root,mid,action):
     else:
         import safe_artifacts as safe
         if run.prior is None:_deny()
-        _inventory(root,('steps',),{run.prior[0]})
-        if (run.approval.recipe!=FULL_RECIPE
+        names={run.prior[0]};paths={run.prior[2]['path']}
+        if run.phase=='action3':
+            if run.approval.recipe!=CLOSURE_RECIPE or run.isa_prior is None:_deny()
+            names.add(run.isa_prior[0]);paths.update(x['path'] for x in run.isa_prior[2])
+        _inventory(root,('steps',),names)
+        if (run.approval.recipe not in (FULL_RECIPE,CLOSURE_RECIPE)
                 or safe.result_folder_identity(root,'steps')!=run.steps_identity
-                or set(safe.list_files(root,'steps',maximum=5,strict=True))!={run.prior[2]['path']}
+                or set(safe.list_files(root,'steps',maximum=7,strict=True))!=paths
                 or (root/'steps'/action).exists()):_deny()
     run.action=action
 
@@ -395,12 +421,16 @@ def _capture_write(run,root,path,raw):
     if _run_root(run)!=root or type(raw) is not bytes or not 0<len(raw)<=65536:_deny()
     prefix='steps/'+run.action+'/'
     if path==prefix+'action.json':
-        if run.phase not in ('action','action2') or raw!=dump(action_summary(schema.action(_step(run)))).encode('utf-8'):_deny()
-    elif run.phase=='dispatched2' and run.approval.recipe==FULL_RECIPE and path in {
+        if run.phase not in ('action','action2','action3') or raw!=dump(action_summary(schema.action(_step(run),run.isa_prior[0] if run.isa_prior is not None else None))).encode('utf-8'):_deny()
+    elif run.phase=='dispatched2' and run.approval.recipe in (FULL_RECIPE,CLOSURE_RECIPE) and path in {
             prefix+'parameters.json',prefix+'wind.csv',prefix+'result.txt'}:
         import execution_authority as authority,hashlib
         if (len(raw),hashlib.sha256(raw).hexdigest())!=schema.ISA_FILES[path[len(prefix):]]:_deny()
         authority.recheck(_run=run)
+    elif run.phase=='dispatched3' and run.approval.recipe==CLOSURE_RECIPE and path==prefix+'report.md':
+        import execution_authority as authority
+        authority.recheck(_run=run)
+        raw.decode('utf-8','strict')
     else:_deny()
 
 def _capture_check(run):
@@ -428,18 +458,18 @@ def _verify_failed(run,*,advance=False):
     _capture_check(run)
     if host._anchor_bytes(_run_current(run)._lease.db)!=run.anchor:_deny()
     if advance:
-        if run.approval.recipe!=FULL_RECIPE or run.prior is not None:_deny()
+        if run.approval.recipe not in (FULL_RECIPE,CLOSURE_RECIPE) or run.prior is not None:_deny()
         run.prior=(run.action,run.folder_identity,receipt['files'][0],snapshots[receipt['files'][0]['path']])
         run.action=None;run.folder_identity=None
         _run_root(run)
     return Receipt('CALCULATOR_FAILED_VERIFIED','HOLD_NO_LATER_DISPATCH',mission_id=run.mid)
 
-def _verify_isa(run):
+def _verify_isa(run,*,advance=False):
     from security_control import SecurityControl
     import autonomous_engine as ae
     import autonomous_tools as tools
     import safe_artifacts as safe
-    if run.phase!='isa_done' or run.approval.recipe!=FULL_RECIPE or run.prior is None:_deny()
+    if run.phase!='isa_done' or run.approval.recipe not in (FULL_RECIPE,CLOSURE_RECIPE) or run.prior is None:_deny()
     def inventory():
         root=_run_root(run)
         _inventory(root,('steps',),{run.prior[0],run.action})
@@ -458,7 +488,50 @@ def _verify_isa(run):
         if raw!=snapshots[entry['path']]:_deny()
     inventory();_capture_check(run)
     if host._anchor_bytes(_run_current(run)._lease.db)!=run.anchor:_deny()
+    if advance:
+        if run.approval.recipe!=CLOSURE_RECIPE or run.isa_prior is not None:_deny()
+        run.isa_prior=(run.action,run.folder_identity,tuple(receipt['files']),snapshots)
+        run.action=None;run.folder_identity=None
+        _run_root(run)
     return Receipt('ISA_EVIDENCE_VERIFIED','HOLD_NO_FINISH_DISPATCH',mission_id=run.mid)
+
+def _pin_report(run,capture):
+    import safe_artifacts as safe
+    if run.phase!='dispatched3' or run.approval.recipe!=CLOSURE_RECIPE or run.report_pin is not None:_deny()
+    root=_run_root(run)
+    entries=tuple(capture.rows('report'))
+    if {r['path'] for r in entries}!={'steps/'+run.action+'/'+n for n in ('action.json','report.md')}:_deny()
+    snapshots={r['path']:safe.read_snapshot(root,r['path'],65536,digest=r['sha256'],size=r['size'],identity=(r['dev'],r['ino'])) for r in entries}
+    run.report_pin=(run.action,run.folder_identity,entries,snapshots)
+    _run_root(run)
+
+def _verified_records(m,root,control,scope):
+    import autonomous_tools as tools
+    if m['status']!='completed_unreviewed' or len(m['diagnostics'])!=1 or len(m['evidence'])!=1 or m['report'] is None:_deny()
+    if control.activity() is not None:_deny()
+    evidence=tools.evidence_rows(m,[m['evidence'][0]['id']],root,control=control,_run=scope)
+    out=[]
+    for record,role in ((m['diagnostics'][0],'diagnostic'),(m['evidence'][0],'evidence'),(m['report'],'report')):
+        snapshots=tools.verified_record(m,record,role,root,control=control,
+                          evidence_checked=evidence if role=='report' else None,_run=scope)
+        receipt=control.result_receipt(m['id'],record['execution_id'],record['id'],role)
+        out.append((record['id'],(receipt['folder_dev'],receipt['folder_ino']),tuple(receipt['files']),snapshots))
+    _inventory(root,('steps',),{x[0] for x in out})
+    for pinned in out:_check_pinned(root,pinned)
+    return tuple(out)
+
+def _verify_complete(run):
+    from security_control import SecurityControl
+    import autonomous_engine as ae
+    if run.phase!='complete' or run.approval.recipe!=CLOSURE_RECIPE or run.report_pin is None or run.isa_prior is None or run.prior is None:_deny()
+    with _reader(run) as db:
+        m=ae.load(db,run.mid)
+        pins=_verified_records(m,_run_root(run),SecurityControl.in_transaction(db),run)
+    root=_run_root(run)
+    for pinned in pins:_check_pinned(root,pinned)
+    _inventory(root,('steps',),{x[0] for x in pins})
+    _capture_check(run)
+    return Receipt('COMPLETED_UNREVIEWED_VERIFIED','TERMINAL_NO_FURTHER_DISPATCH',mission_id=run.mid)
 
 def run_selected(owner,approval):
     """Fixed recipe cutoff; missing/uncertain result is never a replay ticket."""
@@ -482,10 +555,87 @@ def run_selected(owner,approval):
         with _LOCK:_RUNS[pin]=run
         import autonomous_engine as ae
         ae.run_loop(run.mid,_run=run)
-        return _verify_isa(run) if approval.recipe==FULL_RECIPE else _verify_failed(run)
+        return _verify_complete(run) if approval.recipe==CLOSURE_RECIPE else _verify_isa(run) if approval.recipe==FULL_RECIPE else _verify_failed(run)
     except Exception:
         return UNCERTAIN if attempted else HOLD
     finally:
         if run is not None:
             with _LOCK:
                 if _RUNS.get(run.pin) is run:del _RUNS[run.pin]
+
+# Read-only capability, separate from the spent execution owner/approval and
+# never accepted by _run_current/_run_connect. Scoped exact historical permit.
+@dataclass(eq=False)
+class _Historical:
+    binding: hand._DemoBinding
+    permit: hand.ReadPermit
+    pin: host.FixturePin
+    expected: host.SnapshotPair
+    anchor: bytes
+    association: mh.Association
+    @property
+    def mid(self):return self.permit.claim.mission_id
+
+_HISTORICAL=weakref.WeakSet()
+
+def _historical_current(scope,mid=None):
+    if (type(scope) is not _Historical or scope not in _HISTORICAL
+            or mid is not None and mid!=scope.mid):_deny()
+    store=hand._read_permit(scope.binding,scope.permit,scope.mid)
+    if (store._lease.integrity is not scope.pin or scope.pin.metadata_stop_observed()
+            or host._anchor_bytes(store._lease.db)!=scope.anchor):_deny()
+    return store
+
+def _historical_root(scope,mid=None):
+    store=_historical_current(scope,mid)
+    with hand._directory(store,scope.permit,scope.mid,create=False) as (folder,fd,_,info):
+        hand._file(folder,fd,info,scope.permit.claim,scope.association)
+        return folder
+
+def download_selected(binding,permit,project_id,conversation_id,mid,name):
+    """Fixed enum only. None means HOLD; bytes only after complete anchored receipt closure."""
+    scope=None
+    try:
+        if (type(binding) is not hand._DemoBinding or type(permit) is not hand.ReadPermit
+                or type(permit.claim) is not mh.Claim or type(name) is not str
+                or name not in ('parameters.json','wind.csv','report.md')
+                or any(not mh.hexvalue(x,32) for x in (project_id,conversation_id,mid))
+                or (project_id,conversation_id,mid)!=(permit.claim.project_id,permit.claim.conversation_id,permit.claim.mission_id)):_deny()
+        store=hand._read_permit(binding,permit,mid);pin=store._lease.integrity
+        if pin.metadata_policy!=host.PROJECT_MISSION_DEMO_EXECUTION_V1 or pin.metadata_stop_observed():_deny()
+        from security_control import SecurityControl
+        import autonomous_engine as ae
+        import export_guard
+        with store._transaction():
+            db=store._conn;s=schema.state(db,pin)
+            if schema.phase(s)!='complete' or s[1]!=(permit.claim.row(),):_deny()
+            association=mh.Association(*s[4][0])
+            hand._selected(store,binding.goal.approval.selection,permit.claim.root_identity,permit.claim.root_binding_sha256,current=True)
+            pair=db._before;anchor=host._anchor_bytes(store._lease.db)
+            if host._decode_anchor(anchor)!=pair:_deny()
+            scope=_Historical(binding,permit,pin,pair,anchor,association)
+            with _LOCK:_HISTORICAL.add(scope)
+            root=_historical_root(scope)
+            m=ae.load(db,mid);control=SecurityControl.in_transaction(db)
+            pins=_verified_records(m,root,control,scope)
+            item=m['report'] if name=='report.md' else m['evidence'][0]
+            paths=[f['path'] for f in item['files'] if f['path'].rsplit('/',1)[1]==name]
+            if len(paths)!=1:_deny()
+            path=paths[0]
+            raw=ae._download_records(m,path,root,control=control,_run=scope)
+            expected=[snap[path] for _,_,_,snap in pins if path in snap]
+            if type(raw) is not bytes or len(expected)!=1 or raw!=expected[0] or not 0<len(raw)<=65536:_deny()
+        def recheck():
+            root=_historical_root(scope)
+            _inventory(root,('steps',),{x[0] for x in pins})
+            for pinned in pins:_check_pinned(root,pinned)
+            _historical_current(scope)
+        recheck()
+        if export_guard.checked_bytes(raw)!=raw:_deny()
+        recheck()
+        return raw
+    except Exception:
+        return None
+    finally:
+        if scope is not None:
+            with _LOCK:_HISTORICAL.discard(scope)

@@ -247,17 +247,17 @@ def verified_record(m,item,role,root,*,control=None,evidence_checked=None,_run=N
     if result_folder_identity(root,folder)!=folder_identity:raise SecurityDenied('result_folder_mismatch')
     if role in ('review','report'):
         if evidence_checked is None:
-            evidence_checked=evidence_rows(m,item['evidence'],root,control=control)
+            evidence_checked=evidence_rows(m,item['evidence'],root,control=control,**({'_run':_run} if _run is not None else {}))
         elif [row['id'] for row,_ in evidence_checked]!=item['evidence']:
             raise SecurityDenied('result_evidence_mismatch')
     if role=='report' and item.get('review_id') is not None:
         reviews=[r for r in m['reviews'] if r.get('id')==item['review_id']]
         if len(reviews)!=1 or reviews[0]['verdict']!='pass':raise SecurityDenied('result_review_mismatch')
-        verified_record(m,reviews[0],'review',root,control=control,evidence_checked=evidence_checked)
+        verified_record(m,reviews[0],'review',root,control=control,evidence_checked=evidence_checked,**({'_run':_run} if _run is not None else {}))
     return snapshots
 
 
-def evidence_rows(m,ids,root,*,control=None):
+def evidence_rows(m,ids,root,*,control=None,_run=None):
     if len(m['evidence'])>120 or len(ids)>6 or len(set(ids))!=len(ids):
         raise SecurityDenied('evidence_limit_or_duplicate')
     by={}
@@ -271,7 +271,7 @@ def evidence_rows(m,ids,root,*,control=None):
         if ident in checked:return snapshots_by_id.get(ident)
         visiting.add(ident)
         item=by[ident]
-        snapshots=verified_record(m,item,'evidence',root,control=control)
+        snapshots=verified_record(m,item,'evidence',root,control=control,**({'_run':_run} if _run is not None else {}))
         deps=set(item.get('evidence',()))|set(integrity.evidence_dependencies(item))
         if len(deps)>120:raise SecurityDenied('evidence_limit')
         # Don't retain snapshots of unselected ancestors across recursion.
@@ -283,7 +283,7 @@ def evidence_rows(m,ids,root,*,control=None):
     return [(by[i],visit(i,True)) for i in ids]
 
 
-def qualified_records(m,role,root,*,control=None):
+def qualified_records(m,role,root,*,control=None,_run=None):
     key={'evidence':'evidence','review':'reviews','diagnostic':'diagnostics'}[role]
     result=[];seen=set()
     if len(m.get(key,[]))>120:return []
@@ -291,8 +291,8 @@ def qualified_records(m,role,root,*,control=None):
         try:
             if item['id'] in seen:raise SecurityDenied('duplicate_result')
             seen.add(item['id'])
-            if role=='evidence':evidence_rows(m,[item['id']],root,control=control)
-            else:verified_record(m,item,role,root,control=control)
+            if role=='evidence':evidence_rows(m,[item['id']],root,control=control,**({'_run':_run} if _run is not None else {}))
+            else:verified_record(m,item,role,root,control=control,**({'_run':_run} if _run is not None else {}))
             result.append(item)
         except (SecurityDenied,ValueError,TypeError,KeyError,OSError):
             continue

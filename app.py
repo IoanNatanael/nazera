@@ -214,11 +214,21 @@ def check_agent_idle():
         raise ValueError('NAZENT este activ; oprește sau așteaptă misiunea autonomă')
 
 
-def render_index():
+def render_index(server=None):
     page = (e.ROOT / 'static/index.html').read_text(encoding='utf-8')
     if OFFLINE_DEMO:
         if page.count('<html ') != 1:raise RuntimeError('Offline UI unavailable')
         page = page.replace('<html ', '<html data-offline-demo="1" ')
+    elif (getattr(server,'_project_create_conversation_fixture',None) is not None
+          and getattr(server,'_project_read_only_fixture',None) is not None):
+        # Presentation only. Ordinary/read-only root never imports the adapter.
+        try:
+            from project_fixture_create_conversation_http import _store
+            _store(server._project_create_conversation_fixture,server._project_read_only_fixture)
+            if page.count('<html ')==1:
+                page=page.replace('<html ', '<html data-project-create-fixture="1" ')
+        except Exception:
+            pass  # No marker on unavailable, mismatched, poisoned or stopped fixture.
     for key, value in {
         'PROJECT_NAME': PROJECT_NAME,
         'PROJECT_MARK': PROJECT_NAME[0],
@@ -561,7 +571,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             route=self.validated_route();self.guard();path=route.path;parts=list(route.parts)
             if route.private and not _valid_token(_header_token(self.headers)):return self.respond(403,{'error':'Token invalid'})
-            if path=='/': return self.respond(200,render_index(),'text/html; charset=utf-8')
+            if path=='/': return self.respond(200,render_index(getattr(self,'server',None)),'text/html; charset=utf-8')
             if path in STATIC:return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),STATIC[path])
             if path=='/api/security/status':return self.respond(200,authority.status())
             if OFFLINE_DEMO:return self.respond(403,{'error':'Offline demo'})

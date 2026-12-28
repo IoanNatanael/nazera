@@ -250,3 +250,8 @@ body.project-workspace .active-agent{max-width:100%;flex-wrap:wrap;flex-shrink:1
   #project-list,#project-conversations{max-height:120px}
   body.project-workspace header{padding:10px 0;margin-bottom:20px}
 }
+
+.project-create-form{display:grid;gap:6px;border:1px solid var(--line);border-radius:8px;padding:8px}
+.project-create-form label{font-size:12px;color:var(--text)}
+.project-create-form input{width:100%;min-width:0;box-sizing:border-box}
+.project-create-form[hidden],#project-create-status[hidden],#project-create-reconcile[hidden]{display:none!important}

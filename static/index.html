@@ -31,6 +31,13 @@
       <nav id="project-list" aria-label="Proiecte"></nav>
       <div class="project-rail-heading"><h2>Conversații</h2></div>
       <nav id="project-conversations" aria-label="Conversațiile proiectului"></nav>
+      <form id="project-create-form" class="project-create-form" hidden inert autocomplete="off">
+        <label for="project-create-name">Nume conversație (fixture)</label>
+        <input id="project-create-name" type="text" required maxlength="80" autocomplete="off" spellcheck="false">
+        <button id="project-create-submit" type="submit" class="primary">＋ Conversație nouă</button>
+      </form>
+      <p id="project-create-status" class="project-read-status" role="status" aria-live="polite" hidden></p>
+      <button id="project-create-reconcile" type="button" class="quiet" hidden>Verifică manual lista</button>
     </div>
     <div id="legacy-navigation">
     <button id="new" class="primary">＋ Misiune nouă</button>
@@ -61,7 +68,7 @@
       </div>
       <p id="project-read-status" class="project-read-status" role="status" aria-live="polite"></p>
       <ol id="project-messages" aria-label="Istoricul conversației"></ol>
-      <p class="muted project-read-note">Vizualizare demonstrativă de tip fixture. Fără editare, fișiere, memorie sau execuție AI. Misiunile rămân separat în Legacy.</p>
+      <p class="muted project-read-note">Vizualizare demonstrativă de tip fixture. Crearea unei conversații este disponibilă numai în fixture-ul explicit; fără editarea istoricului, fișiere, memorie sau execuție AI. Misiunile rămân separat în Legacy.</p>
     </section>
     <div id="legacy-workspace">
     <details id="crossref-consent">

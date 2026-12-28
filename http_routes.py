@@ -29,6 +29,7 @@ _POST={
     '/api/autonomous','/api/missions',
 }
 _DYNAMIC_GET=(
+    r'/api/autonomous/[a-f0-9]{32}/budget-preview',
     r'/api/projects/[a-f0-9]{32}',
     r'/api/projects/[a-f0-9]{32}/conversations',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}',

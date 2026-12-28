@@ -586,6 +586,30 @@ class Handler(BaseHTTPRequestHandler):
             if path in STATIC:return self.respond(200,(e.ROOT/'static'/path[1:]).read_bytes(),STATIC[path])
             if path=='/api/security/status':return self.respond(200,authority.status())
             if OFFLINE_DEMO:return self.respond(403,{'error':'Offline demo'})
+            if len(parts)==4 and parts[:2]==['api','autonomous'] and parts[3]=='budget-preview':
+                # NZ462: strictly bodyless, explicit C fixture, never ordinary
+                # autonomous dispatch or project/P co-enablement.
+                self.close_connection=True
+                if (len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1
+                        or len(self.headers.get_all('Sec-Fetch-Site',[]))>1
+                        or self.headers.get_all('Transfer-Encoding',[])
+                        or self.headers.get_all('Content-Encoding',[])
+                        or self.headers.get_all('Expect',[])
+                        or self.headers.get_all('Content-Type',[])
+                        or self.headers.get_all('Content-Length',[]) not in ([],['0'])):
+                    return self.respond(400,{'error':'INVALID'})
+                server=getattr(self,'server',None)
+                if any(hasattr(server,key) for key in ('_project_read_only_fixture',
+                        '_project_create_conversation_fixture','_project_append_note_fixture')):
+                    return self.respond(403,{'error':'HOLD_DENIED'})
+                binding=getattr(server,'_adaptive_budget_preview_fixture',None)
+                if binding is None:return self.respond(403,{'error':'HOLD_DENIED'})
+                try:
+                    from adaptive_budget_preview_http import fixture_preview
+                    return self.respond(*fixture_preview(route,binding))
+                except Exception:
+                    self.close_connection=True
+                    return
             if parts[:2]==['api','projects']:
                 # Existing request-line, Host/Origin and pairing guard already
                 # ran. New GETs have no body, path/config selector or real store.

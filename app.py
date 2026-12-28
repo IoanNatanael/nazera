@@ -527,13 +527,21 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection=True
         super().send_error(code,'Invalid or unsupported HTTP request','Request rejected')
 
-    def respond(self,status,data,mime='application/json; charset=utf-8',extra=None,csp=PAGE_CSP):
+    def respond(self,status,data,mime='application/json; charset=utf-8',extra=None,csp=PAGE_CSP,*,mutation_effect_possible=False):
         if isinstance(data,(dict,list)): data=json.dumps(data,ensure_ascii=False).encode()
         if isinstance(data,str): data=data.encode()
         # Private responses remain under the existing export boundary.
-        if getattr(getattr(self,'route',None),'private',False) and not export_guard.permitted(data,extra=(_session_token,)):
-            status=403;data=b'{"error":"Export blocat: credentiale cunoscute sau verificare indisponibila"}'
-            mime='application/json; charset=utf-8';extra=None;csp=PAGE_CSP
+        if getattr(getattr(self,'route',None),'private',False):
+            try: permitted=export_guard.permitted(data,extra=(_session_token,))
+            except Exception:
+                if not mutation_effect_possible:raise
+                permitted=False
+            if not permitted:
+                if mutation_effect_possible:
+                    status=503;data=b'{"error":"HOLD_DENIED","outcome":"UNCERTAIN"}'
+                else:
+                    status=403;data=b'{"error":"Export blocat: credentiale cunoscute sau verificare indisponibila"}'
+                mime='application/json; charset=utf-8';extra=None;csp=PAGE_CSP
         self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer')
         self.send_header('Content-Security-Policy',csp)
         for k,v in (extra or {}).items(): self.send_header(k,v)
@@ -617,6 +625,36 @@ class Handler(BaseHTTPRequestHandler):
             if not _valid_token(_header_token(self.headers)): return self.respond(403,{'error':'Token invalid'})
             # Canonical pairing and STOP are handled before ordinary dispatch.
             if OFFLINE_DEMO:return self.respond(403,{'error':'Offline demo'})
+            if route.parts[:2]==('api','projects'):
+                # Exact canonical POST added by NZ458. No ordinary binding.
+                self.close_connection=True
+                from project_fixture_create_conversation_http import fixture_create, MAX_BODY_BYTES
+                lengths=self.headers.get_all('Content-Length',[])
+                types=self.headers.get_all('Content-Type',[])
+                if (len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1
+                        or len(self.headers.get_all('Sec-Fetch-Site',[]))>1
+                        or self.headers.get_all('Transfer-Encoding',[])
+                        or self.headers.get_all('Content-Encoding',[])
+                        or self.headers.get_all('Expect',[])
+                        or len(lengths)!=1 or not re.fullmatch(r'[1-9][0-9]{0,3}',lengths[0])
+                        or types not in (['application/json'],['application/json; charset=utf-8'])):
+                    return self.respond(400,{'error':'INVALID'})
+                n=int(lengths[0])
+                if n>MAX_BODY_BYTES:return self.respond(413,{'error':'LIMIT'})
+                # Refusal without body consumption or database access.
+                binding=getattr(self.server,'_project_create_conversation_fixture',None)
+                read_binding=getattr(self.server,'_project_read_only_fixture',None)
+                if binding is None:return self.respond(403,{'error':'HOLD_DENIED'})
+                try:
+                    raw=self.rfile.read(n)
+                    if len(raw)!=n:return self.respond(400,{'error':'INVALID'})
+                    status,data=fixture_create(route,binding,read_binding,raw)
+                    # A wire failure cannot be turned into a second response.
+                    # No retry or reconstruction of a possibly committed row.
+                    return self.respond(status,data,mutation_effect_possible=status in (201,503))
+                except Exception:
+                    self.close_connection=True
+                    return
             lengths=self.headers.get_all('Content-Length',[])
             if len(lengths)!=1 or not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0])>9 or self.headers.get('Transfer-Encoding'):
                 raise ValueError('Invalid request framing')

@@ -237,10 +237,15 @@ class _FixtureStore(Store):
                 and db.execute("PRAGMA journal_mode").fetchone() == ("delete",)
                 and db.execute("PRAGMA encoding").fetchone() == ("UTF-8",),
                 "HOLD_UNSUPPORTED")
-        rows = db.execute("SELECT type,name,tbl_name,sql FROM main.sqlite_schema").fetchmany(len(_FULL)+1)
+        full=_FULL
+        if (self._lease.integrity is not None and
+                self._lease.integrity.metadata_policy==host.PROJECT_MISSION_HANDOFF_V1):
+            from project_mission_handoff_schema import CATALOG
+            full=_FULL | CATALOG
+        rows = db.execute("SELECT type,name,tbl_name,sql FROM main.sqlite_schema").fetchmany(len(full)+1)
         catalog = frozenset(rows)
         require(len(rows) == len(catalog) and
-                (catalog == _FULL or (empty_ok and catalog == _CLASSIC)), "HOLD_UNSUPPORTED")
+                (catalog == full or (empty_ok and catalog == _CLASSIC)), "HOLD_UNSUPPORTED")
         security_control.SecurityControl.in_transaction(db)
         require(db.execute("PRAGMA foreign_key_check").fetchone() is None, "HOLD_UNSUPPORTED")
         if catalog == _CLASSIC:
@@ -276,7 +281,7 @@ class _FixtureStore(Store):
         lease = self._lease
         try:
             lease.check()
-            bounded=lease.integrity is not None and lease.integrity.metadata_policy==host.PROJECT_METADATA_BOUNDS_V1
+            bounded=lease.integrity is not None and lease.integrity.metadata_policy in host._PROJECT_POLICIES
             if bounded:
                 require(lease.integrity.mode==2,"HOLD_DENIED")
             if not write:

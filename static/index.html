@@ -105,6 +105,20 @@
         </div>
         <p id="project-draft-status" class="project-read-status" role="status" aria-live="polite"></p>
       </section>
+      <section id="project-goal-panel" class="project-draft-panel project-goal-panel" hidden inert aria-labelledby="project-goal-title">
+        <h3 id="project-goal-title">Pregătirea obiectivului · fixture sintetic</h3>
+        <p class="muted">Checklist fix pentru draftul local salvat și citit explicit. Nu este un plan Director, decizie AI sau autorizare. Aprobarea rămâne independentă.</p>
+        <label for="project-goal-category">Categorie (alegere explicită)</label>
+        <select id="project-goal-category" disabled>
+          <option value="" selected>Alege categoria</option>
+          <option value="software">Software</option>
+          <option value="engineering">Inginerie</option>
+          <option value="research">Cercetare</option>
+        </select>
+        <button id="project-goal-check" type="button" class="quiet" disabled>Verifică obiectivul</button>
+        <p id="project-goal-status" class="project-read-status" role="status" aria-live="polite"></p>
+        <div id="project-goal-values" aria-live="polite"></div>
+      </section>
       <form id="project-append-form" class="project-append-form" hidden inert autocomplete="off">
         <label for="project-append-text">Notă locală (fixture, fără AI)</label>
         <textarea id="project-append-text" rows="4" required maxlength="16384" autocomplete="off" spellcheck="false" aria-describedby="project-append-help"></textarea>

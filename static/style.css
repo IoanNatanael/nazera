@@ -284,3 +284,9 @@ body.project-workspace .active-agent{max-width:100%;flex-wrap:wrap;flex-shrink:1
 .project-register-choice input{width:auto;flex:none;margin-top:3px}
 .project-register-panel .project-draft-actions{flex-wrap:wrap}
 #project-register-open[hidden],#project-register-panel[hidden],#project-register-status[hidden],#project-register-reconcile[hidden]{display:none!important}
+
+.project-goal-panel select{width:100%;min-width:0;box-sizing:border-box}
+#project-goal-values{display:grid;gap:8px;overflow-wrap:anywhere}
+#project-goal-values h4{margin:0;color:var(--text);font-size:.92rem}
+#project-goal-values ul{margin:4px 0;padding-inline-start:20px}
+#project-goal-values li{margin:3px 0}

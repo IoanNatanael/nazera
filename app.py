@@ -320,6 +320,21 @@ def render_index(server=None):
                 page=page.replace('<html ', '<html data-project-register-fixture="1" ')
         except Exception:
             pass
+    # NZ488: presentation only; never read the approved saved goal.
+    current=_session_token
+    if (getattr(server,'_project_goal_preflight_fixture',None) is not None
+            and current and not OFFLINE_DEMO and not _closing
+            and not authority._STOP.is_set() and not hasattr(server,'_adaptive_budget_preview_fixture')):
+        try:
+            from project_goal_preflight_marker import present
+            def goal_session_current():
+                return (not OFFLINE_DEMO and not _closing and _session_token==current
+                        and _valid_token(current) and not authority._STOP.is_set()
+                        and not hasattr(server,'_adaptive_budget_preview_fixture'))
+            if present(server,current,goal_session_current) and goal_session_current() and page.count('<html ')==1:
+                page=page.replace('<html ', '<html data-project-goal-preflight-fixture="1" ')
+        except Exception:
+            pass
     # NZ463: non-sensitive C presentation marker only. Never read a ledger,
     # evaluate a preview, discover an owner or co-enable a P fixture here.
     p_attrs=('_project_read_only_fixture','_project_create_conversation_fixture',

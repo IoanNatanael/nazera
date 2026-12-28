@@ -30,6 +30,10 @@ class ResultCapture:
         return result_folder_identity(self.root,self.prefix)
 
     def rows(self,role):
+        if getattr(self,'_selected_run',None) is not None:
+            from project_mission_execution import _capture_check
+            _capture_check(self._selected_run)
+            if role!='diagnostic':raise ValueError('Selected role denied')
         if not self.closed or self.invalid or not self.execution or self._identity()!=self.folder_identity:
             raise ValueError('Result capture unconfirmed')
         names=list_files(self.root,self.prefix,maximum=40,strict=True)
@@ -345,20 +349,43 @@ def result_folder_identity(root,prefix):
         return st.st_dev,st.st_ino
 
 @contextmanager
-def capture_result(root,mission,action):
+def capture_result(root,mission,action,*,_run=None):
     if _RESULT_WRITES.get() is not None:raise ValueError('Nested result capture')
+    if _run is not None:
+        from project_mission_execution import _capture_begin,_capture_ready
+        _capture_begin(_run,Path(root).absolute(),mission,action)
     capture=ResultCapture(root,mission,action)
+    if _run is not None:
+        capture._selected_run=_run
+        _capture_ready(_run,capture.root,capture.folder_identity)
     token=_RESULT_WRITES.set(capture)
     try:yield capture
     finally:
         capture.closed=True
         _RESULT_WRITES.reset(token)
+        if _run is not None:
+            from project_mission_execution import _capture_check
+            _capture_check(_run)
+            # Actual descriptor durability before seal (POSIX selected fixture).
+            with _directory(capture.root,('steps',capture.action)) as (_,fd):
+                if fd is None:raise ValueError('Selected directory identity unavailable')
+                os.fsync(fd)
+            with _directory(capture.root,('steps',)) as (_,fd):
+                if fd is None:raise ValueError('Selected directory identity unavailable')
+                os.fsync(fd)
+            with _directory(capture.root) as (_,fd):
+                if fd is None:raise ValueError('Selected directory identity unavailable')
+                os.fsync(fd)
+            _capture_check(_run)
 
 def bind_result_execution(mission,execution,action):
     capture=_RESULT_WRITES.get()
     if (capture is None or capture.mission!=mission or capture.action!=action or capture.execution is not None
             or type(execution) is not str or len(execution)!=32 or any(c not in '0123456789abcdef' for c in execution)):
         raise ValueError('Result capture identity denied')
+    if getattr(capture,'_selected_run',None) is not None:
+        from project_mission_execution import _capture_check
+        _capture_check(capture._selected_run)
     capture.execution=execution
 
 
@@ -495,6 +522,12 @@ def write_snapshot(root,name,raw,*,exclusive=False,limit=MAX_TEXT):
     capture_path=None
     if result_capture is not None:
         published=Path(root).absolute().joinpath(*tokens)
+        selected=getattr(result_capture,'_selected_run',None)
+        if selected is not None:
+            from project_mission_execution import _capture_write
+            if published!=result_capture.root/result_capture.prefix/'action.json':
+                result_capture.invalid=True;raise ValueError('Selected write outside fixed descriptor')
+            _capture_write(selected,result_capture.root,published.relative_to(result_capture.root).as_posix(),raw)
         if published.is_relative_to(result_capture.root/result_capture.prefix):
             capture_path=published.relative_to(result_capture.root).as_posix()
             if capture_path in result_capture.entries or len(result_capture.entries)>=40 or len(raw)>16*1024*1024:
@@ -541,6 +574,9 @@ def write_snapshot(root,name,raw,*,exclusive=False,limit=MAX_TEXT):
                 try:os.unlink(tmp,**opts)
                 except FileNotFoundError:pass
         digest=hashlib.sha256(raw).hexdigest()
+        if result_capture is not None and getattr(result_capture,'_selected_run',None) is not None:
+            from project_mission_execution import _capture_check
+            _capture_check(result_capture._selected_run)
         if capture_path is not None:
             result_capture.entries[capture_path]={'size':len(raw),'sha256':digest,
                 'dev':captured_identity[0],'ino':captured_identity[1]}

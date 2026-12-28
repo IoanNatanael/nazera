@@ -215,16 +215,17 @@ def verify_file(root,row):
     except ValueError as exc:raise ValueError('Hash artefact diferit sau cale nesigură; oprește utilizarea dovezii') from exc
 
 
-def verified_record(m,item,role,root,*,control=None,evidence_checked=None):
+def verified_record(m,item,role,root,*,control=None,evidence_checked=None,_run=None):
     """Match the whole checkpoint record, exact role and anchored execution;
     return the same checked byte snapshots the caller will actually consume."""
     from security_control import result_record_digest
     from safe_artifacts import read_snapshot, result_folder_identity
     import autonomous_engine as ae
-    if Path(root)!=ae.workspace(m['id']):
+    if Path(root)!=(ae.workspace(m['id'],_run=_run) if _run is not None else ae.workspace(m['id'])):
         raise SecurityDenied('result_workspace_denied')
     if type(item) is not dict:
         raise SecurityDenied('result_unconfirmed')
+    if _run is not None and control is None:raise SecurityDenied('selected_receipt_scope')
     receipt=(control or authority.control()).result_receipt(m['id'],item.get('execution_id'),item.get('id'),role)
     if result_record_digest(item)!=receipt['record_sha256']:
         raise SecurityDenied('result_record_mismatch')
@@ -349,25 +350,29 @@ def strict_review_json(text):
     return obj
 
 
-def execute(m,action,root,folder):
+def execute(m,action,root,folder,*,_run=None):
+    if _run is not None:
+        from project_mission_execution import _check_action
+        _check_action(_run,action)
     """Action sink. Bind the real arguments and workspace to the durable lease."""
     if action.get('kind')=='simulate' and restricted_policy.native_simulation_denied():
         raise SecurityDenied('restricted_native_simulation')
     import autonomous_engine as ae
-    fresh=ae.get(m['id'])
+    fresh=ae.get(m['id'],_run=_run) if _run is not None else ae.get(m['id'])
     pending=fresh.get('inflight') or {}
-    expected=ae.workspace(fresh['id'])
+    expected=ae.workspace(fresh['id'],_run=_run) if _run is not None else ae.workspace(fresh['id'])
     if (pending.get('phase')!='action' or Path(root)!=expected
             or Path(folder)!=expected/'steps'/pending.get('id','')
             or Path(folder).is_symlink() or not Path(folder).is_dir()):
         raise SecurityDenied('workspace_mismatch')
-    fresh=ae.admit_action(fresh['id'],action)
+    fresh=ae.admit_action(fresh['id'],action,_run=_run) if _run is not None else ae.admit_action(fresh['id'],action)
     f=fresh['inflight']
     route=action.get('route') or {'research':'crossref','data':'nasa_power'}.get(action['kind'],'')
     with authority.scope(fresh['id'],f['security_execution'],action['kind'],route,f['security_seconds'],
-                         args=action,local_model=fresh['local_model'] if route=='local' else '',refs=action['evidence']):
+                         args=action,local_model=fresh['local_model'] if route=='local' else '',refs=action['evidence'],**({'_run':_run} if _run is not None else {})):
         from safe_artifacts import bind_result_execution
         bind_result_execution(fresh['id'],f['security_execution'],f['id'])
+        if _run is not None:authority.recheck(_run=_run)
         return _execute_impl(fresh,action,root,folder)
 
 def _execute_impl(m,action,root,folder):

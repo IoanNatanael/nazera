@@ -85,11 +85,15 @@ def autonomous_grant(m):
                         frozenset({"PUBLIC","LOCAL"} if m["cloud_confirmed"] or m["public_network"] else {"PUBLIC"}))
 
 
-def request(m, kind, args, *, route="", refs=()):
+def request(m, kind, args, *, route="", refs=(),_run=None):
     _deny_scanner(m.get("id"),kind)
     # Mission and provider quotas are ceilings on the same invocation, not
     # additive usage counters. The execution ledger stores one reservation.
-    if is_stopped():raise SecurityDenied('emergency_stop')
+    if _run is not None:
+        from project_mission_execution import _run_current,_check_action
+        _run_current(_run,m['id']);_check_action(_run,args)
+        if kind!='calculate' or route or refs:raise SecurityDenied('selected_recipe')
+    elif is_stopped():raise SecurityDenied('emergency_stop')
     if kind == "simulate" and native_simulation_denied():
         raise SecurityDenied("restricted_native_simulation")
     remaining=math.floor(m["deadline"]-time.time())-1
@@ -123,18 +127,20 @@ class ActiveExecution:
     local_model: str = ""
     references: tuple = ()
     effect_payload: dict = None
+    _selected_run: object = None
 
 
 @contextmanager
-def scope(mission_id, execution_id, action, route="", seconds=1, args=None, local_model="", refs=()):
+def scope(mission_id, execution_id, action, route="", seconds=1, args=None, local_model="", refs=(),*,_run=None):
     _deny_scanner(mission_id,action)
     if _ACTIVE.get() is not None:
         raise SecurityDenied("nested_execution")
     active=ActiveExecution(mission_id,execution_id,action,route,seconds,
-                           arguments=json.loads(json.dumps(args or {},allow_nan=False)),local_model=local_model,references=tuple(refs))
+                           arguments=json.loads(json.dumps(args or {},allow_nan=False)),local_model=local_model,references=tuple(refs),_selected_run=_run)
     token=_ACTIVE.set(active)
     try:
-        recheck(active)
+        if _run is not None:recheck(active,_run=_run)
+        else:recheck(active)
         yield active
     finally:
         _ACTIVE.reset(token)
@@ -144,8 +150,21 @@ def current():
     return _ACTIVE.get()
 
 
-def recheck(active=None):
+def recheck(active=None,*,_run=None):
     active=active or current()
+    if _run is not None or (active is not None and active._selected_run is not None):
+        from project_mission_execution import _reader,_run_current,_check_action
+        if (active is None or active._selected_run is not _run or _run is None
+                or active.action!='calculate' or active.route or active.references or _run.phase!='dispatched'):
+            raise SecurityDenied('selected_scope')
+        _run_current(_run,active.mission_id);_check_action(_run,active.arguments)
+        req=ExecutionRequest.create(active.mission_id,active.action,active.arguments,destination='',
+            references=(),data_class='LOCAL',calls=0,tokens=0,seconds=active.seconds)
+        with _reader(_run) as db:
+            ledger=SecurityControl.in_transaction(db)
+            ledger.check_running(active.execution_id,active.mission_id,binding=req.binding)
+            if ledger.activity()!=(active.mission_id,'autonomous'):raise SecurityDenied('activity_owner_mismatch')
+        return active
     if active is not None:_deny_scanner(active.mission_id,active.action)
     if is_stopped():raise SecurityDenied('emergency_stop')
     if active is None:

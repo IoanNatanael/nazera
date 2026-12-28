@@ -186,3 +186,220 @@ def claim_selected(binding,approval):
             finally:b.owner._active=None
     except Exception:
         return UNCERTAIN if attempted else HOLD
+
+# Gate B1 only: separate consent for one real first calculator attempt. The
+# claim-only API above never constructs a run capability.
+from contextlib import contextmanager, closing
+_RUN_SPENT=weakref.WeakSet()
+_RUNS=weakref.WeakKeyDictionary()
+
+@dataclass(frozen=True,slots=True)
+class RunApproval:
+    binding: Binding
+    consent_id: str
+    expires_ns: int
+    recipe: str='CALCULATE_FAILURE_ONLY'
+
+@dataclass(frozen=True,slots=True)
+class RunSpent:
+    approval: RunApproval
+    disposition: str='SPENT'
+
+class RunOwner(ABC):
+    @abstractmethod
+    def approved_run(self): ...
+    @abstractmethod
+    def observe_run(self): ...
+    @abstractmethod
+    def consume_run(self,approval): ...
+
+@dataclass(eq=False)
+class _Run:
+    owner: RunOwner
+    approval: RunApproval
+    pin: host.FixturePin
+    expected: host.SnapshotPair
+    anchor: bytes
+    phase: str='claimed'
+    action: str|None=None
+    folder_identity: tuple|None=None
+    steps_identity: tuple|None=None
+
+    @property
+    def mid(self):return self.approval.binding.approval.claim.mission_id
+
+def _run_approval(owner,a):
+    if (not isinstance(owner,RunOwner) or type(a) is not RunApproval or type(a.binding) is not Binding
+            or a.recipe!='CALCULATE_FAILURE_ONLY' or not mh.hexvalue(a.consent_id,32)
+            or type(a.expires_ns) is not int or not time.monotonic_ns()<a.expires_ns<=time.monotonic_ns()+300_000_000_000
+            or owner.approved_run() is not a):_deny()
+    observed=owner.observe_run()
+    if type(observed) is not RunApproval or observed is a or observed!=a or observed.binding is not a.binding:_deny()
+    b=a.binding; c=b.approval.claim
+    if a.consent_id in (c.mission_id,c.approval_id,b.approval.consent_id):_deny()
+    return _current(b)
+
+def _run_current(run,mid=None):
+    if type(run) is not _Run or _RUNS.get(run.pin) is not run or (mid is not None and mid!=run.mid):_deny()
+    st=_run_approval(run.owner,run.approval)
+    if st._lease.integrity is not run.pin or run.pin.metadata_stop_observed():_deny()
+    return st
+
+def _run_root(run,mid=None):
+    st=_run_current(run,mid);a=run.approval.binding.approval
+    with hand._directory(st,a.permit,run.mid,create=False) as (folder,fd,_,info):
+        hand._file(folder,fd,info,a.claim,a.association)
+        if run.action is not None and run.folder_identity is not None:
+            import safe_artifacts as safe
+            if (safe.result_folder_identity(folder,'steps/'+run.action)!=run.folder_identity
+                    or safe.result_folder_identity(folder,'steps')!=run.steps_identity):_deny()
+        return folder
+
+def _run_state(run,st,db):
+    a=run.approval.binding.approval
+    s=schema.state(db,run.pin)
+    if (s[1]!=(a.claim.row(),) or s[4]!=(a.association.row(),) or not s[6]
+            or s[6][0][1]!=a.consent_id or s[6][0][4]!=_digest(a)):_deny()
+    hand._selected(st,a.binding.goal.approval.selection,a.claim.root_identity,a.claim.root_binding_sha256,current=True)
+    _run_root(run)
+    return s
+
+def _run_connect(run,path,component,pin):
+    st=_run_current(run)
+    pairs=dict(zip(schema.PHASES,('claimed','decision','action','dispatched')))
+    if pin is not run.pin or path!=st._lease.db or pairs.get(component)!=run.phase:_deny()
+    if host._anchor_bytes(path)!=run.anchor:_deny()
+
+def _phase_fence(db,run):
+    st=_run_current(run)
+    if st._conn is not db or db._fixture is not run.pin or db._selected_run is not run:_deny()
+    _run_root(run)
+
+@contextmanager
+def _phase_writer(run,component):
+    st=_run_current(run)
+    with LAUNCH_GATE:
+        _run_connect(run,st._lease.db,component,run.pin)
+        if not st._busy.acquire(False):_deny()
+        try:
+            with closing(host.connect(st._lease.db,must_exist=True,timeout=.1,fixture=run.pin,
+                                      component=component,_run=run)) as db:
+                db.execute('PRAGMA foreign_keys=ON');db.execute('BEGIN IMMEDIATE')
+                st._conn=db
+                try:
+                    st._schema()
+                    if db._before!=run.expected or db._anchor_before!=run.anchor:_deny()
+                    state=_run_state(run,st,db)
+                    if schema.phase(state)!=run.phase:_deny()
+                    db._handoff_sql=True
+                    try:yield db
+                    finally:db._handoff_sql=False
+                    _phase_fence(db,run)
+                    state=_run_state(run,st,db)
+                    next_phase=schema.phase(state)
+                    db.commit()
+                    with host.read_transaction(st._lease.db,fixture=run.pin) as check:
+                        if schema.state(check,run.pin)!=state:_deny()
+                        pair=check._before;anchor=host._anchor_bytes(st._lease.db)
+                        if host._decode_anchor(anchor)!=pair:_deny()
+                    _phase_fence(db,run)
+                    if host._anchor_bytes(st._lease.db)!=anchor:_deny()
+                    run.expected=pair;run.anchor=anchor;run.phase=next_phase
+                finally:
+                    if db.in_transaction:db.rollback()
+                    st._conn=None
+        finally:st._busy.release()
+
+@contextmanager
+def _reader(run):
+    st=_run_current(run)
+    with st._transaction():
+        db=st._conn
+        if db._before!=run.expected or host._anchor_bytes(st._lease.db)!=run.anchor:_deny()
+        s=_run_state(run,st,db)
+        if schema.phase(s)!=run.phase:_deny()
+        yield db
+    _run_current(run)
+    if host._anchor_bytes(st._lease.db)!=run.anchor:_deny()
+
+def _check_action(run,action):
+    _run_current(run)
+    if action!=schema.action() or type(action) is not dict:_deny()
+
+def _capture_begin(run,root,mid,action):
+    if run.phase!='action' or run.action is not None or not mh.hexvalue(action,32) or _run_root(run,mid)!=root:_deny()
+    with _reader(run) as db:
+        import json
+        m=json.loads(db.execute('SELECT payload FROM agent_missions WHERE id=?',(mid,)).fetchone()[0])
+        if m['inflight']['id']!=action:_deny()
+    if (root/'steps').exists() or (root/'steps').is_symlink():_deny()
+    run.action=action
+
+def _capture_ready(run,root,identity):
+    if _run_root(run)!=root or run.folder_identity is not None:_deny()
+    import safe_artifacts as safe
+    run.steps_identity=safe.result_folder_identity(root,'steps')
+    run.folder_identity=identity
+    _run_root(run)
+
+def _capture_write(run,root,path,raw):
+    from experience_journal import action_summary
+    from autonomous_ready import dump
+    if (run.phase!='action' or _run_root(run)!=root or path!='steps/'+run.action+'/action.json'
+            or raw!=dump(action_summary(schema.action())).encode('utf-8')):_deny()
+
+def _capture_check(run):
+    _run_root(run)
+    if run.folder_identity is None:_deny()
+
+def _verify_failed(run):
+    from security_control import SecurityControl
+    import autonomous_engine as ae
+    import autonomous_tools as tools
+    if run.phase!='failed':_deny()
+    with _reader(run) as db:
+        m=ae.load(db,run.mid)
+        record=m['diagnostics'][0]
+        snapshots=tools.verified_record(m,record,'diagnostic',_run_root(run),
+                                        control=SecurityControl.in_transaction(db),_run=run)
+        if set(snapshots)!={'steps/'+run.action+'/action.json'}:_deny()
+        receipt=SecurityControl.in_transaction(db).result_receipt(run.mid,record['execution_id'],record['id'],'diagnostic')
+    # Final same-file readback after positive anchored reader exit.
+    import safe_artifacts as safe
+    for entry in receipt['files']:
+        raw=safe.read_snapshot(_run_root(run),entry['path'],65536,digest=entry['sha256'],
+                               size=entry['size'],identity=(entry['dev'],entry['ino']))
+        if raw!=snapshots[entry['path']]:_deny()
+    _capture_check(run)
+    if host._anchor_bytes(_run_current(run)._lease.db)!=run.anchor:_deny()
+    return Receipt('CALCULATOR_FAILED_VERIFIED','HOLD_NO_LATER_DISPATCH',mission_id=run.mid)
+
+def run_selected(owner,approval):
+    """First phase only. Missing/uncertain result is never a replay ticket."""
+    attempted=False;run=None
+    try:
+        st=_run_approval(owner,approval);pin=st._lease.integrity
+        with _LOCK:
+            if pin in _SPENT or pin in _RUN_SPENT:return UNCERTAIN
+            _RUN_SPENT.add(pin);attempted=True
+            spent=owner.consume_run(approval)
+            if type(spent) is not RunSpent or spent.approval is not approval or spent.disposition!='SPENT':_deny()
+        b=approval.binding
+        if claim_selected(b,b.approval).status!='CLAIMED':return UNCERTAIN
+        st=_run_approval(owner,approval)
+        with st._transaction():
+            db=st._conn;s=_selected(b,st,db,claimed=True)
+            if schema.phase(s)!='claimed':_deny()
+            pair=db._before;anchor=host._anchor_bytes(st._lease.db)
+            if host._decode_anchor(anchor)!=pair:_deny()
+        run=_Run(owner,approval,pin,pair,anchor)
+        with _LOCK:_RUNS[pin]=run
+        import autonomous_engine as ae
+        ae.run_loop(run.mid,_run=run)
+        return _verify_failed(run)
+    except Exception:
+        return UNCERTAIN if attempted else HOLD
+    finally:
+        if run is not None:
+            with _LOCK:
+                if _RUNS.get(run.pin) is run:del _RUNS[run.pin]

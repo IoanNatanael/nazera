@@ -976,6 +976,7 @@ class HostConnection(sqlite3.Connection):
     _handoff_sql=False
     _handoff_before=None
     _selected_admission=None
+    _selected_run=None
 
     def _fixture_guard(self, action, arg1, arg2, database, trigger):
         # Defense in depth for the cooperating fixture API, including Cursor.
@@ -988,11 +989,25 @@ class HostConnection(sqlite3.Connection):
             return no
         handoff=self._fixture.metadata_policy in _HANDOFF_POLICIES
         demo=handoff and self._fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
+        if demo and self._component in ('demo_decision','demo_action','demo_dispatch','demo_failed'):
+            if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
+                if (self._selected_run is None or not self._handoff_sql or not self._checked
+                        or database!='main' or trigger is not None):return no
+                if action==sqlite3.SQLITE_UPDATE and arg1=='agent_missions' and arg2=='payload':return ok
+                if self._component!='demo_dispatch' and action==sqlite3.SQLITE_INSERT and arg1=='agent_events':return ok
+                if self._component=='demo_dispatch':
+                    if action==sqlite3.SQLITE_INSERT and arg1=='executions':return ok
+                    if action==sqlite3.SQLITE_UPDATE and arg1=='executions' and arg2 in ('state','operation_deadline','result_binding'):return ok
+                if self._component=='demo_failed' and action==sqlite3.SQLITE_UPDATE and arg1=='executions' and arg2 in ('state','cleanup','observed_calls','observed_tokens','result_binding'):return ok
+                return no
+            if (action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions'
+                    and self._selected_run is not None and self._handoff_sql and self._checked):return ok
         if demo and self._component=='selected_claim' and action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
             if not self._handoff_sql or not self._checked or database!='main' or trigger is not None:return no
             if action==sqlite3.SQLITE_INSERT:return ok if arg1 in ('grants','execution_activity','agent_events','project_agent_execution_claim') else no
             if action==sqlite3.SQLITE_UPDATE:return ok if arg1=='agent_missions' and arg2=='payload' else no
             return no
+        if demo and self._component=='read' and action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions' and self._checked:return ok
         if handoff and action==sqlite3.SQLITE_REINDEX:
             # SQLite emits REINDEX while building this one fixed new index.
             return ok if (self._component=='enable' and self._handoff_sql and self._checked
@@ -1140,6 +1155,7 @@ class HostConnection(sqlite3.Connection):
             if _continuation_schema(self):raise deny()
             handoff=pin.metadata_policy in _HANDOFF_POLICIES
             demo=handoff and pin.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
+            scoped=demo and self._component in ('demo_decision','demo_action','demo_dispatch','demo_failed')
             if handoff:meta,project,state=_metadata_parts(self)
             else:meta=metadata_digest(self)
             after=SnapshotPair(ledger_v1(self),meta)
@@ -1149,8 +1165,8 @@ class HostConnection(sqlite3.Connection):
                 if self._component!='enable':
                     old_meta,old_project,old_state=self._handoff_before
                     if old_meta!=before.metadata_sha256:raise deny()
-                    if not (demo and self._component=='selected_claim') and after.ledger_sha256!=before.ledger_sha256:raise deny()
-                    if demo and self._component=='selected_claim' and after.ledger_sha256==before.ledger_sha256:raise deny()
+                    if not (demo and self._component in ('selected_claim','demo_dispatch','demo_failed')) and after.ledger_sha256!=before.ledger_sha256:raise deny()
+                    if demo and self._component in ('selected_claim','demo_dispatch','demo_failed') and after.ledger_sha256==before.ledger_sha256:raise deny()
                     if self._component!='metadata' and project!=old_project:raise deny()
                     if demo:
                         from project_mission_execution_schema import transition
@@ -1167,11 +1183,14 @@ class HostConnection(sqlite3.Connection):
                 if after.ledger_sha256!=before.ledger_sha256:raise deny()
             elif self._component=='ledger':
                 if after.metadata_sha256!=before.metadata_sha256:raise deny()
-            elif not (handoff and self._component in ('handoff_claim','handoff_publish') or demo and self._component=='selected_claim'):raise deny()
+            elif not (handoff and self._component in ('handoff_claim','handoff_publish') or demo and self._component=='selected_claim' or scoped):raise deny()
             pin.check(self.host_path)
             if demo and self._component=='selected_claim':
                 from project_mission_execution import _release_fence
                 _release_fence(self,self._selected_admission)
+            if scoped:
+                from project_mission_execution import _phase_fence
+                _phase_fence(self,self._selected_run)
             if _anchor_bytes(self.host_path)!=self._anchor_before:raise deny()
             if (pin.metadata_policy==PROJECT_METADATA_BOUNDS_V1 and self._component=='metadata'
                     and pin.metadata_stop_observed()):raise deny()
@@ -1180,6 +1199,7 @@ class HostConnection(sqlite3.Connection):
                 write_anchor(self.host_path,after)
             if handoff and pin.metadata_stop_observed():raise deny()
             if demo and self._component=='selected_claim':_release_fence(self,self._selected_admission)
+            if scoped:_phase_fence(self,self._selected_run)
             # Never restore the anchor if the following commit or readback
             # fails. A failed publication may already have replaced it.
             self._control(super().commit)
@@ -1190,6 +1210,7 @@ class HostConnection(sqlite3.Connection):
             pin.check(self.host_path)
             if handoff and pin.metadata_stop_observed():raise deny()
             if demo and self._component=='selected_claim':_release_fence(self,self._selected_admission)
+            if scoped:_phase_fence(self,self._selected_run)
         except BaseException:
             pin.poison()
             # SQLite rollback only. A committed DB cannot be undone here.
@@ -1296,16 +1317,22 @@ def selected_claim(db,admission):
 
 
 def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_operator_existing=None,
-            fixture=None,component=None):
+            fixture=None,component=None,_run=None):
     if _operator_existing is not None and (type(_operator_existing) is not bool or _operator_existing!=must_exist):
         raise deny()
     path=Path(path).absolute()
     marker=anchor_path(path)
     _require_policy_owner(path,fixture)
+    phase=component in ('demo_decision','demo_action','demo_dispatch','demo_failed')
+    if phase:
+        if fixture is None or fixture.metadata_policy!=PROJECT_MISSION_DEMO_EXECUTION_V1:raise deny()
+        from project_mission_execution import _run_connect
+        _run_connect(_run,path,component,fixture)
+    elif _run is not None:raise deny()
     if fixture is not None:
         if (type(fixture) is not FixturePin or not must_exist or _operator_existing is not None
                 or (fixture.mode==1 and component!='enable')
-                or (fixture.mode==2 and component not in (('metadata','handoff_claim','handoff_publish','selected_claim')
+                or (fixture.mode==2 and component not in (('metadata','handoff_claim','handoff_publish','selected_claim','demo_decision','demo_action','demo_dispatch','demo_failed')
                      if fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1 else
                      ('metadata','handoff_claim','handoff_publish') if fixture.metadata_policy==PROJECT_MISSION_HANDOFF_V1 else ('ledger','metadata')))):raise deny()
         fixture.check(path)
@@ -1319,11 +1346,12 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_opera
     db.host_path=path
     try:
         if fixture is not None:db._install_fixture(fixture,component)
+        if phase:db._selected_run=_run
         # Validate before any DDL, using the same serialized snapshot.
         if _operator_existing is None:db.execute('BEGIN IMMEDIATE')
         else:db.begin_operator_admission(existing=_operator_existing)
         if (fixture is not None and fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
-                and fixture.mode==2 and db._handoff_before[2][6]):
+                and fixture.mode==2 and db._handoff_before[2][6] and not phase):
             db.rollback();raise deny()
         db.rollback()
         return db

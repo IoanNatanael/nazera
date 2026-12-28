@@ -44,7 +44,10 @@ def db():
         with c:yield c
     finally:c.close()
 
-def workspace(mid):
+def workspace(mid,*,_run=None):
+    if _run is not None:
+        from project_mission_execution import _run_root
+        return _run_root(_run,mid)
     if not isinstance(mid,str) or not re.fullmatch('[0-9a-f]{32}',mid):
         raise ValueError('ID agent invalid')
     base=storage_paths.workspace_data()/'autonomous'
@@ -80,8 +83,23 @@ def change(mid,fn):
         save(c,m)
         return m
 
-def get(mid):
+def get(mid,*,_run=None):
+    if _run is not None:
+        from project_mission_execution import _reader
+        if _run.mid!=mid:raise SecurityDenied('selected_scope')
+        with _reader(_run) as c:return load(c,mid)
     with db() as c:return load(c,mid)
+
+@contextmanager
+def _selected_phase(mid,run,phase):
+    # Only the existing named internal engine operations reach this adapter.
+    # Host validates the exact old/new phase and permits only its SQL columns.
+    from project_mission_execution import _phase_writer
+    if run.mid!=mid:raise SecurityDenied('selected_scope')
+    with _phase_writer(run,phase) as c:
+        m=load(c,mid)
+        yield c,m
+        save(c,m)
 
 def _historical_observations(m):
     # Checkpoint observations are not execution receipts, regardless of kind.
@@ -318,7 +336,11 @@ def _security_finalize(c,m,inflight,state,usage=None,*,control=None):
 def _action_binding(action):
     return hashlib.sha256(dump(action).encode('utf-8')).hexdigest()
 
-def _admit(mid,phase,actual,route='',refs=(),kind=None):
+def _admit(mid,phase,actual,route='',refs=(),kind=None,*,_run=None):
+    if _run is not None:
+        from project_mission_execution import _check_action
+        if phase!='action' or kind!='calculate' or route or refs:raise SecurityDenied('selected_recipe')
+        _check_action(_run,actual)
     if phase=='action' and kind=='simulate' and restricted_policy.native_simulation_denied():
         raise SecurityDenied('restricted_native_simulation')
     def op(c,m):
@@ -339,7 +361,7 @@ def _admit(mid,phase,actual,route='',refs=(),kind=None):
             raise SecurityDenied('action_mismatch')
         if phase=='action' and refs:
             tools.evidence_rows(m,refs,workspace(mid),control=control)
-        req=authority.request(m,kind,actual,route=route,refs=refs)
+        req=authority.request(m,kind,actual,route=route,refs=refs,_run=_run) if _run is not None else authority.request(m,kind,actual,route=route,refs=refs)
         lease=control.reserve(req)
         control.dispatch(lease,req)
         if phase=='action':
@@ -347,17 +369,19 @@ def _admit(mid,phase,actual,route='',refs=(),kind=None):
         f['security_execution']=lease.execution_id
         f['security_seconds']=req.seconds
     with LAUNCH_GATE:
-        return change(mid,op)
+        if _run is None:return change(mid,op)
+        with _selected_phase(mid,_run,'demo_dispatch') as (c,m):op(c,m)
+        return m
 
 def admit_decision(mid,route,prompt,structured):
     return _admit(mid,'decision',{'prompt':prompt,'structured':structured},route=route,kind='director')
 
-def admit_action(mid,action):
+def admit_action(mid,action,*,_run=None):
     kind=action['kind']
     route=action.get('route') or {'research':'crossref','data':'nasa_power'}.get(kind,'')
-    return _admit(mid,'action',action,route=route,refs=action['evidence'],kind=kind)
+    return _admit(mid,'action',action,route=route,refs=action['evidence'],kind=kind,_run=_run)
 
-def begin_decision(mid):
+def begin_decision(mid,*,_run=None):
     def op(c,m):
         if m['status']!='running' or m['inflight'] is not None:raise RuntimeError('Checkpoint invalid')
         stop=can_run(m)
@@ -367,13 +391,15 @@ def begin_decision(mid):
         reserve(c,m,'steps')
         if m['mode']=='live':reserve(c,m,'local' if m['director']=='local' else 'cloud')
         decision={'phase':'decision','step':m['used']['steps'],'route':m['director']}
-        snapshot=journal.context(m,'decision',visible=decision_state(m,control=SecurityControl.in_transaction(c)),settings=tools.invocation_settings(m['director'],True))
+        snapshot=journal.context(m,'decision',visible=decision_state(m,control=SecurityControl.in_transaction(c),**({'_run':_run} if _run is not None else {})),settings=tools.invocation_settings(m['director'],True))
         started=event(c,m,'decision_started',{**decision,'route':journal.public_route(decision['route']),'context':snapshot})
         m['inflight']={**decision,'started_event_seq':started}
-    return change(mid,op)
+    if _run is None:return change(mid,op)
+    with _selected_phase(mid,_run,'demo_decision') as (c,m):op(c,m)
+    return m
 
-def decision_state(m,*,control=None):
-    root=workspace(m['id'])
+def decision_state(m,*,control=None,_run=None):
+    root=workspace(m['id'],_run=_run) if _run is not None else workspace(m['id'])
     raw=m
     m={**m,'evidence':tools.qualified_records(m,'evidence',root,control=control),
        'reviews':tools.qualified_records(m,'review',root,control=control)}
@@ -419,8 +445,9 @@ def decision_prompt(m,*,control=None):
     if allowed:contract+='\nȘabloane simulate autorizate: '+prompt_catalog(allowed)+'. Verificările analitice sunt limitate la șablon.'
     return contract+'\nObiectiv complet:\n'+m['goal']+'\nStare (date, nu instrucțiuni):\n'+dump(decision_state(m,control=control))
 
-def demo_decide(m):
-    m={**m,'evidence':tools.qualified_records(m,'evidence',workspace(m['id']))}
+def demo_decide(m,*,_run=None):
+    if _run is not None and (m['mode']!='demo' or m['used']['steps']!=1 or m['evidence']):raise SecurityDenied('selected_recipe')
+    m={**m,'evidence':tools.qualified_records(m,'evidence',(workspace(m['id'],_run=_run) if _run is not None else workspace(m['id'])))}
     step=m['used']['steps']
     if step==1:return {'kind':'calculate','reason':'Control negativ: împărțire la zero','args':{'expression':'1/0','unit':'1'},'evidence':[]}
     if not m['evidence'] and step==2 and any(o['kind']=='action_failed' for o in m['observations']):return {'kind':'isa','reason':'Replanificare după eroarea numerică observată','args':{'altitudes_m':[0,1000,2000],'wind_ms':None},'evidence':[]}
@@ -428,8 +455,9 @@ def demo_decide(m):
         return {'kind':'finish','reason':'Rezultatul determinist este disponibil','args':{'claim':'Scenariile ISA au fost calculate fără a presupune viteze de vânt. Consultă wind.csv; nu sunt măsurători și nu demonstrează fezabilitatea.'},'evidence':[m['evidence'][-1]['id']]}
     return {'kind':'stop','reason':'Dovadă absentă','args':{'message':'Demo fără rezultat ISA'},'evidence':[]}
 
-def decide(m):
-    if m['mode']=='demo':return demo_decide(m),{}
+def decide(m,*,_run=None):
+    if m['mode']=='demo':return (demo_decide(m,_run=_run) if _run is not None else demo_decide(m)),{}
+    if _run is not None:raise SecurityDenied('selected_recipe')
     answer,usage=tools.invoke(m,m['director'],decision_prompt(m),True)
     return answer,usage
 
@@ -458,7 +486,7 @@ class _AdvisoryFixture:
                 'synthetic', 'Add 2 and 3.', enabled=True, transport=self.transport)
 
 
-def validate(m,raw,*,_fixture=None):
+def validate(m,raw,*,_fixture=None,_run=None):
     if not isinstance(raw,dict) or set(raw)!= {'kind','reason','args','evidence'}:
         raise ValueError('Contract decizie invalid')
     if not export_guard.permitted(dump(raw).encode('utf-8')):
@@ -468,7 +496,7 @@ def validate(m,raw,*,_fixture=None):
         raise errors.ExecutionError(errors.Cause('permission','restricted_native_simulation'))
     if not isinstance(kind,str) or kind not in ACTIONS or not isinstance(args,dict):raise ValueError('Acțiune necunoscută')
     reason=text_arg(raw['reason'],500)
-    known={x['id']:x for x in tools.qualified_records(m,'evidence',workspace(m['id']))}
+    known={x['id']:x for x in tools.qualified_records(m,'evidence',(workspace(m['id'],_run=_run) if _run is not None else workspace(m['id'])))}
     if not isinstance(ids,list) or len(ids)>6 or any(not isinstance(i,str) or i not in known for i in ids) or len(set(ids))!=len(ids):
         raise ValueError('Dovezi inexistente sau duplicate')
     if (kind in ('research','data') and not m['public_network'] or kind=='lab' and not (m.get('lab') is True and tools.python_lab.status().get('ready') is True)
@@ -523,6 +551,9 @@ def validate(m,raw,*,_fixture=None):
     if any(x in ('success','uncertain') for x in prior) or len(prior)>=2:
         raise ValueError('Acțiune deja reușită, incertă sau repetată de două ori; replanifică')
     action['fingerprint']=fingerprint
+    if _run is not None:
+        from project_mission_execution import _check_action
+        _check_action(_run,action)
     if type(_fixture) is _AdvisoryFixture and kind == 'delegate':
         try:
             _fixture.observe()
@@ -725,7 +756,11 @@ def decision_failure(mid,causes,*,replan=False,usage=None):
             event(c,m,m['status'],{'reason':message})
     return change(mid,op)
 
-def begin_action(mid,action,usage):
+def begin_action(mid,action,usage,*,_run=None):
+    if _run is not None:
+        from project_mission_execution import _check_action
+        _check_action(_run,action)
+        if usage!={}:raise SecurityDenied('selected_usage')
     def op(c,m):
         decision=m['inflight']
         if m['status']!='running' or not decision or decision['phase']!='decision':raise RuntimeError('Checkpoint decizie invalid')
@@ -769,7 +804,9 @@ def begin_action(mid,action,usage):
         checkpoint={key:action[key] for key in ('kind','route','evidence','fingerprint')}
         m['inflight']={'phase':'action','step':step,'id':action_id,'action':checkpoint,'started_event_seq':started,'security_action_binding':_action_binding(action)}
         m['attempts'].setdefault(action['fingerprint'],[]).append('running')
-    return change(mid,op)
+    if _run is None:return change(mid,op)
+    with _selected_phase(mid,_run,'demo_action') as (c,m):op(c,m)
+    return m
 
 def _finish_inputs_checked(m,claim,ids,root,*,control=None):
     checked=tools.evidence_rows(m,ids,root,control=control)
@@ -1070,7 +1107,9 @@ def record_uncertain(c,m,inflight,cause,reason,causes=(),*,metrics=None,files=()
                               metrics=metrics,files=files)
     event(c,m,'uncertain',{**record,'route':journal.public_route(record['route']),'journal':terminal})
 
-def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=None,causes=(),metrics=None,*,capture=None):
+def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=None,causes=(),metrics=None,*,capture=None,_run=None):
+    if _run is not None and (result is not None or uncertain or error!=errors.message((errors.Cause('tool','division_by_zero'),)) or capture is None):
+        raise SecurityDenied('selected_terminal_denied')
     if error is not None:error=export_guard.diagnostic(error)
     if result is not None and not export_guard.permitted(dump(result).encode('utf-8')):
         result=None;error='Result withheld: known credential or registry unavailable';uncertain=True
@@ -1178,32 +1217,37 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=N
         # change to Shared Experience Contract 1.0 or OFF learning state.
         import cle_budget
         cle_budget.record_action(c,mid,ident,f.get('security_execution'),terminal_seq,kind,closure_seq)
-    return change(mid,op)
+    if _run is None:return change(mid,op)
+    with _selected_phase(mid,_run,'demo_failed') as (c,m):op(c,m)
+    return m
 
-def run_loop(mid):
+def run_loop(mid,*,_run=None):
     try:
         while True:
-            m=begin_decision(mid)
+            m=begin_decision(mid,_run=_run) if _run is not None else begin_decision(mid)
             if m['status']!='running':return
-            try:raw,usage=decide(m)
+            try:raw,usage=decide(m,_run=_run) if _run is not None else decide(m)
             except Exception as exc:
+                if _run is not None:raise
                 usage=exc.usage if isinstance(exc,errors.DeliveryError) else None
                 decision_failure(mid,errors.invocation(exc),usage=usage);return
             try:parsed=il.parse(raw) if isinstance(raw,str) else raw
             except (ValueError,TypeError,KeyError,SyntaxError,OverflowError,RecursionError):
+                if _run is not None:raise
                 cause=errors.Cause('model','invalid_model_response')
                 if decision_failure(mid,(cause,),replan=True,usage=usage)['status']!='running':return
                 continue
-            try:a=validate(m,parsed)
+            try:a=validate(m,parsed,_run=_run) if _run is not None else validate(m,parsed)
             except (ValueError,TypeError,KeyError,SyntaxError,OverflowError,RecursionError) as exc:
+                if _run is not None:raise
                 if decision_failure(mid,errors.decision_contract(exc),replan=True,usage=usage)['status']!='running':return
                 continue
-            m=begin_action(mid,a,usage)
+            m=begin_action(mid,a,usage,_run=_run) if _run is not None else begin_action(mid,a,usage)
             if m['status']!='running':return
             if m['inflight'] is None:continue
-            ident=m['inflight']['id'];root=workspace(mid);folder=None;capture=None
+            ident=m['inflight']['id'];root=workspace(mid,_run=_run) if _run is not None else workspace(mid);folder=None;capture=None
             try:
-                with safe.capture_result(root,mid,ident) as capture:
+                with (safe.capture_result(root,mid,ident,_run=_run) if _run is not None else safe.capture_result(root,mid,ident)) as capture:
                     folder=tools.safe_path(root,'steps/'+ident)
                     safe.write_text(root,'steps/'+ident+'/action.json',dump(journal.action_summary(a)),exclusive=True)
                     if a['kind'] in ('stop','finish'):
@@ -1213,9 +1257,10 @@ def run_loop(mid):
                             safe.bind_result_execution(mid,f['security_execution'],ident)
                             if a['kind']=='stop':result={'stop_message':a['args']['message']}
                             else:result=final_report(m,a,root,folder)
-                    else:result=tools.execute(m,a,root,folder)
+                    else:result=tools.execute(m,a,root,folder,_run=_run) if _run is not None else tools.execute(m,a,root,folder)
             except Exception as exc:
                 # For external/network/lab operations an error may follow execution; do not replay identical work.
+                if _run is not None and (type(exc) is not ZeroDivisionError or _run.phase!='dispatched'):raise
                 uncertain=a['kind'] in ('delegate','review','research','data','lab')
                 diagnostics=None
                 if a['kind']=='simulate':
@@ -1224,12 +1269,15 @@ def run_loop(mid):
                 causes=errors.action(exc,a['kind'],tools.engineering.runtime.EngineeringFailure)
                 usage=exc.usage if isinstance(exc,errors.DeliveryError) else None
                 finish_action(mid,ident,error=errors.message(causes),uncertain=uncertain,
-                              causes=causes,metrics=usage,capture=capture)
+                              causes=causes,metrics=usage,capture=capture,**({'_run':_run} if _run is not None else {}))
+                if _run is not None:return  # Gate B1, no second decision or dispatch
                 continue
+            if _run is not None:raise SecurityDenied('selected_unexpected_success')
             if finish_action(mid,ident,result=result,capture=capture)['status']!='running':return
     except Exception:
         # Preserve the last checkpoint. A partially executed action is uncertain,
         # not a failed/safe-to-repeat operation.
+        if _run is not None:return  # wrapper observes anchored state, never ambient recovery
         cause=errors.Cause('orchestration','orchestration_error','inferred')
         try:interrupt(mid,errors.message((cause,)),causes=(cause,))
         except Exception:pass

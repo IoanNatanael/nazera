@@ -2,7 +2,8 @@
 // NZ456 whole actual UI with the actual HTML-derived DOM. Removed indexed
 // IDs are genuinely absent from lookup; no lazy node creation, browser,
 // server, process, storage or real fetch. Source P fixture model adapted
-// only in this new test; original VM tests retained exactly.
+// only in this test. NZ472 revises the NZ466 fourth-control contract;
+// all five original I5 scenarios and their historical failed evidence remain.
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const {test}=require('node:test');
 const src=fs.readFileSync('static/ui.js','utf8');
@@ -25,6 +26,9 @@ class Node {
   set textContent(s){this.replaceChildren();this._text=String(s)}
   set innerHTML(_){assert.fail('HTML injection sink used')}
   get innerHTML(){assert.fail('HTML injection sink read')}
+  // Same actual tree-derived connectivity used by the NZ466 CSV oracle.
+  get parentNode(){return this.parent}
+  get isConnected(){let n=this;while(n.parent)n=n.parent;return n.tag==='document'}
   get firstChild(){return this.children[0]}
   get options(){return this.children.filter(n=>n.tag==='option')}
   append(...nodes){for(const v of nodes){let n=typeof v==='string'?new Node('#text'):v;if(typeof v==='string')n._text=v;n.parent=this;this.children.push(n)}}
@@ -83,6 +87,9 @@ function dom(){
 }
 function fixture({offline=true,paired=false}={}){
   const {doc,ids,body,root}=dom(),calls=[],queue=[],timers=new Map(),allTimers=[],intervals=[],events={};
+  const originalHeader=doc.querySelector('body > main').querySelector('header');
+  const create=doc.createElement;let implicitLinks=0;
+  doc.createElement=tag=>{if(tag==='a')implicitLinks++;return create(tag)};
   if(offline)doc.documentElement.dataset.offlineDemo='1';
   let timer=0,unexpected=0;
   const get=id=>doc.getElementById(id);
@@ -123,14 +130,27 @@ function fixture({offline=true,paired=false}={}){
   };
   const pathList=()=>calls.map(x=>x.path);
   const visible=id=>{let n=get(id);if(!n)return false;for(;n;n=n.parent)if(n.hidden||n.inert)return false;return true};
-  const finish=()=>{assert.equal(queue.length,0);assert.equal(unexpected,0)};
-  return {doc,ids,body,root,get,run,calls,expect,submit,pair,pathList,visible,finish,allTimers,intervals,events,timers}
+  const finish=()=>{assert.equal(queue.length,0);assert.equal(unexpected,0);assert.equal(implicitLinks,0,'no automatic download link')};
+  return {doc,ids,body,root,get,run,calls,expect,submit,pair,pathList,visible,finish,allTimers,intervals,events,timers,originalHeader}
 }
 function verifyDemo(f){
   const main=f.doc.querySelector('body > main'),aside=f.doc.querySelector('body > aside');
-  assert.equal(main.children.length,3);
-  assert.equal(main.children[0].tag,'header');
-  for(const id of ['project-workspace','project-messages','project-read-status','legacy-workspace','autonomous','error','connections']){
+  // Exact ordered allowlist, not a relaxed child-count ceiling.
+  assert.deepEqual(main.children.map(n=>n.tag),['header','button','pre','button']);
+  const [header,calculate,result,csv]=main.children;
+  assert.equal(header,f.originalHeader);
+  assert(header.querySelector('button[id="emergency-stop"]')===f.ids.get('emergency-stop'));
+  assert.equal(calculate.textContent,'Demo ISA · Restricted · Learning OFF · Free-only');
+  assert.equal(typeof calculate.onclick,'function');
+  assert.equal(result.tag,'pre');
+  assert.equal(csv.textContent,'Salvează referința ISA (CSV, sintetic)');
+  assert.equal(csv.type,'button');assert.equal(typeof csv.onclick,'function');
+  assert(csv.hidden&&csv.disabled,'CSV unavailable before successful current calculation or after invalidation');
+  assert([header,calculate,result,csv].every(n=>n.parentNode===main&&n.isConnected));
+  for(const id of ['project-workspace','project-messages','project-read-status','legacy-workspace','autonomous','error','connections',
+      'project-draft-panel','project-draft-load','project-draft-text','project-draft-save','project-draft-discard',
+      'project-draft-cancel','project-draft-reconcile','project-draft-status','project-append-form','project-append-text',
+      'project-append-submit','project-append-status','project-append-reconcile']){
     assert(f.ids.has(id),'HTML fixture contains '+id);
     assert.equal(f.get(id),null,'DOM child genuinely removed: '+id);
   }
@@ -167,17 +187,23 @@ test('I506 actual removed DOM after successful offline pairing, only allowable r
   const f=fixture();await f.pair();const main=verifyDemo(f);
   assert(f.visible('emergency-stop'));assert.equal(f.get('pairing-panel').hidden,true);
   assert.deepEqual(f.pathList(),[PAIR,STATUS]);
-  await inactiveEntries(f);assert.equal(main.children.length,3);
+  await inactiveEntries(f);assert.equal(verifyDemo(f),main);
   f.finish()
 });
 test('I507 fixed ISA preview and actual global STOP header remain usable after main replacement',async()=>{
-  const f=fixture();await f.pair();const main=verifyDemo(f),button=main.children[1],result=main.children[2];
+  const f=fixture();await f.pair();const main=verifyDemo(f),button=main.children[1],result=main.children[2],csv=main.children[3];
   f.expect(STATUS,reply(200,{available:true,stopped:false}));await button.click();
   assert.match(result.textContent,/0 m · 1\.2250.*\n1000 m · 1\.1116.*\n2000 m · 1\.0065/);
+  // Paired current connected D view + positive observed STOP state only.
+  assert.equal(f.run('offlineIsaReady(offlineIsaView)'),true);
+  assert(!csv.hidden&&!csv.disabled);
+  assert.equal(f.run('offlineIsaView.url'),null);
+  assert.deepEqual(f.pathList(),[PAIR,STATUS,STATUS]);
   f.expect(STOP,reply(202,{state:'STOP_REQUESTED'}),'POST');
   f.expect(STATUS,reply(200,{available:true,stopped:true,state:'STOP_REQUESTED',persistence:'PERSISTENCE_RECORDED'}));
   await f.get('emergency-stop').click();
   assert(f.get('emergency-stop').disabled);assert.match(f.get('security-state').textContent,/terminare neconfirmată/);
+  assert(csv.hidden&&csv.disabled);
   assert.deepEqual(f.pathList(),[PAIR,STATUS,STATUS,STOP,STATUS]);
   for(const x of f.allTimers)await x.fn();await inactiveEntries(f);f.finish()
 });

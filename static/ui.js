@@ -264,7 +264,7 @@ const budgetLabels={
 const budgetReasons=new Set('STOP INVALID LIMIT BINDING STALE PROJECT_UNKNOWN ACCOUNT_UNKNOWN FREE_UNKNOWN ROUTE_INELIGIBLE PRO_DISABLED INFLIGHT DEADLINE CHECKPOINT GRANT USAGE_UNKNOWN INVENTORY DUPLICATE IDENTITY_DRIFT UNCERTAIN RECEIPT CONTINUATION SOFT_LIMIT HARD_CAP QUOTA_UNKNOWN QUOTA_EXHAUSTED COOLDOWN CONTEXT_UNKNOWN CONTEXT_LIMIT DIRECTOR_REQUIRED ADVISORY'.split(' '));
 const budgetProofReasons=new Set('STALE FIXTURE_IDENTITY ANCHOR SCHEMA CHECKPOINT JOURNAL GRANT STOP INFLIGHT UNCERTAIN USAGE_UNKNOWN INVENTORY RECEIPT ARTIFACT BINDING PROJECT_ACCOUNT_UNVERIFIED READBACK PREVIEW_SCOPE CONTINUATION NATIVE_IDENTITY_GAP HARD_CAP DEADLINE AUTHORITY'.split(' '));
 function budgetEligible(){
-  return budgetMarkerCurrent()&&identity.projectCreateFixture!=='1'&&
+  return budgetMarkerCurrent()&&!Object.prototype.hasOwnProperty.call(identity,'projectContextFixture')&&identity.projectCreateFixture!=='1'&&
     identity.projectAppendFixture!=='1'&&identity.projectDraftFixture!=='1'&&!offlineDemoActive()&&!projectMode&&!!token&&!pairingInvalid&&
     !budgetStopBlocked&&projectCreateStopReady&&!stopPending&&$('emergency-stop')&&!$('emergency-stop').disabled&&
     document.querySelector('body > main')&&!document.querySelector('body > main').hidden&&!document.querySelector('body > main').inert&&
@@ -701,6 +701,134 @@ $('crossref-approve-form').onsubmit=async ev=>{
 const projectRootStates=new Set(['VERIFIED','HOLD_MISSING','HOLD_DENIED','HOLD_CHANGED','HOLD_UNSUPPORTED']);
 let projectGeneration=0,projectRun=null,projectInventory=new Map(),projectChats=new Map();
 let projectSelected=null,projectConversation=null;
+// NZ477: explicit, read-only context metadata for the exact rendered history.
+const projectContextPresented=identity.projectContextFixture==='1';
+let projectContextMarkerInvalid=false,projectContextFlight=null,projectContextShown=null;
+const projectContextSkills=new Set(['context-selection','engineering-analysis','evidence-validation','incident-analysis',
+  'mission-planning','python-review','regression-design','report-writing','security-review','technical-research']);
+const projectContextIds=['panel','title','check','status','values'];
+function projectContextNodes(){
+  const nodes=projectContextIds.map(k=>$('project-context-'+k)),workspace=$('project-workspace');
+  if(!workspace||!nodes.every(Boolean))return null;
+  const n=Object.fromEntries(projectContextIds.map((k,i)=>[k,nodes[i]]));
+  return n.panel.parentNode===workspace&&[n.title,n.check,n.status,n.values].every(x=>x.parentNode===n.panel)?n:null
+}
+function projectContextSelection(){
+  const ds=document.documentElement?.dataset;
+  if(!projectContextPresented||ds!==identity||ds.projectContextFixture!=='1')projectContextMarkerInvalid=true;
+  const workspace=$('project-workspace'),h=projectHistory,row=projectChats.get(projectConversation);
+  const main=document.querySelector('body > main');
+  if(projectContextMarkerInvalid||Object.prototype.hasOwnProperty.call(identity,'budgetPreviewFixture')||
+      Object.prototype.hasOwnProperty.call(identity,'budgetPreviewKind')||offlineDemoActive()||!projectMode||
+      !token||pairingInvalid||!main||main.hidden||main.inert||!workspace||workspace.hidden||workspace.inert||
+      !projectDraftStop()||projectMutationBusy()||projectMutationUncertain()||projectDraftBlocksOther()||
+      projectAppendConflict||projectCreateLockWarning||!projectId(projectSelected)||
+      projectInventory.get(projectSelected)?.root_status!=='VERIFIED'||
+      !h||!row||!projectId(projectConversation)||row.project_id!==projectSelected||row.id!==projectConversation||
+      h.project!==projectSelected||h.cid!==projectConversation||h.session!==token||h.generation!==projectGeneration||
+      h.name!==row.name||h.revision!==row.revision||!Number.isSafeInteger(h.revision)||h.revision<0)return null;
+  return h
+}
+function projectContextMatch(op){
+  const n=projectContextNodes();
+  return projectContextSelection()===op.history&&op.session===token&&op.generation===projectGeneration&&
+    op.project===projectSelected&&op.cid===projectConversation&&op.revision===projectHistory?.revision&&
+    n&&projectContextIds.every(k=>n[k]===op.nodes[k])
+}
+function projectContextCurrent(op){
+  return projectContextFlight===op&&!op.controller.signal.aborted&&projectContextMatch(op)
+}
+function projectContextClear(){
+  const flight=projectContextFlight,shown=projectContextShown;
+  projectContextFlight=null;projectContextShown=null;
+  if(flight){clearTimeout(flight.timer);flight.controller.abort()}
+  // Clear the captured nodes as well, including detached prior cards.
+  for(const n of [flight?.nodes,shown?.nodes,projectContextNodes()]){
+    if(!n)continue;
+    n.panel.hidden=true;n.panel.inert=true;n.check.disabled=true;n.status.textContent='';n.values.replaceChildren()
+  }
+  const panel=$('project-context-panel'),check=$('project-context-check'),status=$('project-context-status');
+  if(panel){panel.hidden=true;panel.inert=true}
+  if(check)check.disabled=true;if(status)status.textContent='';
+  $('project-context-values')?.replaceChildren()
+}
+function projectContextControls(){
+  const h=projectContextSelection(),n=projectContextNodes();
+  if(!h||!n){projectContextClear();return}
+  if(projectContextFlight&&!projectContextMatch(projectContextFlight)||
+      projectContextShown&&!projectContextMatch(projectContextShown))projectContextClear();
+  n.panel.hidden=false;n.panel.inert=false;n.check.disabled=!!projectContextFlight
+}
+async function projectContextRead(response,op){
+  if(!response.body||typeof response.body.getReader!=='function')throw Error('HOLD');
+  const reader=response.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+  let raw='',size=0,done=false;
+  try{
+    while(!done){
+      const part=await reader.read();if(!projectContextCurrent(op))throw Error('HOLD');
+      done=part.done===true;if(done)break;
+      if(!(part.value instanceof Uint8Array)||part.value.length===0||size+part.value.byteLength>4096)throw Error('HOLD');
+      size+=part.value.byteLength;raw+=decoder.decode(part.value,{stream:true})
+    }
+    return budgetJSON(raw+decoder.decode())
+  }finally{
+    if(!done){try{Promise.resolve(reader.cancel()).catch(()=>{})}catch(_){}}
+    reader.releaseLock()
+  }
+}
+function projectContextValidate(http,j){
+  if(!budgetExact(j,['scope','operational_authority','status','actual_token_count','preview'])||
+      j.scope!=='SYNTHETIC_FIXTURE'||j.operational_authority!==false||j.actual_token_count!=='UNKNOWN')return false;
+  if(http===503)return j.status==='HOLD'&&j.preview===null;
+  const v=j.preview;
+  if(http!==200||j.status!=='SYNTHETIC_DATA_ONLY'||
+      !budgetExact(v,['memory_hit_count','skill_id','memory_token_upper_bound','skill_token_upper_bound','context_window',
+        'occupied','generation_reserve','framing_reserve','combined_token_upper_bound','fits_context_window'])||
+      !budgetCount(v.memory_hit_count,5)||!projectContextSkills.has(v.skill_id)||v.fits_context_window!==true)return false;
+  if(!['memory_token_upper_bound','skill_token_upper_bound','context_window','generation_reserve','framing_reserve',
+      'combined_token_upper_bound'].every(k=>budgetCount(v[k],8192,1))||!budgetCount(v.occupied,8192))return false;
+  return v.combined_token_upper_bound===v.memory_token_upper_bound+v.skill_token_upper_bound+v.occupied+
+    v.generation_reserve+v.framing_reserve&&v.combined_token_upper_bound<=v.context_window
+}
+async function projectContextClick(){
+  const h=projectContextSelection(),n=projectContextNodes();
+  if(!h||!n){projectContextClear();return}
+  if(projectContextFlight||n.check.disabled)return;
+  projectContextShown=null;n.values.replaceChildren();n.status.textContent='Se verifică sumarul…';
+  const op={history:h,project:h.project,cid:h.cid,revision:h.revision,session:token,generation:projectGeneration,
+    nodes:n,controller:new AbortController()};
+  projectContextFlight=op;n.check.disabled=true;
+  const neutral=()=>{n.values.replaceChildren();n.status.textContent='HOLD · context neconfirmat; fără valori disponibile';projectContextShown=op};
+  op.timer=setTimeout(()=>{
+    if(projectContextCurrent(op)){neutral();projectContextFlight=null;op.controller.abort();projectContextControls()}
+    else if(projectContextFlight===op)projectContextClear()
+  },10000);
+  try{
+    const r=await fetch('/api/projects/'+op.project+'/conversations/'+op.cid+'/context-preview',{method:'GET',cache:'no-store',
+      redirect:'error',headers:{'X-Studio-Token':op.session},signal:op.controller.signal});
+    if(!projectContextCurrent(op))return;
+    const j=await projectContextRead(r,op);if(!projectContextCurrent(op))return;
+    if(!projectContextValidate(r.status,j)||r.status!==200||!r.ok){neutral();return}
+    const v=j.preview;
+    n.status.textContent='Sumar sintetic · fără autorizare sau cost real';
+    const rows=[['Rezultate din memoria proiectului',v.memory_hit_count],['Skill aprobat sintetic',v.skill_id],
+      ['Limită conservatoare de context',v.combined_token_upper_bound+'/'+v.context_window],
+      ['Memorie · limită furnizată',v.memory_token_upper_bound],['Skill · limită furnizată',v.skill_token_upper_bound],
+      ['Context ocupat',v.occupied],['Rezervă generare',v.generation_reserve],['Rezervă încadrare',v.framing_reserve],
+      ['Tokeni reali','Necunoscuți']];
+    const grid=el('div',undefined,'budget-grid');
+    for(const [label,value] of rows){const item=el('div');item.append(el('small',label),el('strong',String(value)));grid.append(item)}
+    n.values.append(grid);projectContextShown=op
+  }catch(_){if(projectContextCurrent(op))neutral()}
+  finally{
+    if(projectContextFlight===op){
+      if(!projectContextCurrent(op))projectContextClear();
+      else{clearTimeout(op.timer);projectContextFlight=null;projectContextControls()}
+    }
+  }
+}
+if($('project-context-check'))$('project-context-check').onclick=projectContextClick;
+
 // NZ459: one explicitly presented fixture action, not an api() mutation grant.
 const projectCreatePresented=identity.projectCreateFixture==='1';
 let projectCreateFlight=null,projectCreateUncertain=null,projectCreateReconciled=false,projectCreateReconcileRun=null;
@@ -710,7 +838,7 @@ function projectCreateContext(){
     projectId(projectSelected)&&projectInventory.get(projectSelected)?.root_status==='VERIFIED'
 }
 function projectCreateControls(){
-  projectDraftControls();projectAppendControls();
+  projectDraftControls();projectAppendControls();projectContextControls();
   const form=$('project-create-form'),input=$('project-create-name'),submit=$('project-create-submit'),
     status=$('project-create-status'),reconcile=$('project-create-reconcile');
   if(!form||!input||!submit||!status||!reconcile)return;
@@ -1299,7 +1427,7 @@ function projectClearAll(){
   projectInventory=new Map();projectEmpty('project-list');projectClearSelection();projectStatus('')
 }
 function projectInvalidate(){
-  projectGeneration++;projectCreateInvalidate();
+  projectContextClear();projectGeneration++;projectCreateInvalidate();
   if(projectRun)projectRun.controller.abort();
   projectRun=null
 }
@@ -1391,7 +1519,7 @@ function projectValidateHistory(j,p,id,old){
   }
 }
 function projectRenderHistory(j,id){
-  projectDraftForget();
+  projectContextClear();projectDraftForget();
   // Only fully validated, current GETs reach this literal-text renderer.
   projectConversation=id;projectChats.set(id,j.conversation);
   projectHistory={project:j.conversation.project_id,cid:id,name:j.conversation.name,revision:j.conversation.revision,

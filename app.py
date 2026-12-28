@@ -260,6 +260,47 @@ def render_index(server=None):
                 page=page.replace('<html ', '<html data-project-draft-fixture="1" ')
         except Exception:
             pass  # No marker on uncertain, stopped, mismatched or unpaired fixture.
+    # NZ477: P context summary presentation only, never inspect a packet.
+    context=getattr(server,'_project_context_preview_fixture',None)
+    current=_session_token
+    if (not OFFLINE_DEMO and not _closing and current and _valid_token(current)
+            and not authority._STOP.is_set()
+            and not hasattr(server,'_adaptive_budget_preview_fixture')
+            and context is not None and read is not None):
+        try:
+            from dataclasses import asdict
+            from project_context_preview_http import _FixtureContextBinding,_store as context_store,capture,_same,cp,pm
+            if type(context) is _FixtureContextBinding:
+                pins=capture(context)
+                store=context_store(context,read)
+                permit=context.permit
+                cp._current(context.provider,context.owner,context.approval)
+                observed=context.owner.observe()
+                if (type(permit) is pm.ProjectMemoryPermit
+                        and type(permit.identity) is pm.MemoryFixtureIdentity
+                        and pm._hex(permit.project_id,32) and pm._hex(permit.conversation_id,32)
+                        and permit.identity.project_identity==read.pin.identity
+                        and cp._digest(asdict(permit))==context.approval.memory_permit_sha256
+                        and type(observed) is pm.MemoryFixtureIdentity and observed==permit.identity
+                        and context.provider.approved_context() is context.approval
+                        and context.owner.approved_permit() is permit
+                        and context.provider.memory_owner() is context.owner
+                        and context.owner.project_store() is store
+                        and context_store(context,read) is store and _same(context,pins)
+                        and context.provider.approved_context() is context.approval
+                        and context.owner.approved_permit() is permit
+                        and context.provider.memory_owner() is context.owner
+                        and context.owner.export_boundary() is context.boundary
+                        and pm._boundary_bound(context.boundary)
+                        and not OFFLINE_DEMO and not _closing and _session_token==current
+                        and _valid_token(current) and not authority._STOP.is_set()
+                        and getattr(server,'_project_context_preview_fixture',None) is context
+                        and getattr(server,'_project_read_only_fixture',None) is read
+                        and not hasattr(server,'_adaptive_budget_preview_fixture')
+                        and page.count('<html ')==1):
+                    page=page.replace('<html ', '<html data-project-context-fixture="1" ')
+        except Exception:
+            pass  # No marker on any unavailable or ambiguous fixture.
     # NZ463: non-sensitive C presentation marker only. Never read a ledger,
     # evaluate a preview, discover an owner or co-enable a P fixture here.
     p_attrs=('_project_read_only_fixture','_project_create_conversation_fixture',

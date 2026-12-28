@@ -635,6 +635,36 @@ class Handler(BaseHTTPRequestHandler):
             if not _valid_token(_header_token(self.headers)): return self.respond(403,{'error':'Token invalid'})
             # Canonical pairing and STOP are handled before ordinary dispatch.
             if OFFLINE_DEMO:return self.respond(403,{'error':'Offline demo'})
+            if (route.parts[:2]==('api','projects') and len(route.parts)==6
+                    and route.parts[3]=='conversations' and route.parts[5]=='messages'):
+                # NZ460 local note only, separate explicit fixture binding.
+                self.close_connection=True
+                from project_fixture_append_note_http import fixture_append, MAX_BODY_BYTES
+                lengths=self.headers.get_all('Content-Length',[])
+                types=self.headers.get_all('Content-Type',[])
+                if (len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1
+                        or len(self.headers.get_all('Sec-Fetch-Site',[]))>1
+                        or self.headers.get_all('Transfer-Encoding',[])
+                        or self.headers.get_all('Content-Encoding',[])
+                        or self.headers.get_all('Expect',[])
+                        or len(lengths)!=1 or not re.fullmatch(r'[1-9][0-9]{0,8}',lengths[0])
+                        or types not in (['application/json'],['application/json; charset=utf-8'])):
+                    return self.respond(400,{'error':'INVALID'})
+                n=int(lengths[0])
+                if n>MAX_BODY_BYTES:return self.respond(413,{'error':'LIMIT'})
+                binding=getattr(self.server,'_project_append_note_fixture',None)
+                read_binding=getattr(self.server,'_project_read_only_fixture',None)
+                if binding is None:return self.respond(403,{'error':'HOLD_DENIED'})
+                try:
+                    raw=self.rfile.read(n)
+                    if len(raw)!=n:return self.respond(400,{'error':'INVALID'})
+                    status,data=fixture_append(route,binding,read_binding,raw)
+                    return self.respond(status,data,mutation_effect_possible=status in (201,503))
+                except Exception:
+                    # An interrupted response may follow a committed append.
+                    # Close, never send a second response or retry the mutation.
+                    self.close_connection=True
+                    return
             if route.parts[:2]==('api','projects'):
                 # Exact canonical POST added by NZ458. No ordinary binding.
                 self.close_connection=True

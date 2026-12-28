@@ -20,7 +20,7 @@ function projectReadPath(path){
 }
 async function api(path,body,signal){
   const current=requireSession(),projectRead=body===undefined&&projectReadPath(path);
-  if(body!==undefined&&projectReadPath(path))throw Error('HOLD · operație fixture dedicată');
+  if(body!==undefined&&typeof path==='string'&&(path==='/api/projects'||path.startsWith('/api/projects/')))throw Error('HOLD · operație fixture dedicată');
   const globalStop=path==='/api/security/status'&&body===undefined||path==='/api/security/emergency-stop'&&body!==undefined;
   const checkView=()=>{
     if(current!==token||projectRead&&signal?.aborted)throw Error('Sesiune închisă');

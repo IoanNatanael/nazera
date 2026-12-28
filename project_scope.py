@@ -442,8 +442,8 @@ class Store:
         return d+m
 
     def _cas(self,p,cid,expected):
-        self._scope(p)
         summary=self._owned(p,cid)
+        self._scope(p)
         require(summary.revision==expected,"CONFLICT")
         require(expected<MAX_REVISION,"LIMIT")
         return self._view(summary)

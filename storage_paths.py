@@ -119,14 +119,23 @@ def _select_windows_profile(base):
     return preferred
 
 
-def session_paths():
+def session_paths(*, verify_fresh=None):
     global _session_paths
     with LOCK:
+        if verify_fresh is not None:
+            if _session_paths is not None or not os.environ.get('RSA_DATA'):
+                raise OSError('Fresh override required')
+            verify_fresh()
         if _session_paths is None:
             override = os.environ.get('RSA_DATA')
             if override or os.name != 'nt':
                 profile = Path(override).resolve() if override else ROOT / 'data'
-                profile.mkdir(parents=True, exist_ok=True)
+                if verify_fresh is None:
+                    profile.mkdir(parents=True, exist_ok=True)
+                else:
+                    verify_fresh()
+                    if str(profile) != override:
+                        raise OSError('Fresh override changed')
                 workspace = profile
             else:
                 local_app_data = os.environ.get('LOCALAPPDATA')
@@ -137,7 +146,11 @@ def session_paths():
             try:
                 # Lock both profile and actual workspace before any migration.
                 profile_guard.acquire(profile)
+                if verify_fresh is not None:
+                    verify_fresh()
                 profile_guard.acquire(workspace)
+                if verify_fresh is not None:
+                    verify_fresh()
             except (profile_guard.ProfileBusy,OSError) as exc:
                 raise ProfileError('Profilul este ocupat sau autoritatea exclusivă nu este disponibilă.') from exc
             if workspace!=profile:

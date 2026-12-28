@@ -17,7 +17,9 @@ NEW='D'*43
 class Pairing(h02.StopAdmission):
     def setUp(self):
         super().setUp()
-        self.app._session_token=None
+        # Inherited STOP methods retain their authenticated setUp principal.
+        if self._testMethodName in Pairing.__dict__:
+            self.app._session_token=None
         self.stubs['engine'].ROOT=Path(__file__).resolve().parents[1]
 
     def issue(self,code=CODE):

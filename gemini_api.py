@@ -112,8 +112,77 @@ def generate(prompt,test=False,model=None,mission=None,cap=60,metrics=None,bench
     authority.provider_sink('gemini:'+selected,prompt,settings)
     return _generate_impl(prompt,test,selected,mission,cap,metrics,settings,checked=True)
 
+def _director_json_pairs(rows):
+    result={}
+    for k,v in rows:
+        if k in result:raise ModelUnavailable('Director Gemini: răspuns neconfirmat')
+        result[k]=v
+    return result
+
+
+def _director_json_constant(_):
+    raise ModelUnavailable('Director Gemini: răspuns neconfirmat')
+
+
+def _director_response(obj,model,maxout,input_limit):
+    """Checked Director only: reject before settling or publishing usage.
+    Exact model equality deliberately does not infer a provider alias.
+    """
+    from security_control import MAX_OPERATION_TOKENS
+    def need(ok):
+        if not ok:raise ModelUnavailable('Director Gemini: răspuns neconfirmat')
+    def counter(value,lo=0,hi=MAX_OPERATION_TOKENS):
+        return type(value) is int and lo<=value<=hi
+    def unblocked(value):
+        if type(value) is not dict:return False
+        ratings=value.get('safetyRatings',[])
+        return (type(ratings) is list and len(ratings)<=64
+                and all(type(r) is dict and r.get('blocked',False) is False for r in ratings)
+                and value.get('blockReason','BLOCK_REASON_UNSPECIFIED')=='BLOCK_REASON_UNSPECIFIED')
+    need(type(obj) is dict and type(obj.get('modelVersion')) is str and obj['modelVersion']==model)
+    need(unblocked(obj.get('promptFeedback',{})))
+    u=obj.get('usageMetadata')
+    need(type(u) is dict)
+    a,z,total=(u.get(k) for k in ('promptTokenCount','candidatesTokenCount','totalTokenCount'))
+    thought=u.get('thoughtsTokenCount',0);cached=u.get('cachedContentTokenCount',0)
+    need(counter(a,1) and counter(z,1) and counter(total,1)
+         and counter(thought) and counter(cached) and cached<=a
+         and total==a+z+thought and z+thought<=maxout
+         and (input_limit is None or a<=input_limit))
+    candidates=obj.get('candidates')
+    need(type(candidates) is list and len(candidates)==1)
+    c=candidates[0]
+    need(type(c) is dict and c.get('finishReason')=='STOP' and unblocked(c))
+    content=c.get('content')
+    need(type(content) is dict and content.get('role','model')=='model')
+    parts=content.get('parts')
+    need(type(parts) is list and 1<=len(parts)<=32)
+    texts=[]
+    for part in parts:
+        need(type(part) is dict and set(part)<= {'text','thought'}
+             and type(part.get('text')) is str and type(part.get('thought',False)) is bool)
+        if not part.get('thought',False):texts.append(part['text'])
+    output='\n'.join(texts)
+    need(0<len(output)<=250000 and bool(output.strip()))
+    # The actual decision admission required a structured response. Reject
+    # malformed/duplicate-key response text before any positive settlement.
+    try:
+        decision=json.loads(output,object_pairs_hook=_director_json_pairs,parse_constant=_director_json_constant)
+    except (ValueError,TypeError,RecursionError,OverflowError):
+        raise ModelUnavailable('Director Gemini: răspuns neconfirmat') from None
+    need(type(decision) is dict and set(decision)=={'kind','reason','args','evidence'}
+         and type(decision['kind']) is str and bool(decision['kind'])
+         and type(decision['reason']) is str and bool(decision['reason'].strip())
+         and type(decision['args']) is dict and type(decision['evidence']) is list)
+    return u,output
+
+
 def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None,benchmark_settings=None,checked=False):
     global TESTED
+    director=False
+    if checked:
+        import execution_authority as authority
+        director=authority.recheck().action=='director'
     with LOCK: key,model=KEY,model or MODEL;allowed=FREE and model in ENABLED
     if not key or not allowed: raise RuntimeError('Configurează cheia și confirmă Free Tier / modelul permis')
     catalog=registry.load();meta=catalog['catalog'].get(model,{})
@@ -138,7 +207,13 @@ def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None
             if checked:
                 import execution_authority as authority
                 authority.recheck()
-            with urlopen(req,timeout=(benchmark_settings or {}).get('timeout_seconds',120)) as r: obj=json.load(r)
+            with urlopen(req,timeout=(benchmark_settings or {}).get('timeout_seconds',120)) as r:
+                if director:
+                    try:
+                        obj=json.load(r,object_pairs_hook=_director_json_pairs,parse_constant=_director_json_constant)
+                    except (ValueError,TypeError,RecursionError,OverflowError):
+                        raise ModelUnavailable('Director Gemini: răspuns neconfirmat') from None
+                else:obj=json.load(r)
             break
         except HTTPError as exc:
             if exc.code in (429,500,502,503,504):
@@ -150,6 +225,22 @@ def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None
         except (URLError,TimeoutError) as exc:
             if isinstance(getattr(exc,'reason',exc),TimeoutError):raise ModelUnavailable(f'{model}: timp de răspuns API depășit') from None
             raise ModelUnavailable(f'{model}: conexiune indisponibilă') from None
+    if director:
+        u,output=_director_response(obj,model,maxout,meta.get('input'))
+        # No affirmative usage or quota down-settlement on unconfirmed wire.
+        # The existing launch gate and running lease guard this local settle.
+        with authority.LAUNCH_GATE:
+            authority.recheck()
+            quotas.settle(call,u['promptTokenCount'])
+            authority.recheck()
+        if metrics is not None:
+            metrics.update({k:v for k,v in u.items() if k in ('promptTokenCount','candidatesTokenCount','totalTokenCount','thoughtsTokenCount','cachedContentTokenCount')})
+            metrics.update(modelVersion=model,finishReason='STOP')
+        with LOCK:
+            for a,b in [('prompt_tokens','promptTokenCount'),('output_tokens','candidatesTokenCount'),('total_tokens','totalTokenCount')]:USAGE[a]+=u[b]
+            if KEY==key:
+                VERIFIED.add(model);TESTED=MODEL in VERIFIED
+        return output
     u=obj.get('usageMetadata',{})
     if metrics is not None:metrics.update({k:v for k,v in u.items() if k in ('promptTokenCount','candidatesTokenCount','totalTokenCount','thoughtsTokenCount','cachedContentTokenCount') and type(v) is int})
     quotas.settle(call,int(u.get('promptTokenCount',0)))

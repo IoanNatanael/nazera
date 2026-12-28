@@ -1,0 +1,4 @@
+altitude_m,temperature_k,pressure_pa,density_kg_m3,wind_ms,gross_power_kw,data_type
+0,288.15,101325.0,1.225000018124288,,,ISA_only
+1000,281.65,89874.56291621955,1.1116425003060326,,,ISA_only
+2000,275.15,79495.20193405099,1.0064900974626037,,,ISA_only

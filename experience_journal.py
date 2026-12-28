@@ -105,6 +105,36 @@ def action_summary(action):
             'fingerprint': action['fingerprint']}
 
 
+def _director_observation_steps(observations):
+    # Current director projection is either empty or exactly one redacted
+    # historical placeholder. Its step is UNKNOWN, not a checkpoint lookup.
+    if type(observations) is not list or len(observations) > 4:
+        raise ValueError('Invalid director observation history')
+    if not observations:
+        return []
+    if len(observations) == 1:
+        row = observations[0]
+        if (type(row) is dict and set(row) == {'kind', 'provenance'}
+                and type(row['kind']) is str and row['kind'] == 'history'
+                and type(row['provenance']) is str and row['provenance'] == 'UNCONFIRMED'):
+            return []
+    # Historical decision_state exposed observe()'s last four exact
+    # {step, kind, message} records. Retain only valid bounded steps from
+    # that existing typed shape, never the message or a guessed step.
+    kinds = {'invalid_decision', 'director_error', 'budget', 'action_uncertain',
+             'action_failed', 'action_success', 'review_pass', 'review_revise',
+             'review_inconclusive'}
+    steps = []
+    for row in observations:
+        if (type(row) is not dict or set(row) != {'step', 'kind', 'message'}
+                or type(row['step']) is not int or not 1 <= row['step'] <= 40
+                or type(row['kind']) is not str or row['kind'] not in kinds
+                or type(row['message']) is not str or len(row['message']) > 500):
+            raise ValueError('Invalid director observation history')
+        steps.append(row['step'])
+    return steps
+
+
 def context(mission, phase, action=None, *, visible=None, settings=None):
     route = mission['director'] if phase == 'decision' else action['route']
     provider, _, model = route.partition(':') if route else ('', '', '')
@@ -139,7 +169,7 @@ def context(mission, phase, action=None, *, visible=None, settings=None):
                 for item in visible['evidence'] if _ids([item['id']])
             ],
             'older_evidence_ids': _ids(visible['older_evidence_ids']),
-            'observation_steps': [item['step'] for item in visible['recent_observations']],
+            'observation_steps': _director_observation_steps(visible['recent_observations']),
             'review_count': len(visible['reviews']), 'uncertain_count': len(visible['uncertain']),
             'text_retained': False,
         }

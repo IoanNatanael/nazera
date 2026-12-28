@@ -1,0 +1,282 @@
+{
+  "schema": "nazent_actual_offline_demo_v1",
+  "scope": "SYNTHETIC_OFFLINE_CLASSIC_FIXTURE",
+  "operational_authority": false,
+  "selected_project_mission": false,
+  "mission_id": "e5f528a69dc941d09c0e2a9b74e32f5b",
+  "terminal_status": "completed_unreviewed",
+  "review": "UNCONFIRMED",
+  "evidence_status": "MODEL_ASSUMPTIONS_NOT_MEASURED",
+  "limits": {
+    "steps": 4,
+    "local": 0,
+    "cloud": 0,
+    "tool": 3,
+    "seconds": 180
+  },
+  "used": {
+    "steps": 3,
+    "local": 0,
+    "cloud": 0,
+    "tool": 2
+  },
+  "model_calls": 0,
+  "actual_measurements": false,
+  "uncertain": 0,
+  "parameters": {
+    "altitudes_m": [
+      0,
+      1000,
+      2000
+    ],
+    "wind_ms": null,
+    "area_m2": null,
+    "cp": null
+  },
+  "reference": {
+    "columns": [
+      "altitude_m",
+      "temperature_k",
+      "pressure_pa",
+      "density_kg_m3"
+    ],
+    "literal_rows": [
+      [
+        0,
+        288.15,
+        101325,
+        1.225
+      ],
+      [
+        1000,
+        281.65,
+        89874.56,
+        1.11164
+      ],
+      [
+        2000,
+        275.15,
+        79495.2,
+        1.00649
+      ]
+    ],
+    "absolute_tolerances": [
+      0,
+      0.02,
+      1,
+      2e-05
+    ],
+    "constants": {
+      "T0_K": 288.15,
+      "p0_Pa": 101325,
+      "g_m_s2": 9.80665,
+      "R_J_kg_K": 287.05287,
+      "lapse_K_m": 0.0065
+    }
+  },
+  "observed_rows": [
+    [
+      0.0,
+      288.15,
+      101325.0,
+      1.225000018124288
+    ],
+    [
+      1000.0,
+      281.65,
+      89874.56291621955,
+      1.1116425003060326
+    ],
+    [
+      2000.0,
+      275.15,
+      79495.20193405099,
+      1.0064900974626037
+    ]
+  ],
+  "observed_minus_reference": [
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.8124287848308995e-08
+    ],
+    [
+      0.0,
+      0.0,
+      0.002916219556936994,
+      2.500306032660049e-06
+    ],
+    [
+      0.0,
+      0.0,
+      0.0019340509898029268,
+      9.746260354326353e-08
+    ]
+  ],
+  "files": {
+    "parameters.json": {
+      "bytes": 104,
+      "sha256": "f864d1c5d3eca997f8ed5349a7dc14ca4ae561fe9fbe9729f247c91e58832ae9"
+    },
+    "wind.csv": {
+      "bytes": 255,
+      "sha256": "37ac223d07192b46c1ae6256eec9eb85da1c69171f2113e689e5d0ba0a8aab15"
+    },
+    "report.md": {
+      "bytes": 2342,
+      "sha256": "596356531de94c1236b66f41870db18ea2b2edae35aa950a08ab90b29e75f944"
+    }
+  },
+  "synthetic_receipts": [
+    {
+      "action_id": "98e50d6ca57f4f0d8608dadbd734af8b",
+      "execution_id": "840a28ecefae4c62a8e74ac67b61d043",
+      "kind": "calculate",
+      "terminal_state": "failed",
+      "role": "diagnostic",
+      "record_sha256": "5956976419ada4307d0628e545eafda2f3a70f175894d5b5f8423a2aa68b1f16",
+      "checkpoint_sha256": "07747dac09b7d9616deaa99c3f6118458ec4d0b28bdaab647b6e8514ff51ef85",
+      "all_file_identities_verified": true,
+      "files": [
+        {
+          "path": "steps/98e50d6ca57f4f0d8608dadbd734af8b/action.json",
+          "bytes": 192,
+          "sha256": "100e6bc9c6bbd1441aff2008541536a746bd1085756767fa649828c59be21ee7"
+        }
+      ],
+      "calls": 0,
+      "tokens": 0,
+      "observed_calls": 0,
+      "observed_tokens": 0,
+      "cleanup": 1,
+      "transport_started": 0
+    },
+    {
+      "action_id": "55e9700b1a464b3f80cf4efcf6a87732",
+      "execution_id": "492fe7707f5b4f4dacb9a8ab0a7ed7cf",
+      "kind": "isa",
+      "terminal_state": "succeeded",
+      "role": "evidence",
+      "record_sha256": "9256dcd5ef329087f571377bc0bc20e2f94034e5285bda648571f742bf240254",
+      "checkpoint_sha256": "24baa53e3741ee01dcb6a6c080990a7b6977dfe335bd8ce013ecd63bbfef3239",
+      "all_file_identities_verified": true,
+      "files": [
+        {
+          "path": "steps/55e9700b1a464b3f80cf4efcf6a87732/action.json",
+          "bytes": 237,
+          "sha256": "efb492c1046f44fc2fec5ecff2cadca4b4a4739367f868d60810e67ccbba1db6"
+        },
+        {
+          "path": "steps/55e9700b1a464b3f80cf4efcf6a87732/parameters.json",
+          "bytes": 104,
+          "sha256": "f864d1c5d3eca997f8ed5349a7dc14ca4ae561fe9fbe9729f247c91e58832ae9"
+        },
+        {
+          "path": "steps/55e9700b1a464b3f80cf4efcf6a87732/result.txt",
+          "bytes": 706,
+          "sha256": "6653a93eaf51a5b04fb3302120a473e03427d2f08a12cb0c1069ff8965816feb"
+        },
+        {
+          "path": "steps/55e9700b1a464b3f80cf4efcf6a87732/wind.csv",
+          "bytes": 255,
+          "sha256": "37ac223d07192b46c1ae6256eec9eb85da1c69171f2113e689e5d0ba0a8aab15"
+        }
+      ],
+      "calls": 0,
+      "tokens": 0,
+      "observed_calls": 0,
+      "observed_tokens": 0,
+      "cleanup": 1,
+      "transport_started": 0
+    },
+    {
+      "action_id": "d90604829cb449c9bb6029ebbcb7f9c5",
+      "execution_id": "75bf861ec8284ef5be89a6948a341562",
+      "kind": "finish",
+      "terminal_state": "succeeded",
+      "role": "report",
+      "record_sha256": "031f892c195d20759d47163c2bb8bf4acc64e2663c6f04e34dfeed1912e8f792",
+      "checkpoint_sha256": "e411681e4117014e8aa34b6440673dee15d9720e67edb94169352d74c0fa4c0e",
+      "all_file_identities_verified": true,
+      "files": [
+        {
+          "path": "steps/d90604829cb449c9bb6029ebbcb7f9c5/action.json",
+          "bytes": 205,
+          "sha256": "8ff8600c37daf9ab5a9ade1287c179a2c2ce949c4893c6d0b332d703557a5d5b"
+        },
+        {
+          "path": "steps/d90604829cb449c9bb6029ebbcb7f9c5/report.md",
+          "bytes": 2342,
+          "sha256": "596356531de94c1236b66f41870db18ea2b2edae35aa950a08ab90b29e75f944"
+        }
+      ],
+      "calls": 0,
+      "tokens": 0,
+      "observed_calls": 0,
+      "observed_tokens": 0,
+      "cleanup": 1,
+      "transport_started": 0
+    }
+  ],
+  "action_events": [
+    {
+      "seq": 5,
+      "event": "action_started",
+      "kind": "calculate",
+      "action_id": "98e50d6ca57f4f0d8608dadbd734af8b",
+      "payload_sha256": "ad8d9a99439a27c459515a7262f6e927b01d6133037ab23784de596171ba5cb1"
+    },
+    {
+      "seq": 6,
+      "event": "action_failed",
+      "kind": "calculate",
+      "action_id": "98e50d6ca57f4f0d8608dadbd734af8b",
+      "payload_sha256": "72bfd915a097cf4a1db02785c0f0f69383dbf04d271a2c0737a3d972703a0a56"
+    },
+    {
+      "seq": 9,
+      "event": "action_started",
+      "kind": "isa",
+      "action_id": "55e9700b1a464b3f80cf4efcf6a87732",
+      "payload_sha256": "1c1ddb01e4d921c8b2ccdc62375f96966a1b4d5c0cf96ee0b77eb875cfddc91b"
+    },
+    {
+      "seq": 10,
+      "event": "action_finished",
+      "kind": "isa",
+      "action_id": "55e9700b1a464b3f80cf4efcf6a87732",
+      "payload_sha256": "2ccd03c7dc6acb9b9302eddcf34a05d6ff49ee9e9300d9b5d1cf36a8d2bc9598"
+    },
+    {
+      "seq": 13,
+      "event": "action_started",
+      "kind": "finish",
+      "action_id": "d90604829cb449c9bb6029ebbcb7f9c5",
+      "payload_sha256": "6b5d143ba78849db7218e94a837623d119969345efd83f1fd6751ed692341561"
+    },
+    {
+      "seq": 14,
+      "event": "action_finished",
+      "kind": "finish",
+      "action_id": "d90604829cb449c9bb6029ebbcb7f9c5",
+      "payload_sha256": "b637f3820c2eeba70127d733f86bdf88b3fae7472817d21b4397bc026872066b"
+    }
+  ],
+  "ledger": {
+    "anchor_sha256": "3051a92d47f0103edf2b64492d217e38a0e19a38c9baa61f03a5ee0bf865b606",
+    "execution_count": 3,
+    "active_count": 0,
+    "classic_missions": 0,
+    "grant_calls": 0,
+    "grant_tokens": 0,
+    "grant_routes": [],
+    "grant_capabilities": [
+      "calculate",
+      "finish",
+      "isa",
+      "stop"
+    ]
+  },
+  "verification_scope": "Actual engine claim/run_loop and anchored result receipts verified at generation; portable verification checks bytes, bindings presented in this manifest and arithmetic, not a persistent independent ledger or scientific review."
+}

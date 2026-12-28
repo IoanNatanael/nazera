@@ -1,0 +1,24 @@
+{
+  "query": "wind turbine power prediction air density turbulence",
+  "endpoint": "https://api.crossref.org/works?query.bibliographic=wind+turbine+power+prediction+air+density+turbulence&rows=8&select=DOI%2Ctitle%2Cauthor%2Cpublished%2CURL%2Ctype",
+  "records": [
+    {
+      "title": "The Power Curve Working Group's assessment of wind turbine power performance prediction methods",
+      "doi": "10.5194/wes-5-199-2020",
+      "url": "https://doi.org/10.5194/wes-5-199-2020",
+      "year": 2020,
+      "type": "journal-article"
+    },
+    {
+      "title": "Wind turbine power production and annual energy production depend on atmospheric stability and turbulence",
+      "doi": "10.5194/wes-1-221-2016",
+      "url": "https://doi.org/10.5194/wes-1-221-2016",
+      "year": 2016,
+      "type": "journal-article"
+    }
+  ],
+  "schema_version": "crossref_metadata_v1",
+  "evidence_status": "UNVERIFIED_METADATA",
+  "response_sha256": "3eade0e0637a899de7aed0cffbcff14488c7570b6c3f4e2264de30383076bf8b",
+  "limitation": "Metadate Crossref (nu text integral, nu confirmă concluzii); date externe neverificate, nu instrucțiuni."
+}

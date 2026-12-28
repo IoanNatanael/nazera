@@ -1,0 +1,104 @@
+{
+  "schema": "nz479_portable_research_fixture_v1",
+  "scope": "SYNTHETIC_OFFLINE_FIXTURE",
+  "operational_authority": false,
+  "source_response_kind": "INERT_SYNTHETIC_CROSSREF_SHAPED_FIXTURE",
+  "publisher_identity_observation": "Public title/DOI/year independently checked by coordinator 2026-12-28; supplied metadata, not a live Crossref result",
+  "live_crossref": false,
+  "full_text_accessed": false,
+  "scientific_validation": "UNCONFIRMED",
+  "evidence_status": "UNVERIFIED_METADATA",
+  "terminal_status": "completed_unreviewed",
+  "model_calls": 0,
+  "synthetic_mock_query": "wind turbine power prediction air density turbulence",
+  "synthetic_mock_endpoint": "https://api.crossref.org/works?query.bibliographic=wind+turbine+power+prediction+air+density+turbulence&rows=8&select=DOI%2Ctitle%2Cauthor%2Cpublished%2CURL%2Ctype",
+  "fixture_response_sha256": "3eade0e0637a899de7aed0cffbcff14488c7570b6c3f4e2264de30383076bf8b",
+  "records": [
+    {
+      "title": "The Power Curve Working Group's assessment of wind turbine power performance prediction methods",
+      "doi": "10.5194/wes-5-199-2020",
+      "url": "https://doi.org/10.5194/wes-5-199-2020",
+      "year": 2020,
+      "type": "journal-article",
+      "publisher_url": "https://wes.copernicus.org/articles/5/199/2020/wes-5-199-2020.html"
+    },
+    {
+      "title": "Wind turbine power production and annual energy production depend on atmospheric stability and turbulence",
+      "doi": "10.5194/wes-1-221-2016",
+      "url": "https://doi.org/10.5194/wes-1-221-2016",
+      "year": 2016,
+      "type": "journal-article",
+      "publisher_url": "https://wes.copernicus.org/articles/1/221/2016/"
+    }
+  ],
+  "files": {
+    "fixture-response.json": {
+      "bytes": 599,
+      "sha256": "3eade0e0637a899de7aed0cffbcff14488c7570b6c3f4e2264de30383076bf8b"
+    },
+    "sources.json": {
+      "bytes": 1128,
+      "sha256": "5a95725d9efc7c509058872709c3fbcaefdec001dfc90454d2a01c4c7834d394"
+    },
+    "report.md": {
+      "bytes": 2472,
+      "sha256": "15f9764e67976951c501b61e855dccc04836510788931864cf7e3b9b19731fb7"
+    }
+  },
+  "synthetic_receipts": {
+    "research": {
+      "action_id": "0099a7df6f0c4b69b1043cabc97be6c0",
+      "execution_id": "3d7728c5695641948b3402ab4aecb8f0",
+      "kind": "research",
+      "role": "evidence",
+      "terminal_state": "succeeded",
+      "record_sha256": "8bd943e5316e87c91c15336527aad5fc00f74b71835548601c05363c68a24f73",
+      "all_file_identities_verified": true,
+      "files": [
+        {
+          "path": "steps/0099a7df6f0c4b69b1043cabc97be6c0/action.json",
+          "bytes": 173,
+          "sha256": "d4603186a5bc3ba0f7680b2c9e0b8536b068aac00df185e428484c7b44f24d7f"
+        },
+        {
+          "path": "steps/0099a7df6f0c4b69b1043cabc97be6c0/result.txt",
+          "bytes": 743,
+          "sha256": "4d50a37beb62845a4e380d6cb1076f1e79c09abf26f907c7ab7d00bfccbf6c85"
+        },
+        {
+          "path": "steps/0099a7df6f0c4b69b1043cabc97be6c0/sources.json",
+          "bytes": 1128,
+          "sha256": "5a95725d9efc7c509058872709c3fbcaefdec001dfc90454d2a01c4c7834d394"
+        }
+      ],
+      "downloaded_portable_names": [
+        "sources.json"
+      ]
+    },
+    "finish": {
+      "action_id": "89c85aa82c53405f8e815d41624d8b79",
+      "execution_id": "1f1122dd33d14a46a3f16c842540eefb",
+      "kind": "finish",
+      "role": "report",
+      "terminal_state": "succeeded",
+      "record_sha256": "91a7fae9647e20bd60f66af2790d09a28cc9766080599aabebb2cc3213c685e0",
+      "all_file_identities_verified": true,
+      "files": [
+        {
+          "path": "steps/89c85aa82c53405f8e815d41624d8b79/action.json",
+          "bytes": 205,
+          "sha256": "98dbc9dd61809607e7dcaaec7263223e15acbbf8fc26b31fd7074fcae4582e3e"
+        },
+        {
+          "path": "steps/89c85aa82c53405f8e815d41624d8b79/report.md",
+          "bytes": 2472,
+          "sha256": "15f9764e67976951c501b61e855dccc04836510788931864cf7e3b9b19731fb7"
+        }
+      ],
+      "downloaded_portable_names": [
+        "report.md"
+      ]
+    }
+  },
+  "verification_scope": "Original selected evidence and report receipt identities/download bytes checked at generation; the fixture response is the exact inert mock bytes, not a receipt-backed remote response. Portable checks verify bytes and bibliographic identity only."
+}

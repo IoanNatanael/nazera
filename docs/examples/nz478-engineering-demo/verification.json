@@ -1,0 +1,188 @@
+{
+  "schema": "nz478_portable_engineering_fixture_v1",
+  "scope": "SYNTHETIC_OFFLINE_FIXTURE",
+  "operational_authority": false,
+  "scientific_validation": "UNCONFIRMED",
+  "evidence_status": "MODEL_ASSUMPTIONS_NOT_MEASURED",
+  "terminal_status": "completed_unreviewed",
+  "model_calls": 0,
+  "actual_measurements": false,
+  "parameters": {
+    "altitudes_m": [
+      0,
+      1000,
+      2000
+    ],
+    "wind_ms": [
+      5,
+      7,
+      9
+    ],
+    "area_m2": 10,
+    "cp": 0.4
+  },
+  "reference": {
+    "method": "Independent literal standard troposphere and assumed gross wind power reference",
+    "constants": {
+      "T0_K": 288.15,
+      "p0_Pa": 101325,
+      "g_m_s2": 9.80665,
+      "R_J_kg_K": 287.05287,
+      "lapse_K_m": 0.0065
+    },
+    "rows": [
+      {
+        "altitude_m": 0,
+        "wind_ms": 5,
+        "temperature_k": 288.15,
+        "pressure_pa": 101325,
+        "density_kg_m3": 1.225,
+        "gross_power_kw": 0.30625
+      },
+      {
+        "altitude_m": 1000,
+        "wind_ms": 7,
+        "temperature_k": 281.65,
+        "pressure_pa": 89874.56,
+        "density_kg_m3": 1.11164,
+        "gross_power_kw": 0.76259
+      },
+      {
+        "altitude_m": 2000,
+        "wind_ms": 9,
+        "temperature_k": 275.15,
+        "pressure_pa": 79495.2,
+        "density_kg_m3": 1.00649,
+        "gross_power_kw": 1.46746
+      }
+    ],
+    "absolute_tolerances": {
+      "temperature_k": 0.02,
+      "pressure_pa": 1,
+      "density_kg_m3": 2e-05,
+      "gross_power_kw": 0.0001
+    }
+  },
+  "observed_rows": [
+    {
+      "altitude_m": 0.0,
+      "wind_ms": 5.0,
+      "temperature_k": 288.15,
+      "pressure_pa": 101325.0,
+      "density_kg_m3": 1.225000018124288,
+      "gross_power_kw": 0.306250004531072
+    },
+    {
+      "altitude_m": 1000.0,
+      "wind_ms": 7.0,
+      "temperature_k": 281.65,
+      "pressure_pa": 89874.56291621955,
+      "density_kg_m3": 1.1116425003060326,
+      "gross_power_kw": 0.7625867552099383
+    },
+    {
+      "altitude_m": 2000.0,
+      "wind_ms": 9.0,
+      "temperature_k": 275.15,
+      "pressure_pa": 79495.20193405099,
+      "density_kg_m3": 1.0064900974626037,
+      "gross_power_kw": 1.4674625621004762
+    }
+  ],
+  "observed_minus_reference": [
+    {
+      "temperature_k": 0.0,
+      "pressure_pa": 0.0,
+      "density_kg_m3": 1.8124287848308995e-08,
+      "gross_power_kw": 4.531071962077249e-09
+    },
+    {
+      "temperature_k": 0.0,
+      "pressure_pa": 0.002916219556936994,
+      "density_kg_m3": 2.500306032660049e-06,
+      "gross_power_kw": -3.244790061640579e-06
+    },
+    {
+      "temperature_k": 0.0,
+      "pressure_pa": 0.0019340509898029268,
+      "density_kg_m3": 9.746260354326353e-08,
+      "gross_power_kw": 2.5621004762221844e-06
+    }
+  ],
+  "files": {
+    "parameters.json": {
+      "bytes": 122,
+      "sha256": "99969ef4b45d0bace9b6fbdce8e82d49c9bebe4c9dd6b353d58755024ffa1edb"
+    },
+    "wind.csv": {
+      "bytes": 308,
+      "sha256": "bf7c845b875dfc2a85c12d1dc076fcbc794b60e76cbac720f19e005699ed6f27"
+    },
+    "report.md": {
+      "bytes": 2459,
+      "sha256": "3b99db97e4e8707ca2d0fc25389ef643bc4e6f8905e6be1a96e7bc3a4404acdf"
+    }
+  },
+  "synthetic_receipts": {
+    "isa": {
+      "action_id": "f86df3cfa5cc4ffca2db150c9fd7f483",
+      "execution_id": "efbaf098aba7456aa9a2c01b5e41c012",
+      "kind": "isa",
+      "role": "evidence",
+      "terminal_state": "succeeded",
+      "record_sha256": "2180ff9429541b748d3ddbbd9d820cc5bc5bdc5ad5f17ad20ed213ebe162ef1a",
+      "all_file_identities_verified": true,
+      "files": [
+        {
+          "path": "steps/f86df3cfa5cc4ffca2db150c9fd7f483/action.json",
+          "bytes": 239,
+          "sha256": "2402993f3a5c931b4caf58ef6d9236eacbc7e7c55efd670e59572e8827ceeda8"
+        },
+        {
+          "path": "steps/f86df3cfa5cc4ffca2db150c9fd7f483/parameters.json",
+          "bytes": 122,
+          "sha256": "99969ef4b45d0bace9b6fbdce8e82d49c9bebe4c9dd6b353d58755024ffa1edb"
+        },
+        {
+          "path": "steps/f86df3cfa5cc4ffca2db150c9fd7f483/result.txt",
+          "bytes": 693,
+          "sha256": "0416f8debc42c955e537063b8a4216940a4ca88996d7178f2caa6b9bec3f2fe7"
+        },
+        {
+          "path": "steps/f86df3cfa5cc4ffca2db150c9fd7f483/wind.csv",
+          "bytes": 308,
+          "sha256": "bf7c845b875dfc2a85c12d1dc076fcbc794b60e76cbac720f19e005699ed6f27"
+        }
+      ],
+      "downloaded_portable_names": [
+        "parameters.json",
+        "wind.csv"
+      ]
+    },
+    "finish": {
+      "action_id": "abfb4aecea074f9687dac22f92918752",
+      "execution_id": "e7470aeb32d74587a2ab05b18b0b1560",
+      "kind": "finish",
+      "role": "report",
+      "terminal_state": "succeeded",
+      "record_sha256": "7cf40e5ba76780469ebf61e219c00c28cc8a47c45aa2c34513ba8c35b40f3d1a",
+      "all_file_identities_verified": true,
+      "files": [
+        {
+          "path": "steps/abfb4aecea074f9687dac22f92918752/action.json",
+          "bytes": 205,
+          "sha256": "ffc159ac1ee52d477777c9e5c9151abd41aa953e1a1893331661d9684dbc9142"
+        },
+        {
+          "path": "steps/abfb4aecea074f9687dac22f92918752/report.md",
+          "bytes": 2459,
+          "sha256": "3b99db97e4e8707ca2d0fc25389ef643bc4e6f8905e6be1a96e7bc3a4404acdf"
+        }
+      ],
+      "downloaded_portable_names": [
+        "report.md"
+      ]
+    }
+  },
+  "verification_scope": "Actual original fixture receipt/file identities and downloads verified at generation; portable verification checks bytes and arithmetic, not an independent persistent ledger or scientific verdict."
+}

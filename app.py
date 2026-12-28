@@ -710,8 +710,30 @@ class Handler(BaseHTTPRequestHandler):
                 binding=getattr(server,'_adaptive_budget_preview_fixture',None)
                 if binding is None:return self.respond(403,{'error':'HOLD_DENIED'})
                 try:
-                    from adaptive_budget_preview_http import fixture_preview
-                    return self.respond(*fixture_preview(route,binding))
+                    from adaptive_budget_preview_http import _FixtureBudgetBinding,fixture_preview
+                    if type(binding) is _FixtureBudgetBinding:
+                        return self.respond(*fixture_preview(route,binding))
+                    from initial_director_budget_preview_http import (
+                        FixtureBinding,capture,current_binding,fixture_preview as initial_preview,hold)
+                    if type(binding) is not FixtureBinding:
+                        return self.respond(403,{'error':'HOLD_DENIED'})
+                    pinned=capture(binding)
+                    token=_header_token(self.headers)
+                    def current():
+                        return (not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+                                and _valid_token(token) and _header_token(self.headers)==token
+                                and getattr(self,'server',None) is server
+                                and getattr(server,'_adaptive_budget_preview_fixture',None) is binding
+                                and not any(hasattr(server,key) for key in ('_project_read_only_fixture',
+                                   '_project_create_conversation_fixture','_project_append_note_fixture',
+                                   '_project_draft_fixture')))
+                    def fence():
+                        return current() and current_binding(binding,pinned) and current()
+                    status,data=initial_preview(route,binding,pinned,current)
+                    if status==200 and not fence():status,data=hold()
+                    # Reuse the existing export boundary and its post-export
+                    # fail-closed fence. No second serialization/response.
+                    return self.respond(status,data,draft_fence=fence)
                 except Exception:
                     self.close_connection=True
                     return

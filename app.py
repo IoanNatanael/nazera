@@ -263,7 +263,7 @@ def render_index(server=None):
     # NZ463: non-sensitive C presentation marker only. Never read a ledger,
     # evaluate a preview, discover an owner or co-enable a P fixture here.
     p_attrs=('_project_read_only_fixture','_project_create_conversation_fixture',
-             '_project_append_note_fixture','_project_draft_fixture')
+             '_project_append_note_fixture','_project_draft_fixture','_project_context_preview_fixture')
     if not OFFLINE_DEMO and not any(hasattr(server,key) for key in p_attrs):
         binding=getattr(server,'_adaptive_budget_preview_fixture',None)
         if binding is not None:
@@ -726,7 +726,7 @@ class Handler(BaseHTTPRequestHandler):
                 server=getattr(self,'server',None)
                 if any(hasattr(server,key) for key in ('_project_read_only_fixture',
                         '_project_create_conversation_fixture','_project_append_note_fixture',
-                        '_project_draft_fixture')):
+                        '_project_draft_fixture','_project_context_preview_fixture')):
                     return self.respond(403,{'error':'HOLD_DENIED'})
                 binding=getattr(server,'_adaptive_budget_preview_fixture',None)
                 if binding is None:return self.respond(403,{'error':'HOLD_DENIED'})
@@ -747,13 +747,51 @@ class Handler(BaseHTTPRequestHandler):
                                 and getattr(server,'_adaptive_budget_preview_fixture',None) is binding
                                 and not any(hasattr(server,key) for key in ('_project_read_only_fixture',
                                    '_project_create_conversation_fixture','_project_append_note_fixture',
-                                   '_project_draft_fixture')))
+                                   '_project_draft_fixture','_project_context_preview_fixture')))
                     def fence():
                         return current() and current_binding(binding,pinned) and current()
                     status,data=initial_preview(route,binding,pinned,current)
                     if status==200 and not fence():status,data=hold()
                     # Reuse the existing export boundary and its post-export
                     # fail-closed fence. No second serialization/response.
+                    return self.respond(status,data,draft_fence=fence)
+                except Exception:
+                    self.close_connection=True
+                    return
+            if (route.parts[:2]==('api','projects') and len(route.parts)==6
+                    and route.parts[3]=='conversations' and route.parts[5]=='context-preview'):
+                self.close_connection=True
+                if (len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1
+                        or len(self.headers.get_all('Sec-Fetch-Site',[]))>1
+                        or self.headers.get_all('Transfer-Encoding',[])
+                        or self.headers.get_all('Content-Encoding',[])
+                        or self.headers.get_all('Expect',[])
+                        or self.headers.get_all('Content-Type',[])
+                        or self.headers.get_all('Content-Length',[]) not in ([],['0'])):
+                    return self.respond(400,{'error':'INVALID'})
+                server=getattr(self,'server',None)
+                if OFFLINE_DEMO or hasattr(server,'_adaptive_budget_preview_fixture'):
+                    return self.respond(403,{'error':'HOLD_DENIED'})
+                binding=getattr(server,'_project_context_preview_fixture',None)
+                read=getattr(server,'_project_read_only_fixture',None)
+                if binding is None or read is None:return self.respond(403,{'error':'HOLD_DENIED'})
+                try:
+                    from project_context_preview_http import _FixtureContextBinding,capture,current_binding,fixture_get,hold
+                    if type(binding) is not _FixtureContextBinding:
+                        return self.respond(403,{'error':'HOLD_DENIED'})
+                    pinned=capture(binding)
+                    token=_header_token(self.headers)
+                    def current():
+                        return (not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+                                and _valid_token(token) and _header_token(self.headers)==token
+                                and getattr(self,'server',None) is server
+                                and not hasattr(server,'_adaptive_budget_preview_fixture')
+                                and getattr(server,'_project_context_preview_fixture',None) is binding
+                                and getattr(server,'_project_read_only_fixture',None) is read)
+                    def fence():
+                        return current() and current_binding(binding,read,pinned) and current()
+                    status,data=fixture_get(route,binding,read,pinned,current)
+                    if status==200 and not fence():status,data=hold()
                     return self.respond(status,data,draft_fence=fence)
                 except Exception:
                     self.close_connection=True

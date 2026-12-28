@@ -34,6 +34,7 @@ _DYNAMIC_GET=(
     r'/api/projects/[a-f0-9]{32}/conversations',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/draft',
+    r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/context-preview',
     r'/api/intelligence/result/[a-f0-9]{32}',
     r'/api/intelligence/export/(json|csv|md|blind)',
     r'/api/autonomous/[a-f0-9]{32}',

@@ -730,6 +730,10 @@ class Handler(BaseHTTPRequestHandler):
             prefix=reader.prefix(ordinary=True)
             if prefix==PAIR_PREFIX:
                 self.close_connection=True
+                from project_mission_handoff import research_isolated
+                if research_isolated(getattr(self,'server',None)):
+                    _stop_reply(reader.request,reader.deadline,403,{'error':'Pairing rejected'})
+                    return
                 _pair_exchange(reader,prefix)
                 return
             if prefix==STOP_PREFIX:
@@ -1061,9 +1065,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             server=getattr(self,'server',None)
             from project_mission_software_http import isolated as software_isolated,is_route as software_route
+            from project_mission_handoff import research_isolated
+            research_scope=research_isolated(server)
             software_scope=software_isolated(server)  # classification only, even before auth
             route=self.validated_route();self.guard();path=route.path;parts=list(route.parts)
             if route.private and not _valid_token(_header_token(self.headers)):return self.respond(403,{'error':'Token invalid'})
+            if research_scope or research_isolated(server):return self.respond(403,{"error":"HOLD_DENIED"})
             if software_route(route):return self._software_result_request(route)
             if software_scope or software_isolated(server):return self.respond(403,{'error':'HOLD_DENIED'})
             from project_mission_execution_http import isolated,is_route
@@ -1290,11 +1297,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             server=getattr(self,'server',None)
             from project_mission_software_http import isolated as software_isolated
+            from project_mission_handoff import research_isolated
+            research_scope=research_isolated(server)
             software_scope=software_isolated(server)
             route=self.validated_route();self.guard()
             if route.path==PAIR_PATH:return self.respond(400,{'error':'Pairing rejected'})
             if not _valid_token(_header_token(self.headers)): return self.respond(403,{'error':'Token invalid'})
             # Canonical pairing and STOP are handled before ordinary dispatch.
+            if research_scope or research_isolated(server):return self.respond(403,{"error":"HOLD_DENIED"})
             if software_scope or software_isolated(server):return self.respond(403,{'error':'HOLD_DENIED'})
             from project_mission_execution_http import isolated,is_route
             if is_route(route,True):return self._selected_offline_request(route,write=True)
@@ -1521,6 +1531,8 @@ def _serve(server, paths):
     try:
         from security_state import deny_software_workspace
         deny_software_workspace(paths.workspace)
+        from security_state import deny_research_workspace
+        deny_research_workspace(paths.workspace)
         if _handoff_session(server):raise RuntimeError('READY_ONLY fixture cannot start')
         e.recover()
         ae.recover()

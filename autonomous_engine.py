@@ -51,6 +51,8 @@ def _deny_claim_only(mid):
     pins=tuple(_BOUNDED_FIXTURES.values())
     from security_state import PROJECT_MISSION_SOFTWARE_DELIVERY_V1
     if any(p.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1 and getattr(p,'_software_mid',None)==mid for p in pins):raise SecurityDenied('selected_software_claim_only')
+    from security_state import PROJECT_MISSION_RESEARCH_DELIVERY_V1
+    if any(p.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1 and getattr(p,'_research_mid',None)==mid for p in pins):raise SecurityDenied('selected_research_claim_only')
     if any(pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1 and getattr(pin,'_local_mid',None)==mid for pin in pins):
         raise SecurityDenied('selected_local_claim_only')
     if any(pin.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1 and getattr(pin,'_gemini_mid',None)==mid for pin in pins):
@@ -63,6 +65,9 @@ def _deny_gemini_ambient(workspace=None):
     from security_state import PROJECT_MISSION_SOFTWARE_DELIVERY_V1,deny_software_workspace
     if any(p.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1 for p in _BOUNDED_FIXTURES.values()):
         deny_software_workspace(workspace if workspace is not None else storage_paths.workspace_data())
+    from security_state import PROJECT_MISSION_RESEARCH_DELIVERY_V1,deny_research_workspace
+    if any(p.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1 for p in _BOUNDED_FIXTURES.values()):
+        deny_research_workspace(workspace if workspace is not None else storage_paths.workspace_data())
     pins=tuple(p for p in _BOUNDED_FIXTURES.values() if p.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1)
     if pins:
         path=Path(workspace if workspace is not None else storage_paths.workspace_data()).resolve()
@@ -296,11 +301,11 @@ def _claim_body(c,m,mid,acknowledge,*,_selected_control=None,_selected_pin=None)
         if authority.is_stopped():raise SecurityDenied('emergency_stop')
         control=authority.install_for_mission(c,m)
     else:
-        from security_state import HostConnection, FixturePin, PROJECT_MISSION_DEMO_EXECUTION_V1, PROJECT_MISSION_LOCAL_TURN_V1, PROJECT_MISSION_GEMINI_TURN_V1, PROJECT_MISSION_SOFTWARE_DELIVERY_V1
+        from security_state import HostConnection, FixturePin, PROJECT_MISSION_DEMO_EXECUTION_V1, PROJECT_MISSION_LOCAL_TURN_V1, PROJECT_MISSION_GEMINI_TURN_V1, PROJECT_MISSION_SOFTWARE_DELIVERY_V1, PROJECT_MISSION_RESEARCH_DELIVERY_V1
         if (type(c) is not HostConnection or type(_selected_pin) is not FixturePin
-                or c._fixture is not _selected_pin or _selected_pin.metadata_policy not in (PROJECT_MISSION_DEMO_EXECUTION_V1,PROJECT_MISSION_LOCAL_TURN_V1,PROJECT_MISSION_GEMINI_TURN_V1,PROJECT_MISSION_SOFTWARE_DELIVERY_V1)
+                or c._fixture is not _selected_pin or _selected_pin.metadata_policy not in (PROJECT_MISSION_DEMO_EXECUTION_V1,PROJECT_MISSION_LOCAL_TURN_V1,PROJECT_MISSION_GEMINI_TURN_V1,PROJECT_MISSION_SOFTWARE_DELIVERY_V1,PROJECT_MISSION_RESEARCH_DELIVERY_V1)
                 or c._component!={PROJECT_MISSION_LOCAL_TURN_V1:'local_claim',PROJECT_MISSION_GEMINI_TURN_V1:'gemini_claim',
-                                  PROJECT_MISSION_DEMO_EXECUTION_V1:'selected_claim',PROJECT_MISSION_SOFTWARE_DELIVERY_V1:'software_claim'}[_selected_pin.metadata_policy] or not c._handoff_sql or not c._checked
+                                  PROJECT_MISSION_DEMO_EXECUTION_V1:'selected_claim',PROJECT_MISSION_SOFTWARE_DELIVERY_V1:'software_claim',PROJECT_MISSION_RESEARCH_DELIVERY_V1:'research_claim'}[_selected_pin.metadata_policy] or not c._handoff_sql or not c._checked
                 or c._selected_admission is None or type(_selected_control) is not SecurityControl
                 or _selected_control._connection is not c or m['status']!='ready'
                 or _selected_pin.metadata_stop_observed()):
@@ -319,6 +324,9 @@ def _claim_body(c,m,mid,acknowledge,*,_selected_control=None,_selected_pin=None)
         elif _selected_pin is not None and _selected_pin.metadata_policy=='PROJECT_MISSION_SOFTWARE_DELIVERY_V1':
             from project_mission_execution import _software_claim_grant
             control.register_grant(_software_claim_grant(c,m,_selected_pin))
+        elif _selected_pin is not None and _selected_pin.metadata_policy=='PROJECT_MISSION_RESEARCH_DELIVERY_V1':
+            from project_mission_execution import _research_claim_grant
+            control.register_grant(_research_claim_grant(c,m,_selected_pin))
         else:control.register_grant(authority.autonomous_grant(m))
         m['security_granted']=True
     if any(json.loads(row[0])['status'] in ('planning','running') for row in c.execute('SELECT payload FROM missions')):

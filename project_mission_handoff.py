@@ -22,7 +22,23 @@ from project_scope import RootProof, ScopeError, _anchor
 _SERVERS=weakref.WeakSet()
 _SERVERS_LOCK=threading.Lock()
 _EXECUTION_SERVERS=weakref.WeakSet()
+_RESEARCH_SERVERS=weakref.WeakSet()
 _ATTR='_project_mission_handoff_fixture'
+
+def research_isolated(server):
+    """Sticky denial classification, never a route or capability."""
+    if server is None:return False
+    pin=getattr(getattr(server,'_project_read_only_fixture',None),'pin',None)
+    with _SERVERS_LOCK:
+        try:seen=server in _RESEARCH_SERVERS
+        except TypeError:seen=False
+        yes=(seen or type(getattr(server,_ATTR,None)) is _ResearchBinding
+             or type(pin) is host.FixturePin and pin.metadata_policy==host.PROJECT_MISSION_RESEARCH_DELIVERY_V1)
+        if yes:
+            try:
+                _RESEARCH_SERVERS.add(server);_EXECUTION_SERVERS.add(server)
+            except TypeError:pass
+        return yes
 
 def execution_isolated(server):
     if server is None:return False
@@ -131,6 +147,10 @@ class _SoftwareBinding(Binding):
     pass
 
 @dataclass(frozen=True,slots=True)
+class _ResearchBinding(Binding):
+    pass
+
+@dataclass(frozen=True,slots=True)
 class Receipt:
     status: str
     execution: str='HOLD_NOT_STARTED'
@@ -178,6 +198,10 @@ def _bind_software(owner,goal_binding,approval):
     if approval is None:_deny()
     return _bind(owner,goal_binding,approval,_SoftwareBinding)
 
+def _bind_research(owner,goal_binding,approval):
+    if approval is None:_deny()
+    return _bind(owner,goal_binding,approval,_ResearchBinding)
+
 def _bind(owner,goal_binding,approval,cls):
     b=cls(owner,goal_binding,approval)
     with owner._lock:
@@ -186,7 +210,8 @@ def _bind(owner,goal_binding,approval,cls):
         # Sticky classification is recorded even if subsequent approval fails.
         with _SERVERS_LOCK:
             _SERVERS.add(server)
-            if cls in (_DemoBinding,_LocalBinding,_GeminiBinding,_SoftwareBinding):_EXECUTION_SERVERS.add(server)
+            if cls is _ResearchBinding:_RESEARCH_SERVERS.add(server)
+            if cls in (_DemoBinding,_LocalBinding,_GeminiBinding,_SoftwareBinding,_ResearchBinding):_EXECUTION_SERVERS.add(server)
         if hasattr(server,_ATTR):_deny()
         _common(b,bound=False)
         if approval is not None:_approval(b,approval,bound=False)
@@ -202,6 +227,10 @@ def _bind(owner,goal_binding,approval,cls):
             pin=goal_binding.approval.read.pin
             if approval is None or getattr(pin,'_software_mid',None) is not None:_deny()
             pin._software_mid=approval.mission_id
+        elif cls is _ResearchBinding:
+            pin=goal_binding.approval.read.pin
+            if approval is None or getattr(pin,'_research_mid',None) is not None:_deny()
+            pin._research_mid=approval.mission_id
         owner._binding=b
         setattr(server,_ATTR,b)
     return b
@@ -213,17 +242,23 @@ def _session(owner,approved):
             or type(s.token) is not str or not s.token or not s.token.isascii() or len(s.token)>128):_deny()
 
 def _common(b,*,bound=True):
-    if type(b) not in (Binding,_DemoBinding,_LocalBinding,_GeminiBinding,_SoftwareBinding) or not isinstance(b.owner,Owner) or type(b.goal) is not goal.GoalBinding:_deny()
+    if type(b) not in (Binding,_DemoBinding,_LocalBinding,_GeminiBinding,_SoftwareBinding,_ResearchBinding) or not isinstance(b.owner,Owner) or type(b.goal) is not goal.GoalBinding:_deny()
     a=b.goal.approval
     if bound and (b.owner._binding is not b or getattr(a.server,_ATTR,None) is not b):_deny()
     policy={Binding:host.PROJECT_MISSION_HANDOFF_V1,_DemoBinding:host.PROJECT_MISSION_DEMO_EXECUTION_V1,
-            _LocalBinding:host.PROJECT_MISSION_LOCAL_TURN_V1,_GeminiBinding:host.PROJECT_MISSION_GEMINI_TURN_V1,_SoftwareBinding:host.PROJECT_MISSION_SOFTWARE_DELIVERY_V1}[type(b)]
+            _LocalBinding:host.PROJECT_MISSION_LOCAL_TURN_V1,_GeminiBinding:host.PROJECT_MISSION_GEMINI_TURN_V1,_SoftwareBinding:host.PROJECT_MISSION_SOFTWARE_DELIVERY_V1,_ResearchBinding:host.PROJECT_MISSION_RESEARCH_DELIVERY_V1}[type(b)]
     if (type(b) is _SoftwareBinding and bound and
             (b.approval is None or getattr(a.read.pin,'_software_mid',None)!=b.approval.mission_id)):_deny()
+    if (type(b) is _ResearchBinding and bound and
+            (b.approval is None or getattr(a.read.pin,'_research_mid',None)!=b.approval.mission_id)):_deny()
     if (a.read.pin.metadata_policy!=policy or
-            a.selection.category!=('SOFTWARE' if type(b) is _SoftwareBinding else 'ENGINEERING') or a.selection.draft_sha256!=mh.digest(ready.fixture_goal(policy))
+            a.selection.category!=('RESEARCH' if type(b) is _ResearchBinding else 'SOFTWARE' if type(b) is _SoftwareBinding else 'ENGINEERING') or a.selection.draft_sha256!=mh.digest(ready.fixture_goal(policy))
             or os.name!='posix'):_deny()
-    return goal._current(b.goal,a.selection,'P')
+    store=goal._current(b.goal,a.selection,'P')
+    if type(b) is _ResearchBinding:
+        from project_mission_research_schema import check_inputs
+        check_inputs()
+    return store
 
 def _same(a,b,cls):
     if type(a) is not cls or type(b) is not cls or a is b:return False

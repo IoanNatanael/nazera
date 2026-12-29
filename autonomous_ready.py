@@ -19,6 +19,9 @@ GEMINI_TURN_ROUTE='gemini:'+GEMINI_TURN_MODEL
 SOFTWARE_POLICY='PROJECT_MISSION_SOFTWARE_DELIVERY_V1'
 SOFTWARE_GOAL='Synthetic software: deliver an offline inventory CSV validator for item_id,quantity.'
 SOFTWARE_LIMITS=(4,0,0,1,180)
+RESEARCH_POLICY='PROJECT_MISSION_RESEARCH_DELIVERY_V1'
+RESEARCH_GOAL='Synthetic research: deliver an offline bibliography on wind turbine power prediction limits.'
+RESEARCH_LIMITS=(4,0,0,1,180)
 LIMITS={'steps':(4,40,16),'local':(0,40,16),'cloud':(0,30,0),'tool':(1,24,10),'seconds':(60,7200,1800)}
 def dump(obj):
     return json.dumps(obj,ensure_ascii=False,allow_nan=False,sort_keys=True)
@@ -42,11 +45,13 @@ def demo_limits():
     return {'steps':4,'local':0,'cloud':0,'tool':3,'seconds':180}
 
 def fixture_goal(policy=None):
+    if policy==RESEARCH_POLICY:return RESEARCH_GOAL
     if policy==SOFTWARE_POLICY:return SOFTWARE_GOAL
     if policy==GEMINI_TURN_POLICY:return GEMINI_TURN_GOAL
     return LOCAL_TURN_GOAL if policy==LOCAL_TURN_POLICY else DEMO_GOAL
 
 def fixture_limits(policy=None):
+    if policy==RESEARCH_POLICY:return RESEARCH_LIMITS
     if policy==SOFTWARE_POLICY:return SOFTWARE_LIMITS
     if policy==GEMINI_TURN_POLICY:return GEMINI_TURN_LIMITS
     return LOCAL_TURN_LIMITS if policy==LOCAL_TURN_POLICY else (4,0,0,3,180)
@@ -65,7 +70,13 @@ def software_checkpoint(mid,now):
     m['title']='Demo SOFTWARE · CSV validator'
     return m
 
+def research_checkpoint(mid,now):
+    m=checkpoint(mid,now,RESEARCH_GOAL,'demo','local','fixture-inert',[],False,False,False,False,[],dict(zip(('steps','local','cloud','tool','seconds'),RESEARCH_LIMITS)))
+    m['title']='Demo RESEARCH · bibliografie offline'
+    return m
+
 def fixture_checkpoint(mid,now,*,policy=None):
+    if policy==RESEARCH_POLICY:return research_checkpoint(mid,now)
     if policy==SOFTWARE_POLICY:return software_checkpoint(mid,now)
     if policy==GEMINI_TURN_POLICY:return gemini_turn_checkpoint(mid,now)
     if policy==LOCAL_TURN_POLICY:return local_turn_checkpoint(mid,now)

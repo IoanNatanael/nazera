@@ -485,10 +485,11 @@ PROJECT_MISSION_DEMO_EXECUTION_V1 = 'PROJECT_MISSION_DEMO_EXECUTION_V1'
 PROJECT_MISSION_LOCAL_TURN_V1 = 'PROJECT_MISSION_LOCAL_TURN_V1'
 PROJECT_MISSION_GEMINI_TURN_V1 = 'PROJECT_MISSION_GEMINI_TURN_V1'
 from software_execution_policy import POLICY_NAME as PROJECT_MISSION_SOFTWARE_DELIVERY_V1
+from research_execution_policy import POLICY_NAME as PROJECT_MISSION_RESEARCH_DELIVERY_V1
 _SOFTWARE_PHASES=('software_decision','software_action','software_dispatch','software_close')
 _LOCAL_PHASES=('local_decision','local_director_dispatch','local_effect','local_transport','local_action','local_tool_dispatch','local_close')
 _GEMINI_PHASES=('gemini_decision','gemini_dispatch','gemini_effect','gemini_quota','gemini_transport','gemini_action','gemini_tool_dispatch','gemini_close')
-_EXECUTION_POLICIES = (PROJECT_MISSION_DEMO_EXECUTION_V1,PROJECT_MISSION_LOCAL_TURN_V1,PROJECT_MISSION_GEMINI_TURN_V1,PROJECT_MISSION_SOFTWARE_DELIVERY_V1)
+_EXECUTION_POLICIES = (PROJECT_MISSION_DEMO_EXECUTION_V1,PROJECT_MISSION_LOCAL_TURN_V1,PROJECT_MISSION_GEMINI_TURN_V1,PROJECT_MISSION_SOFTWARE_DELIVERY_V1,PROJECT_MISSION_RESEARCH_DELIVERY_V1)
 _HANDOFF_POLICIES = (PROJECT_MISSION_HANDOFF_V1,*_EXECUTION_POLICIES)
 _PROJECT_POLICIES = (PROJECT_METADATA_BOUNDS_V1,*_HANDOFF_POLICIES)
 _BOUNDS_TEXT_CAP = 4194304
@@ -540,7 +541,48 @@ def _software_db_pin(db):
     return None
 
 
+def _research_pin_for_path(path):
+    pins=tuple(p for p in _BOUNDED_FIXTURES.values()
+               if p.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1)
+    if not pins:return None
+    resolved=Path(path).absolute().resolve()
+    for pin in pins:
+        if resolved==Path(pin.identity.database):return pin
+    # Deny a moved/hard-link alias of a registered inode too; never use
+    # this lookup as a policy selector without the exact canonical pin.
+    try:info=resolved.stat()
+    except FileNotFoundError:return None
+    for pin in pins:
+        if (info.st_dev,info.st_ino,info.st_uid)==pin.identity.database_identity:return pin
+    return None
+
+
+def deny_research_workspace(workspace):
+    if _research_pin_for_path(Path(workspace)/'studio.sqlite') is not None:raise deny()
+
+
+def _research_db_pin(db):
+    # Raw connection paths are used only to DENY, never to select a policy.
+    if not any(p.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1
+               for p in _BOUNDED_FIXTURES.values()):return None
+    rows=db.execute('PRAGMA database_list').fetchall()
+    actual=[_research_pin_for_path(row[2]) for row in rows if row[2]]
+    actual=[pin for pin in actual if pin is not None]
+    if type(db) is HostConnection:
+        attached=getattr(db,'_fixture',None)
+        pin=_research_pin_for_path(db.host_path)
+        if (actual or pin is not None or
+                (type(attached) is FixturePin and attached.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1)):
+            if (pin is None or attached is not pin or actual!=[pin]
+                    or str(db.host_path)!=pin.identity.database):raise deny()
+            return pin
+    elif actual:raise deny()
+    return None
+
+
 def _require_policy_owner(path,pin):
+    research_pin=_research_pin_for_path(path)
+    if research_pin is not None and (pin is not research_pin or str(path)!=research_pin.identity.database):raise deny()
     software=_software_pin_for_path(path)
     if software is not None and (pin is not software or str(path)!=software.identity.database):raise deny()
     if pin is not None and type(pin) is not FixturePin:raise deny()
@@ -571,7 +613,7 @@ class FixturePin:
     A poisoned lease may not be reopened, repaired, or reused.
     """
     def __init__(self, identity, expected_mode, observe, *, stop_latch=None):
-        if type(identity) is FixtureIdentity and identity.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:raise deny()
+        if type(identity) is FixtureIdentity and identity.metadata_policy in (PROJECT_MISSION_SOFTWARE_DELIVERY_V1,PROJECT_MISSION_RESEARCH_DELIVERY_V1):raise deny()
         if (type(identity) is not FixtureIdentity or type(expected_mode) is not int
                 or expected_mode not in (1, 2) or not callable(observe)):
             raise deny()
@@ -678,6 +720,7 @@ class FixturePin:
             if type(fresh) is not FixtureIdentity or fresh != self.identity:
                 raise deny()
             if self.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:_software_current(self)
+            elif self.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1:_research_current(self)
         except Exception:
             self.poison()
             raise deny() from None
@@ -894,6 +937,196 @@ def bootstrap_software(owner,approval):
 
 
 @dataclass(frozen=True)
+class ResearchBootstrapApproval:
+    approval_id: str
+    identity: FixtureIdentity
+    policy_sha256: str
+    catalogue_sha256: str
+    expires_ns: int
+    stop_latch: object
+
+
+@dataclass(frozen=True)
+class ResearchBootstrapSpent:
+    approval: ResearchBootstrapApproval
+    disposition: str
+
+
+@dataclass(frozen=True)
+class ResearchBootstrapReceipt:
+    pin: FixturePin
+    policy_sha256: str
+    ledger_sha256: str
+    anchor_sha256: str
+    status: str = 'RESEARCH_IDENTITY_BOOTSTRAP_VERIFIED'
+    operational_status: str = 'HOLD_NO_ENABLE_NO_CLAIM'
+
+
+class ResearchBootstrapOwner:
+    """Independent synthetic issuance/observation port; no SQL or callback."""
+    def approved_bootstrap(self):raise NotImplementedError
+    def observe_bootstrap(self):raise NotImplementedError
+    def observe_identity(self):raise NotImplementedError
+    def consume_bootstrap(self,approval):raise NotImplementedError
+
+
+def _research_current(pin):
+    import stat
+    import profile_guard
+    import execution_authority as authority
+    import restricted_policy
+    from research_execution_policy import IDENTITY
+    from project_mission_execution_schema import CLASSIC
+    catalogue=hashlib.sha256(revision_json(sorted(CLASSIC,key=lambda r:r[:3])).encode('ascii')).hexdigest()
+    a=pin._research_approval;owner=pin._research_owner;i=pin.identity
+    observed=owner.observe_bootstrap()
+    if (type(a) is not ResearchBootstrapApproval or a.identity is not i
+            or not isinstance(owner,ResearchBootstrapOwner) or owner.approved_bootstrap() is not a
+            or type(observed) is not ResearchBootstrapApproval or observed is a or observed!=a
+            or a.policy_sha256!=IDENTITY or a.catalogue_sha256!=catalogue or not _hex(a.approval_id,32)
+            or restricted_policy.RESTRICTED_SESSION is not True or restricted_policy.OFFLINE_DEMO is not False
+            or type(a.expires_ns) is not int or not time.monotonic_ns()<a.expires_ns<=time.monotonic_ns()+300_000_000_000
+            or a.stop_latch is not authority._STOP or pin._stop_latch is not a.stop_latch
+            or os.name!='posix' or os.geteuid()==0 or profile_guard._PID!=os.getpid() or pin.metadata_stop_observed()):raise deny()
+    fresh=owner.observe_identity()
+    if type(fresh) is not FixtureIdentity or fresh is i or fresh!=i:raise deny()
+    profile,workspace,path=map(Path,(i.profile,i.workspace,i.database))
+    if workspace!=profile/'workspace' or path!=workspace/'studio.sqlite':raise deny()
+    for obj,expected,directory in ((profile,i.profile_identity,True),(workspace,i.workspace_identity,True),(path,i.database_identity,False)):
+        st=obj.lstat()
+        if (obj.resolve(strict=True)!=obj or st.st_uid!=os.geteuid() or st.st_mode&0o077
+                or (st.st_dev,st.st_ino,st.st_uid)!=expected
+                or not (stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode) and st.st_nlink==1)):raise deny()
+    if type(i.lock_identities) is not tuple or len(i.lock_identities)!=2:raise deny()
+    for obj,entry in zip((profile,workspace),i.lock_identities,strict=True):
+        if type(entry) is not tuple or len(entry)!=5 or entry[0]!=str(obj) or type(entry[1]) is not int:raise deny()
+        fd=entry[1]
+        if profile_guard._HANDLES.get(str(obj))!=fd:raise deny()
+        st=os.fstat(fd);named=(obj/'.nazera-process.lock').lstat()
+        if ((st.st_dev,st.st_ino,st.st_uid)!=entry[2:] or (named.st_dev,named.st_ino,named.st_uid)!=entry[2:]
+                or not stat.S_ISREG(named.st_mode) or named.st_nlink!=1 or named.st_mode&0o077):raise deny()
+    return a
+
+
+class ResearchEnableOwner:
+    """Distinct independent immutable enable approval, not bootstrap owner."""
+    def approved_enable(self):raise NotImplementedError
+    def observe_enable(self):raise NotImplementedError
+    def consume(self,approval):raise NotImplementedError
+
+
+def _research_enable_current(pin):
+    a,owner=getattr(pin,'_research_enable',(None,None))
+    if (type(a) is not EnableApproval or not isinstance(owner,ResearchEnableOwner)
+            or owner is pin._research_owner or owner.approved_enable() is not a
+            or a.identity is not pin.identity or a.approval_id==pin._research_approval.approval_id
+            or type(a.expires_ns) is not int or a.expires_ns<=time.monotonic_ns()):raise deny()
+    seen=owner.observe_enable()
+    if type(seen) is not EnableApproval or seen is a or seen!=a or seen.identity is not a.identity:raise deny()
+    pin.check(Path(pin.identity.database))
+    return a,owner
+
+
+def _research_join_scope(db):
+    pin=_research_db_pin(db)
+    if (pin is None or type(db) is not HostConnection or db._fixture is not pin
+            or pin.mode!=2 or pin._research_stage!='enabled' or not db._checked
+            or not db.in_transaction or type(db._before) is not SnapshotPair
+            or db._component not in ('read','metadata','handoff_claim','handoff_publish','research_claim')):raise deny()
+    pin.check(db.host_path)
+    return pin
+
+
+def _research_claim_scope(db):
+    pin=_research_join_scope(db)
+    from project_mission_execution import _release_fence,ResearchClaimBinding,_Admission
+    a=db._selected_admission
+    if (db._component!='research_claim' or not db._handoff_sql or type(a) is not _Admission
+            or type(a.binding) is not ResearchClaimBinding):raise deny()
+    _release_fence(db,a)
+    return pin,a.binding.approval.claim.mission_id
+
+
+def _research_catalog(db,*,initial=False):
+    from project_native_transaction_owner import _CLASSIC
+    from project_mission_execution_schema import CLASSIC
+    from research_execution_policy import IDENTITY
+    if initial:
+        _catalog(db,frozenset(r for r in _CLASSIC if r[2]=='missions'))
+        return
+    _catalog(db,CLASSIC)
+    if [tuple(r) for r in db.execute('SELECT singleton,policy,stopped FROM control LIMIT 2')]!=[(1,IDENTITY,0)]:raise deny()
+    for name in ('missions','grants','executions','execution_activity'):
+        if db.execute('SELECT 1 FROM '+name+' LIMIT 1').fetchone() is not None:raise deny()
+
+
+def _research_install_scope(db):
+    pin=_research_db_pin(db)
+    if (pin is None or type(db) is not HostConnection or db._fixture is not pin
+            or pin._research_stage!='active' or db._component!='research_bootstrap'
+            or pin._research_connection is not db or not db.in_transaction or not db._checked or db._before is not None
+            or db._anchor_before is not None or not db._research_sql):raise deny()
+    pin.check(db.host_path)
+    return pin
+
+
+def bootstrap_research(owner,approval):
+    """One exact private A0 attempt, before any SQLite bootstrap."""
+    import profile_guard
+    from contextlib import closing
+    from project_scope_adapter import LEGACY_TABLES
+    from security_control import SecurityControl, LAUNCH_GATE
+    from research_execution_policy import IDENTITY
+    if (not isinstance(owner,ResearchBootstrapOwner) or type(approval) is not ResearchBootstrapApproval
+            or type(approval.identity) is not FixtureIdentity
+            or approval.identity.metadata_policy!=PROJECT_MISSION_RESEARCH_DELIVERY_V1):raise deny()
+    i=approval.identity;path=Path(i.database)
+    pin=FixturePin.__new__(FixturePin)
+    pin._identity=i;pin._mode=1;pin._observe=owner.observe_identity
+    pin._failed=False;pin._stop_latch=approval.stop_latch;pin._stop_seen=False
+    pin._enable_spent=False;pin._enable_lock=threading.Lock();pin._handoff_source=None
+    pin._research_owner=owner;pin._research_approval=approval;pin._research_stage='registered'
+    pin._research_expected=None;pin._research_connection=None
+    # Owner observation outside profile lock; the actual held lock descriptors
+    # and empty inode are rechecked at every stage, never adopted.
+    _research_current(pin)
+    with profile_guard._LOCK:
+        if (str(path) in _BOUNDED_FIXTURES or path.stat().st_size!=0 or _anchor_bytes(path) is not None
+                or set(p.name for p in path.parent.iterdir())!={path.name,'.nazera-process.lock'}
+                or set(p.name for p in path.parent.parent.iterdir())!={'workspace','.nazera-process.lock'}):raise deny()
+        _BOUNDED_FIXTURES[str(path)]=pin
+    try:
+        pin.check(path)
+        # Registration is sticky before invoking the independent one-shot port.
+        pin._research_stage='consuming'
+        spent=owner.consume_bootstrap(approval)
+        if type(spent) is not ResearchBootstrapSpent or spent.approval is not approval or spent.disposition!='SPENT':raise deny()
+        pin._research_stage='active'
+        pin.check(path)
+        if (path.stat().st_size!=0 or _anchor_bytes(path) is not None
+                or set(p.name for p in path.parent.iterdir())!={path.name,'.nazera-process.lock'}):raise deny()
+        with LAUNCH_GATE,closing(connect(path,must_exist=True,timeout=.1,fixture=pin,component='research_bootstrap')) as db:
+            pin._research_connection=db
+            try:
+                db.execute('PRAGMA foreign_keys=ON');db.execute('BEGIN IMMEDIATE')
+                db._research_sql=True
+                try:
+                    db.execute(LEGACY_TABLES['missions'])
+                    SecurityControl.in_transaction(db,install=True)
+                finally:db._research_sql=False
+                db.commit()
+            finally:pin._research_connection=None
+        pin.check(path)
+        if pin._research_stage!='ready':raise deny()
+        ledger,raw=pin._research_expected
+        if _anchor_bytes(path)!=raw:raise deny()
+        return ResearchBootstrapReceipt(pin,IDENTITY,ledger,hashlib.sha256(raw).hexdigest())
+    except BaseException:
+        pin.poison()
+        raise deny() from None
+
+
+@dataclass(frozen=True)
 class EnableApproval:
     approval_id: str
     identity: FixtureIdentity
@@ -971,7 +1204,9 @@ def _metadata_parts(db):
         if handoff:
             import project_mission_handoff_schema as mh
         demo=handoff and pin.metadata_policy in _EXECUTION_POLICIES
-        if pin is not None and pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
+        if pin is not None and pin.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1:
+            import project_mission_research_schema as ex
+        elif pin is not None and pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
             import project_mission_software_schema as ex
         elif pin is not None and pin.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1:
             import project_mission_gemini_turn_schema as ex
@@ -1125,6 +1360,18 @@ def _validate_pair(db,path):
         if pin._software_expected!=(ledger,raw) or raw is None or _decode_anchor(raw)!=ledger:raise deny()
         pin.check(path)
         return ledger,raw
+    if pin is not None and pin.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1 and mode==1:
+        if pin._research_stage=='active' and db._component=='research_bootstrap':
+            _catalog(db,frozenset())
+            if _anchor_bytes(path) is not None:raise deny()
+            return None,None
+        if pin._research_stage=='ready' and db._component=='enable':_research_enable_current(pin)
+        elif pin._research_stage!='readback' or db._component!='read':raise deny()
+        _research_catalog(db)
+        raw=_anchor_bytes(path);ledger=ledger_v1(db)
+        if pin._research_expected!=(ledger,raw) or raw is None or _decode_anchor(raw)!=ledger:raise deny()
+        pin.check(path)
+        return ledger,raw
     # Any explicitly selected project fixture rejects the continuation
     # column before project metadata or the old anchor can be accepted.
     if getattr(db,'_fixture',None) is not None and _continuation_schema(db):raise deny()
@@ -1177,6 +1424,11 @@ def enable_project_metadata(db, approval, authority):
                 current,issuer=_software_enable_current(pin)
                 if current is not approval or issuer is not authority:raise deny()
                 from project_mission_software_schema import bootstrap_check, DDL as execution_ddl
+                bootstrap_check(db)
+            elif pin.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1:
+                current,issuer=_research_enable_current(pin)
+                if current is not approval or issuer is not authority:raise deny()
+                from project_mission_research_schema import bootstrap_check, DDL as execution_ddl
                 bootstrap_check(db)
             elif demo:
                 from project_mission_execution_schema import bootstrap_check, DDL as execution_ddl
@@ -1262,6 +1514,7 @@ class HostConnection(sqlite3.Connection):
     _selected_admission=None
     _selected_run=None
     _software_sql=False
+    _research_sql=False
 
     def _fixture_guard(self, action, arg1, arg2, database, trigger):
         # Defense in depth for the cooperating fixture API, including Cursor.
@@ -1286,10 +1539,25 @@ class HostConnection(sqlite3.Connection):
                 if action==sqlite3.SQLITE_INSERT:return ok if arg1 in ('sqlite_master','sqlite_schema','control') else no
                 if action==sqlite3.SQLITE_UPDATE:return ok if arg1 in ('sqlite_master','sqlite_schema') and arg2 in ('type','name','tbl_name','rootpage','sql') else no
                 return no
+        if self._fixture.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1 and self._component=='research_bootstrap':
+            if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE,
+                          sqlite3.SQLITE_CREATE_TABLE,sqlite3.SQLITE_CREATE_INDEX,sqlite3.SQLITE_REINDEX):
+                if (self._component!='research_bootstrap' or not self._research_sql or not self._checked
+                        or self._fixture._research_stage!='active' or self._fixture._research_connection is not self
+                        or database!='main' or trigger is not None):return no
+                if action==sqlite3.SQLITE_CREATE_TABLE:return ok if arg1 in (*TABLES,'missions') else no
+                indexes={'execution_mission','execution_replay','execution_effect_replay',
+                         'sqlite_autoindex_missions_1','sqlite_autoindex_grants_1','sqlite_autoindex_executions_1'}
+                if action==sqlite3.SQLITE_CREATE_INDEX:return ok if arg1 in indexes and arg2 in (*TABLES,'missions') else no
+                if action==sqlite3.SQLITE_REINDEX:return ok if arg1 in indexes else no
+                if action==sqlite3.SQLITE_INSERT:return ok if arg1 in ('sqlite_master','sqlite_schema','control') else no
+                if action==sqlite3.SQLITE_UPDATE:return ok if arg1 in ('sqlite_master','sqlite_schema') and arg2 in ('type','name','tbl_name','rootpage','sql') else no
+                return no
         handoff=self._fixture.metadata_policy in _HANDOFF_POLICIES
         demo=handoff and self._fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
         local_turn=handoff and self._fixture.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1
         gemini_turn=handoff and self._fixture.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1
+        research_claim=handoff and self._fixture.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1
         software=handoff and self._fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1
         if software and self._component in _SOFTWARE_PHASES:
             if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
@@ -1362,12 +1630,12 @@ class HostConnection(sqlite3.Connection):
                 return no
             if (action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions'
                     and self._selected_run is not None and self._handoff_sql and self._checked):return ok
-        if ((demo and self._component=='selected_claim') or (local_turn and self._component=='local_claim') or (gemini_turn and self._component=='gemini_claim') or (software and self._component=='software_claim')) and action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
-            if not self._handoff_sql or not self._checked or database!='main' or trigger is not None or ((local_turn or gemini_turn or software) and self._selected_admission is None):return no
+        if ((demo and self._component=='selected_claim') or (local_turn and self._component=='local_claim') or (gemini_turn and self._component=='gemini_claim') or (software and self._component=='software_claim') or (research_claim and self._component=='research_claim')) and action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
+            if not self._handoff_sql or not self._checked or database!='main' or trigger is not None or ((local_turn or gemini_turn or software or research_claim) and self._selected_admission is None):return no
             if action==sqlite3.SQLITE_INSERT:return ok if arg1 in ('grants','execution_activity','agent_events','project_agent_execution_claim') else no
             if action==sqlite3.SQLITE_UPDATE:return ok if arg1=='agent_missions' and arg2=='payload' else no
             return no
-        if (demo or local_turn or gemini_turn or software) and self._component=='read' and action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions' and self._checked:return ok
+        if (demo or local_turn or gemini_turn or software or research_claim) and self._component=='read' and action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions' and self._checked:return ok
         if handoff and action==sqlite3.SQLITE_REINDEX:
             # SQLite emits REINDEX while building this one fixed new index.
             return ok if (self._component=='enable' and self._handoff_sql and self._checked
@@ -1381,7 +1649,7 @@ class HostConnection(sqlite3.Connection):
                 if self._component=='enable':
                     if action in (sqlite3.SQLITE_CREATE_TABLE,sqlite3.SQLITE_CREATE_INDEX):
                         name=arg1 if action==sqlite3.SQLITE_CREATE_TABLE else arg2
-                        return ok if name in (*SCHEMA_MAP,*mh.TABLE_NAMES,*(['project_agent_execution_claim'] if demo or local_turn or gemini_turn or software else [])) else no
+                        return ok if name in (*SCHEMA_MAP,*mh.TABLE_NAMES,*(['project_agent_execution_claim'] if demo or local_turn or gemini_turn or software or research_claim else [])) else no
                     return ok if arg1 in (*SCHEMA_MAP,'agent_journal_meta','sqlite_master','sqlite_schema') else no
                 if action!=sqlite3.SQLITE_INSERT:return no
                 allowed={'handoff_claim':(mh.CLAIM_TABLE,),
@@ -1391,7 +1659,7 @@ class HostConnection(sqlite3.Connection):
             if not self._checked or database!='main' or trigger is not None:return no
             from project_scope import SCHEMA_MAP
             if self._component=='metadata':
-                if (demo or local_turn or gemini_turn or software) and self._handoff_before is not None and self._handoff_before[2][6]:return no
+                if (demo or local_turn or gemini_turn or software or research_claim) and self._handoff_before is not None and self._handoff_before[2][6]:return no
                 return ok if arg1 in SCHEMA_MAP else no
             if self._component=='ledger':return ok if arg1 in (*TABLES,'missions') else no
             if self._component=='enable':return ok if arg1 in (*SCHEMA_MAP,'sqlite_master','sqlite_schema') else no
@@ -1488,6 +1756,7 @@ class HostConnection(sqlite3.Connection):
     def commit(self):
         if self._fixture is not None:
             if self._fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1 and self._component=='software_bootstrap':return self._software_commit()
+            if self._fixture.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1 and self._component=='research_bootstrap':return self._research_commit()
             return self._fixture_commit()
         if self._checked:
             if self.host_path.name not in RELATED:_continuation_commit_guard(self)
@@ -1536,6 +1805,38 @@ class HostConnection(sqlite3.Connection):
             self._checked=False;self._before=None;self._anchor_before=None
             self._software_sql=False
 
+    def _research_commit(self):
+        pin=self._fixture
+        try:
+            if (self._component!='research_bootstrap' or pin._research_stage!='active'
+                    or pin._research_connection is not self or not self._checked or not self.in_transaction or self._before is not None
+                    or self._anchor_before is not None or self._research_sql
+                    or self.execute('PRAGMA foreign_keys').fetchone()!=(1,)):raise deny()
+            pin.check(self.host_path);_research_catalog(self)
+            after=ledger_v1(self)
+            if after is None or _anchor_bytes(self.host_path) is not None:raise deny()
+            pin.check(self.host_path)
+            write_anchor(self.host_path,after)
+            raw=_anchor_bytes(self.host_path)
+            if raw is None or _decode_anchor(raw)!=after:raise deny()
+            pin.check(self.host_path)
+            self._control(super().commit)
+            pin._research_expected=(after,raw)
+            pin._research_stage='readback'
+            with read_transaction(self.host_path,fixture=pin) as reader:
+                if reader._before!=after:raise deny()
+            pin.check(self.host_path)
+            if _anchor_bytes(self.host_path)!=raw:raise deny()
+            pin._research_stage='ready'
+        except BaseException:
+            pin.poison()
+            try:self._control(super().rollback)
+            except Exception:pass
+            raise deny() from None
+        finally:
+            self._checked=False;self._before=None;self._anchor_before=None
+            self._research_sql=False
+
     def _fixture_commit(self):
         pin=self._fixture
         try:
@@ -1550,8 +1851,9 @@ class HostConnection(sqlite3.Connection):
             demo=handoff and pin.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
             local_turn=handoff and pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1
             gemini_turn=handoff and pin.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1
+            research_claim=handoff and pin.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1
             software=handoff and pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1
-            claim_only=(demo and self._component=='selected_claim' or local_turn and self._component=='local_claim' or gemini_turn and self._component=='gemini_claim' or software and self._component=='software_claim')
+            claim_only=(demo and self._component=='selected_claim' or local_turn and self._component=='local_claim' or gemini_turn and self._component=='gemini_claim' or software and self._component=='software_claim' or research_claim and self._component=='research_claim')
             scoped=(demo and self._component in ('demo_decision','demo_action','demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES or gemini_turn and self._component in _GEMINI_PHASES or software and self._component in _SOFTWARE_PHASES)
             if handoff:meta,project,state=_metadata_parts(self)
             else:meta=metadata_digest(self)
@@ -1565,7 +1867,10 @@ class HostConnection(sqlite3.Connection):
                     if not (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES and self._component!='local_decision' or gemini_turn and self._component in _GEMINI_PHASES and self._component!='gemini_decision' or software and self._component in ('software_dispatch','software_close')) and after.ledger_sha256!=before.ledger_sha256:raise deny()
                     if (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES and self._component!='local_decision' or gemini_turn and self._component in _GEMINI_PHASES and self._component!='gemini_decision' or software and self._component in ('software_dispatch','software_close')) and after.ledger_sha256==before.ledger_sha256:raise deny()
                     if self._component!='metadata' and project!=old_project:raise deny()
-                    if software:
+                    if research_claim:
+                        from project_mission_research_schema import transition
+                        transition(self,pin,self._component,old_state,state)
+                    elif software:
                         from project_mission_software_schema import transition
                         transition(self,pin,self._component,old_state,state)
                     elif gemini_turn:
@@ -1601,10 +1906,12 @@ class HostConnection(sqlite3.Connection):
             if (pin.metadata_policy==PROJECT_METADATA_BOUNDS_V1 and self._component=='metadata'
                     and pin.metadata_stop_observed()):raise deny()
             if handoff and pin.metadata_stop_observed():raise deny()
+            if research_claim and self._component=='enable':_research_enable_current(pin)
             if software and self._component=='enable':_software_enable_current(pin)
             if after!=before:
                 write_anchor(self.host_path,after)
             if handoff and pin.metadata_stop_observed():raise deny()
+            if research_claim and self._component=='enable':_research_enable_current(pin)
             if software and self._component=='enable':_software_enable_current(pin)
             if claim_only:_release_fence(self,self._selected_admission)
             if scoped:_phase_fence(self,self._selected_run)
@@ -1614,11 +1921,13 @@ class HostConnection(sqlite3.Connection):
             if self._component=='enable':
                 pin._mode=2
                 if software:pin._software_stage='enabled'
+                if research_claim:pin._research_stage='enabled'
             with read_transaction(self.host_path,fixture=pin,reference=after,
                                   require_reference=True) as reader:
                 if reader._before!=after:raise deny()
             pin.check(self.host_path)
             if handoff and pin.metadata_stop_observed():raise deny()
+            if research_claim and self._component=='enable':_research_enable_current(pin)
             if software and self._component=='enable':_software_enable_current(pin)
             if claim_only:_release_fence(self,self._selected_admission)
             if scoped:_phase_fence(self,self._selected_run)
@@ -1707,7 +2016,7 @@ def selected_claim(db,admission):
     pin=getattr(db,'_fixture',None)
     if type(pin) is not FixturePin or pin.metadata_policy not in _EXECUTION_POLICIES:raise deny()
     component={PROJECT_MISSION_LOCAL_TURN_V1:'local_claim',PROJECT_MISSION_GEMINI_TURN_V1:'gemini_claim',
-               PROJECT_MISSION_DEMO_EXECUTION_V1:'selected_claim',PROJECT_MISSION_SOFTWARE_DELIVERY_V1:'software_claim'}[pin.metadata_policy]
+               PROJECT_MISSION_DEMO_EXECUTION_V1:'selected_claim',PROJECT_MISSION_SOFTWARE_DELIVERY_V1:'software_claim',PROJECT_MISSION_RESEARCH_DELIVERY_V1:'research_claim'}[pin.metadata_policy]
     pin=_handoff_writer(db,component)
     claim,association,consent_id,consent_digest=_writer_admission(db,admission)
     db._selected_admission=admission
@@ -1750,6 +2059,14 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_opera
                         or fixture.mode==2 and fixture._software_stage=='enabled'
                         and component in ('metadata','handoff_claim','handoff_publish','software_claim',*_SOFTWARE_PHASES))):raise deny()
         if component=='enable':_software_enable_current(fixture)
+        fixture.check(path)
+    elif fixture is not None and fixture.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1:
+        if (type(fixture) is not FixturePin or not must_exist or _operator_existing is not None
+                or not (fixture.mode==1 and ((component=='research_bootstrap' and fixture._research_stage=='active')
+                                     or (component=='enable' and fixture._research_stage=='ready' and getattr(fixture,'_research_enable',None) is not None))
+                        or fixture.mode==2 and fixture._research_stage=='enabled'
+                        and component in ('metadata','handoff_claim','handoff_publish','research_claim'))):raise deny()
+        if component=='enable':_research_enable_current(fixture)
         fixture.check(path)
     elif fixture is not None:
         if (type(fixture) is not FixturePin or not must_exist or _operator_existing is not None
@@ -1824,6 +2141,9 @@ def read_transaction(path,*,timeout=0.1,fixture=None,reference=None,require_refe
         if fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
             if not (fixture.mode==1 and fixture._software_stage=='readback' and reference is None and not require_reference
                     or fixture.mode==2 and fixture._software_stage=='enabled'):raise deny()
+        elif fixture.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1:
+            if not (fixture.mode==1 and fixture._research_stage=='readback' and reference is None and not require_reference
+                    or fixture.mode==2 and fixture._research_stage=='enabled'):raise deny()
         elif fixture.mode!=2:raise deny()
         fixture.check(path)
     if (require_reference and reference is None or

@@ -24,10 +24,24 @@ _SERVERS_LOCK=threading.Lock()
 _EXECUTION_SERVERS=weakref.WeakSet()
 _RESEARCH_SERVERS=weakref.WeakSet()
 _PUMP_SERVERS=weakref.WeakSet()
+_PUMP_INPUT_SERVERS=weakref.WeakSet()
 _ATTR='_project_mission_handoff_fixture'
+
+def pump_input_isolated(server):
+    """Denial classification only; no input permission or writer."""
+    if server is None:return False
+    with _SERVERS_LOCK:
+        try:seen=server in _PUMP_INPUT_SERVERS
+        except TypeError:seen=False
+        yes=seen or hasattr(server,'_project_pump_input_fixture') or hasattr(server,'_project_pump_input_read_permit')
+        if yes:
+            try:_PUMP_INPUT_SERVERS.add(server);_PUMP_SERVERS.add(server);_EXECUTION_SERVERS.add(server)
+            except TypeError:pass
+        return yes
 
 def pump_isolated(server):
     if server is None:return False
+    if pump_input_isolated(server):return True
     pin=getattr(getattr(server,'_project_read_only_fixture',None),'pin',None)
     with _SERVERS_LOCK:
         try:seen=server in _PUMP_SERVERS
@@ -282,6 +296,7 @@ def _session(owner,approved):
 def _common(b,*,bound=True):
     if type(b) not in (Binding,_DemoBinding,_LocalBinding,_GeminiBinding,_SoftwareBinding,_ResearchBinding,_PumpBinding) or not isinstance(b.owner,Owner) or type(b.goal) is not goal.GoalBinding:_deny()
     a=b.goal.approval
+    if pump_input_isolated(a.server):_deny()
     if bound and (b.owner._binding is not b or getattr(a.server,_ATTR,None) is not b):_deny()
     policy={Binding:host.PROJECT_MISSION_HANDOFF_V1,_DemoBinding:host.PROJECT_MISSION_DEMO_EXECUTION_V1,
             _LocalBinding:host.PROJECT_MISSION_LOCAL_TURN_V1,_GeminiBinding:host.PROJECT_MISSION_GEMINI_TURN_V1,_SoftwareBinding:host.PROJECT_MISSION_SOFTWARE_DELIVERY_V1,_ResearchBinding:host.PROJECT_MISSION_RESEARCH_DELIVERY_V1,_PumpBinding:host.PROJECT_MISSION_PUMP_DEMAND_V1}[type(b)]

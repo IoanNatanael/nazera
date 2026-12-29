@@ -46,6 +46,11 @@
       <p id="selected-offline-scope" class="muted"></p>
       <p class="muted">Navigarea și instrumentele generale sunt blocate.</p>
     </section>
+    <section id="selected-software-rail" hidden inert aria-label="Selecție SOFTWARE">
+      <div class="eyebrow">PROIECT SELECTAT</div>
+      <p class="muted" id="selected-software-scope">Conversație selectată · rezultat SOFTWARE</p>
+      <p class="muted">Doar citire · navigarea generală este blocată.</p>
+    </section>
     <div id="legacy-navigation">
     <button id="new" class="primary">＋ Misiune nouă</button>
     <button id="agent-nav" class="agent-nav">NAZENT · Autonom</button>
@@ -90,6 +95,25 @@
             <button id="selected-offline-report" type="button" class="quiet" disabled>report.md</button>
           </div>
         </section>
+      </div>
+    </section>
+    <section id="selected-software-panel" hidden inert aria-labelledby="selected-software-title">
+      <div class="eyebrow">ACTIVITATE · FIXTURE SOFTWARE</div>
+      <h1 id="selected-software-title">Rezultat SOFTWARE</h1>
+      <p class="muted">Exemplar sintetic offline. Verifică manual înainte de descărcare. CLI și testele emise nu au fost executate.</p>
+      <div class="project-draft-panel">
+        <h2>Rezultat și dovezi</h2>
+        <p id="selected-software-status" class="project-read-status" role="status" aria-live="polite"></p>
+        <button id="selected-software-verify" type="button" class="primary" disabled>Verifică manual rezultatul</button>
+        <div id="selected-software-values" class="agent-usage" aria-live="polite"></div>
+        <h3>Artefacte portabile</h3>
+        <p class="muted">Fișierele .py se descarcă drept sursă, fără previzualizare sau execuție.</p>
+        <div class="selected-software-downloads">
+          <button id="selected-software-validator" type="button" class="quiet" disabled>validator.py</button>
+          <button id="selected-software-tests" type="button" class="quiet" disabled>test_validator.py</button>
+          <button id="selected-software-readme" type="button" class="quiet" disabled>README.md</button>
+          <button id="selected-software-verification" type="button" class="quiet" disabled>verification.json</button>
+        </div>
       </div>
     </section>
     <section id="project-workspace" hidden inert aria-label="Proiecte, fixture local">

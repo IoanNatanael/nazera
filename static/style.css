@@ -308,3 +308,10 @@ body.project-workspace .active-agent{max-width:100%;flex-wrap:wrap;flex-shrink:1
 .selected-offline-downloads{display:flex;flex-wrap:wrap;gap:12px}
 #selected-offline-rail{border-top:1px solid var(--line);padding-top:12px}
 @media(max-width:850px){.selected-offline-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* Private selected SOFTWARE: existing Graphite/Mint shell, read only. */
+#selected-software-rail{border-top:1px solid var(--line);padding-top:12px}
+#selected-software-panel .project-draft-panel{max-width:760px;margin:18px 0;min-width:0}
+#selected-software-panel .agent-usage{margin:14px 0}
+#selected-software-panel h3{margin:16px 0 6px}
+.selected-software-downloads{display:flex;flex-wrap:wrap;gap:12px}

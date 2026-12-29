@@ -238,3 +238,63 @@ def release(c,data,proof,current):
         return type(raw) is bytes and raw==data and pinned(c) and current() is True
     except Exception:return False
 
+
+
+def presentation(server,session,current):
+    """Private non-content marker. No historical read, source or artifact load."""
+    import time
+    import execution_authority as authority
+    try:
+        b=getattr(server,ATTR,None);p=getattr(server,READ_ATTR,None)
+        if (type(b) is not Binding or type(p) is not execution.ResearchArtifactReadPermit
+                or type(session) is not str or not session or current() is not True):return None
+        c=Capture(b,p,None,session)
+        def live():
+            with execution._LOCK:
+                if (b.pin in execution._RUNS or b.pin in execution._RESEARCH_PENDING
+                        or b.pin not in execution._RUN_SPENT or b.pin not in execution._SPENT):return False
+            return (current() is True and pinned(c) and not authority._STOP.is_set()
+                    and not b.pin.metadata_stop_observed() and not b.pin._failed
+                    and getattr(b.pin,'_research_run_claim_digest',None)==p.execution_claim_sha256)
+        if not live():return None
+        h=b.handoff;ga=h.goal.approval;q=b.claim
+        ids=(q.project_id,q.conversation_id,q.mission_id)
+        execution._research_read_shape(h,p,*ids)
+        if (not isinstance(b.owner,execution.ResearchArtifactReadOwner)
+                or isinstance(b.owner,(execution.Owner,execution.RunOwner,hand.Owner,host.ResearchBootstrapOwner,host.ResearchEnableOwner,host.SoftwareBootstrapOwner,host.SoftwareEnableOwner,goal.GoalFixtureOwner))
+                or b.owner is h.owner or b.owner is h.goal.owner):return None
+        # RESEARCH hand._common also reads pinned source inputs. Presentation
+        # deliberately uses only its existing metadata/lease proof, without
+        # calling that content-bearing helper or any historical reader.
+        def metadata():
+            if (type(h) is not hand._ResearchBinding or not isinstance(h.owner,hand.Owner)
+                    or h.owner._binding is not h or h.approval is None
+                    or h.approval.mission_id!=q.mission_id
+                    or h.approval.goal is not h.goal
+                    or ga.selection.category!='RESEARCH'
+                    or ga.selection.draft_sha256!=mh.digest(hand.ready.fixture_goal(b.pin.metadata_policy))):
+                hand._deny()
+            return goal._current(h.goal,ga.selection,'P')
+        st=metadata()
+        def observed():
+            seen=b.owner.observe_artifacts()
+            return (b.owner.approved_artifacts() is p and type(seen) is execution.ResearchArtifactReadPermit
+                and seen is not p and seen==p and seen.binding is h and seen.original is p.original and seen.pin is b.pin
+                and b.owner.approved_artifacts() is p and type(p.original.expires_ns) is int and p.original.expires_ns>time.monotonic_ns()
+                and p.expires_ns>time.monotonic_ns()
+                and h.owner.approved_read() is p.original
+                and hand._same(p.original,h.owner.observe_read(),hand.ReadPermit)
+                and p.original.session.token==session and p.original.claim==hand._claim(h,h.approval,st)
+                and any(x is p.original.workspace_exclusion for x in ga.exclusions)
+                and getattr(b.pin,'_research_mid',None)==q.mission_id)
+        def anchor():
+            raw=host._anchor_bytes(st._lease.db)  # bounded anchor metadata only, not SQLite or artifact
+            return (type(raw) is bytes and hashlib.sha256(raw).hexdigest()==p.anchor_sha256
+                    and host._decode_anchor(raw)==p.terminal_pair)
+        if st._lease.integrity is not b.pin or not observed() or not anchor():return None
+        mh.claim_fields(q,b.pin);hand._session(h.owner,p.original.session)
+        if not live() or metadata() is not st or not observed() or not anchor():return None
+        hand._session(h.owner,p.original.session)
+        if not live():return None
+        return ids if all(mh.hexvalue(x,32) for x in ids) else None
+    except Exception:return None

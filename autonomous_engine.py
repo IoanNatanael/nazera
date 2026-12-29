@@ -44,7 +44,16 @@ def db():
         with c:yield c
     finally:c.close()
 
+def _deny_claim_only(mid):
+    # The registered private pin owns this selected MID even if ambient storage
+    # changes. This guard conveys no authority; protected DB also denies unpinned access.
+    from security_state import _BOUNDED_FIXTURES, PROJECT_MISSION_LOCAL_TURN_V1
+    if any(pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1 and
+           getattr(pin,'_local_mid',None)==mid for pin in tuple(_BOUNDED_FIXTURES.values())):
+        raise SecurityDenied('selected_local_claim_only')
+
 def workspace(mid,*,_run=None):
+    _deny_claim_only(mid)
     if _run is not None:
         from project_mission_execution import _run_root
         return _run_root(_run,mid)
@@ -71,6 +80,7 @@ def save(c,m):
     c.execute('UPDATE agent_missions SET payload=? WHERE id=?',(export_guard.checked_text(dump(m)),m['id']))
 
 def change(mid,fn):
+    _deny_claim_only(mid)
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
         m=load(c,mid)
@@ -84,6 +94,7 @@ def change(mid,fn):
         return m
 
 def get(mid,*,_run=None):
+    _deny_claim_only(mid)
     if _run is not None:
         from project_mission_execution import _reader
         if _run.mid!=mid:raise SecurityDenied('selected_scope')
@@ -259,10 +270,10 @@ def _claim_body(c,m,mid,acknowledge,*,_selected_control=None,_selected_pin=None)
         if authority.is_stopped():raise SecurityDenied('emergency_stop')
         control=authority.install_for_mission(c,m)
     else:
-        from security_state import HostConnection, FixturePin, PROJECT_MISSION_DEMO_EXECUTION_V1
+        from security_state import HostConnection, FixturePin, PROJECT_MISSION_DEMO_EXECUTION_V1, PROJECT_MISSION_LOCAL_TURN_V1
         if (type(c) is not HostConnection or type(_selected_pin) is not FixturePin
-                or c._fixture is not _selected_pin or _selected_pin.metadata_policy!=PROJECT_MISSION_DEMO_EXECUTION_V1
-                or c._component!='selected_claim' or not c._handoff_sql or not c._checked
+                or c._fixture is not _selected_pin or _selected_pin.metadata_policy not in (PROJECT_MISSION_DEMO_EXECUTION_V1,PROJECT_MISSION_LOCAL_TURN_V1)
+                or c._component!=('local_claim' if _selected_pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1 else 'selected_claim') or not c._handoff_sql or not c._checked
                 or c._selected_admission is None or type(_selected_control) is not SecurityControl
                 or _selected_control._connection is not c or m['status']!='ready'
                 or _selected_pin.metadata_stop_observed()):
@@ -272,7 +283,10 @@ def _claim_body(c,m,mid,acknowledge,*,_selected_control=None,_selected_pin=None)
         if not control.grant_exists(mid):raise SecurityDenied('grant_unavailable')
     else:
         if any(m['used'].values()):raise SecurityDenied('legacy_mission_requires_new_authorization')
-        control.register_grant(authority.autonomous_grant(m))
+        if _selected_pin is not None and _selected_pin.metadata_policy=='PROJECT_MISSION_LOCAL_TURN_V1':
+            from project_mission_execution import _local_claim_grant
+            control.register_grant(_local_claim_grant(c,m,_selected_pin))
+        else:control.register_grant(authority.autonomous_grant(m))
         m['security_granted']=True
     if any(json.loads(row[0])['status'] in ('planning','running') for row in c.execute('SELECT payload FROM missions')):
         raise SecurityDenied('activity_busy')
@@ -1251,6 +1265,7 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=N
     return m
 
 def run_loop(mid,*,_run=None):
+    _deny_claim_only(mid)
     try:
         while True:
             m=begin_decision(mid,_run=_run) if _run is not None else begin_decision(mid)

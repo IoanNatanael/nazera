@@ -32,7 +32,7 @@ def execution_isolated(server):
         try:seen=server in _EXECUTION_SERVERS
         except TypeError:seen=False
         yes=(seen or hasattr(server,'_project_mission_execution_fixture')
-             or (type(pin) is host.FixturePin and pin.metadata_policy==host.PROJECT_MISSION_DEMO_EXECUTION_V1))
+             or (type(pin) is host.FixturePin and pin.metadata_policy in host._EXECUTION_POLICIES))
         if yes:
             try:_EXECUTION_SERVERS.add(server)
             except TypeError:pass
@@ -119,6 +119,10 @@ class _DemoBinding(Binding):
     """Private new-policy preparation only, no old HTTP marker/route."""
 
 @dataclass(frozen=True,slots=True)
+class _LocalBinding(Binding):
+    """Private claim-only local turn, never an old demo binding."""
+
+@dataclass(frozen=True,slots=True)
 class Receipt:
     status: str
     execution: str='HOLD_NOT_STARTED'
@@ -154,6 +158,10 @@ def _bind_demo(owner,goal_binding,approval):
     if not isinstance(owner,Owner) or type(goal_binding) is not goal.GoalBinding:_deny()
     return _bind(owner,goal_binding,approval,_DemoBinding)
 
+def _bind_local(owner,goal_binding,approval):
+    if not isinstance(owner,Owner) or type(goal_binding) is not goal.GoalBinding:_deny()
+    return _bind(owner,goal_binding,approval,_LocalBinding)
+
 def _bind(owner,goal_binding,approval,cls):
     b=cls(owner,goal_binding,approval)
     with owner._lock:
@@ -162,10 +170,14 @@ def _bind(owner,goal_binding,approval,cls):
         # Sticky classification is recorded even if subsequent approval fails.
         with _SERVERS_LOCK:
             _SERVERS.add(server)
-            if cls is _DemoBinding:_EXECUTION_SERVERS.add(server)
+            if cls in (_DemoBinding,_LocalBinding):_EXECUTION_SERVERS.add(server)
         if hasattr(server,_ATTR):_deny()
         _common(b,bound=False)
         if approval is not None:_approval(b,approval,bound=False)
+        if cls is _LocalBinding:
+            pin=goal_binding.approval.read.pin
+            if approval is None or getattr(pin,'_local_mid',None) is not None:_deny()
+            pin._local_mid=approval.mission_id
         owner._binding=b
         setattr(server,_ATTR,b)
     return b
@@ -177,12 +189,13 @@ def _session(owner,approved):
             or type(s.token) is not str or not s.token or not s.token.isascii() or len(s.token)>128):_deny()
 
 def _common(b,*,bound=True):
-    if type(b) not in (Binding,_DemoBinding) or not isinstance(b.owner,Owner) or type(b.goal) is not goal.GoalBinding:_deny()
+    if type(b) not in (Binding,_DemoBinding,_LocalBinding) or not isinstance(b.owner,Owner) or type(b.goal) is not goal.GoalBinding:_deny()
     a=b.goal.approval
     if bound and (b.owner._binding is not b or getattr(a.server,_ATTR,None) is not b):_deny()
-    policy=host.PROJECT_MISSION_DEMO_EXECUTION_V1 if type(b) is _DemoBinding else host.PROJECT_MISSION_HANDOFF_V1
+    policy={Binding:host.PROJECT_MISSION_HANDOFF_V1,_DemoBinding:host.PROJECT_MISSION_DEMO_EXECUTION_V1,
+            _LocalBinding:host.PROJECT_MISSION_LOCAL_TURN_V1}[type(b)]
     if (a.read.pin.metadata_policy!=policy or
-            a.selection.category!='ENGINEERING' or a.selection.draft_sha256!=mh.digest(ready.DEMO_GOAL)
+            a.selection.category!='ENGINEERING' or a.selection.draft_sha256!=mh.digest(ready.fixture_goal(policy))
             or os.name!='posix'):_deny()
     return goal._current(b.goal,a.selection,'P')
 
@@ -199,7 +212,7 @@ def _approval(b,a,*,bound=True):
             or a.approval_id==a.mission_id or type(a.expires_ns) is not int
             or not time.monotonic_ns()<a.expires_ns<=time.monotonic_ns()+300_000_000_000
             or type(a.limits) is not tuple or any(type(x) is not int for x in a.limits)
-            or a.limits!=(4,0,0,3,180) or not mh.identity(a.root_identity)
+            or a.limits!=ready.fixture_limits(store._lease.integrity.metadata_policy) or not mh.identity(a.root_identity)
             or not mh.hexvalue(a.root_binding_sha256,64)):_deny()
     _session(b.owner,a.session)
     _workspace(store,a)
@@ -259,7 +272,7 @@ def _selected(store,selection,root_identity,root_hash,*,current):
     if (summary.revision!=selection.revision if current else summary.revision<selection.revision):_deny()
     root=store._scope(selection.project_id)
     if root[4]!=root_identity or mh.root_digest(root)!=root_hash:_deny()
-    if current and goal._validate_selected(summary,store._view(summary),selection)!=ready.DEMO_GOAL:_deny()
+    if current and goal._validate_selected(summary,store._view(summary),selection)!=ready.fixture_goal(store._lease.integrity.metadata_policy):_deny()
 
 def _claim(b,a,store):
     s=b.goal.approval.selection
@@ -313,14 +326,15 @@ def _directory(store,permit,mid,*,create):
                     or _fid(os.stat(mid,dir_fd=parent,follow_symlinks=False))!=_fid(st)
                     or _fid(base.lstat())!=permit.parent_identity):_deny()
 
-def _file(folder,fd,st,claim,association=None):
+def _file(folder,fd,st,claim,association=None,*,pin=None):
     before=_private(os.stat('mission.md',dir_fd=fd,follow_symlinks=False),False)
     if _fid(folder.lstat())!=_fid(st):_deny()
-    size=len(ready.DEMO_GOAL.encode('utf-8'))
+    expected=ready.fixture_goal(pin.metadata_policy if pin is not None else None).encode('utf-8')
+    size=len(expected)
     raw=safe.read_snapshot(folder,'mission.md',16384,digest=claim.draft_sha256,size=size,
                            identity=(before.st_dev,before.st_ino))
     after=_private(os.stat('mission.md',dir_fd=fd,follow_symlinks=False),False)
-    if (raw!=ready.DEMO_GOAL.encode('utf-8') or _fid(before)!=_fid(after)
+    if (raw!=expected or _fid(before)!=_fid(after)
             or before.st_ctime_ns!=after.st_ctime_ns or before.st_size!=after.st_size
             or _fid(folder.lstat())!=_fid(st)):_deny()
     if association is not None and (association.directory_identity,association.file_identity,
@@ -334,9 +348,10 @@ def _scoped(db,store,b,claim,*,current):
     _selected(store,b.goal.approval.selection,claim.root_identity,claim.root_binding_sha256,current=current)
     return mh.Association(*state[4][0])
 
-def _receipt(c):
+def _receipt(c,pin=None):
     return Receipt('READY',mission_id=c.mission_id,project_id=c.project_id,
-                   conversation_id=c.conversation_id,saved_revision=c.saved_revision)
+                   conversation_id=c.conversation_id,saved_revision=c.saved_revision,
+                   mode='live' if pin is not None and pin.metadata_policy==host.PROJECT_MISSION_LOCAL_TURN_V1 else 'demo')
 
 def prepare_ready(binding,approval):
     """Claim -> one exclusive actual file -> atomic trio. Never start or replay."""
@@ -361,10 +376,10 @@ def prepare_ready(binding,approval):
         _preflight(b,a,store,c,claimed=True)
         with _directory(store,a,c.mission_id,create=True) as (folder,fd,parent,st):
             if _approval(b,a) is not store:_deny()
-            if safe.write_text(folder,'mission.md',ready.DEMO_GOAL,exclusive=True)!=c.draft_sha256:_deny()
+            if safe.write_text(folder,'mission.md',ready.fixture_goal(store._lease.integrity.metadata_policy),exclusive=True)!=c.draft_sha256:_deny()
             os.fsync(fd);os.fsync(parent)
-            file_id,size=_file(folder,fd,st,c)
-            now=time.time();m=ready.fixture_checkpoint(c.mission_id,now)
+            file_id,size=_file(folder,fd,st,c,pin=store._lease.integrity)
+            now=time.time();m=ready.fixture_checkpoint(c.mission_id,now,policy=store._lease.integrity.metadata_policy)
             checkpoint=ready.dump(m);created=time.time()
             event=(1,c.mission_id,created,'created',ready.created_payload(m))
             association=mh.Association(c.mission_id,mh.digest(checkpoint),1,mh.digest(mh.canonical(event)),
@@ -372,25 +387,25 @@ def prepare_ready(binding,approval):
             with _writer(store,'handoff_publish') as db:
                 if _approval(b,a) is not store:_deny()
                 _selected(store,b.goal.approval.selection,c.root_identity,c.root_binding_sha256,current=True)
-                _file(folder,fd,st,c,association)
+                _file(folder,fd,st,c,association,pin=store._lease.integrity)
                 host.handoff_publish(db,c,checkpoint,created,association)
                 if _approval(b,a) is not store:_deny()
-                _file(folder,fd,st,c,association)
+                _file(folder,fd,st,c,association,pin=store._lease.integrity)
                 db.commit()
             with store._transaction():
                 if _scoped(store._conn,store,b,c,current=True)!=association:_deny()
-                _file(folder,fd,st,c,association)
-            _file(folder,fd,st,c,association)
+                _file(folder,fd,st,c,association,pin=store._lease.integrity)
+            _file(folder,fd,st,c,association,pin=store._lease.integrity)
             if _approval(b,a) is not store:_deny()
         # Positive reader exit and directory exit before release. Recheck
         # selected exact draft and owner once more, no mutation/read retry.
         with _directory(store,a,c.mission_id,create=False) as (folder,fd,parent,st):
             with store._transaction():
                 if _scoped(store._conn,store,b,c,current=True)!=association:_deny()
-                _file(folder,fd,st,c,association)
-            _file(folder,fd,st,c,association)
+                _file(folder,fd,st,c,association,pin=store._lease.integrity)
+            _file(folder,fd,st,c,association,pin=store._lease.integrity)
         if _approval(b,a) is not store:_deny()
-        return _receipt(c)
+        return _receipt(c,store._lease.integrity)
     except Exception:
         return HOLD
 
@@ -403,12 +418,12 @@ def read_ready(binding,permit,mid):
         with store._transaction():
             association=_scoped(store._conn,store,b,c,current=False)
             with _directory(store,p,mid,create=False) as (folder,fd,parent,st):
-                _file(folder,fd,st,c,association)
+                _file(folder,fd,st,c,association,pin=store._lease.integrity)
         if _read_permit(b,p,mid) is not store:_deny()
         with _directory(store,p,mid,create=False) as (folder,fd,parent,st):
-            _file(folder,fd,st,c,association)
+            _file(folder,fd,st,c,association,pin=store._lease.integrity)
         if _read_permit(b,p,mid) is not store:_deny()
-        return _receipt(c)
+        return _receipt(c,store._lease.integrity)
     except Exception:
         return HOLD
 
@@ -428,11 +443,11 @@ def verify_current_ready(binding,approval,permit,mid):
         with _directory(store,p,mid,create=False) as (folder,fd,parent,st):
             with store._transaction():
                 association=_scoped(store._conn,store,b,c,current=True)
-                _file(folder,fd,st,c,association)
-            _file(folder,fd,st,c,association)
+                _file(folder,fd,st,c,association,pin=store._lease.integrity)
+            _file(folder,fd,st,c,association,pin=store._lease.integrity)
             if _approval(b,a) is not store or _read_permit(b,p,mid) is not store:_deny()
         if _approval(b,a) is not store or _read_permit(b,p,mid) is not store:_deny()
-        return _receipt(c)
+        return _receipt(c,store._lease.integrity)
     except Exception:
         return HOLD
 

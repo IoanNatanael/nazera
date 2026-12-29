@@ -3,7 +3,7 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 import math
-from autonomous_ready import DEMO_GOAL, dump, fixture_checkpoint, created_payload
+from autonomous_ready import DEMO_GOAL, dump, fixture_checkpoint, created_payload, fixture_goal
 from project_scope_adapter import LEGACY_CATALOG, LEGACY_TABLES
 
 POLICY = "PROJECT_MISSION_HANDOFF_V1"
@@ -109,7 +109,7 @@ def claim_fields(c,pin):
           and type(c.saved_revision) is int and 0<=c.saved_revision<=2**63-1
           and all(hexvalue(x,64) for x in (c.draft_sha256,c.owner_pin_sha256,c.consent_sha256,c.root_binding_sha256))
           and c.approval_id!=pin._handoff_source
-          and c.owner_pin_sha256==pin_digest(pin) and c.draft_sha256==digest(DEMO_GOAL)
+          and c.owner_pin_sha256==pin_digest(pin) and c.draft_sha256==digest(fixture_goal(pin.metadata_policy))
           and identity(c.root_identity))
 
 def selected(db,c,pin,*,current):
@@ -124,16 +124,16 @@ def selected(db,c,pin,*,current):
     if current:
         draft=db.execute('SELECT draft FROM conversations WHERE project_id=? AND id=? AND revision=?',
                          (c.project_id,c.conversation_id,c.saved_revision)).fetchone()
-        check(draft==(DEMO_GOAL,) and digest(draft[0])==c.draft_sha256)
+        check(draft==(fixture_goal(pin.metadata_policy),) and digest(draft[0])==c.draft_sha256)
 
-def payloads(c,checkpoint,event):
+def payloads(c,checkpoint,event,*,pin=None):
     # Exact current ae.create ready shape, not an engine constructor or execution.
     check(type(checkpoint) is str and len(checkpoint.encode('utf-8'))<=32768)
     try:
         m=json.loads(checkpoint)
         now=m['created']
         check(positive_time(now))
-        expected=fixture_checkpoint(c.mission_id,now)
+        expected=fixture_checkpoint(c.mission_id,now,policy=pin.metadata_policy if pin is not None else None)
         # Canonical byte equality also rejects duplicates, bool/int substitutions,
         # additional fields, variants and unknown/nonfinite values.
         check(checkpoint==dump(expected))
@@ -144,13 +144,13 @@ def payloads(c,checkpoint,event):
     except (ValueError,TypeError,KeyError,RecursionError,OverflowError):
         check(False)
 
-def association(c,checkpoint,event,a):
+def association(c,checkpoint,event,a,*,pin=None):
     check(type(a) is Association)
-    payloads(c,checkpoint,event)
+    payloads(c,checkpoint,event,pin=pin)
     check(a.mission_id==c.mission_id and type(a.created_seq) is int and a.created_seq==1
           and a.checkpoint_sha256==digest(checkpoint) and a.created_event_sha256==digest(canonical(event))
           and a.mission_file_sha256==c.draft_sha256 and type(a.mission_file_bytes) is int
-          and a.mission_file_bytes==len(DEMO_GOAL.encode('utf-8'))
+          and a.mission_file_bytes==len(fixture_goal(pin.metadata_policy if pin is not None else None).encode('utf-8'))
           and identity(a.directory_identity) and identity(a.file_identity)
           and a.directory_identity!=a.file_identity)
 
@@ -186,7 +186,7 @@ def state(db,pin):
         selected(db,c,pin,current=False)
         if ready:
             check(missions[0][0]==c.mission_id)
-            association(c,missions[0][1],events[0],Association(*ready[0]))
+            association(c,missions[0][1],events[0],Association(*ready[0]),pin=pin)
     return s
 
 def transition(db,pin,component,before,after):

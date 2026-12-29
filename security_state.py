@@ -482,7 +482,9 @@ class FixtureIdentity:
 PROJECT_METADATA_BOUNDS_V1 = 'PROJECT_METADATA_BOUNDS_V1'
 PROJECT_MISSION_HANDOFF_V1 = 'PROJECT_MISSION_HANDOFF_V1'
 PROJECT_MISSION_DEMO_EXECUTION_V1 = 'PROJECT_MISSION_DEMO_EXECUTION_V1'
-_HANDOFF_POLICIES = (PROJECT_MISSION_HANDOFF_V1,PROJECT_MISSION_DEMO_EXECUTION_V1)
+PROJECT_MISSION_LOCAL_TURN_V1 = 'PROJECT_MISSION_LOCAL_TURN_V1'
+_EXECUTION_POLICIES = (PROJECT_MISSION_DEMO_EXECUTION_V1,PROJECT_MISSION_LOCAL_TURN_V1)
+_HANDOFF_POLICIES = (PROJECT_MISSION_HANDOFF_V1,*_EXECUTION_POLICIES)
 _PROJECT_POLICIES = (PROJECT_METADATA_BOUNDS_V1,*_HANDOFF_POLICIES)
 _BOUNDS_TEXT_CAP = 4194304
 _BOUNDS_STREAM_CAP = 4812154
@@ -564,7 +566,7 @@ class FixturePin:
                     if identity.metadata_policy in _HANDOFF_POLICIES:
                         from project_native_transaction_owner import _CLASSIC
                         from project_mission_handoff_schema import empty_ledger
-                        if identity.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1:
+                        if identity.metadata_policy in _EXECUTION_POLICIES:
                             # Only a private POSIX disposable host can select this
                             # policy, never a native or ambient workspace.
                             import stat
@@ -603,7 +605,7 @@ class FixturePin:
     def metadata_stop_observed(self):
         # Optional already-owned in-memory fixture latch, not a new STOP
         # dependency. No marker IO or lock, no reset, never used by ledger.
-        if (self.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
+        if (self.metadata_policy in _EXECUTION_POLICIES
                 and __import__('stop_signal').requested(Path(self.identity.workspace))):
             self._stop_seen=True
         if self._stop_latch is not None and self._stop_latch.is_set():
@@ -710,8 +712,10 @@ def _metadata_parts(db):
         handoff=pin is not None and pin.metadata_policy in _HANDOFF_POLICIES
         if handoff:
             import project_mission_handoff_schema as mh
-        demo=handoff and pin.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
-        if demo:
+        demo=handoff and pin.metadata_policy in _EXECUTION_POLICIES
+        if pin is not None and pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1:
+            import project_mission_local_turn_schema as ex
+        elif demo:
             import project_mission_execution_schema as ex
         stream_cap=_BOUNDS_STREAM_CAP if bounded else _METADATA_STREAM_CAP
         text_cap=_BOUNDS_TEXT_CAP if bounded else _METADATA_TEXT_CAP
@@ -893,7 +897,7 @@ def enable_project_metadata(db, approval, authority):
         pin._enable_spent=True
         try:
             pin.check(db.host_path)
-            demo=pin.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
+            demo=pin.metadata_policy in _EXECUTION_POLICIES
             if demo:
                 from project_mission_execution_schema import bootstrap_check, DDL as execution_ddl
                 bootstrap_check(db)
@@ -989,6 +993,7 @@ class HostConnection(sqlite3.Connection):
             return no
         handoff=self._fixture.metadata_policy in _HANDOFF_POLICIES
         demo=handoff and self._fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
+        local_turn=handoff and self._fixture.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1
         if demo and self._component in ('demo_decision','demo_action','demo_dispatch','demo_failed','demo_close'):
             if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
                 if (self._selected_run is None or not self._handoff_sql or not self._checked
@@ -1005,12 +1010,12 @@ class HostConnection(sqlite3.Connection):
                 return no
             if (action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions'
                     and self._selected_run is not None and self._handoff_sql and self._checked):return ok
-        if demo and self._component=='selected_claim' and action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
-            if not self._handoff_sql or not self._checked or database!='main' or trigger is not None:return no
+        if ((demo and self._component=='selected_claim') or (local_turn and self._component=='local_claim')) and action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
+            if not self._handoff_sql or not self._checked or database!='main' or trigger is not None or (local_turn and self._selected_admission is None):return no
             if action==sqlite3.SQLITE_INSERT:return ok if arg1 in ('grants','execution_activity','agent_events','project_agent_execution_claim') else no
             if action==sqlite3.SQLITE_UPDATE:return ok if arg1=='agent_missions' and arg2=='payload' else no
             return no
-        if demo and self._component=='read' and action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions' and self._checked:return ok
+        if (demo or local_turn) and self._component=='read' and action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions' and self._checked:return ok
         if handoff and action==sqlite3.SQLITE_REINDEX:
             # SQLite emits REINDEX while building this one fixed new index.
             return ok if (self._component=='enable' and self._handoff_sql and self._checked
@@ -1024,7 +1029,7 @@ class HostConnection(sqlite3.Connection):
                 if self._component=='enable':
                     if action in (sqlite3.SQLITE_CREATE_TABLE,sqlite3.SQLITE_CREATE_INDEX):
                         name=arg1 if action==sqlite3.SQLITE_CREATE_TABLE else arg2
-                        return ok if name in (*SCHEMA_MAP,*mh.TABLE_NAMES,*(['project_agent_execution_claim'] if demo else [])) else no
+                        return ok if name in (*SCHEMA_MAP,*mh.TABLE_NAMES,*(['project_agent_execution_claim'] if demo or local_turn else [])) else no
                     return ok if arg1 in (*SCHEMA_MAP,'agent_journal_meta','sqlite_master','sqlite_schema') else no
                 if action!=sqlite3.SQLITE_INSERT:return no
                 allowed={'handoff_claim':(mh.CLAIM_TABLE,),
@@ -1034,7 +1039,7 @@ class HostConnection(sqlite3.Connection):
             if not self._checked or database!='main' or trigger is not None:return no
             from project_scope import SCHEMA_MAP
             if self._component=='metadata':
-                if demo and self._handoff_before is not None and self._handoff_before[2][6]:return no
+                if (demo or local_turn) and self._handoff_before is not None and self._handoff_before[2][6]:return no
                 return ok if arg1 in SCHEMA_MAP else no
             if self._component=='ledger':return ok if arg1 in (*TABLES,'missions') else no
             if self._component=='enable':return ok if arg1 in (*SCHEMA_MAP,'sqlite_master','sqlite_schema') else no
@@ -1158,6 +1163,8 @@ class HostConnection(sqlite3.Connection):
             if _continuation_schema(self):raise deny()
             handoff=pin.metadata_policy in _HANDOFF_POLICIES
             demo=handoff and pin.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
+            local_turn=handoff and pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1
+            claim_only=(demo and self._component=='selected_claim' or local_turn and self._component=='local_claim')
             scoped=demo and self._component in ('demo_decision','demo_action','demo_dispatch','demo_failed','demo_close')
             if handoff:meta,project,state=_metadata_parts(self)
             else:meta=metadata_digest(self)
@@ -1168,10 +1175,13 @@ class HostConnection(sqlite3.Connection):
                 if self._component!='enable':
                     old_meta,old_project,old_state=self._handoff_before
                     if old_meta!=before.metadata_sha256:raise deny()
-                    if not (demo and self._component in ('selected_claim','demo_dispatch','demo_failed','demo_close')) and after.ledger_sha256!=before.ledger_sha256:raise deny()
-                    if demo and self._component in ('selected_claim','demo_dispatch','demo_failed','demo_close') and after.ledger_sha256==before.ledger_sha256:raise deny()
+                    if not (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close')) and after.ledger_sha256!=before.ledger_sha256:raise deny()
+                    if (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close')) and after.ledger_sha256==before.ledger_sha256:raise deny()
                     if self._component!='metadata' and project!=old_project:raise deny()
-                    if demo:
+                    if local_turn:
+                        from project_mission_local_turn_schema import transition
+                        transition(self,pin,self._component,old_state,state)
+                    elif demo:
                         from project_mission_execution_schema import transition
                         transition(self,pin,self._component,old_state,state)
                     else:mh.transition(self,pin,self._component,old_state,state)
@@ -1186,9 +1196,9 @@ class HostConnection(sqlite3.Connection):
                 if after.ledger_sha256!=before.ledger_sha256:raise deny()
             elif self._component=='ledger':
                 if after.metadata_sha256!=before.metadata_sha256:raise deny()
-            elif not (handoff and self._component in ('handoff_claim','handoff_publish') or demo and self._component=='selected_claim' or scoped):raise deny()
+            elif not (handoff and self._component in ('handoff_claim','handoff_publish') or claim_only or scoped):raise deny()
             pin.check(self.host_path)
-            if demo and self._component=='selected_claim':
+            if claim_only:
                 from project_mission_execution import _release_fence
                 _release_fence(self,self._selected_admission)
             if scoped:
@@ -1201,7 +1211,7 @@ class HostConnection(sqlite3.Connection):
             if after!=before:
                 write_anchor(self.host_path,after)
             if handoff and pin.metadata_stop_observed():raise deny()
-            if demo and self._component=='selected_claim':_release_fence(self,self._selected_admission)
+            if claim_only:_release_fence(self,self._selected_admission)
             if scoped:_phase_fence(self,self._selected_run)
             # Never restore the anchor if the following commit or readback
             # fails. A failed publication may already have replaced it.
@@ -1212,7 +1222,7 @@ class HostConnection(sqlite3.Connection):
                 if reader._before!=after:raise deny()
             pin.check(self.host_path)
             if handoff and pin.metadata_stop_observed():raise deny()
-            if demo and self._component=='selected_claim':_release_fence(self,self._selected_admission)
+            if claim_only:_release_fence(self,self._selected_admission)
             if scoped:_phase_fence(self,self._selected_run)
         except BaseException:
             pin.poison()
@@ -1280,8 +1290,8 @@ def handoff_publish(db,claim,checkpoint,event_created,association):
     from autonomous_ready import created_payload, fixture_checkpoint
     # The canonical checkpoint is validated by mh.association below.
     event=(1,claim.mission_id,event_created,'created',
-           created_payload(fixture_checkpoint(claim.mission_id,event_created)))
-    mh.association(claim,checkpoint,event,association)
+           created_payload(fixture_checkpoint(claim.mission_id,event_created,policy=pin.metadata_policy)))
+    mh.association(claim,checkpoint,event,association,pin=pin)
     if pin.metadata_stop_observed():raise deny()
     db._handoff_sql=True
     try:
@@ -1296,8 +1306,10 @@ def selected_claim(db,admission):
     from project_mission_execution import _writer_admission, _finish_admission
     from project_mission_execution_schema import ExecutionClaim
     import project_mission_handoff_schema as mh
-    pin=_handoff_writer(db,'selected_claim')
-    if pin.metadata_policy!=PROJECT_MISSION_DEMO_EXECUTION_V1:raise deny()
+    pin=getattr(db,'_fixture',None)
+    if type(pin) is not FixturePin or pin.metadata_policy not in _EXECUTION_POLICIES:raise deny()
+    component='local_claim' if pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1 else 'selected_claim'
+    pin=_handoff_writer(db,component)
     claim,association,consent_id,consent_digest=_writer_admission(db,admission)
     db._selected_admission=admission
     import autonomous_engine as ae
@@ -1337,6 +1349,7 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_opera
                 or (fixture.mode==1 and component!='enable')
                 or (fixture.mode==2 and component not in (('metadata','handoff_claim','handoff_publish','selected_claim','demo_decision','demo_action','demo_dispatch','demo_failed','demo_close')
                      if fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1 else
+                     ('metadata','handoff_claim','handoff_publish','local_claim') if fixture.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1 else
                      ('metadata','handoff_claim','handoff_publish') if fixture.metadata_policy==PROJECT_MISSION_HANDOFF_V1 else ('ledger','metadata')))):raise deny()
         fixture.check(path)
         if fixture.metadata_policy in _HANDOFF_POLICIES and fixture.metadata_stop_observed():raise deny()
@@ -1353,7 +1366,7 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_opera
         # Validate before any DDL, using the same serialized snapshot.
         if _operator_existing is None:db.execute('BEGIN IMMEDIATE')
         else:db.begin_operator_admission(existing=_operator_existing)
-        if (fixture is not None and fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
+        if (fixture is not None and fixture.metadata_policy in _EXECUTION_POLICIES
                 and fixture.mode==2 and db._handoff_before[2][6] and not phase):
             db.rollback();raise deny()
         db.rollback()

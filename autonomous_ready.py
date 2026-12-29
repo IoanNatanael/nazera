@@ -7,6 +7,10 @@ import json
 
 SCHEMA=1
 DEMO_GOAL='DEMO offline: calculează densitatea ISA la 0, 1000 și 2000 m; demonstrează recuperarea după o operație numerică invalidă. Nu sunt date măsurate.'
+LOCAL_TURN_POLICY='PROJECT_MISSION_LOCAL_TURN_V1'
+LOCAL_TURN_GOAL='Synthetic arithmetic: calculate 2+2, unit 1.'
+LOCAL_TURN_LIMITS=(4,1,0,1,600)
+LOCAL_TURN_MODEL='fixture-inert'
 LIMITS={'steps':(4,40,16),'local':(0,40,16),'cloud':(0,30,0),'tool':(1,24,10),'seconds':(60,7200,1800)}
 def dump(obj):
     return json.dumps(obj,ensure_ascii=False,allow_nan=False,sort_keys=True)
@@ -29,6 +33,17 @@ def created_payload(m):
 def demo_limits():
     return {'steps':4,'local':0,'cloud':0,'tool':3,'seconds':180}
 
-def fixture_checkpoint(mid,now):
+def fixture_goal(policy=None):
+    return LOCAL_TURN_GOAL if policy==LOCAL_TURN_POLICY else DEMO_GOAL
+
+def fixture_limits(policy=None):
+    return LOCAL_TURN_LIMITS if policy==LOCAL_TURN_POLICY else (4,0,0,3,180)
+
+def local_turn_checkpoint(mid,now):
+    return checkpoint(mid,now,LOCAL_TURN_GOAL,'live','local',LOCAL_TURN_MODEL,[],False,False,
+                      False,False,[],dict(zip(('steps','local','cloud','tool','seconds'),LOCAL_TURN_LIMITS)))
+
+def fixture_checkpoint(mid,now,*,policy=None):
+    if policy==LOCAL_TURN_POLICY:return local_turn_checkpoint(mid,now)
     return checkpoint(mid,now,DEMO_GOAL,'demo','local','fixture-inert',[],False,False,
                       False,False,[],demo_limits())

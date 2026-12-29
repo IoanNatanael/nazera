@@ -28,6 +28,28 @@ class Approval:
     limits: tuple=(4,0,0,3,180)
 
 @dataclass(frozen=True,slots=True)
+class LocalTurnApproval:
+    binding: hand._LocalBinding
+    claim: mh.Claim
+    association: mh.Association
+    permit: hand.ReadPermit
+    consent_id: str
+    session: hand.Session
+    expires_ns: int
+    limits: tuple=(4,1,0,1,600)
+    route: str='local'
+    model: str='fixture-inert'
+    recipe: str='LOCAL_TURN_RECIPE_V1'
+    # Independent current ready anchor, not a caller-derived start request.
+    ready_pair: host.SnapshotPair|None=None
+    anchor_sha256: str=''
+
+@dataclass(frozen=True,slots=True)
+class LocalTurnSpent:
+    approval: LocalTurnApproval
+    disposition: str='SPENT'
+
+@dataclass(frozen=True,slots=True)
 class Spent:
     approval: Approval
     disposition: str='SPENT'
@@ -50,6 +72,11 @@ class Binding:
     approval: Approval
 
 @dataclass(frozen=True,slots=True)
+class LocalTurnBinding:
+    owner: Owner
+    approval: LocalTurnApproval
+
+@dataclass(frozen=True,slots=True)
 class _Admission:
     binding: Binding
     receipt: Spent
@@ -69,21 +96,31 @@ UNCERTAIN=Receipt('HOLD','UNCERTAIN')
 def _deny():hand._deny()
 
 def _current(b,*,bound=True):
-    if type(b) is not Binding or not isinstance(b.owner,Owner) or type(b.approval) is not Approval:_deny()
+    local=type(b) is LocalTurnBinding
+    if type(b) not in (Binding,LocalTurnBinding) or not isinstance(b.owner,Owner) or type(b.approval) is not (LocalTurnApproval if local else Approval):_deny()
     a=b.approval; p=a.permit; h=a.binding
-    if (type(h) is not hand._DemoBinding or type(p) is not hand.ReadPermit
+    if local and (a.route!='local' or a.model!='fixture-inert' or a.recipe!='LOCAL_TURN_RECIPE_V1'
+                  or type(a.route) is not str or type(a.model) is not str or type(a.recipe) is not str
+                  or type(a.ready_pair) is not host.SnapshotPair or not mh.hexvalue(a.ready_pair.ledger_sha256,64)
+                  or not mh.hexvalue(a.ready_pair.metadata_sha256,64) or not mh.hexvalue(a.anchor_sha256,64)):_deny()
+    if (type(h) is not (hand._LocalBinding if local else hand._DemoBinding) or type(p) is not hand.ReadPermit
             or type(a.claim) is not mh.Claim or type(a.association) is not mh.Association
             or p.claim!=a.claim or a.association.mission_id!=a.claim.mission_id
             or not mh.hexvalue(a.consent_id,32) or a.consent_id in (a.claim.approval_id,a.claim.mission_id)
-            or type(a.limits) is not tuple or a.limits!=(4,0,0,3,180)
+            or type(a.limits) is not tuple or a.limits!=((4,1,0,1,600) if local else (4,0,0,3,180))
             or any(type(x) is not int for x in a.limits)
             or type(a.expires_ns) is not int or not time.monotonic_ns()<a.expires_ns<=time.monotonic_ns()+300_000_000_000):_deny()
     server=h.goal.approval.server
     if (bound and (b.owner._binding is not b or getattr(server,_ATTR,None) is not b)):_deny()
     if b.owner.approved_execution() is not a:_deny()
     observed=b.owner.observe_execution()
-    if (type(observed) is not Approval or observed is a or observed!=a
+    if (type(observed) is not type(a) or observed is a or observed!=a
             or observed.binding is not h or observed.permit is not p):_deny()
+    if h.approval is None or a.claim.mission_id!=h.approval.mission_id or a.claim.approval_id!=h.approval.approval_id:_deny()
+    if local:
+        sel=h.goal.approval.selection
+        if (a.claim.project_id,a.claim.conversation_id,a.claim.saved_revision,a.claim.draft_sha256,a.claim.owner_generation)!=(
+                sel.project_id,sel.conversation_id,sel.revision,sel.draft_sha256,h.goal.approval.generation):_deny()
     store=hand._common(h)
     # Exact approved preparation claim and independent read permit; no new
     # selection inferred from a supplied path/MID or generic ready status.
@@ -92,13 +129,20 @@ def _current(b,*,bound=True):
             or hand._read_permit(h,p,a.claim.mission_id) is not store):_deny()
     hand._session(h.owner,a.session)
     pin=store._lease.integrity
-    if (pin.metadata_policy!=host.PROJECT_MISSION_DEMO_EXECUTION_V1 or
+    if (pin.metadata_policy!=(host.PROJECT_MISSION_LOCAL_TURN_V1 if local else host.PROJECT_MISSION_DEMO_EXECUTION_V1) or
             pin.metadata_stop_observed() or a.consent_id==pin._handoff_source):_deny()
     return store
 
 def bind(owner,approval):
     if not isinstance(owner,Owner) or type(approval) is not Approval or type(approval.binding) is not hand._DemoBinding:_deny()
-    b=Binding(owner,approval)
+    return _bind_claim(owner,approval,Binding)
+
+def bind_local_turn(owner,approval):
+    if not isinstance(owner,Owner) or type(approval) is not LocalTurnApproval or type(approval.binding) is not hand._LocalBinding:_deny()
+    return _bind_claim(owner,approval,LocalTurnBinding)
+
+def _bind_claim(owner,approval,cls):
+    b=cls(owner,approval)
     server=approval.binding.goal.approval.server
     with _LOCK:
         if owner._binding is not None or hasattr(server,_ATTR):_deny()
@@ -110,12 +154,18 @@ def bind(owner,approval):
 def _file(b,store):
     a=b.approval
     with hand._directory(store,a.permit,a.claim.mission_id,create=False) as (folder,fd,_,st):
-        hand._file(folder,fd,st,a.claim,a.association)
+        hand._file(folder,fd,st,a.claim,a.association,pin=store._lease.integrity)
         if (folder/'steps').exists() or (folder/'steps').is_symlink():_deny()
 
 def _selected(b,store,db,*,claimed):
     a=b.approval; pin=store._lease.integrity
-    state=schema.state(db,pin)
+    if type(b) is LocalTurnBinding:
+        import project_mission_local_turn_schema as local_schema
+        state=local_schema.state(db,pin)
+        if not claimed:
+            import hashlib
+            if db._before!=a.ready_pair or hashlib.sha256(host._anchor_bytes(store._lease.db)).hexdigest()!=a.anchor_sha256:_deny()
+    else:state=schema.state(db,pin)
     if state[1]!=(a.claim.row(),) or state[4]!=(a.association.row(),) or bool(state[6])!=claimed:_deny()
     hand._selected(store,a.binding.goal.approval.selection,a.claim.root_identity,a.claim.root_binding_sha256,current=True)
     _file(b,store)
@@ -123,17 +173,23 @@ def _selected(b,store,db,*,claimed):
 
 def _digest(a):
     # No raw token or draft text; original claim binds generation/root/pin.
-    return mh.digest(mh.canonical([a.consent_id,a.claim.row(),a.association.row(),
-             a.expires_ns,a.limits,a.permit.parent_identity,a.permit.workspace_exclusion.object_identity]))
+    fields=[a.consent_id,a.claim.row(),a.association.row(),
+             a.expires_ns,a.limits,a.permit.parent_identity,a.permit.workspace_exclusion.object_identity]
+    if type(a) is LocalTurnApproval:
+        fields.extend([host.PROJECT_MISSION_LOCAL_TURN_V1,a.recipe,a.route,a.model,
+                       a.ready_pair.ledger_sha256,a.ready_pair.metadata_sha256,a.anchor_sha256,
+                       mh.digest(a.session.token),a.permit.expires_ns])
+    return mh.digest(mh.canonical(fields))
 
 def _writer_admission(db,admission):
     if type(admission) is not _Admission:_deny()
     b=admission.binding; a=b.approval; store=_current(b)
     if (b.owner._active is not admission or b.owner._entered or
-            type(admission.receipt) is not Spent or admission.receipt.approval is not a
+            type(admission.receipt) is not (LocalTurnSpent if type(b) is LocalTurnBinding else Spent) or admission.receipt.approval is not a
             or admission.receipt.disposition!='SPENT' or store._conn is not db
             or db._fixture is not store._lease.integrity or db._before!=admission.before
-            or db._anchor_before!=admission.anchor):_deny()
+            or db._anchor_before!=admission.anchor
+            or db._component!=('local_claim' if type(b) is LocalTurnBinding else 'selected_claim')):_deny()
     b.owner._entered=True
     _selected(b,store,db,claimed=False)
     return a.claim,a.association,a.consent_id,_digest(a)
@@ -150,9 +206,17 @@ def _finish_admission(db,admission):
     if state[6][0][1]!=b.approval.consent_id or state[6][0][4]!=_digest(b.approval):_deny()
 
 def claim_selected(binding,approval):
+    if type(binding) is not Binding:return HOLD
+    return _claim_selected(binding,approval)
+
+def claim_local_turn(binding,approval):
+    if type(binding) is not LocalTurnBinding:return HOLD
+    return _claim_selected(binding,approval)
+
+def _claim_selected(binding,approval):
     attempted=False
     try:
-        if type(binding) is not Binding or binding.approval is not approval:return HOLD
+        if type(binding) not in (Binding,LocalTurnBinding) or binding.approval is not approval:return HOLD
         b=binding; a=approval;store=_current(b);pin=store._lease.integrity
         with store._transaction():
             db=store._conn
@@ -166,11 +230,11 @@ def claim_selected(binding,approval):
                 if _current(b) is not store:_deny()
                 _SPENT.add(pin);attempted=True
                 spent=b.owner.consume_execution(a)
-                if type(spent) is not Spent or spent.approval is not a or spent.disposition!='SPENT':_deny()
+                if type(spent) is not (LocalTurnSpent if type(b) is LocalTurnBinding else Spent) or spent.approval is not a or spent.disposition!='SPENT':_deny()
                 admission=_Admission(b,spent,before,raw)
                 b.owner._active=admission
             try:
-                with hand._writer(store,'selected_claim') as db:
+                with hand._writer(store,'local_claim' if type(b) is LocalTurnBinding else 'selected_claim') as db:
                     ex=host.selected_claim(db,admission)
                     db.commit()
                 with store._transaction():
@@ -186,6 +250,21 @@ def claim_selected(binding,approval):
             finally:b.owner._active=None
     except Exception:
         return UNCERTAIN if attempted else HOLD
+
+def _local_claim_grant(db,m,pin):
+    # Only the actual host's admitted joined claim may choose the narrow grant.
+    from security_control import MissionGrant
+    from autonomous_ready import local_turn_checkpoint, dump
+    admission=db._selected_admission
+    if (type(admission) is not _Admission or type(admission.binding) is not LocalTurnBinding
+            or db._fixture is not pin or db._component!='local_claim' or not db._handoff_sql or not db._checked
+            or m['id']!=admission.binding.approval.claim.mission_id):_deny()
+    _release_fence(db,admission)
+    expected=local_turn_checkpoint(m['id'],m['created'])
+    expected['deadline']=m['deadline']
+    if dump(m)!=dump(expected) or not mh.positive_time(m['deadline']):_deny()
+    return MissionGrant(m['id'],frozenset(('director','calculate')),frozenset(('local',)),
+                        2,1,32768,600,m['deadline'],frozenset())
 
 # Gate B1 only: separate consent for one real first calculator attempt. The
 # claim-only API above never constructs a run capability.

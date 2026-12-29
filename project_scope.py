@@ -448,13 +448,21 @@ class Store:
         require(expected<MAX_REVISION,"LIMIT")
         return self._view(summary)
 
-    def save_draft(self,project_id,conversation_id,expected_revision,text):
+    def save_draft(self,project_id,conversation_id,expected_revision,text,*,_pump_input=None):
         p,cid=_id(project_id),_id(conversation_id)
         revision=_revision(expected_revision)
         n=_text(text)
-        with self._transaction(write=True):
+        if _pump_input is not None:
+            from project_native_transaction_owner import ProtectedFixtureStore
+            import project_pump_input as pump_input
+            require(type(self) is ProtectedFixtureStore,"HOLD_DENIED")
+            pump_input._writer_entry(self,_pump_input,p,cid,revision,text)
+        transaction=self._transaction(write=True) if _pump_input is None else self._transaction(write=True,_pump_input=_pump_input)
+        with transaction:
             old=self._cas(p,cid,revision)
+            if _pump_input is not None:pump_input._old_draft(self,_pump_input,old)
             require(self._usage(p)-len(old.draft.encode("utf-8"))+n<=MAX_PROJECT_TEXT,"LIMIT")
+            if _pump_input is not None:pump_input._before_dml(self,_pump_input)
             cursor=self._conn.execute("UPDATE conversations SET draft=?,revision=revision+1 WHERE project_id=? AND id=? AND revision=?",(text,p,cid,revision))
             require(cursor.rowcount==1,"CONFLICT")
             return ConversationView(cid,p,old.name,revision+1,text)

@@ -1,8 +1,7 @@
-"""Private input-only PUMP validation and selected read; CAS withheld.
+"""Private input-only PUMP read and exact independently approved CAS.
 
-The existing writer compares only revision. The metadata host authorizer
-allows a same-revision draft UPDATE; no checked in-transaction digest fence
-is exposed. Do not convert a read proof or an approval into a write here.
+Only the original protected Store writer is used, with same-transaction
+old digest proof and a typed precommit fence. No general write capability.
 """
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -32,6 +31,7 @@ HOLD_CAS="HOLD_ATOMIC_DRAFT_CAS_UNAVAILABLE"
 _LOCK=threading.RLock()
 _BOUND=weakref.WeakKeyDictionary()
 _PINS=weakref.WeakSet()
+_UNBOUND_WRITES=weakref.WeakKeyDictionary()
 _BLOCKED=weakref.WeakSet()
 _CONFLICTS=("_adaptive_budget_preview_fixture","_project_goal_preflight_fixture",
     "_project_context_preview_fixture","_project_mission_handoff_fixture",
@@ -106,6 +106,11 @@ class InputSaveOwner(ABC):
     @abstractmethod
     def observe_save(self):pass
 
+class WriteOwner(InputSaveOwner):
+    """Separately observed one-use save consent; old readers cannot consume."""
+    @abstractmethod
+    def consume_save(self,approval):pass
+
 class InputReadOwner(ABC):
     @abstractmethod
     def approved_read(self):pass
@@ -143,7 +148,7 @@ class ReadPermit:
 
 @dataclass(frozen=True,slots=True)
 class SaveApproval:
-    # Typed future approval only. No issuance, consume port, or write authority.
+    # Old positional approvals remain inert without the new exact evidence.
     binding:Binding=field(repr=False)
     consent_id:str=field(repr=False)
     read_permit:ReadPermit=field(repr=False)
@@ -152,6 +157,14 @@ class SaveApproval:
     goal_sha256:str
     body_sha256:str
     expires_ns:int
+    anchor_sha256:str|None=None
+    pair:host.SnapshotPair|None=None
+    new_read_permit:ReadPermit|None=field(default=None,repr=False)
+
+@dataclass(frozen=True,slots=True)
+class SaveSpent:
+    approval:SaveApproval=field(repr=False)
+    disposition:str
 
 @dataclass(frozen=True,slots=True)
 class InputRead:
@@ -219,7 +232,8 @@ def _bind_fixture(owner,approval):
     if type(approval) is not SlotApproval or not isinstance(owner,InputSlotOwner):_deny()
     s=approval.server
     with _LOCK:
-        if hand.pump_input_isolated(s) or s in _BOUND or approval.read.pin in _PINS:_deny()
+        if (hand.pump_input_isolated(s) or s in _BOUND or approval.read.pin in _PINS
+                or _UNBOUND_WRITES.get(approval.read.pin)):_deny()
         # A failed bind is sticky as well. Never reconstruct a lost input slot.
         b=Binding(approval,owner)
         setattr(s,ATTR,b);setattr(s,READ_ATTR,b)
@@ -278,25 +292,211 @@ def read_slot(b,owner,permit,p,c):
         return proof
     except Exception:return None
 
-def save_input(b,owner,approval,read_owner,p,c,raw):
-    """No CAS attempted. Until the same-transaction old-digest fence exists,
-    even an exact current independently observed approval is not consumed."""
+@dataclass(frozen=True,slots=True)
+class InputSaved:
+    revision:int
+    draft_sha256:str
+    status:str="INPUT_SAVED"
+    operational_authority:bool=False
+
+UNCERTAIN="UNCERTAIN"
+CONFLICT="CONFLICT"
+_ATTEMPTED=weakref.WeakSet()
+_ACTIVE=weakref.WeakKeyDictionary()
+
+@dataclass(slots=True)
+class _Write:
+    binding:Binding
+    owner:WriteOwner
+    approval:SaveApproval
+    reader:InputReadOwner
+    new_reader:InputReadOwner
+    request:InputRequest
+    store:ProtectedFixtureStore
+    thread:int
+    consumed:bool=False
+    entered:bool=False
+    db:object=None
+    before:tuple|None=None
+    old:ConversationView|None=None
+    writing:bool=False
+    after:host.SnapshotPair|None=None
+
+def _save_observed(w):
+    b=w.binding;a=b.approval;s=w.approval;r=w.request;o=w.owner;n=s.new_read_permit
+    if (not isinstance(o,WriteOwner) or isinstance(o,(hand.Owner,goal.GoalFixtureOwner,host.PumpBootstrapOwner,host.PumpEnableOwner))
+            or o is b.owner or o is w.reader or o is w.new_reader or o is a.read.pin._pump_owner
+            or w.reader is w.new_reader or type(s) is not SaveApproval or s.binding is not b
+            or type(s.expected_revision) is not int or not mh.hexvalue(s.consent_id,32) or not _expiry(s.expires_ns)
+            or s.expires_ns>a.expires_ns or type(s.read_permit) is not ReadPermit or s.read_permit.binding is not b
+            or (s.expected_revision,s.old_sha256)!=(s.read_permit.expected_revision,s.read_permit.old_sha256)
+            or (s.expected_revision,s.goal_sha256,s.body_sha256)!=(r.expected_revision,r.goal_sha256,r.body_sha256)
+            or not mh.hexvalue(s.anchor_sha256,64) or type(s.pair) is not host.SnapshotPair
+            or not all(mh.hexvalue(x,64) for x in (s.pair.ledger_sha256,s.pair.metadata_sha256))
+            or type(n) is not ReadPermit or n.binding is not b or n is s.read_permit
+            or n.read_id in (s.read_permit.read_id,s.consent_id) or s.read_permit.read_id==s.consent_id
+            or n.expected_revision!=s.expected_revision+1 or n.old_sha256!=s.goal_sha256
+            or o.approved_save() is not s):_deny()
+    seen=o.observe_save()
+    if (type(seen) is not SaveApproval or seen is s or seen!=s or seen.binding is not b
+            or seen.read_permit is not s.read_permit or seen.new_read_permit is not n
+            or o.approved_save() is not s):_deny()
+    _permit(b,w.reader,s.read_permit);_permit(b,w.new_reader,n)
+    if _current(b) is not w.store:_deny()
+
+def _anchor_current(w):
+    raw=host._anchor_bytes(w.store._lease.db)
+    return type(raw) is bytes and _sha(raw)==w.approval.anchor_sha256 and host._decode_anchor(raw)==w.approval.pair
+
+def _live(store,w):
+    if (type(w) is not _Write or type(store) is not ProtectedFixtureStore or w.store is not store
+            or w.thread!=threading.get_ident() or not w.consumed):_deny()
+    pin=store._lease.integrity
+    with _LOCK:
+        if pin not in _PINS or pin not in _ATTEMPTED or _ACTIVE.get(pin) is not w:_deny()
+    if _shape(w.binding,registered=True).read.pin is not pin:_deny()
+    # Typed independent metadata-only observations; no module lock held, no
+    # nested protected transaction. Caller-owned ports must not open SQL here.
+    _save_observed(w)
+    if not _anchor_current(w):raise ScopeError("CONFLICT")
+
+def _writer_entry(store,w,p,c,rev,text):
+    _live(store,w)
+    a=w.binding.approval;r=w.request
+    if (w.entered or w.db is not None or (p,c,rev,text)!=(a.project_id,a.conversation_id,r.expected_revision,r.goal)
+            or mh.digest(text)!=r.goal_sha256):_deny()
+
+def _transaction_gate(store,w,write,init):
+    pin=store._lease.integrity
+    with _LOCK:
+        registered=pin in _PINS
+        if not registered:
+            if w is not None:_deny()
+            # Denial-only bookkeeping: no input pin may be registered while
+            # any existing protected Store writer on that pin is in flight.
+            token=object();_UNBOUND_WRITES.setdefault(pin,set()).add(token)
+            return token
+    if not write or init or w is None:_deny()
+    _live(store,w)
+    if w.entered or w.db is not None:_deny()
+    return None
+
+def _release_unbound(store,token):
+    if token is None:return
+    pin=store._lease.integrity
+    with _LOCK:
+        tokens=_UNBOUND_WRITES.get(pin)
+        if tokens is not None:
+            tokens.discard(token)
+            if not tokens:_UNBOUND_WRITES.pop(pin,None)
+
+def _inside(store,w,db):
+    _live(store,w)
+    if (type(db) is not host.HostConnection or db is not store._conn or db is not w.db
+            or db._fixture is not store._lease.integrity or db._component!="metadata"
+            or not db.in_transaction or not db._checked or db._before!=w.approval.pair
+            or _sha(db._anchor_before)!=w.approval.anchor_sha256):_deny()
+
+def _enter_transaction(store,w,db):
+    if w.entered or w.db is not None:_deny()
+    w.entered=True;w.db=db
+    _inside(store,w,db)
+
+def _rows(db,p,c):
+    # Read-only exact scoped parity, bounded by the existing checked metadata
+    # catalogue and caps; never export peer/history content.
+    projects=tuple(db.execute("SELECT * FROM projects ORDER BY id"))
+    peers=tuple(db.execute("SELECT * FROM conversations WHERE NOT (project_id=? AND id=?) ORDER BY project_id,id",(p,c)))
+    messages=tuple(db.execute("SELECT * FROM conversation_messages ORDER BY project_id,conversation_id,seq"))
+    selected=tuple(db.execute("SELECT * FROM conversations WHERE project_id=? AND id=?",(p,c)))
+    if len(selected)!=1:_deny()
+    state=pump.state(db,db._fixture)
+    if any(state[1:]):_deny()
+    return projects,peers,messages,selected[0],state
+
+def _old_draft(store,w,old):
+    db=store._conn;_inside(store,w,db)
+    a=w.binding.approval;s=w.approval
+    if (w.old is not None or w.writing or type(old) is not ConversationView
+            or (old.project_id,old.id,old.revision)!=(a.project_id,a.conversation_id,s.expected_revision)
+            or mh.digest(old.draft)!=s.old_sha256):raise ScopeError("CONFLICT")
+    if not (old.draft=="" and old.revision==0):
+        if pump.canonical_goal(pump.parse_goal(old.draft))!=old.draft:raise ScopeError("CONFLICT")
+    rows=_rows(db,a.project_id,a.conversation_id)
+    if (rows[3][0],rows[3][1],rows[3][2],rows[3][4],rows[3][5])!=(old.id,old.project_id,old.name,old.revision,old.draft):raise ScopeError("CONFLICT")
+    if host.ledger_v1(db)!=s.pair.ledger_sha256:_deny()
+    w.old=old;w.before=rows
+
+def _before_dml(store,w):
+    db=store._conn;_inside(store,w,db)
+    a=w.binding.approval
+    if w.old is None or w.before is None or w.writing or _rows(db,a.project_id,a.conversation_id)!=w.before:_deny()
+    w.writing=True
+
+def _before_commit(store,w,db):
+    _inside(store,w,db)
+    a=w.binding.approval;s=w.approval
+    if not w.writing or w.before is None or w.old is None or w.after is not None:_deny()
+    now=_rows(db,a.project_id,a.conversation_id);old=w.before
+    expected=(*old[3][:4],s.expected_revision+1,w.request.goal)
+    if (now[:3]!=old[:3] or now[4]!=old[4] or now[3]!=expected
+            or mh.digest(now[3][5])!=s.goal_sha256 or host.ledger_v1(db)!=s.pair.ledger_sha256):_deny()
+    w.after=host.SnapshotPair(s.pair.ledger_sha256,host.metadata_digest(db))
+    # No owner callback after final row/digest check. The typed observations
+    # above are in the same writer; final metadata-only STOP/anchor/expiry
+    # fence, then existing HostConnection.commit with its own checks.
+    if (_shape(w.binding,registered=True) is not a or not _anchor_current(w)
+            or not all(_expiry(x) for x in (s.expires_ns,s.read_permit.expires_ns,s.new_read_permit.expires_ns))
+            or authority._STOP.is_set() or a.read.pin.metadata_stop_observed()):_deny()
+
+def _leave_transaction(store,w):
+    # Finally must never raise or retain a live connection pointer.
+    if type(w) is _Write and w.store is store:w.db=None
+
+def save_input(b,owner,approval,read_owner,p,c,raw,*,new_read_owner=None):
+    """Single exact protected CAS; independent new permit, never stale read proof."""
+    w=None;pin=None;attempt=False
     try:
         request=parse_body(raw);a=_selected(b,p,c);_shape(b,registered=True)
-        if (not isinstance(owner,InputSaveOwner) or isinstance(owner,(hand.Owner,goal.GoalFixtureOwner,host.PumpBootstrapOwner,host.PumpEnableOwner))
-                or owner is b.owner or owner is read_owner
-                or owner is a.read.pin._pump_owner or type(approval) is not SaveApproval or approval.binding is not b
-                or type(approval.expected_revision) is not int
-                or not mh.hexvalue(approval.consent_id,32) or not _expiry(approval.expires_ns)
-                or approval.expires_ns>a.expires_ns
-                or type(approval.read_permit) is not ReadPermit or approval.read_permit.binding is not b
-                or (approval.expected_revision,approval.old_sha256)!=(approval.read_permit.expected_revision,approval.read_permit.old_sha256)
-                or (approval.expected_revision,approval.goal_sha256,approval.body_sha256)!=(request.expected_revision,request.goal_sha256,request.body_sha256)
-                or owner.approved_save() is not approval):
-            return HOLD
-        seen=owner.observe_save()
-        if type(seen) is not SaveApproval or seen is approval or seen!=approval or seen.binding is not b or seen.read_permit is not approval.read_permit:return HOLD
+        if not isinstance(owner,WriteOwner):return HOLD
+        pin=a.read.pin
+        with _LOCK:
+            if pin in _ATTEMPTED:return HOLD
+        store=_current(b)
+        w=_Write(b,owner,approval,read_owner,new_read_owner,request,store,threading.get_ident())
+        _save_observed(w)
+        if not _anchor_current(w):return CONFLICT
         proof=read_slot(b,read_owner,approval.read_permit,p,c)
-        if type(proof) is not InputRead or (proof.revision,proof.draft_sha256)!=(approval.expected_revision,approval.old_sha256):return HOLD
-        return HOLD_CAS
-    except Exception:return HOLD
+        if type(proof) is not InputRead or (proof.revision,proof.draft_sha256)!=(approval.expected_revision,approval.old_sha256):return CONFLICT
+        _save_observed(w)
+        if not _anchor_current(w):return CONFLICT
+        with _LOCK:
+            if pin in _ATTEMPTED or pin in _ACTIVE:return HOLD
+            _ATTEMPTED.add(pin);_ACTIVE[pin]=w;attempt=True
+        spent=owner.consume_save(approval)
+        if type(spent) is not SaveSpent or spent.approval is not approval or spent.disposition!="SPENT":
+            pin.poison();return UNCERTAIN
+        w.consumed=True
+        _live(store,w)
+        result=store.save_draft(p,c,request.expected_revision,request.goal,_pump_input=w)
+        if (type(result) is not ConversationView or (result.project_id,result.id,result.revision,result.draft)!=(p,c,request.expected_revision+1,request.goal)
+                or not w.writing or type(w.after) is not host.SnapshotPair or w.db is not None):_deny()
+        _save_observed(w)
+        new=read_slot(b,new_read_owner,approval.new_read_permit,p,c)
+        if (type(new) is not InputRead or (new.revision,new.parameters,new.draft_sha256)!=(request.expected_revision+1,request.parameters,request.goal_sha256)
+                or host._decode_anchor(host._anchor_bytes(store._lease.db))!=w.after):_deny()
+        _save_observed(w)
+        if host._decode_anchor(host._anchor_bytes(store._lease.db))!=w.after or authority._STOP.is_set():_deny()
+        return InputSaved(new.revision,new.draft_sha256)
+    except Exception as exc:
+        if attempt:
+            if not w.consumed or w.writing or pin._failed:
+                pin.poison();return UNCERTAIN
+            # Definite pre-DML rejection; consumed approval stays spent.
+            return CONFLICT if isinstance(exc,ScopeError) and exc.code=="CONFLICT" else HOLD
+        return HOLD
+    finally:
+        if attempt:
+            with _LOCK:
+                if _ACTIVE.get(pin) is w:del _ACTIVE[pin]
+            w.db=None

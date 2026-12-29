@@ -311,10 +311,17 @@ class _FixtureStore(Store):
         raise ScopeError("HOLD_DENIED" if lease.integrity.metadata_stop_observed() else "LIMIT") from None
 
     @contextmanager
-    def _transaction(self, write=False, init=False):
-        require(self._busy.acquire(False), "HOLD_DENIED")
+    def _transaction(self, write=False, init=False, *, _pump_input=None):
         lease = self._lease
+        # Exact input pin classification survives marker loss and another Store
+        # instance on the same pin. No generic metadata writer in this lane.
+        require(self._busy.acquire(False), "HOLD_DENIED")
+        unbound=None
         try:
+            if _pump_input is not None or (write and lease.integrity is not None
+                    and lease.integrity.metadata_policy==host.PROJECT_MISSION_PUMP_DEMAND_V1):
+                import project_pump_input as pump_input
+                unbound=pump_input._transaction_gate(self,_pump_input,write,init)
             lease.check()
             bounded=lease.integrity is not None and lease.integrity.metadata_policy in host._PROJECT_POLICIES
             if bounded:
@@ -340,7 +347,9 @@ class _FixtureStore(Store):
                 before,raw=db._before,db._anchor_before
                 try:
                     require(db.execute("PRAGMA foreign_keys").fetchone() == (1,), "HOLD_DENIED")
-                    yield self._schema(empty_ok=init)
+                    schema=self._schema(empty_ok=init)
+                    if _pump_input is not None:pump_input._enter_transaction(self,_pump_input,db)
+                    yield schema
                     self._schema()
                     # Metadata has no authority to alter the protected ledger.
                     if lease.integrity is None:
@@ -359,6 +368,7 @@ class _FixtureStore(Store):
                             raise
                         require(not lease.integrity.metadata_stop_observed(),"HOLD_DENIED")
                     try:
+                        if _pump_input is not None:pump_input._before_commit(self,_pump_input,db)
                         db.commit()
                         lease.check()
                     except BaseException:
@@ -390,6 +400,8 @@ class _FixtureStore(Store):
         except Exception:
             raise ScopeError("STORE_ERROR") from None
         finally:
+            if _pump_input is not None:pump_input._leave_transaction(self,_pump_input)
+            if unbound is not None:pump_input._release_unbound(self,unbound)
             self._conn = None
             self._busy.release()
 

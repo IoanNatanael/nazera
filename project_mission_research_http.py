@@ -28,7 +28,7 @@ PINS=MappingProxyType({
     'verification.json':(1515,'28663df32e2114abc89b787b67f4e1e4a01b15111d8d70cff2f0b878d5331ad8'),
     'fixture-response.json':(599,'3eade0e0637a899de7aed0cffbcff14488c7570b6c3f4e2264de30383076bf8b')})
 # Only the original read/draft/handoff pointers are permitted beside this bridge.
-_CONFLICTS=('_adaptive_budget_preview_fixture',
+_CONFLICTS=('_project_mission_pump_http_fixture','_project_mission_pump_http_read_permit','_adaptive_budget_preview_fixture',
     '_project_mission_execution_http_fixture','_project_mission_execution_http_read_permit',
     '_project_mission_software_http_fixture','_project_mission_software_http_read_permit',
     '_project_mission_handoff_read_permit','_project_create_conversation_fixture',
@@ -36,7 +36,7 @@ _CONFLICTS=('_adaptive_budget_preview_fixture',
     '_project_goal_preflight_fixture')
 
 def _mixed(server):
-    return any(hasattr(server,k) for k in _CONFLICTS)
+    return hand.pump_isolated(server) or any(hasattr(server,k) for k in _CONFLICTS)
 
 @dataclass(frozen=True,slots=True,weakref_slot=True)
 class Binding:

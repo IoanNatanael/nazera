@@ -30,7 +30,7 @@ _CONFLICTS=('_adaptive_budget_preview_fixture','_project_mission_research_http_f
     '_project_goal_preflight_fixture')
 
 def _mixed(server):
-    return any(hasattr(server,k) for k in _CONFLICTS)
+    return hand.research_isolated(server) or any(hasattr(server,k) for k in _CONFLICTS)
 
 @dataclass(frozen=True,slots=True,weakref_slot=True)
 class Binding:
@@ -283,3 +283,64 @@ def release(c,data,proof,current):
     except Exception:return False
 
 
+
+
+def presentation(server,session,current):
+    """Private non-content marker. No historical read, source or artifact load."""
+    import time
+    import execution_authority as authority
+    try:
+        b=getattr(server,ATTR,None);p=getattr(server,READ_ATTR,None)
+        if (type(b) is not Binding or type(p) is not execution.PumpArtifactReadPermit
+                or type(session) is not str or not session or current() is not True):return None
+        c=Capture(b,p,None,session)
+        def live():
+            with execution._LOCK:
+                if (b.pin in execution._RUNS or b.pin in execution._PUMP_PENDING
+                        or b.pin not in execution._RUN_SPENT or b.pin not in execution._SPENT):return False
+            return (current() is True and pinned(c) and not authority._STOP.is_set()
+                    and not b.pin.metadata_stop_observed() and not b.pin._failed
+                    and getattr(b.pin,'_pump_run_claim_digest',None)==p.execution_claim_sha256)
+        if not live():return None
+        h=b.handoff;ga=h.goal.approval;q=b.claim
+        ids=(q.project_id,q.conversation_id,q.mission_id)
+        execution._pump_read_shape(h,p,*ids)
+        if (not isinstance(b.owner,execution.PumpArtifactReadOwner)
+                or isinstance(b.owner,(execution.Owner,execution.RunOwner,hand.Owner,host.PumpBootstrapOwner,host.PumpEnableOwner,host.ResearchBootstrapOwner,host.ResearchEnableOwner,host.SoftwareBootstrapOwner,host.SoftwareEnableOwner,goal.GoalFixtureOwner))
+                or b.owner is h.owner or b.owner is h.goal.owner or b.owner is p.execution_binding.owner):return None
+        # PUMP hand._common reads pinned source inputs. Presentation
+        # deliberately uses only its existing metadata/lease proof, without
+        # calling that content-bearing helper or any historical reader.
+        def metadata():
+            if (type(h) is not hand._PumpBinding or not isinstance(h.owner,hand.Owner)
+                    or h.owner._binding is not h or h.approval is None
+                    or h.approval.mission_id!=q.mission_id
+                    or h.approval.goal is not h.goal
+                    or ga.selection.category!='ENGINEERING'
+                    or ga.selection.draft_sha256!=mh.digest(hand.ready.fixture_goal(b.pin.metadata_policy,parameters=h.approval.parameters))):
+                hand._deny()
+            return goal._current(h.goal,ga.selection,'P')
+        st=metadata()
+        def observed():
+            seen=b.owner.observe_artifacts()
+            return (b.owner.approved_artifacts() is p and type(seen) is execution.PumpArtifactReadPermit
+                and seen is not p and seen==p and seen.binding is h and seen.original is p.original and seen.pin is b.pin
+                and seen.witness is p.witness and seen.execution_binding is p.execution_binding
+                and b.owner.approved_artifacts() is p and type(p.original.expires_ns) is int and p.original.expires_ns>time.monotonic_ns()
+                and p.expires_ns>time.monotonic_ns()
+                and h.owner.approved_read() is p.original
+                and hand._same(p.original,h.owner.observe_read(),hand.ReadPermit)
+                and p.original.session.token==session and p.original.claim==hand._claim(h,h.approval,st)
+                and any(x is p.original.workspace_exclusion for x in ga.exclusions)
+                and getattr(b.pin,'_pump_mid',None)==q.mission_id)
+        def anchor():
+            raw=host._anchor_bytes(st._lease.db)  # bounded anchor metadata only, not SQLite or artifact
+            return (type(raw) is bytes and hashlib.sha256(raw).hexdigest()==p.anchor_sha256
+                    and host._decode_anchor(raw)==p.terminal_pair)
+        if st._lease.integrity is not b.pin or not observed() or not anchor():return None
+        mh.claim_fields(q,b.pin);hand._session(h.owner,p.original.session)
+        if not live() or metadata() is not st or not observed() or not anchor():return None
+        hand._session(h.owner,p.original.session)
+        if not live():return None
+        return ids if all(mh.hexvalue(x,32) for x in ids) else None
+    except Exception:return None

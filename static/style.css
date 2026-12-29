@@ -321,3 +321,9 @@ body.project-workspace .active-agent{max-width:100%;flex-wrap:wrap;flex-shrink:1
 #selected-research-panel .agent-usage{margin:14px 0}
 #selected-research-panel h3{margin:16px 0 6px}
 .selected-research-downloads{display:flex;flex-wrap:wrap;gap:12px}
+
+#selected-pump-rail{border-top:1px solid var(--line);padding-top:12px}
+#selected-pump-panel .project-draft-panel{max-width:760px;margin:18px 0;min-width:0}
+#selected-pump-panel .agent-usage{margin:14px 0}
+#selected-pump-panel h3{margin:16px 0 6px}
+.selected-pump-downloads{display:flex;flex-wrap:wrap;gap:12px}

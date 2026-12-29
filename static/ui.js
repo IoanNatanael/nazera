@@ -2,11 +2,46 @@ const identity = document.documentElement.dataset;
 const selectedOfflineKeys=['selectedOfflineFixture','selectedOfflineProject','selectedOfflineConversation','selectedOfflineMid'];
 const selectedOfflineInitial=selectedOfflineKeys.map(k=>identity[k]);
 const selectedOfflinePresented=selectedOfflineKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
+const pumpResultKeys=['selectedPumpFixture','selectedPumpProject','selectedPumpConversation','selectedPumpMid'];
+const pumpResultRoot=document.documentElement;
+const pumpResultInitial=pumpResultKeys.map(k=>identity[k]);
+const pumpResultPresented=pumpResultKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
+const pumpResultConflictKeys=[...selectedOfflineKeys,'selectedResearchFixture','selectedResearchProject','selectedResearchConversation','selectedResearchMid','selectedSoftwareFixture','selectedSoftwareProject','selectedSoftwareConversation','selectedSoftwareMid','offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
+const pumpResultInitialValid=pumpResultPresented&&pumpResultInitial[0]==='1'&&pumpResultInitial.slice(1).every(x=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x))&&!pumpResultConflictKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
+let pumpResultSeen=pumpResultPresented;
+function pumpResultRestricted(){
+  if(pumpResultKeys.some(k=>Object.prototype.hasOwnProperty.call(document.documentElement.dataset,k)))pumpResultSeen=true;
+  return pumpResultSeen
+}
+if(typeof MutationObserver==='function'){
+  const markerAttrs=[...pumpResultKeys,...pumpResultConflictKeys].map(k=>'data-'+k.replace(/[A-Z]/g,m=>'-'+m.toLowerCase()));
+  new MutationObserver(records=>{
+    if(pumpResultKeys.some(k=>Object.prototype.hasOwnProperty.call(document.documentElement.dataset,k))||
+       records.some(r=>pumpResultKeys.some(k=>r.attributeName==='data-'+k.replace(/[A-Z]/g,m=>'-'+m.toLowerCase()))||
+         Array.from(r.addedNodes||[]).some(n=>n.dataset&&pumpResultKeys.some(k=>Object.prototype.hasOwnProperty.call(n.dataset,k)))))pumpResultSeen=true;
+    if(!pumpResultView){
+      if(pumpResultPresented&&(document.documentElement!==pumpResultRoot||records.some(r=>Array.from(r.removedNodes||[]).some(n=>pumpResultWithin(pumpResultRoot,n)))))pumpResultClosed=true;
+      if(pumpResultPresented&&records.some(r=>r.target===pumpResultRoot&&markerAttrs.includes(r.attributeName)))pumpResultClosed=true;
+      if(pumpResultSeen&&!pumpResultPresented&&!pumpResultClosed){
+        pumpResultClosed=true;
+        // A late/partial marker is never a presentation capability. Stop
+        // all old views and hide their content, but keep the fixed STOP header.
+        pumpResultQuarantine()
+      }
+      return
+    }
+    const v=pumpResultView,watched=[v.main,v.aside,v.header,v.stop,...Object.values(v.nodes)];
+    if(records.some(r=>r.target===pumpResultRoot&&markerAttrs.includes(r.attributeName)||
+       Array.from(r.removedNodes||[]).some(n=>watched.some(w=>pumpResultWithin(w,n))))||
+       !document.hidden&&!pumpResultCurrent())pumpResultInvalidate()
+  }).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:[...markerAttrs,'hidden','inert']})
+}
+
 const researchResultKeys=['selectedResearchFixture','selectedResearchProject','selectedResearchConversation','selectedResearchMid'];
 const researchResultRoot=document.documentElement;
 const researchResultInitial=researchResultKeys.map(k=>identity[k]);
 const researchResultPresented=researchResultKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
-const researchResultConflictKeys=[...selectedOfflineKeys,'selectedSoftwareFixture','selectedSoftwareProject','selectedSoftwareConversation','selectedSoftwareMid','offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
+const researchResultConflictKeys=[...selectedOfflineKeys,...pumpResultKeys,'selectedSoftwareFixture','selectedSoftwareProject','selectedSoftwareConversation','selectedSoftwareMid','offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
 const researchResultInitialValid=researchResultPresented&&researchResultInitial[0]==='1'&&researchResultInitial.slice(1).every(x=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x))&&!researchResultConflictKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
 let researchResultSeen=researchResultPresented;
 function researchResultRestricted(){
@@ -40,14 +75,14 @@ const softwareResultKeys=['selectedSoftwareFixture','selectedSoftwareProject','s
 const softwareResultRoot=document.documentElement;
 const softwareResultInitial=softwareResultKeys.map(k=>identity[k]);
 const softwareResultPresented=softwareResultKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
-const softwareResultConflictKeys=[...selectedOfflineKeys,...researchResultKeys,'offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
+const softwareResultConflictKeys=[...selectedOfflineKeys,...pumpResultKeys,...researchResultKeys,'offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
 const softwareResultInitialValid=softwareResultPresented&&softwareResultInitial[0]==='1'&&softwareResultInitial.slice(1).every(x=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x))&&!softwareResultConflictKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
 let softwareResultSeen=softwareResultPresented;
 function softwareResultRestricted(){
   if(softwareResultKeys.some(k=>Object.prototype.hasOwnProperty.call(document.documentElement.dataset,k)))softwareResultSeen=true;
   return softwareResultSeen
 }
-function selectedOfflineRestricted(){return researchResultRestricted()||softwareResultRestricted()||selectedOfflinePresented||selectedOfflineKeys.some(k=>Object.prototype.hasOwnProperty.call(document.documentElement.dataset,k))}
+function selectedOfflineRestricted(){return pumpResultRestricted()||researchResultRestricted()||softwareResultRestricted()||selectedOfflinePresented||selectedOfflineKeys.some(k=>Object.prototype.hasOwnProperty.call(document.documentElement.dataset,k))}
 
 if(typeof MutationObserver==='function'){
   const markerAttrs=[...softwareResultKeys,...softwareResultConflictKeys].map(k=>'data-'+k.replace(/[A-Z]/g,m=>'-'+m.toLowerCase()));
@@ -68,15 +103,15 @@ if(typeof MutationObserver==='function'){
 const $=id=>document.getElementById(id); let token=null, pairingBusy=false, pairingInvalid=false; let selected=null, providers={}, polling=false; let projectMode=false, offlineView=identity.offlineDemo==='1';
 const labels={planning:'Planificare',approval:'Așteaptă aprobarea',running:'În execuție',done:'Finalizat',failed:'Eșuat',interrupted:'Întrerupt',pending:'În așteptare',waiting:'Așteaptă ChatGPT'};
 async function downloadFile(path,name){if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())throw Error('HOLD · fixture selectat');if(offlineDemoActive())throw Error('HOLD · demo offline');if(typeof projectMode!=='undefined'&&projectMode)throw Error('HOLD · vizualizare doar în citire');const current=requireSession();let r=await fetch(path,{headers:{'X-Studio-Token':current},cache:'no-store',redirect:'error'});if(offlineDemoActive()||current!==token||typeof projectMode!=='undefined'&&projectMode)throw Error('Sesiune închisă');if(r.status===503)throw Error('Server local ocupat; reîncearcă manual.');if(!r.ok){let j=await r.json();checkSessionResponse(r,j,current);throw Error(j.error||'Export blocat')}let blob=await r.blob();if(offlineDemoActive()||current!==token||typeof projectMode!=='undefined'&&projectMode)throw Error('Sesiune închisă');let href=URL.createObjectURL(blob);let a=document.createElement('a');a.href=href;a.download=name||'export';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),1000)}
-function offlineDemoActive(){return (typeof researchResultRestricted==='function'&&researchResultRestricted())||(typeof softwareResultRestricted==='function'&&softwareResultRestricted())||(typeof offlineView!=='undefined'&&offlineView)||document.documentElement?.dataset?.offlineDemo==='1'}
+function offlineDemoActive(){return (typeof pumpResultRestricted==='function'&&pumpResultRestricted())||(typeof researchResultRestricted==='function'&&researchResultRestricted())||(typeof softwareResultRestricted==='function'&&softwareResultRestricted())||(typeof offlineView!=='undefined'&&offlineView)||document.documentElement?.dataset?.offlineDemo==='1'}
 function requireSession(){if(!token)throw Error('LOCKED · asociere necesară');return token}
 function lockSession(){
-  if(typeof researchResultInvalidate==='function'&&typeof researchResultRestricted==='function'&&researchResultRestricted())researchResultInvalidate();else if(typeof softwareResultInvalidate==='function'&&typeof softwareResultRestricted==='function'&&softwareResultRestricted())softwareResultInvalidate();else if(typeof selectedOfflineInvalidate==='function'&&typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())selectedOfflineInvalidate();
+  if(typeof pumpResultInvalidate==='function'&&typeof pumpResultRestricted==='function'&&pumpResultRestricted())pumpResultInvalidate();else if(typeof researchResultInvalidate==='function'&&typeof researchResultRestricted==='function'&&researchResultRestricted())researchResultInvalidate();else if(typeof softwareResultInvalidate==='function'&&typeof softwareResultRestricted==='function'&&softwareResultRestricted())softwareResultInvalidate();else if(typeof selectedOfflineInvalidate==='function'&&typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())selectedOfflineInvalidate();
   token=null;pairingInvalid=true;cancelObservation();if(typeof offlineIsaClear==='function')offlineIsaClear();
   if(typeof projectSessionClear==='function')projectSessionClear();
   for(const node of document.querySelectorAll('body > aside, body > main')){node.inert=true;node.hidden=true}
   $('pairing-panel').hidden=false;$('pairing-form').hidden=true;
-  $('pairing-status').textContent=(typeof researchResultRestricted==='function'&&researchResultRestricted())?'LOCKED · prezentare privată; asocierea este furnizată independent. Nu se retrimite STOP.':
+  $('pairing-status').textContent=(typeof pumpResultRestricted==='function'&&pumpResultRestricted()||typeof researchResultRestricted==='function'&&researchResultRestricted())?'LOCKED · prezentare privată; asocierea este furnizată independent. Nu se retrimite STOP.':
     'LOCKED · sesiune invalidă sau refuzată. Reîncarcă pagina și cere un cod nou. Nu se retrimite STOP.'+(projectCreateLockWarning?' Operația anterioară este neconfirmată; verifică manual datele inițiale. Nu retrimite.':'');
 }
 function checkSessionResponse(r,j,current){
@@ -94,6 +129,7 @@ async function api(path,body,signal){
   const checkView=()=>{
     if(current!==token||projectRead&&signal?.aborted)throw Error('Sesiune închisă');
     if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted()&&!(path==='/api/security/emergency-stop'&&body!==undefined))throw Error('HOLD · fixture selectat');
+    if(typeof pumpResultRestricted==='function'&&pumpResultRestricted()&&!(path==='/api/security/emergency-stop'&&body&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).length===0))throw Error('HOLD · fixture PUMP');
     if(typeof researchResultRestricted==='function'&&researchResultRestricted()&&!(path==='/api/security/emergency-stop'&&body&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).length===0))throw Error('HOLD · fixture RESEARCH');
     if(typeof softwareResultRestricted==='function'&&softwareResultRestricted()&&!(path==='/api/security/emergency-stop'&&body&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).length===0))throw Error('HOLD · fixture SOFTWARE');
     if(offlineDemoActive()&&!globalStop)throw Error('HOLD · demo offline');
@@ -794,7 +830,7 @@ $('emergency-stop').onclick=async()=>{
   if(stopPending||button.disabled||!confirm('Soliciți blocarea execuțiilor? Persistența și terminarea necesită confirmare.'))return
   cancelObservation()
   stopPending=button.disabled=true
-  if(typeof researchResultRestricted==='function'&&researchResultRestricted()){researchResultInvalidate();$('security-state').textContent='STOP solicitat; persistență și terminare neconfirmate'}else if(typeof softwareResultRestricted==='function'&&softwareResultRestricted()){softwareResultInvalidate();$('security-state').textContent='STOP solicitat; persistență și terminare neconfirmate'}else if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())selectedOfflineInvalidate();
+  if(typeof pumpResultRestricted==='function'&&pumpResultRestricted()){pumpResultInvalidate();$('security-state').textContent='STOP solicitat; persistență și terminare neconfirmate'}else if(typeof researchResultRestricted==='function'&&researchResultRestricted()){researchResultInvalidate();$('security-state').textContent='STOP solicitat; persistență și terminare neconfirmate'}else if(typeof softwareResultRestricted==='function'&&softwareResultRestricted()){softwareResultInvalidate();$('security-state').textContent='STOP solicitat; persistență și terminare neconfirmate'}else if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())selectedOfflineInvalidate();
   if(typeof offlineIsaClear==='function')offlineIsaClear();
   projectCreateStopReady=false;projectCreateInvalidate();if(typeof budgetClear==='function')budgetClear();
   try{
@@ -2328,7 +2364,7 @@ let offlineIsaView=null;
 const offlineIsaCsv='# SYNTHETIC_ISA_REFERENCE; dry standard atmosphere; no measurements; T0=288.15 K; p0=101325 Pa; lapse=0.0065 K/m; g=9.80665 m/s^2; R=287.05287 J/(kg K)\r\n'+
   'altitude_m,density_kg_m3\r\n0,1.2250\r\n1000,1.1116\r\n2000,1.0065\r\n';
 function offlineIsaCurrent(v){
-  return !(typeof researchResultRestricted==='function'&&researchResultRestricted())&&!!v&&v===offlineIsaView&&identity.offlineDemo==='1'&&offlineDemoActive()&&!projectMode&&
+  return !(typeof pumpResultRestricted==='function'&&pumpResultRestricted())&&!(typeof researchResultRestricted==='function'&&researchResultRestricted())&&!!v&&v===offlineIsaView&&identity.offlineDemo==='1'&&offlineDemoActive()&&!projectMode&&
     !Object.prototype.hasOwnProperty.call(identity,'projectRegisterFixture')&&identity.projectCreateFixture!=='1'&&identity.projectAppendFixture!=='1'&&identity.projectDraftFixture!=='1'&&identity.budgetPreviewFixture!=='1'&&
     !!token&&token===v.session&&!pairingInvalid&&document.querySelector('body > main')===v.main&&
     !v.main.hidden&&!v.main.inert&&v.main.isConnected===true&&v.button.parentNode===v.main&&
@@ -2404,7 +2440,7 @@ async function offlineIsaDownload(v,event){
   }
 }
 function showOfflineDemo(){
-  if(typeof researchResultRestricted==='function'&&researchResultRestricted())return;
+  if(typeof pumpResultRestricted==='function'&&pumpResultRestricted()||typeof researchResultRestricted==='function'&&researchResultRestricted())return;
   if(typeof softwareResultRestricted==='function'&&softwareResultRestricted())return;
   offlineIsaClear();
   offlineView=true;projectSessionClear();
@@ -2476,7 +2512,7 @@ $('pairing-form').onsubmit=async ev=>{
     $('pairing-status').textContent='Asociere nereușită sau răspuns pierdut. Cere manual un cod nou în consolă.';
   }finally{code='';pairingBusy=false;button.disabled=false}
 };
-window.addEventListener('pagehide',()=>{if(typeof researchResultRestricted==='function'&&researchResultRestricted())researchResultInvalidate();else if(typeof softwareResultRestricted==='function'&&softwareResultRestricted())softwareResultInvalidate();else if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())selectedOfflineInvalidate();token=null;pairingInvalid=true;cancelObservation();if(typeof offlineIsaClear==='function')offlineIsaClear();if(typeof projectSessionClear==='function')projectSessionClear()});
+window.addEventListener('pagehide',()=>{if(typeof pumpResultRestricted==='function'&&pumpResultRestricted())pumpResultInvalidate();else if(typeof researchResultRestricted==='function'&&researchResultRestricted())researchResultInvalidate();else if(typeof softwareResultRestricted==='function'&&softwareResultRestricted())softwareResultInvalidate();else if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())selectedOfflineInvalidate();token=null;pairingInvalid=true;cancelObservation();if(typeof offlineIsaClear==='function')offlineIsaClear();if(typeof projectSessionClear==='function')projectSessionClear()});
 window.addEventListener('pageshow',event=>{if(event.persisted)lockSession()});
 
 // NZ503 private candidate surface. The actual isolated HTTP server still
@@ -2498,7 +2534,7 @@ let selectedOfflineView=null,selectedOfflineFlight=null,selectedOfflineAttempted
 let selectedOfflineUrls=new Set();
 function selectedOfflineMarker(){
   const ds=document.documentElement.dataset;
-  return selectedOfflinePresented&&!researchResultRestricted()&&!softwareResultRestricted()&&!selectedOfflineClosed&&ds===identity&&
+  return selectedOfflinePresented&&!pumpResultRestricted()&&!researchResultRestricted()&&!softwareResultRestricted()&&!selectedOfflineClosed&&ds===identity&&
     selectedOfflineInitial[0]==='1'&&selectedOfflineInitial.slice(1).every(projectId)&&
     selectedOfflineKeys.every((k,i)=>ds[k]===selectedOfflineInitial[i])&&
     !['offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture',
@@ -2700,7 +2736,7 @@ let softwareResultView=null,softwareResultFlight=null,softwareResultVerified=fal
 const softwareResultUrls=new Map();
 function softwareResultMarker(){
   const ds=document.documentElement.dataset;
-  return softwareResultInitialValid&&!researchResultRestricted()&&!softwareResultClosed&&document.documentElement===softwareResultRoot&&ds===identity&&
+  return softwareResultInitialValid&&!pumpResultRestricted()&&!researchResultRestricted()&&!softwareResultClosed&&document.documentElement===softwareResultRoot&&ds===identity&&
     softwareResultKeys.every((k,i)=>ds[k]===softwareResultInitial[i])&&
     !softwareResultConflictKeys.some(k=>Object.prototype.hasOwnProperty.call(ds,k))
 }
@@ -2888,7 +2924,7 @@ let researchResultView=null,researchResultFlight=null,researchResultVerified=fal
 const researchResultUrls=new Map();
 function researchResultMarker(){
   const ds=document.documentElement.dataset;
-  return researchResultInitialValid&&!researchResultClosed&&document.documentElement===researchResultRoot&&ds===identity&&
+  return researchResultInitialValid&&!pumpResultRestricted()&&!researchResultClosed&&document.documentElement===researchResultRoot&&ds===identity&&
     researchResultKeys.every((k,i)=>ds[k]===researchResultInitial[i])&&
     !researchResultConflictKeys.some(k=>Object.prototype.hasOwnProperty.call(ds,k))
 }
@@ -2939,6 +2975,7 @@ function researchResultInvalidate(){
   researchResultControls('HOLD · context invalidat. Nicio reluare automată.')
 }
 function researchResultQuarantine(){
+  if(pumpResultView)pumpResultInvalidate();
   cancelObservation();offlineIsaClear();projectSessionClear();budgetClear();
   if(softwareResultView)softwareResultInvalidate();
   if(selectedOfflineView)selectedOfflineInvalidate();
@@ -3072,5 +3109,230 @@ if(researchResultPresented){
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){researchResultAbort();researchResultControls('HOLD · vizualizare ascunsă.')}
     else if(researchResultView)researchResultControls('Verifică din nou manual rezultatul.')
+  })
+}
+
+const pumpResultNames=Object.freeze({
+  curve:Object.freeze(['curve.csv','text/csv; charset=utf-8']),
+  svg:Object.freeze(['curve.svg','image/svg+xml']),
+  report:Object.freeze(['report.md','text/markdown; charset=utf-8']),
+  verification:Object.freeze(['verification.json','application/json'])
+});
+// Exact ordered non-content NZ539 projection; accept dynamic manifest only.
+// JSON number lexemes follow the Python wire representation (including .0 and e-07).
+function pumpResultParse(raw){
+  const n='(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:e[+-][0-9]{2,3})?';
+  const prefix='{"status":"PUMP_ARTIFACTS_VERIFIED","execution":"PAUSED_NO_FURTHER_DISPATCH","mode":"demo","operational_authority":false,"evidence_status":"MODEL_ASSUMPTIONS_NOT_MEASURED","measured":false,"events":7,"receipts":1,"used":{"steps":1,"tool":1,"local":0,"cloud":0},"last":';
+  if(!raw.startsWith(prefix)||!raw.endsWith(',"captured_files":6}'))throw Error('HOLD');
+  const rest=raw.slice(prefix.length),last=rest.match(new RegExp('^\\{"head_m":('+n+'),"hydraulic_w":('+n+'),"shaft_w":('+n+')\\},"artifacts":'));
+  if(!last||last.slice(1).some(x=>!Number.isFinite(Number(x))||Number(x)<0))throw Error('HOLD');
+  const arr=rest.slice(last[0].length,-',"captured_files":6}'.length),rows=JSON.parse(arr);
+  const names=Object.values(pumpResultNames);
+  if(!Array.isArray(rows)||rows.length!==names.length||JSON.stringify(rows)!==arr)throw Error('HOLD');
+  let sum=0;const manifest={};
+  for(let i=0;i<names.length;i++){
+    const row=rows[i],key=Object.keys(pumpResultNames)[i];
+    if(!row||Object.keys(row).join(',')!=='name,bytes,sha256'||row.name!==names[i][0]||
+      !Number.isSafeInteger(row.bytes)||row.bytes<1||row.bytes>16384||
+      typeof row.sha256!=='string'||!/^[0-9a-f]{64}$/.test(row.sha256))throw Error('HOLD');
+    sum+=row.bytes;manifest[key]=Object.freeze([...names[i],row.bytes,row.sha256])
+  }
+  if(sum>65536)throw Error('HOLD');
+  return Object.freeze({last:Object.freeze(last.slice(1).map(Number)),manifest:Object.freeze(manifest)})
+}
+let pumpResultManifest=null;
+const pumpResultIds=['panel','rail','scope','verify','status','values',...Object.keys(pumpResultNames)];
+let pumpResultView=null,pumpResultFlight=null,pumpResultVerified=false,pumpResultClosed=false,pumpResultExpiry=null;
+const pumpResultUrls=new Map();
+function pumpResultMarker(){
+  const ds=document.documentElement.dataset;
+  return pumpResultInitialValid&&!researchResultRestricted()&&!softwareResultRestricted()&&!pumpResultClosed&&document.documentElement===pumpResultRoot&&ds===identity&&
+    pumpResultKeys.every((k,i)=>ds[k]===pumpResultInitial[i])&&
+    !pumpResultConflictKeys.some(k=>Object.prototype.hasOwnProperty.call(ds,k))
+}
+function pumpResultNodes(){
+  const pairs=pumpResultIds.map(k=>[k,$('selected-pump-'+k)]);
+  return pairs.every(([,n])=>n&&n.isConnected)?Object.fromEntries(pairs):null
+}
+function pumpResultWithin(node,parent){
+  for(let n=node;n;n=n.parentNode)if(n===parent)return true;
+  return false
+}
+function pumpResultCurrent(){
+  const v=pumpResultView,n=pumpResultNodes();
+  return !!v&&!!n&&pumpResultMarker()&&!pairingInvalid&&!projectMode&&typeof token==='string'&&token===v.session&&
+    !stopPending&&!v.stop.disabled&&!document.hidden&&v.main.isConnected&&v.aside.isConnected&&v.header.isConnected&&v.stop.isConnected&&
+    document.querySelector('main')===v.main&&document.querySelector('aside')===v.aside&&
+    v.header.parentNode===v.main&&n.panel.parentNode===v.main&&n.rail.parentNode===v.aside&&
+    !v.header.hidden&&!v.header.inert&&!v.stop.hidden&&!v.stop.inert&&!v.main.hidden&&!v.main.inert&&!v.aside.hidden&&!v.aside.inert&&!n.panel.hidden&&!n.panel.inert&&!n.rail.hidden&&!n.rail.inert&&
+    $('emergency-stop')===v.stop&&pumpResultWithin(v.stop,v.header)&&pumpResultIds.every(k=>n[k]===v.nodes[k])&&
+    pumpResultWithin(n.scope,n.rail)&&pumpResultIds.filter(k=>!['panel','rail','scope'].includes(k)).every(k=>pumpResultWithin(n[k],n.panel))&&
+    Array.from(v.main.children).every(x=>x===v.header||x===n.panel||x.hidden&&x.inert)&&
+    Array.from(v.aside.children).every(x=>x===n.rail||['brand','brand-origin'].includes(x.className)||x.hidden&&x.inert)
+}
+function pumpResultRevoke(){
+  for(const [url,timer] of pumpResultUrls){clearTimeout(timer);try{URL.revokeObjectURL(url)}catch(_){}}
+  pumpResultUrls.clear()
+}
+function pumpResultAbort(){
+  const op=pumpResultFlight;pumpResultFlight=null;
+  if(op){clearTimeout(op.timer);op.controller.abort()}
+  pumpResultVerified=false;pumpResultManifest=null;clearTimeout(pumpResultExpiry);pumpResultExpiry=null;pumpResultRevoke();
+  for(const n of [pumpResultView?.nodes,pumpResultNodes()])if(n){
+    n.values.replaceChildren();n.verify.disabled=true;
+    for(const k of Object.keys(pumpResultNames))n[k].disabled=true
+  }
+}
+function pumpResultControls(message){
+  const n=pumpResultView?.nodes||pumpResultNodes();if(!n)return;
+  const ready=pumpResultCurrent(),busy=!!pumpResultFlight;
+  n.verify.disabled=!ready||busy;
+  for(const k of Object.keys(pumpResultNames))n[k].disabled=!ready||busy||!pumpResultVerified;
+  if(message!==undefined)n.status.textContent=message;
+  else if(!ready)n.status.textContent='HOLD · contextul nu mai este confirmat.'
+}
+function pumpResultInvalidate(){
+  pumpResultClosed=true;pumpResultAbort();
+  if(pumpResultView)pumpResultView.nodes.scope.textContent='';
+  pumpResultControls('HOLD · context invalidat. Nicio reluare automată.')
+}
+function pumpResultQuarantine(){
+  if(pumpResultView)pumpResultInvalidate();
+  cancelObservation();offlineIsaClear();projectSessionClear();budgetClear();
+  if(researchResultView)researchResultInvalidate();
+  if(softwareResultView)softwareResultInvalidate();
+  if(selectedOfflineView)selectedOfflineInvalidate();
+  const main=document.querySelector('main'),aside=document.querySelector('aside');
+  for(const node of main?.children||[]){if(node.tagName?.toLowerCase()==='header'||node===main.querySelector('header'))continue;node.hidden=true;node.inert=true}
+  for(const node of aside?.children||[]){node.hidden=true;node.inert=true}
+  $('pairing-form').hidden=true;$('pairing-status').textContent='HOLD · context privat invalidat.';
+  $('security-state').textContent='HOLD · context privat invalidat; execuție blocată.'
+}
+function pumpResultMount(){
+  if(pumpResultView||!pumpResultMarker()||pairingInvalid||typeof token!=='string'||
+    !/^[A-Za-z0-9_-]{43}$/.test(token)||typeof MutationObserver!=='function'||document.hidden||
+    typeof crypto==='undefined'||typeof crypto.subtle?.digest!=='function')return false;
+  const nodes=pumpResultNodes(),main=document.querySelector('main'),aside=document.querySelector('aside'),
+    header=main?.querySelector('header'),stop=$('emergency-stop');
+  if(!nodes||!main||!aside||!header||!stop||nodes.panel.parentNode!==main||nodes.rail.parentNode!==aside||
+    stopPending||stop.disabled||projectMode)return false;
+  pumpResultView=Object.freeze({nodes:Object.freeze(nodes),main,aside,header,stop,session:token,scope:Object.freeze(pumpResultInitial.slice(1))});
+  for(const child of main.children){const keep=child===header||child===nodes.panel;child.hidden=!keep;child.inert=!keep}
+  for(const child of aside.children){const keep=child===nodes.rail||['brand','brand-origin'].includes(child.className);child.hidden=!keep;child.inert=!keep}
+  main.hidden=aside.hidden=false;main.inert=aside.inert=false;
+  $('pairing-panel').hidden=true;$('security-state').textContent='Fixture PUMP · execuție blocată';
+  pumpResultControls('HOLD · verifică manual rezultatul; execuția rămâne blocată.');
+  if(!pumpResultCurrent()){pumpResultInvalidate();return false}
+  return true
+}
+function pumpResultOpCurrent(op){
+  return pumpResultFlight===op&&!op.controller.signal.aborted&&pumpResultCurrent()&&op.manifest===pumpResultManifest
+}
+async function pumpResultBytes(r,op,artifact){
+  const length=r.headers?.get('Content-Length'),mime=artifact?artifact[1]:'application/json; charset=utf-8';
+  if(r.status!==200||r.ok!==true||r.redirected!==false||r.headers?.get('Content-Type')!==mime||
+    r.headers?.get('Content-Encoding')!==null||r.headers?.get('Content-Range')!==null||
+    typeof length!=='string'||!/^[1-9][0-9]{0,4}$/.test(length)||Number(length)>(artifact?16384:4096)||
+    artifact&&Number(length)!==artifact[2]||!r.body||typeof r.body.getReader!=='function'||
+    (artifact?r.headers?.get('Content-Disposition')!=='attachment; filename="'+artifact[0]+'"':
+      r.headers?.get('Content-Disposition')!==null))throw Error('HOLD');
+  const want=Number(length),bytes=new Uint8Array(want),reader=r.body.getReader();let size=0,done=false;
+  try{
+    while(!done){
+      const part=await reader.read();if(!pumpResultOpCurrent(op))throw Error('HOLD');
+      if(!part||typeof part.done!=='boolean')throw Error('HOLD');
+      done=part.done;if(done){if(part.value!==undefined)throw Error('HOLD');break;}
+      if(!(part.value instanceof Uint8Array)||!part.value.byteLength||size+part.value.byteLength>want)throw Error('HOLD');
+      bytes.set(part.value,size);size+=part.value.byteLength
+    }
+    if(size!==want||!pumpResultOpCurrent(op))throw Error('HOLD');
+    const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+    if(text.includes('\u0000')||text.charCodeAt(0)===0xfeff)throw Error('HOLD');
+    return {bytes,text}
+  }finally{
+    if(!done){try{Promise.resolve(reader.cancel()).catch(()=>{})}catch(_){}}
+    reader.releaseLock()
+  }
+}
+function pumpResultShow(n,last){
+  n.values.replaceChildren(el('div','Integritatea fișierelor · verificată','state'),
+    el('div','H · '+last[0]+' m'),el('div','Ph · '+last[1]+' W'),el('div','Pshaft · '+last[2]+' W'),
+    el('div','Ipoteze de model · nu sunt măsurători'),el('div','Fără selecție de pompă reală sau autoritate operațională'),
+    el('div','1 pas · 1 instrument · 0 modele'),el('div','7 evenimente · 1 dovadă'),
+    el('div','4 accesibile · 6 capturate'),el('div','Pauză · fără dispatch ulterior','muted'));
+  n.status.textContent='Verificare istorică pozitivă · descărcări disponibile.'
+}
+async function pumpResultRequest(kind,event){
+  if(event?.isTrusted!==true)return;
+  if(!pumpResultCurrent()){pumpResultInvalidate();return}
+  if(pumpResultFlight)return;
+  const n=pumpResultView.nodes,verify=kind==='verify',
+    artifact=Object.prototype.hasOwnProperty.call(pumpResultNames,kind)?pumpResultManifest?.[kind]:null;
+  if(!verify&&!artifact||verify&&n.verify.disabled||artifact&&(!pumpResultVerified||n[kind].disabled))return;
+  if(verify){pumpResultVerified=false;pumpResultManifest=null;clearTimeout(pumpResultExpiry);pumpResultExpiry=null;n.values.replaceChildren();pumpResultRevoke()}
+  const op=pumpResultFlight={controller:new AbortController(),manifest:pumpResultManifest};
+  op.timer=setTimeout(()=>{
+    if(pumpResultFlight!==op)return;
+    pumpResultAbort();pumpResultControls('HOLD · verificare expirată. Fără reluare automată.')
+  },10000);
+  pumpResultControls('Verificare în curs…');
+  const [p,c,mid]=pumpResultView.scope;
+  const path='/api/projects/'+p+'/conversations/'+c+'/missions/'+mid+'/pump-result'+(artifact?'/artifacts/'+artifact[0]:'');
+  try{
+    const r=await fetch(path,{method:'GET',signal:op.controller.signal,cache:'no-store',redirect:'error',credentials:'omit',
+      headers:{'X-Studio-Token':pumpResultView.session}});
+    if(!pumpResultOpCurrent(op))throw Error('HOLD');
+    const payload=await pumpResultBytes(r,op,artifact);
+    if(!pumpResultOpCurrent(op))throw Error('HOLD');
+    if(artifact){
+      const digest=await crypto.subtle.digest('SHA-256',payload.bytes);
+      if(!pumpResultOpCurrent(op)||Object.prototype.toString.call(digest)!=='[object ArrayBuffer]'||digest.byteLength!==32)throw Error('HOLD');
+      const hex=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+      if(hex!==artifact[3]||!pumpResultOpCurrent(op))throw Error('HOLD');
+      const a=el('a'),url=URL.createObjectURL(new Blob([payload.bytes],{type:artifact[1]}));
+      let clicked=false;
+      try{
+        if(typeof url!=='string'||!url.startsWith('blob:')||!pumpResultOpCurrent(op))throw Error('HOLD');
+        pumpResultUrls.set(url,setTimeout(()=>{if(pumpResultUrls.delete(url))URL.revokeObjectURL(url)},1000));
+        a.href=url;a.download=artifact[0];document.body.append(a);
+        if(!pumpResultOpCurrent(op))throw Error('HOLD');
+        a.click();clicked=true
+      }finally{
+        a.remove();
+        if(!clicked||!pumpResultOpCurrent(op)){
+          clearTimeout(pumpResultUrls.get(url));pumpResultUrls.delete(url);
+          try{URL.revokeObjectURL(url)}catch(_){}
+        }
+      }
+      n.status.textContent='Fișier verificat · '+artifact[0]
+    }else{
+      const proof=pumpResultParse(payload.text);
+      if(!pumpResultOpCurrent(op))throw Error('HOLD');
+      pumpResultManifest=proof.manifest;op.manifest=proof.manifest;
+      pumpResultVerified=true;pumpResultShow(n,proof.last)
+      // Local display freshness only; not a claim about the server permit.
+      pumpResultExpiry=setTimeout(()=>{
+        pumpResultAbort();pumpResultControls('HOLD · verificarea locală a expirat. Verifică manual.')
+      },30000)
+    }
+  }catch(_){
+    if(pumpResultOpCurrent(op)){pumpResultAbort();pumpResultControls('HOLD · rezultat sau fișier indisponibil.')}
+  }finally{
+    if(pumpResultFlight===op){
+      if(!pumpResultOpCurrent(op)){pumpResultAbort();pumpResultControls()}
+      else{clearTimeout(op.timer);pumpResultFlight=null;pumpResultControls()}
+    }
+  }
+}
+if(pumpResultPresented){
+  $('pairing-form').hidden=true;$('pairing-status').textContent='HOLD · prezentare privată; sesiune asociată independent necesară.';
+  const n=pumpResultNodes();
+  if(n){
+    n.verify.onclick=event=>pumpResultRequest('verify',event);
+    for(const k of Object.keys(pumpResultNames))n[k].onclick=event=>pumpResultRequest(k,event)
+  }
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){pumpResultAbort();pumpResultControls('HOLD · vizualizare ascunsă.')}
+    else if(pumpResultView)pumpResultControls('Verifică din nou manual rezultatul.')
   })
 }

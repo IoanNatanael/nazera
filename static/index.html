@@ -56,6 +56,11 @@
       <p class="muted" id="selected-research-scope">Conversație selectată · cercetare offline</p>
       <p class="muted">Doar citire · navigarea generală este blocată.</p>
     </section>
+    <section id="selected-pump-rail" hidden inert aria-label="Selecție PUMP">
+      <div class="eyebrow">PROIECT SELECTAT</div>
+      <p class="muted" id="selected-pump-scope">Conversație selectată · necesar hidraulic</p>
+      <p class="muted">Doar citire · navigarea generală este blocată.</p>
+    </section>
     <div id="legacy-navigation">
     <button id="new" class="primary">＋ Misiune nouă</button>
     <button id="agent-nav" class="agent-nav">NAZENT · Autonom</button>
@@ -137,6 +142,25 @@
           <button id="selected-research-report" type="button" class="quiet" disabled>Raport MD</button>
           <button id="selected-research-verification" type="button" class="quiet" disabled>Proveniență</button>
           <button id="selected-research-fixture" type="button" class="quiet" disabled>Fixture JSON</button>
+        </div>
+      </div>
+    </section>
+    <section id="selected-pump-panel" hidden inert aria-labelledby="selected-pump-title">
+      <div class="eyebrow">ACTIVITATE · FIXTURE PUMP</div>
+      <h1 id="selected-pump-title">Inginerie · necesar hidraulic sintetic</h1>
+      <p class="muted">Ipoteze de model · nu sunt măsurători. Fără selecție de pompă reală sau autoritate operațională.</p>
+      <div class="project-draft-panel">
+        <h2>Rezultat și dovezi</h2>
+        <p id="selected-pump-status" class="project-read-status" role="status" aria-live="polite"></p>
+        <button id="selected-pump-verify" type="button" class="primary" disabled>Verifică manual rezultatul</button>
+        <div id="selected-pump-values" class="agent-usage" aria-live="polite"></div>
+        <h3>Artefacte portabile</h3>
+        <p class="muted">Descărcări verificate explicit; SVG doar ca fișier, fără previzualizare.</p>
+        <div class="selected-pump-downloads">
+          <button id="selected-pump-curve" type="button" class="quiet" disabled>Curbă CSV</button>
+          <button id="selected-pump-report" type="button" class="quiet" disabled>Raport MD</button>
+          <button id="selected-pump-verification" type="button" class="quiet" disabled>Verificare JSON</button>
+          <button id="selected-pump-svg" type="button" class="quiet" disabled>Grafic SVG (fișier)</button>
         </div>
       </div>
     </section>

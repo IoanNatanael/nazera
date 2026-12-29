@@ -2691,6 +2691,7 @@ class _HistoricalPump:
     owner: PumpArtifactReadOwner
     permit: PumpArtifactReadPermit
     anchor: bytes=field(repr=False)
+    history: object=field(default=None,repr=False)
 
     @property
     def mid(self):return self.permit.original.claim.mission_id
@@ -2724,6 +2725,9 @@ _HISTORICAL_PUMP=weakref.WeakKeyDictionary()
 
 def _pump_read_shape(binding,permit,project_id,conversation_id,mid):
     if type(binding) is hand._PumpBinding and hand.pump_input_isolated(binding.goal.approval.server):_deny()
+    return _pump_read_shape_fields(binding,permit,project_id,conversation_id,mid)
+
+def _pump_read_shape_fields(binding,permit,project_id,conversation_id,mid):
     from project_mission_pump_schema import PumpResultWitness, canonical_goal, TOOL_SHA
     # Compare exact requested pair before consulting any owner, store or root.
     if (any(type(v) is not str for v in (project_id,conversation_id,mid))
@@ -2819,14 +2823,18 @@ def _pump_read_approval(owner,binding,p,mid):
 def _historical_pump_current(scope,mid=None):
     if (type(scope) is not _HistoricalPump or _HISTORICAL_PUMP.get(scope.permit.pin) is not scope
             or mid is not None and mid!=scope.mid):_deny()
-    store,raw=_pump_read_approval(scope.owner,scope.permit.binding,scope.permit,scope.mid)
+    if scope.history is not None:
+        from project_pump_ready_history import current
+        store,raw=current(scope.history)
+    else:store,raw=_pump_read_approval(scope.owner,scope.permit.binding,scope.permit,scope.mid)
     if raw!=scope.anchor:_deny()
     return store
 
 
 def _historical_pump_root(scope,mid=None):
     store=_historical_pump_current(scope,mid);p=scope.permit
-    with hand._directory(store,p.original,scope.mid,create=False) as (folder,fd,_,info):
+    from project_pump_ready_run import callback_guard
+    with callback_guard(p.pin),hand._directory(store,p.original,scope.mid,create=False) as (folder,fd,_,info):
         hand._file(folder,fd,info,p.original.claim,p.association,pin=p.pin)
         _inventory(folder,(),{'mission.md','steps'})
         _inventory(folder,('steps',),{p.action_id})
@@ -2855,7 +2863,8 @@ def _historical_pump_state(scope,db):
         if (sw.phase(s)!='closed' or s[1]!=(c.row(),) or s[4]!=(p.association.row(),)
                 or len(s[3])!=7 or len(s[6])!=1 or s[6][0][4]!=p.execution_claim_sha256
                 or s[6][0][1]==p.read_id or len(s[7])!=1 or s[7][0][0]!=p.execution_id):_deny()
-        hand._selected(st,p.binding.goal.approval.selection,c.root_identity,c.root_binding_sha256,current=True)
+        from project_pump_ready_run import callback_guard
+        with callback_guard(p.pin):hand._selected(st,p.binding.goal.approval.selection,c.root_identity,c.root_binding_sha256,current=True)
         m=ae.load(db,scope.mid)
         if (m['status']!='paused' or m['reason']!=sw.REASON or m['inflight'] is not None
                 or m['used']!={'steps':1,'tool':1,'cloud':0,'local':0} or m['uncertain']
@@ -2876,13 +2885,19 @@ def _historical_pump_scope(db,pin):
     return scope
 
 
-def _pump_verified(owner,binding,p,project_id,conversation_id,mid,name):
+def _pump_verified(owner,binding,p,project_id,conversation_id,mid,name,*,_history=None):
     scope=None
     try:
         if name is not None and (type(name) is not str or name not in PUMP_ARTIFACT_NAMES):_deny()
-        _pump_read_shape(binding,p,project_id,conversation_id,mid)
-        st,anchor=_pump_read_approval(owner,binding,p,mid)
-        scope=_HistoricalPump(owner,p,anchor)
+        if _history is None:
+            _pump_read_shape(binding,p,project_id,conversation_id,mid)
+            st,anchor=_pump_read_approval(owner,binding,p,mid)
+        else:
+            from project_pump_ready_history import current,reader
+            if _history.owner is not owner or _history.permit.original is not p:_deny()
+            _pump_read_shape_fields(binding,p,project_id,conversation_id,mid)
+            st,anchor=current(_history)
+        scope=_HistoricalPump(owner,p,anchor,_history)
         with _LOCK:
             if p.pin in _HISTORICAL_PUMP or p.pin in _RUNS:_deny()
             _HISTORICAL_PUMP[p.pin]=scope
@@ -2891,7 +2906,7 @@ def _pump_verified(owner,binding,p,project_id,conversation_id,mid,name):
         import autonomous_tools as at
         import pump_delivery_fixture as recipe
         import export_guard
-        with st._transaction():
+        with (reader(_history) if _history is not None else st._transaction()):
             db=st._conn;m,record=_historical_pump_state(scope,db)
             root=_historical_pump_root(scope)
             control=SecurityControl.in_transaction(db)
@@ -2933,11 +2948,13 @@ def _pump_verified(owner,binding,p,project_id,conversation_id,mid,name):
         # only a private sealed snapshot, never a generic downloadable format.
         candidate=raw if raw is not None else mh.canonical(asdict(proof)).encode("ascii")
         candidate.decode("utf-8","strict")
-        if export_guard.checked_bytes(candidate)!=candidate:_deny()
-        if not export_guard.permitted(candidate,extra=(p.read_id,p.original.claim.approval_id,
-                p.original.session.token,p.execution_binding.approval.consent_id)):_deny()
+        from project_pump_ready_run import callback_guard
+        with callback_guard(p.pin):
+            if export_guard.checked_bytes(candidate)!=candidate:_deny()
+            if not export_guard.permitted(candidate,extra=(p.read_id,p.original.claim.approval_id,
+                    p.original.session.token,p.execution_binding.approval.consent_id)):_deny()
         recheck()
-        with st._transaction():
+        with (reader(_history) if _history is not None else st._transaction()):
             m2,r2=_historical_pump_state(scope,st._conn)
             if m2!=m or r2!=record:_deny()
             recheck()

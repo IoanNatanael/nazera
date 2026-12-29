@@ -380,7 +380,7 @@ def _approval(b,a,*,bound=True):
 def _read_permit(b,p,mid):
     if pump_input_isolated(b.goal.approval.server):_deny()
     store=_common(b)
-    if (type(p) is not ReadPermit or b.owner.approved_read() is not p
+    if (type(p) is not ReadPermit or p.goal is not b.goal or b.owner.approved_read() is not p
             or not _same(p,b.owner.observe_read(),ReadPermit)):_deny()
     return _read_fields(b,p,mid,store)
 

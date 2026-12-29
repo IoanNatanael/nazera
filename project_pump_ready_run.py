@@ -118,6 +118,9 @@ def _reserve(pin,kind,ticket,path=None,store=None,reference=None,require_referen
         ctx=_PREFLIGHT.get(pin)
         if ctx is None:
             if ticket is not None:api._deny()
+        elif ctx.phase=='PAUSED_NO_FURTHER_DISPATCH':
+            from project_pump_ready_history import reserve
+            reserve(pin,kind,ticket,path,store,reference,require_reference)
         else:
             if (type(ticket) is not _ReadTicket or ctx.ticket is not ticket or ticket.ctx is not ctx
                     or ctx.phase not in ('PREFLIGHT','RUN_PREPARING','RUN_SPENT','CLAIMED','RUNNING') or ctx.observing or ctx.thread!=threading.get_ident()
@@ -163,6 +166,8 @@ def host_read_exit(r,positive):_release(r,positive)
 def store_read_exit(r,positive):_release(r,positive)
 
 def checked_reader(t,db):
+    from project_pump_ready_history import _HistoryTicket,checked_reader as history_checked
+    if type(t) is _HistoryTicket:return history_checked(t,db)
     ctx=t.ctx
     with api._LOCK:
         if (type(t) is not _ReadTicket or _PREFLIGHT.get(ctx.pin) is not ctx or ctx.ticket is not t
@@ -336,6 +341,8 @@ def _entry(owner,permit,p,c,mid,*,closure=False):
             ctx.phase='RUN_UNCERTAIN' if pin in execution._RUN_SPENT else 'RUN_HOLD'
             return result
         if ctx.phase!='PAUSED_NO_FURTHER_DISPATCH':api._deny()
+        from project_pump_ready_history import freeze
+        freeze(ctx,result)
         return result
     except Exception:
         if ctx is not None:
@@ -499,6 +506,9 @@ def writer_markers(ctx):
 def checked_scope(db,*,runtime=False):
     ctx=_PREFLIGHT.get(db._fixture)
     if ctx is None:return
+    if ctx.phase=='PAUSED_NO_FURTHER_DISPATCH':
+        from project_pump_ready_history import checked_scope as history_scope
+        return history_scope(db,runtime=runtime)
     if ctx.observing or ctx.thread!=threading.get_ident() or not writer_markers(ctx):api._deny()
     if db._component=='read':
         t=ctx.ticket

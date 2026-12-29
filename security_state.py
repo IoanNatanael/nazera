@@ -1316,7 +1316,9 @@ def _pump_claim_scope(db):
 
 def _pump_runtime_scope(db,op):
     pin=_pump_join_scope(db)
-    from project_pump_ready_run import checked_scope
+    from project_pump_ready_run import checked_scope,_PREFLIGHT
+    ctx=_PREFLIGHT.get(pin)
+    if ctx is not None and ctx.phase=='PAUSED_NO_FURTHER_DISPATCH' and op!='result_receipt':raise deny()
     checked_scope(db,runtime=True)
     from project_mission_execution import _RUNS,PumpRun,_run_current,_phase_fence,_run_root,_historical_pump_scope
     if db._component=="read" and op=="result_receipt" and pin not in _RUNS:

@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="680" viewBox="0 0 880 680" role="img" aria-labelledby="title description">
+<title id="title">Curba necesarului instalației ipotetice</title>
+<desc id="description">Două grafice cu axa debitului în m³/h: înălțime totală în metri și putere la arbore în wați. Nu reprezintă curba unei pompe reale.</desc>
+<rect width="880" height="680" fill="#f3f6f5"/>
+<g font-family="sans-serif" fill="#20312f">
+<text x="32" y="34" font-size="24" font-weight="bold">Necesar hidraulic · model ipotetic</text>
+<text x="32" y="57" font-size="13">Hstatic=8 m · D=0.025 m · L=30 m · f=0.025 · K=5</text>
+<text x="32" y="76" font-size="13">η=0.65 · ρ=998 kg/m³ · Qmax=2 m³/h · 5 puncte</text>
+<rect x="18" y="89" width="844" height="256" rx="8" fill="white"/>
+<text x="32" y="110" font-size="18" font-weight="bold">Înălțime totală H (m)</text>
+<path d="M118.00 119 V291 M118 291.00 H828" stroke="#dce5e1" fill="none"/>
+<text x="118.00" y="310" text-anchor="middle" font-size="12">0</text>
+<text x="108" y="295.00" text-anchor="end" font-size="12">0</text>
+<path d="M295.50 119 V291 M118 248.00 H828" stroke="#dce5e1" fill="none"/>
+<text x="295.50" y="310" text-anchor="middle" font-size="12">0.5</text>
+<text x="108" y="252.00" text-anchor="end" font-size="12">2.5712</text>
+<path d="M473.00 119 V291 M118 205.00 H828" stroke="#dce5e1" fill="none"/>
+<text x="473.00" y="310" text-anchor="middle" font-size="12">1</text>
+<text x="108" y="209.00" text-anchor="end" font-size="12">5.1425</text>
+<path d="M650.50 119 V291 M118 162.00 H828" stroke="#dce5e1" fill="none"/>
+<text x="650.50" y="310" text-anchor="middle" font-size="12">1.5</text>
+<text x="108" y="166.00" text-anchor="end" font-size="12">7.7137</text>
+<path d="M828.00 119 V291 M118 119.00 H828" stroke="#dce5e1" fill="none"/>
+<text x="828.00" y="310" text-anchor="middle" font-size="12">2</text>
+<text x="108" y="123.00" text-anchor="end" font-size="12">10.285</text>
+<path d="M118 119 V291 H828" fill="none" stroke="#71827e"/>
+<polyline points="118.000,157.213 295.500,154.824 473.000,147.660 650.500,135.718 828.000,119.000" fill="none" stroke="#087d69" stroke-width="3"/>
+<circle cx="118.000" cy="157.213" r="2.8" fill="#087d69"/>
+<circle cx="295.500" cy="154.824" r="2.8" fill="#087d69"/>
+<circle cx="473.000" cy="147.660" r="2.8" fill="#087d69"/>
+<circle cx="650.500" cy="135.718" r="2.8" fill="#087d69"/>
+<circle cx="828.000" cy="119.000" r="2.8" fill="#087d69"/>
+<text x="473.0" y="330" text-anchor="middle" font-size="13">Debit Q (m³/h)</text>
+<rect x="18" y="365" width="844" height="256" rx="8" fill="white"/>
+<text x="32" y="386" font-size="18" font-weight="bold">Putere la arbore P (W)</text>
+<path d="M118.00 395 V567 M118 567.00 H828" stroke="#dce5e1" fill="none"/>
+<text x="118.00" y="586" text-anchor="middle" font-size="12">0</text>
+<text x="108" y="571.00" text-anchor="end" font-size="12">0</text>
+<path d="M295.50 395 V567 M118 524.00 H828" stroke="#dce5e1" fill="none"/>
+<text x="295.50" y="586" text-anchor="middle" font-size="12">0.5</text>
+<text x="108" y="528.00" text-anchor="end" font-size="12">21.516</text>
+<path d="M473.00 395 V567 M118 481.00 H828" stroke="#dce5e1" fill="none"/>
+<text x="473.00" y="586" text-anchor="middle" font-size="12">1</text>
+<text x="108" y="485.00" text-anchor="end" font-size="12">43.032</text>
+<path d="M650.50 395 V567 M118 438.00 H828" stroke="#dce5e1" fill="none"/>
+<text x="650.50" y="586" text-anchor="middle" font-size="12">1.5</text>
+<text x="108" y="442.00" text-anchor="end" font-size="12">64.547</text>
+<path d="M828.00 395 V567 M118 395.00 H828" stroke="#dce5e1" fill="none"/>
+<text x="828.00" y="586" text-anchor="middle" font-size="12">2</text>
+<text x="108" y="399.00" text-anchor="end" font-size="12">86.063</text>
+<path d="M118 395 V567 H828" fill="none" stroke="#71827e"/>
+<polyline points="118.000,567.000 295.500,532.956 473.000,495.330 650.500,450.539 828.000,395.000" fill="none" stroke="#325e9e" stroke-width="3"/>
+<circle cx="118.000" cy="567.000" r="2.8" fill="#325e9e"/>
+<circle cx="295.500" cy="532.956" r="2.8" fill="#325e9e"/>
+<circle cx="473.000" cy="495.330" r="2.8" fill="#325e9e"/>
+<circle cx="650.500" cy="450.539" r="2.8" fill="#325e9e"/>
+<circle cx="828.000" cy="395.000" r="2.8" fill="#325e9e"/>
+<text x="473.0" y="606" text-anchor="middle" font-size="13">Debit Q (m³/h)</text>
+<text x="32" y="658" font-size="13">Ipoteze constante · fără măsurători · nu indică punctul de funcționare al unei pompe.</text>
+</g>
+</svg>

@@ -243,6 +243,10 @@ class _FixtureStore(Store):
             from project_mission_handoff_schema import CATALOG
             full=_FULL | CATALOG
         elif (self._lease.integrity is not None and
+                self._lease.integrity.metadata_policy==host.PROJECT_MISSION_GEMINI_TURN_V1):
+            from project_mission_gemini_turn_schema import FULL
+            full=FULL
+        elif (self._lease.integrity is not None and
                 self._lease.integrity.metadata_policy in host._EXECUTION_POLICIES):
             from project_mission_execution_schema import FULL
             full=FULL

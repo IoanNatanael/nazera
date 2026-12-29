@@ -47,10 +47,22 @@ def db():
 def _deny_claim_only(mid):
     # The registered private pin owns this selected MID even if ambient storage
     # changes. This guard conveys no authority; protected DB also denies unpinned access.
-    from security_state import _BOUNDED_FIXTURES, PROJECT_MISSION_LOCAL_TURN_V1
-    if any(pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1 and
-           getattr(pin,'_local_mid',None)==mid for pin in tuple(_BOUNDED_FIXTURES.values())):
+    from security_state import _BOUNDED_FIXTURES, PROJECT_MISSION_LOCAL_TURN_V1, PROJECT_MISSION_GEMINI_TURN_V1
+    pins=tuple(_BOUNDED_FIXTURES.values())
+    if any(pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1 and getattr(pin,'_local_mid',None)==mid for pin in pins):
         raise SecurityDenied('selected_local_claim_only')
+    if any(pin.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1 and getattr(pin,'_gemini_mid',None)==mid for pin in pins):
+        raise SecurityDenied('selected_gemini_claim_only')
+
+def _deny_gemini_ambient(workspace=None):
+    # ae.create otherwise writes mission.md before opening the checked DB.
+    # Refuse the new pinned workspace before route discovery or file effects.
+    from security_state import _BOUNDED_FIXTURES, PROJECT_MISSION_GEMINI_TURN_V1
+    pins=tuple(p for p in _BOUNDED_FIXTURES.values() if p.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1)
+    if pins:
+        path=Path(workspace if workspace is not None else storage_paths.workspace_data()).resolve()
+        if any(path==Path(p.identity.workspace) for p in pins):
+            raise SecurityDenied('selected_gemini_claim_only')
 
 def workspace(mid,*,_run=None):
     if _run is None:_deny_claim_only(mid)
@@ -59,7 +71,9 @@ def workspace(mid,*,_run=None):
         return _run_root(_run,mid)
     if not isinstance(mid,str) or not re.fullmatch('[0-9a-f]{32}',mid):
         raise ValueError('ID agent invalid')
-    base=storage_paths.workspace_data()/'autonomous'
+    ambient=storage_paths.workspace_data()
+    _deny_gemini_ambient(ambient)
+    base=ambient/'autonomous'
     p=base/mid
     if base.is_symlink() or p.is_symlink():raise ValueError('Workspace agent invalid')
     return p
@@ -218,6 +232,7 @@ def detail(mid):
     return {**_result_projection(m),'events':events}
 
 def create(goal,mode='live',limits=None,routes=None,director='local',cloud_confirmed=False,public_network=False,lab=False,require_review=False,engineering=False):
+    _deny_gemini_ambient()
     if mode not in ('demo','live'):raise ValueError('Mod agent invalid')
     if not isinstance(director,str) or len(director)>200:raise ValueError('Director invalid')
     if mode=='demo':goal=DEMO_GOAL
@@ -275,10 +290,11 @@ def _claim_body(c,m,mid,acknowledge,*,_selected_control=None,_selected_pin=None)
         if authority.is_stopped():raise SecurityDenied('emergency_stop')
         control=authority.install_for_mission(c,m)
     else:
-        from security_state import HostConnection, FixturePin, PROJECT_MISSION_DEMO_EXECUTION_V1, PROJECT_MISSION_LOCAL_TURN_V1
+        from security_state import HostConnection, FixturePin, PROJECT_MISSION_DEMO_EXECUTION_V1, PROJECT_MISSION_LOCAL_TURN_V1, PROJECT_MISSION_GEMINI_TURN_V1
         if (type(c) is not HostConnection or type(_selected_pin) is not FixturePin
-                or c._fixture is not _selected_pin or _selected_pin.metadata_policy not in (PROJECT_MISSION_DEMO_EXECUTION_V1,PROJECT_MISSION_LOCAL_TURN_V1)
-                or c._component!=('local_claim' if _selected_pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1 else 'selected_claim') or not c._handoff_sql or not c._checked
+                or c._fixture is not _selected_pin or _selected_pin.metadata_policy not in (PROJECT_MISSION_DEMO_EXECUTION_V1,PROJECT_MISSION_LOCAL_TURN_V1,PROJECT_MISSION_GEMINI_TURN_V1)
+                or c._component!={PROJECT_MISSION_LOCAL_TURN_V1:'local_claim',PROJECT_MISSION_GEMINI_TURN_V1:'gemini_claim',
+                                  PROJECT_MISSION_DEMO_EXECUTION_V1:'selected_claim'}[_selected_pin.metadata_policy] or not c._handoff_sql or not c._checked
                 or c._selected_admission is None or type(_selected_control) is not SecurityControl
                 or _selected_control._connection is not c or m['status']!='ready'
                 or _selected_pin.metadata_stop_observed()):
@@ -291,6 +307,9 @@ def _claim_body(c,m,mid,acknowledge,*,_selected_control=None,_selected_pin=None)
         if _selected_pin is not None and _selected_pin.metadata_policy=='PROJECT_MISSION_LOCAL_TURN_V1':
             from project_mission_execution import _local_claim_grant
             control.register_grant(_local_claim_grant(c,m,_selected_pin))
+        elif _selected_pin is not None and _selected_pin.metadata_policy=='PROJECT_MISSION_GEMINI_TURN_V1':
+            from project_mission_execution import _gemini_claim_grant
+            control.register_grant(_gemini_claim_grant(c,m,_selected_pin))
         else:control.register_grant(authority.autonomous_grant(m))
         m['security_granted']=True
     if any(json.loads(row[0])['status'] in ('planning','running') for row in c.execute('SELECT payload FROM missions')):

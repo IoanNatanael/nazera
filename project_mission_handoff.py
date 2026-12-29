@@ -123,6 +123,10 @@ class _LocalBinding(Binding):
     """Private claim-only local turn, never an old demo binding."""
 
 @dataclass(frozen=True,slots=True)
+class _GeminiBinding(Binding):
+    """Fresh private synthetic PUBLIC Gemini preparation, claim only."""
+
+@dataclass(frozen=True,slots=True)
 class Receipt:
     status: str
     execution: str='HOLD_NOT_STARTED'
@@ -162,6 +166,10 @@ def _bind_local(owner,goal_binding,approval):
     if not isinstance(owner,Owner) or type(goal_binding) is not goal.GoalBinding:_deny()
     return _bind(owner,goal_binding,approval,_LocalBinding)
 
+def _bind_gemini(owner,goal_binding,approval):
+    if not isinstance(owner,Owner) or type(goal_binding) is not goal.GoalBinding:_deny()
+    return _bind(owner,goal_binding,approval,_GeminiBinding)
+
 def _bind(owner,goal_binding,approval,cls):
     b=cls(owner,goal_binding,approval)
     with owner._lock:
@@ -170,7 +178,7 @@ def _bind(owner,goal_binding,approval,cls):
         # Sticky classification is recorded even if subsequent approval fails.
         with _SERVERS_LOCK:
             _SERVERS.add(server)
-            if cls in (_DemoBinding,_LocalBinding):_EXECUTION_SERVERS.add(server)
+            if cls in (_DemoBinding,_LocalBinding,_GeminiBinding):_EXECUTION_SERVERS.add(server)
         if hasattr(server,_ATTR):_deny()
         _common(b,bound=False)
         if approval is not None:_approval(b,approval,bound=False)
@@ -178,6 +186,10 @@ def _bind(owner,goal_binding,approval,cls):
             pin=goal_binding.approval.read.pin
             if approval is None or getattr(pin,'_local_mid',None) is not None:_deny()
             pin._local_mid=approval.mission_id
+        elif cls is _GeminiBinding:
+            pin=goal_binding.approval.read.pin
+            if approval is None or getattr(pin,'_gemini_mid',None) is not None:_deny()
+            pin._gemini_mid=approval.mission_id
         owner._binding=b
         setattr(server,_ATTR,b)
     return b
@@ -189,11 +201,11 @@ def _session(owner,approved):
             or type(s.token) is not str or not s.token or not s.token.isascii() or len(s.token)>128):_deny()
 
 def _common(b,*,bound=True):
-    if type(b) not in (Binding,_DemoBinding,_LocalBinding) or not isinstance(b.owner,Owner) or type(b.goal) is not goal.GoalBinding:_deny()
+    if type(b) not in (Binding,_DemoBinding,_LocalBinding,_GeminiBinding) or not isinstance(b.owner,Owner) or type(b.goal) is not goal.GoalBinding:_deny()
     a=b.goal.approval
     if bound and (b.owner._binding is not b or getattr(a.server,_ATTR,None) is not b):_deny()
     policy={Binding:host.PROJECT_MISSION_HANDOFF_V1,_DemoBinding:host.PROJECT_MISSION_DEMO_EXECUTION_V1,
-            _LocalBinding:host.PROJECT_MISSION_LOCAL_TURN_V1}[type(b)]
+            _LocalBinding:host.PROJECT_MISSION_LOCAL_TURN_V1,_GeminiBinding:host.PROJECT_MISSION_GEMINI_TURN_V1}[type(b)]
     if (a.read.pin.metadata_policy!=policy or
             a.selection.category!='ENGINEERING' or a.selection.draft_sha256!=mh.digest(ready.fixture_goal(policy))
             or os.name!='posix'):_deny()
@@ -351,7 +363,7 @@ def _scoped(db,store,b,claim,*,current):
 def _receipt(c,pin=None):
     return Receipt('READY',mission_id=c.mission_id,project_id=c.project_id,
                    conversation_id=c.conversation_id,saved_revision=c.saved_revision,
-                   mode='live' if pin is not None and pin.metadata_policy==host.PROJECT_MISSION_LOCAL_TURN_V1 else 'demo')
+                   mode='live' if pin is not None and pin.metadata_policy in (host.PROJECT_MISSION_LOCAL_TURN_V1,host.PROJECT_MISSION_GEMINI_TURN_V1) else 'demo')
 
 def prepare_ready(binding,approval):
     """Claim -> one exclusive actual file -> atomic trio. Never start or replay."""

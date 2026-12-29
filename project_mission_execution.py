@@ -2,7 +2,7 @@
 No public START, resume, arbitrary result or download capability.
 """
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, replace, field
+from dataclasses import dataclass, replace, field, asdict
 import threading
 import time
 import weakref
@@ -11,6 +11,7 @@ import project_mission_handoff_schema as mh
 import project_mission_execution_schema as schema
 import security_state as host
 from security_control import LAUNCH_GATE
+from adaptive_resource_budget import Account, Route
 
 _LOCK=threading.Lock()
 _SPENT=weakref.WeakSet()
@@ -46,6 +47,68 @@ class LocalTurnApproval:
     run_sha256: str|None=None
 
 @dataclass(frozen=True,slots=True)
+class GeminiTurnProof:
+    scope: str
+    source_sha256: str
+    project_id: str
+    conversation_id: str
+    mission_id: str
+    generation: str
+    saved_revision: int
+    goal_sha256: str
+    export_approval_id: str
+    export_scope: str
+    data_class: str
+    export_approved: bool
+    synthetic_only: bool
+    model: str
+    shared_id: str
+    account: Account
+    route: Route
+    as_of: int
+    expires: int
+    input_upper: int
+    total_upper: int
+
+@dataclass(frozen=True,slots=True)
+class GeminiPublicExport:
+    approval_id: str
+    scope: str
+    data_class: str
+    project_id: str
+    conversation_id: str
+    mission_id: str
+    generation: str
+    saved_revision: int
+    goal_sha256: str
+    expires_ns: int
+    approved: bool
+    synthetic_only: bool
+
+@dataclass(frozen=True,slots=True)
+class GeminiTurnApproval:
+    binding: hand._GeminiBinding
+    claim: mh.Claim
+    association: mh.Association
+    permit: hand.ReadPermit
+    consent_id: str
+    session: hand.Session
+    expires_ns: int
+    proof: GeminiTurnProof
+    export: GeminiPublicExport
+    limits: tuple=(4,0,1,1,600)
+    route: str='gemini:gemini-4-hydrogen'
+    model: str='gemini-4-hydrogen'
+    recipe: str='GEMINI_TURN_CLAIM_V1'
+    ready_pair: host.SnapshotPair|None=None
+    anchor_sha256: str=''
+
+@dataclass(frozen=True,slots=True)
+class GeminiTurnSpent:
+    approval: GeminiTurnApproval
+    disposition: str='SPENT'
+
+@dataclass(frozen=True,slots=True)
 class LocalTurnSpent:
     approval: LocalTurnApproval
     disposition: str='SPENT'
@@ -67,6 +130,13 @@ class Owner(ABC):
     @abstractmethod
     def consume_execution(self,approval): ...
 
+class GeminiClaimOwner(Owner):
+    """Separate explicit public synthetic export observation, not a route grant."""
+    @abstractmethod
+    def approved_export(self): ...
+    @abstractmethod
+    def observe_export(self): ...
+
 @dataclass(frozen=True,slots=True)
 class Binding:
     owner: Owner
@@ -76,6 +146,11 @@ class Binding:
 class LocalTurnBinding:
     owner: Owner
     approval: LocalTurnApproval
+
+@dataclass(frozen=True,slots=True)
+class GeminiTurnBinding:
+    owner: Owner
+    approval: GeminiTurnApproval
 
 @dataclass(frozen=True,slots=True)
 class _Admission:
@@ -96,20 +171,73 @@ UNCERTAIN=Receipt('HOLD','UNCERTAIN')
 
 def _deny():hand._deny()
 
+def _gemini_proof(a):
+    # Prospective independent synthetic observations ONLY. No quota DB, registry,
+    # credentials, or actual project-wide provider entitlement are consulted.
+    import adaptive_resource_budget as budget
+    p=a.proof
+    budget._shape(p,GeminiTurnProof)
+    c=a.claim;r=p.route;account=p.account;export=a.export
+    budget._shape(export,GeminiPublicExport)
+    if (export.approval_id!=p.export_approval_id or export.scope!=p.export_scope or export.data_class!='PUBLIC'
+            or export.approved is not True or export.synthetic_only is not True
+            or (export.project_id,export.conversation_id,export.mission_id,export.generation,export.saved_revision,export.goal_sha256)!=
+               (c.project_id,c.conversation_id,c.mission_id,c.owner_generation,c.saved_revision,c.draft_sha256)
+            or not time.monotonic_ns()<export.expires_ns<=time.monotonic_ns()+300_000_000_000):_deny()
+    now=int(time.time())
+    if (p.scope!='SYNTHETIC_GEMINI_CLAIM_V1' or p.synthetic_only is not True
+            or p.data_class!='PUBLIC' or p.export_scope!='SYNTHETIC_PUBLIC_GOAL_ONLY' or p.export_approved is not True
+            or p.model!=hand.ready.GEMINI_TURN_MODEL or not budget.pin(p.source_sha256)
+            or not budget.ident(p.shared_id) or not budget.ident(p.export_approval_id)
+            or p.export_approval_id in (c.approval_id,c.mission_id,a.consent_id,a.binding.goal.approval.read.pin._handoff_source)
+            or (p.project_id,p.conversation_id,p.mission_id,p.generation,p.saved_revision,p.goal_sha256)!=
+               (c.project_id,c.conversation_id,c.mission_id,c.owner_generation,c.saved_revision,c.draft_sha256)
+            or c.draft_sha256!=mh.digest(hand.ready.GEMINI_TURN_GOAL)
+            or not p.as_of<=now<p.expires<=p.as_of+budget.MAX_AGE
+            or account.provider!='gemini' or account.entitlement!='FREE' or account.entitlement_verified is not True
+            or account.binding_verified is not True or not budget.ident(account.account_id)
+            or r.route_id!=hand.ready.GEMINI_TURN_ROUTE or r.account_id!=account.account_id
+            or r.config_sha256!=account.config_sha256 or not budget.pin(r.config_sha256) or not budget.ident(r.family_id)
+            or r.eligible is not True or r.tier!='FREE' or r.zero_price is not True or r.no_fallback is not True
+            or (r.as_of,r.expires)!=(p.as_of,p.expires) or (account.as_of,account.expires)!=(p.as_of,p.expires)
+            or r.cooldown_until is None or r.cooldown_until>now
+            or (r.context_window,r.input_limit,r.max_output)!=(32768,16000,4096)
+            or any(v is not None for v in (r.neurons_manual,r.neurons_input_rate,r.neurons_output_rate))
+            or not budget.integer(p.input_upper,1,r.input_limit)
+            or not budget.integer(p.total_upper,p.input_upper+r.max_output,32768)):_deny()
+    # Check every independently supplied window without adding overlapping
+    # scopes or treating the hard input+total bounds as measured usage.
+    for q in (account.shared,account.account,r.model):
+        if q is None or q.as_of!=p.as_of:_deny()
+        left=budget._window_set(q,now)
+        if set(left)!={'rpm','tpm','rpd'} or left['rpm']<1 or left['rpd']<1 or left['tpm']<p.input_upper:_deny()
+    return mh.digest(mh.canonical(asdict(p)))
+
+def _claim_component(b):
+    return {Binding:'selected_claim',LocalTurnBinding:'local_claim',GeminiTurnBinding:'gemini_claim'}[type(b)]
+
+def _claim_spent_type(b):
+    return {Binding:Spent,LocalTurnBinding:LocalTurnSpent,GeminiTurnBinding:GeminiTurnSpent}[type(b)]
+
 def _current(b,*,bound=True):
     local=type(b) is LocalTurnBinding
-    if type(b) not in (Binding,LocalTurnBinding) or not isinstance(b.owner,Owner) or type(b.approval) is not (LocalTurnApproval if local else Approval):_deny()
+    gemini=type(b) is GeminiTurnBinding
+    if type(b) not in (Binding,LocalTurnBinding,GeminiTurnBinding) or not isinstance(b.owner,Owner) or type(b.approval) is not (GeminiTurnApproval if gemini else LocalTurnApproval if local else Approval):_deny()
     a=b.approval; p=a.permit; h=a.binding
     if local and (a.route!='local' or a.model!='fixture-inert' or a.recipe!='LOCAL_TURN_RECIPE_V1'
                   or type(a.route) is not str or type(a.model) is not str or type(a.recipe) is not str
                   or type(a.ready_pair) is not host.SnapshotPair or not mh.hexvalue(a.ready_pair.ledger_sha256,64)
                   or not mh.hexvalue(a.ready_pair.metadata_sha256,64) or not mh.hexvalue(a.anchor_sha256,64)
                   or a.run_sha256 is not None and not mh.hexvalue(a.run_sha256,64)):_deny()
-    if (type(h) is not (hand._LocalBinding if local else hand._DemoBinding) or type(p) is not hand.ReadPermit
+    if gemini and (type(a.route) is not str or a.route!=hand.ready.GEMINI_TURN_ROUTE or type(a.model) is not str or a.model!=hand.ready.GEMINI_TURN_MODEL
+                   or type(a.recipe) is not str or a.recipe!='GEMINI_TURN_CLAIM_V1'
+                   or type(a.ready_pair) is not host.SnapshotPair or not mh.hexvalue(a.ready_pair.ledger_sha256,64)
+                   or not mh.hexvalue(a.ready_pair.metadata_sha256,64) or not mh.hexvalue(a.anchor_sha256,64)):_deny()
+    if (type(h) is not (hand._GeminiBinding if gemini else hand._LocalBinding if local else hand._DemoBinding) or type(p) is not hand.ReadPermit
             or type(a.claim) is not mh.Claim or type(a.association) is not mh.Association
             or p.claim!=a.claim or a.association.mission_id!=a.claim.mission_id
             or not mh.hexvalue(a.consent_id,32) or a.consent_id in (a.claim.approval_id,a.claim.mission_id)
-            or type(a.limits) is not tuple or a.limits!=((4,1,0,1,600) if local else (4,0,0,3,180))
+            or type(a.limits) is not tuple or a.limits!=((4,0,1,1,600) if gemini else (4,1,0,1,600) if local else (4,0,0,3,180))
             or any(type(x) is not int for x in a.limits)
             or type(a.expires_ns) is not int or not time.monotonic_ns()<a.expires_ns<=time.monotonic_ns()+300_000_000_000):_deny()
     server=h.goal.approval.server
@@ -119,10 +247,16 @@ def _current(b,*,bound=True):
     if (type(observed) is not type(a) or observed is a or observed!=a
             or observed.binding is not h or observed.permit is not p):_deny()
     if h.approval is None or a.claim.mission_id!=h.approval.mission_id or a.claim.approval_id!=h.approval.approval_id:_deny()
-    if local:
+    if local or gemini:
         sel=h.goal.approval.selection
         if (a.claim.project_id,a.claim.conversation_id,a.claim.saved_revision,a.claim.draft_sha256,a.claim.owner_generation)!=(
                 sel.project_id,sel.conversation_id,sel.revision,sel.draft_sha256,h.goal.approval.generation):_deny()
+    if gemini:
+        if (not isinstance(b.owner,GeminiClaimOwner) or observed.proof is a.proof or observed.export is not a.export
+                or b.owner.approved_export() is not a.export):_deny()
+        export=b.owner.observe_export()
+        if type(export) is not GeminiPublicExport or export is a.export or export!=a.export:_deny()
+        _gemini_proof(a)
     store=hand._common(h)
     # Exact approved preparation claim and independent read permit; no new
     # selection inferred from a supplied path/MID or generic ready status.
@@ -131,7 +265,7 @@ def _current(b,*,bound=True):
             or hand._read_permit(h,p,a.claim.mission_id) is not store):_deny()
     hand._session(h.owner,a.session)
     pin=store._lease.integrity
-    if (pin.metadata_policy!=(host.PROJECT_MISSION_LOCAL_TURN_V1 if local else host.PROJECT_MISSION_DEMO_EXECUTION_V1) or
+    if (pin.metadata_policy!=(host.PROJECT_MISSION_GEMINI_TURN_V1 if gemini else host.PROJECT_MISSION_LOCAL_TURN_V1 if local else host.PROJECT_MISSION_DEMO_EXECUTION_V1) or
             pin.metadata_stop_observed() or a.consent_id==pin._handoff_source):_deny()
     return store
 
@@ -142,6 +276,10 @@ def bind(owner,approval):
 def bind_local_turn(owner,approval):
     if not isinstance(owner,Owner) or type(approval) is not LocalTurnApproval or type(approval.binding) is not hand._LocalBinding:_deny()
     return _bind_claim(owner,approval,LocalTurnBinding)
+
+def bind_gemini_turn(owner,approval):
+    if not isinstance(owner,GeminiClaimOwner) or type(approval) is not GeminiTurnApproval or type(approval.binding) is not hand._GeminiBinding:_deny()
+    return _bind_claim(owner,approval,GeminiTurnBinding)
 
 def _bind_claim(owner,approval,cls):
     b=cls(owner,approval)
@@ -161,8 +299,10 @@ def _file(b,store):
 
 def _selected(b,store,db,*,claimed):
     a=b.approval; pin=store._lease.integrity
-    if type(b) is LocalTurnBinding:
-        import project_mission_local_turn_schema as local_schema
+    if type(b) in (LocalTurnBinding,GeminiTurnBinding):
+        if type(b) is GeminiTurnBinding:
+            import project_mission_gemini_turn_schema as local_schema
+        else:import project_mission_local_turn_schema as local_schema
         state=local_schema.state(db,pin)
         if not claimed:
             import hashlib
@@ -182,17 +322,21 @@ def _digest(a):
                        a.ready_pair.ledger_sha256,a.ready_pair.metadata_sha256,a.anchor_sha256,
                        mh.digest(a.session.token),a.permit.expires_ns])
         if a.run_sha256 is not None:fields.append(a.run_sha256)
+    elif type(a) is GeminiTurnApproval:
+        fields.extend([host.PROJECT_MISSION_GEMINI_TURN_V1,a.recipe,a.route,a.model,
+                       a.ready_pair.ledger_sha256,a.ready_pair.metadata_sha256,a.anchor_sha256,
+                       mh.digest(a.session.token),a.permit.expires_ns,_gemini_proof(a),mh.digest(mh.canonical(asdict(a.export)))])
     return mh.digest(mh.canonical(fields))
 
 def _writer_admission(db,admission):
     if type(admission) is not _Admission:_deny()
     b=admission.binding; a=b.approval; store=_current(b)
     if (b.owner._active is not admission or b.owner._entered or
-            type(admission.receipt) is not (LocalTurnSpent if type(b) is LocalTurnBinding else Spent) or admission.receipt.approval is not a
+            type(admission.receipt) is not _claim_spent_type(b) or admission.receipt.approval is not a
             or admission.receipt.disposition!='SPENT' or store._conn is not db
             or db._fixture is not store._lease.integrity or db._before!=admission.before
             or db._anchor_before!=admission.anchor
-            or db._component!=('local_claim' if type(b) is LocalTurnBinding else 'selected_claim')):_deny()
+            or db._component!=_claim_component(b)):_deny()
     b.owner._entered=True
     _selected(b,store,db,claimed=False)
     return a.claim,a.association,a.consent_id,_digest(a)
@@ -216,10 +360,14 @@ def claim_local_turn(binding,approval):
     if type(binding) is not LocalTurnBinding or binding.approval.run_sha256 is not None:return HOLD
     return _claim_selected(binding,approval)
 
+def claim_gemini_turn(binding,approval):
+    if type(binding) is not GeminiTurnBinding:return HOLD
+    return _claim_selected(binding,approval)
+
 def _claim_selected(binding,approval):
     attempted=False
     try:
-        if type(binding) not in (Binding,LocalTurnBinding) or binding.approval is not approval:return HOLD
+        if type(binding) not in (Binding,LocalTurnBinding,GeminiTurnBinding) or binding.approval is not approval:return HOLD
         b=binding; a=approval;store=_current(b);pin=store._lease.integrity
         if type(b) is LocalTurnBinding and a.run_sha256 is not None:
             pending=_LOCAL_PENDING.get(pin)
@@ -236,11 +384,11 @@ def _claim_selected(binding,approval):
                 if _current(b) is not store:_deny()
                 _SPENT.add(pin);attempted=True
                 spent=b.owner.consume_execution(a)
-                if type(spent) is not (LocalTurnSpent if type(b) is LocalTurnBinding else Spent) or spent.approval is not a or spent.disposition!='SPENT':_deny()
+                if type(spent) is not _claim_spent_type(b) or spent.approval is not a or spent.disposition!='SPENT':_deny()
                 admission=_Admission(b,spent,before,raw)
                 b.owner._active=admission
             try:
-                with hand._writer(store,'local_claim' if type(b) is LocalTurnBinding else 'selected_claim') as db:
+                with hand._writer(store,_claim_component(b)) as db:
                     ex=host.selected_claim(db,admission)
                     db.commit()
                 with store._transaction():
@@ -271,6 +419,20 @@ def _local_claim_grant(db,m,pin):
     if dump(m)!=dump(expected) or not mh.positive_time(m['deadline']):_deny()
     return MissionGrant(m['id'],frozenset(('director','calculate')),frozenset(('local',)),
                         2,1,32768,600,m['deadline'],frozenset())
+
+def _gemini_claim_grant(db,m,pin):
+    from security_control import MissionGrant
+    from autonomous_ready import gemini_turn_checkpoint, dump, GEMINI_TURN_ROUTE
+    admission=db._selected_admission
+    if (type(admission) is not _Admission or type(admission.binding) is not GeminiTurnBinding
+            or db._fixture is not pin or db._component!='gemini_claim' or not db._handoff_sql or not db._checked
+            or m['id']!=admission.binding.approval.claim.mission_id):_deny()
+    _release_fence(db,admission)
+    expected=gemini_turn_checkpoint(m['id'],m['created'])
+    expected['deadline']=m['deadline']
+    if dump(m)!=dump(expected) or not mh.positive_time(m['deadline']):_deny()
+    return MissionGrant(m['id'],frozenset(('director','calculate')),frozenset((GEMINI_TURN_ROUTE,)),
+                        2,1,32768,600,m['deadline'],frozenset(('PUBLIC',)))
 
 # Gate B1 only: separate consent for one real first calculator attempt. The
 # claim-only API above never constructs a run capability.

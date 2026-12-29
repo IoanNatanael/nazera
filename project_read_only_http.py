@@ -136,6 +136,9 @@ def fixture_get(route, binding):
             return 400, _encoded({"error": "INVALID"})
         if binding is None:
             return 403, _encoded({"error": "HOLD_DENIED"})
+        if (type(binding) is _FixtureReadBinding and type(binding.pin) is host.FixturePin
+                and binding.pin.metadata_policy==host.PROJECT_MISSION_GEMINI_TURN_V1):
+            raise ScopeError("HOLD_DENIED")
         store = _checked_store(binding)
         if binding.pin.metadata_policy in host._EXECUTION_POLICIES:
             raise ScopeError("HOLD_DENIED")

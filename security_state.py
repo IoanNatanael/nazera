@@ -483,8 +483,9 @@ PROJECT_METADATA_BOUNDS_V1 = 'PROJECT_METADATA_BOUNDS_V1'
 PROJECT_MISSION_HANDOFF_V1 = 'PROJECT_MISSION_HANDOFF_V1'
 PROJECT_MISSION_DEMO_EXECUTION_V1 = 'PROJECT_MISSION_DEMO_EXECUTION_V1'
 PROJECT_MISSION_LOCAL_TURN_V1 = 'PROJECT_MISSION_LOCAL_TURN_V1'
+PROJECT_MISSION_GEMINI_TURN_V1 = 'PROJECT_MISSION_GEMINI_TURN_V1'
 _LOCAL_PHASES=('local_decision','local_director_dispatch','local_effect','local_transport','local_action','local_tool_dispatch','local_close')
-_EXECUTION_POLICIES = (PROJECT_MISSION_DEMO_EXECUTION_V1,PROJECT_MISSION_LOCAL_TURN_V1)
+_EXECUTION_POLICIES = (PROJECT_MISSION_DEMO_EXECUTION_V1,PROJECT_MISSION_LOCAL_TURN_V1,PROJECT_MISSION_GEMINI_TURN_V1)
 _HANDOFF_POLICIES = (PROJECT_MISSION_HANDOFF_V1,*_EXECUTION_POLICIES)
 _PROJECT_POLICIES = (PROJECT_METADATA_BOUNDS_V1,*_HANDOFF_POLICIES)
 _BOUNDS_TEXT_CAP = 4194304
@@ -714,7 +715,9 @@ def _metadata_parts(db):
         if handoff:
             import project_mission_handoff_schema as mh
         demo=handoff and pin.metadata_policy in _EXECUTION_POLICIES
-        if pin is not None and pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1:
+        if pin is not None and pin.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1:
+            import project_mission_gemini_turn_schema as ex
+        elif pin is not None and pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1:
             import project_mission_local_turn_schema as ex
         elif demo:
             import project_mission_execution_schema as ex
@@ -995,6 +998,7 @@ class HostConnection(sqlite3.Connection):
         handoff=self._fixture.metadata_policy in _HANDOFF_POLICIES
         demo=handoff and self._fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
         local_turn=handoff and self._fixture.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1
+        gemini_turn=handoff and self._fixture.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1
         if local_turn and self._component in _LOCAL_PHASES:
             if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
                 if self._selected_run is None or not self._handoff_sql or not self._checked or database!='main' or trigger is not None:return no
@@ -1031,12 +1035,12 @@ class HostConnection(sqlite3.Connection):
                 return no
             if (action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions'
                     and self._selected_run is not None and self._handoff_sql and self._checked):return ok
-        if ((demo and self._component=='selected_claim') or (local_turn and self._component=='local_claim')) and action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
-            if not self._handoff_sql or not self._checked or database!='main' or trigger is not None or (local_turn and self._selected_admission is None):return no
+        if ((demo and self._component=='selected_claim') or (local_turn and self._component=='local_claim') or (gemini_turn and self._component=='gemini_claim')) and action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
+            if not self._handoff_sql or not self._checked or database!='main' or trigger is not None or ((local_turn or gemini_turn) and self._selected_admission is None):return no
             if action==sqlite3.SQLITE_INSERT:return ok if arg1 in ('grants','execution_activity','agent_events','project_agent_execution_claim') else no
             if action==sqlite3.SQLITE_UPDATE:return ok if arg1=='agent_missions' and arg2=='payload' else no
             return no
-        if (demo or local_turn) and self._component=='read' and action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions' and self._checked:return ok
+        if (demo or local_turn or gemini_turn) and self._component=='read' and action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions' and self._checked:return ok
         if handoff and action==sqlite3.SQLITE_REINDEX:
             # SQLite emits REINDEX while building this one fixed new index.
             return ok if (self._component=='enable' and self._handoff_sql and self._checked
@@ -1050,7 +1054,7 @@ class HostConnection(sqlite3.Connection):
                 if self._component=='enable':
                     if action in (sqlite3.SQLITE_CREATE_TABLE,sqlite3.SQLITE_CREATE_INDEX):
                         name=arg1 if action==sqlite3.SQLITE_CREATE_TABLE else arg2
-                        return ok if name in (*SCHEMA_MAP,*mh.TABLE_NAMES,*(['project_agent_execution_claim'] if demo or local_turn else [])) else no
+                        return ok if name in (*SCHEMA_MAP,*mh.TABLE_NAMES,*(['project_agent_execution_claim'] if demo or local_turn or gemini_turn else [])) else no
                     return ok if arg1 in (*SCHEMA_MAP,'agent_journal_meta','sqlite_master','sqlite_schema') else no
                 if action!=sqlite3.SQLITE_INSERT:return no
                 allowed={'handoff_claim':(mh.CLAIM_TABLE,),
@@ -1060,7 +1064,7 @@ class HostConnection(sqlite3.Connection):
             if not self._checked or database!='main' or trigger is not None:return no
             from project_scope import SCHEMA_MAP
             if self._component=='metadata':
-                if (demo or local_turn) and self._handoff_before is not None and self._handoff_before[2][6]:return no
+                if (demo or local_turn or gemini_turn) and self._handoff_before is not None and self._handoff_before[2][6]:return no
                 return ok if arg1 in SCHEMA_MAP else no
             if self._component=='ledger':return ok if arg1 in (*TABLES,'missions') else no
             if self._component=='enable':return ok if arg1 in (*SCHEMA_MAP,'sqlite_master','sqlite_schema') else no
@@ -1185,7 +1189,8 @@ class HostConnection(sqlite3.Connection):
             handoff=pin.metadata_policy in _HANDOFF_POLICIES
             demo=handoff and pin.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
             local_turn=handoff and pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1
-            claim_only=(demo and self._component=='selected_claim' or local_turn and self._component=='local_claim')
+            gemini_turn=handoff and pin.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1
+            claim_only=(demo and self._component=='selected_claim' or local_turn and self._component=='local_claim' or gemini_turn and self._component=='gemini_claim')
             scoped=(demo and self._component in ('demo_decision','demo_action','demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES)
             if handoff:meta,project,state=_metadata_parts(self)
             else:meta=metadata_digest(self)
@@ -1199,7 +1204,10 @@ class HostConnection(sqlite3.Connection):
                     if not (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES and self._component!='local_decision') and after.ledger_sha256!=before.ledger_sha256:raise deny()
                     if (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES and self._component!='local_decision') and after.ledger_sha256==before.ledger_sha256:raise deny()
                     if self._component!='metadata' and project!=old_project:raise deny()
-                    if local_turn:
+                    if gemini_turn:
+                        from project_mission_gemini_turn_schema import transition
+                        transition(self,pin,self._component,old_state,state)
+                    elif local_turn:
                         from project_mission_local_turn_schema import transition
                         transition(self,pin,self._component,old_state,state)
                     elif demo:
@@ -1329,7 +1337,8 @@ def selected_claim(db,admission):
     import project_mission_handoff_schema as mh
     pin=getattr(db,'_fixture',None)
     if type(pin) is not FixturePin or pin.metadata_policy not in _EXECUTION_POLICIES:raise deny()
-    component='local_claim' if pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1 else 'selected_claim'
+    component={PROJECT_MISSION_LOCAL_TURN_V1:'local_claim',PROJECT_MISSION_GEMINI_TURN_V1:'gemini_claim',
+               PROJECT_MISSION_DEMO_EXECUTION_V1:'selected_claim'}[pin.metadata_policy]
     pin=_handoff_writer(db,component)
     claim,association,consent_id,consent_digest=_writer_admission(db,admission)
     db._selected_admission=admission
@@ -1371,6 +1380,7 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_opera
                 or (fixture.mode==2 and component not in (('metadata','handoff_claim','handoff_publish','selected_claim','demo_decision','demo_action','demo_dispatch','demo_failed','demo_close')
                      if fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1 else
                      ('metadata','handoff_claim','handoff_publish','local_claim',*_LOCAL_PHASES) if fixture.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1 else
+                     ('metadata','handoff_claim','handoff_publish','gemini_claim') if fixture.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1 else
                      ('metadata','handoff_claim','handoff_publish') if fixture.metadata_policy==PROJECT_MISSION_HANDOFF_V1 else ('ledger','metadata')))):raise deny()
         fixture.check(path)
         if fixture.metadata_policy in _HANDOFF_POLICIES and fixture.metadata_stop_observed():raise deny()

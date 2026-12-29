@@ -129,9 +129,10 @@ def _selected_phase(mid,run,phase):
     with _phase_writer(run,phase) as c:
         m=load(c,mid)
         yield c,m
-        if phase in ('demo_close','local_close','gemini_close'):
-            if phase in ('local_close','gemini_close'):
-                from project_mission_local_turn_schema import REASON
+        if phase in ('demo_close','local_close','gemini_close','software_close'):
+            if phase in ('local_close','gemini_close','software_close'):
+                if phase=='software_close':from project_mission_software_schema import REASON
+                else:from project_mission_local_turn_schema import REASON
                 if m['status']!='running' or m['inflight'] is not None or len(m['evidence'])!=1:raise SecurityDenied('selected_closure')
                 m.update(status='paused',reason=REASON,pause_requested=False)
                 event(c,m,'paused',{'reason':REASON})
@@ -390,8 +391,11 @@ def _action_binding(action):
 
 def _admit(mid,phase,actual,route='',refs=(),kind=None,*,_run=None):
     if _run is not None:
-        from project_mission_execution import _check_action,LocalRun,GeminiRun,_run_current,_full_gemini
-        if type(_run) is GeminiRun and phase=='decision':
+        from project_mission_execution import _check_action,LocalRun,GeminiRun,SoftwareRun,_run_current,_full_gemini
+        if type(_run) is SoftwareRun:
+            if phase!='action' or kind!='software_publish_v1' or route or refs or _run.phase!='action':raise SecurityDenied('selected_recipe')
+            _check_action(_run,actual)
+        elif type(_run) is GeminiRun and phase=='decision':
             _run_current(_run,mid)
             if phase!='decision' or _run.phase!='decision' or actual!={'prompt':_run.prompt,'structured':True} or route!='gemini:gemini-4-hydrogen' or refs or kind!='director':raise SecurityDenied('selected_recipe')
         elif type(_run) is LocalRun and phase=='decision':
@@ -421,7 +425,7 @@ def _admit(mid,phase,actual,route='',refs=(),kind=None,*,_run=None):
         if phase=='action' and refs:
             tools.evidence_rows(m,refs,workspace(mid,_run=_run) if _run is not None else workspace(mid),control=control,**({'_run':_run} if _run is not None else {}))
         req=authority.request(m,kind,actual,route=route,refs=refs,_run=_run) if _run is not None else authority.request(m,kind,actual,route=route,refs=refs)
-        lease=control.reserve(req)
+        lease=control.reserve(req,ttl=5) if _run is not None and type(_run) is SoftwareRun else control.reserve(req)
         control.dispatch(lease,req)
         if phase=='action':
             control.bind_autonomous_action(lease.execution_id,mid,f['id'],kind,req.binding,f['action'])
@@ -429,8 +433,8 @@ def _admit(mid,phase,actual,route='',refs=(),kind=None,*,_run=None):
         f['security_seconds']=req.seconds
     with LAUNCH_GATE:
         if _run is None:return change(mid,op)
-        from project_mission_execution import LocalRun,GeminiRun
-        lane=('gemini_dispatch' if phase=='decision' else 'gemini_tool_dispatch') if type(_run) is GeminiRun else ('local_director_dispatch' if phase=='decision' else 'local_tool_dispatch') if type(_run) is LocalRun else 'demo_dispatch'
+        from project_mission_execution import LocalRun,GeminiRun,SoftwareRun
+        lane='software_dispatch' if type(_run) is SoftwareRun else ('gemini_dispatch' if phase=='decision' else 'gemini_tool_dispatch') if type(_run) is GeminiRun else ('local_director_dispatch' if phase=='decision' else 'local_tool_dispatch') if type(_run) is LocalRun else 'demo_dispatch'
         with _selected_phase(mid,_run,lane) as (c,m):op(c,m)
         return m
 
@@ -456,12 +460,15 @@ def begin_decision(mid,*,_run=None):
         started=event(c,m,'decision_started',{**decision,'route':journal.public_route(decision['route']),'context':snapshot})
         m['inflight']={**decision,'started_event_seq':started}
     if _run is None:return change(mid,op)
-    from project_mission_execution import LocalRun,GeminiRun
-    with _selected_phase(mid,_run,'gemini_decision' if type(_run) is GeminiRun else 'local_decision' if type(_run) is LocalRun else 'demo_decision') as (c,m):op(c,m)
+    from project_mission_execution import LocalRun,GeminiRun,SoftwareRun
+    with _selected_phase(mid,_run,'software_decision' if type(_run) is SoftwareRun else 'gemini_decision' if type(_run) is GeminiRun else 'local_decision' if type(_run) is LocalRun else 'demo_decision') as (c,m):op(c,m)
     return m
 
 def decision_state(m,*,control=None,_run=None):
-    from project_mission_execution import LocalRun,GeminiRun,_run_current
+    from project_mission_execution import LocalRun,GeminiRun,SoftwareRun,_run_current
+    if type(_run) is SoftwareRun:
+        from project_mission_software_schema import view
+        _run_current(_run,m['id']);return view(m)
     if type(_run) is GeminiRun:
         from project_mission_gemini_turn_schema import view
         _run_current(_run,m['id']);return view(m)
@@ -581,6 +588,12 @@ def validate(m,raw,*,_fixture=None,_run=None):
     kind=raw['kind'];args=raw['args'];ids=raw['evidence']
     if kind=='simulate' and restricted_policy.native_simulation_denied():
         raise errors.ExecutionError(errors.Cause('permission','restricted_native_simulation'))
+    from project_mission_execution import SoftwareRun,_run_current
+    if type(_run) is SoftwareRun:
+        from project_mission_software_schema import RAW_ACTION,action
+        _run_current(_run,m['id'])
+        if _run.phase!='decision' or raw!=RAW_ACTION or m['attempts']:raise SecurityDenied('selected_software_action')
+        return action()
     if not isinstance(kind,str) or kind not in ACTIONS or not isinstance(args,dict):raise ValueError('Acțiune necunoscută')
     reason=text_arg(raw['reason'],500)
     known={x['id']:x for x in _recipe_evidence(m,_run)}
@@ -895,8 +908,8 @@ def begin_action(mid,action,usage,*,_run=None):
         m['inflight']={'phase':'action','step':step,'id':action_id,'action':checkpoint,'started_event_seq':started,'security_action_binding':_action_binding(action)}
         m['attempts'].setdefault(action['fingerprint'],[]).append('running')
     if _run is None:return change(mid,op)
-    from project_mission_execution import LocalRun,_full_gemini
-    with _selected_phase(mid,_run,'gemini_action' if _full_gemini(_run) else 'local_action' if type(_run) is LocalRun else 'demo_action') as (c,m):op(c,m)
+    from project_mission_execution import LocalRun,SoftwareRun,_full_gemini
+    with _selected_phase(mid,_run,'software_action' if type(_run) is SoftwareRun else 'gemini_action' if _full_gemini(_run) else 'local_action' if type(_run) is LocalRun else 'demo_action') as (c,m):op(c,m)
     return m
 
 def _finish_inputs_checked(m,claim,ids,root,*,control=None,_run=None):
@@ -1207,8 +1220,8 @@ def record_uncertain(c,m,inflight,cause,reason,causes=(),*,metrics=None,files=()
 
 def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=None,causes=(),metrics=None,*,capture=None,_run=None):
     if _run is not None:
-        from project_mission_execution import _step,LocalRun,_full_gemini
-        step=2 if type(_run) is LocalRun or _full_gemini(_run) else _step(_run)
+        from project_mission_execution import _step,LocalRun,SoftwareRun,_full_gemini
+        step=2 if type(_run) is SoftwareRun else 2 if type(_run) is LocalRun or _full_gemini(_run) else _step(_run)
         if (uncertain or capture is None or
             (step==1 and (result is not None or error!=errors.message((errors.Cause('tool','division_by_zero'),)))) or
             (step in (2,3) and (result is None or error is not None))):
@@ -1321,8 +1334,8 @@ def finish_action(mid,ident,result=None,error=None,uncertain=False,diagnostics=N
         import cle_budget
         cle_budget.record_action(c,mid,ident,f.get('security_execution'),terminal_seq,kind,closure_seq)
     if _run is None:return change(mid,op)
-    from project_mission_execution import LocalRun,_full_gemini
-    with _selected_phase(mid,_run,'gemini_close' if _full_gemini(_run) else 'local_close' if type(_run) is LocalRun else 'demo_close' if _run.phase=='dispatched3' else 'demo_failed') as (c,m):op(c,m)
+    from project_mission_execution import LocalRun,SoftwareRun,_full_gemini
+    with _selected_phase(mid,_run,'software_close' if type(_run) is SoftwareRun else 'gemini_close' if _full_gemini(_run) else 'local_close' if type(_run) is LocalRun else 'demo_close' if _run.phase=='dispatched3' else 'demo_failed') as (c,m):op(c,m)
     return m
 
 def run_loop(mid,*,_run=None):

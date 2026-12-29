@@ -61,6 +61,7 @@ class SoftwareClaimApproval:
     source_sha256: str
     recipe: str='SOFTWARE_CSV_VALIDATOR_V1'
     limits: tuple=(4,0,0,1,180)
+    run_sha256: str|None=None
 
 @dataclass(frozen=True,slots=True)
 class SoftwareClaimSpent:
@@ -257,6 +258,7 @@ def _current(b,*,bound=True):
         from project_mission_software_schema import SOURCE_SHA256
         if (type(a.policy_sha256) is not str or a.policy_sha256!=IDENTITY
                 or type(a.source_sha256) is not str or a.source_sha256!=SOURCE_SHA256
+                or a.run_sha256 is not None and not mh.hexvalue(a.run_sha256,64)
                 or type(a.recipe) is not str or a.recipe!='SOFTWARE_CSV_VALIDATOR_V1'
                 or type(a.ready_pair) is not host.SnapshotPair or not mh.hexvalue(a.ready_pair.ledger_sha256,64)
                 or not mh.hexvalue(a.ready_pair.metadata_sha256,64) or not mh.hexvalue(a.anchor_sha256,64)):_deny()
@@ -364,6 +366,7 @@ def _digest(a):
         fields.extend([host.PROJECT_MISSION_SOFTWARE_DELIVERY_V1,a.policy_sha256,a.source_sha256,a.recipe,
                        a.ready_pair.ledger_sha256,a.ready_pair.metadata_sha256,a.anchor_sha256,
                        mh.digest(a.session.token),a.permit.expires_ns])
+        if a.run_sha256 is not None:fields.append(a.run_sha256)
     elif type(a) is LocalTurnApproval:
         fields.extend([host.PROJECT_MISSION_LOCAL_TURN_V1,a.recipe,a.route,a.model,
                        a.ready_pair.ledger_sha256,a.ready_pair.metadata_sha256,a.anchor_sha256,
@@ -392,6 +395,9 @@ def _writer_admission(db,admission):
 def _release_fence(db,admission):
     b=admission.binding;store=_current(b)
     if b.owner._active is not admission or not b.owner._entered or store._conn is not db:_deny()
+    if type(b) is SoftwareClaimBinding and b.approval.run_sha256 is not None:
+        pending=_SOFTWARE_PENDING.get(store._lease.integrity)
+        if pending is None or pending[1].binding is not b or _software_approval(*pending) is not store:_deny()
     _file(b,store)
 
 def _finish_admission(db,admission):
@@ -413,7 +419,7 @@ def claim_gemini_turn(binding,approval):
     return _claim_selected(binding,approval)
 
 def claim_software(binding,approval):
-    if type(binding) is not SoftwareClaimBinding:return HOLD
+    if type(binding) is not SoftwareClaimBinding or binding.approval.run_sha256 is not None:return HOLD
     return _claim_selected(binding,approval)
 
 def _claim_selected(binding,approval):
@@ -421,6 +427,9 @@ def _claim_selected(binding,approval):
     try:
         if type(binding) not in (Binding,LocalTurnBinding,GeminiTurnBinding,SoftwareClaimBinding) or binding.approval is not approval:return HOLD
         b=binding; a=approval;store=_current(b);pin=store._lease.integrity
+        if type(b) is SoftwareClaimBinding and a.run_sha256 is not None:
+            pending=_SOFTWARE_PENDING.get(pin)
+            if pending is None or pending[1].binding is not b or _software_approval(*pending) is not store:return HOLD
         if type(b) is LocalTurnBinding and a.run_sha256 is not None:
             pending=_LOCAL_PENDING.get(pin)
             if pending is None or pending[1].binding is not b or _local_approval(*pending) is not store:return HOLD
@@ -741,6 +750,9 @@ def _verify_full_quota(run):
     _quota_anchor_fence(run)
 
 def _schema_for(run):
+    if type(run) is SoftwareRun:
+        import project_mission_software_schema as sw
+        return sw
     if type(run) is GeminiRun:
         import project_mission_gemini_turn_schema as gemini
         return gemini
@@ -750,8 +762,8 @@ def _schema_for(run):
     return schema
 
 def _run_current(run,mid=None):
-    if type(run) not in (_Run,LocalRun,GeminiRun) or _RUNS.get(run.pin) is not run or (mid is not None and mid!=run.mid):_deny()
-    st=(_gemini_run_approval if type(run) is GeminiRun else _local_approval if type(run) is LocalRun else _run_approval)(run.owner,run.approval)
+    if type(run) not in (_Run,LocalRun,GeminiRun,SoftwareRun) or _RUNS.get(run.pin) is not run or (mid is not None and mid!=run.mid):_deny()
+    st=(_software_approval if type(run) is SoftwareRun else _gemini_run_approval if type(run) is GeminiRun else _local_approval if type(run) is LocalRun else _run_approval)(run.owner,run.approval)
     if st._lease.integrity is not run.pin or run.pin.metadata_stop_observed():_deny()
     return st
 
@@ -774,7 +786,7 @@ def _run_root(run,mid=None):
     with hand._directory(st,a.permit,run.mid,create=False) as (folder,fd,_,info):
         hand._file(folder,fd,info,a.claim,a.association,pin=run.pin)
         if type(run) is GeminiRun and not _full_gemini(run):_inventory(folder,(),{'mission.md'})
-        if type(run) is LocalRun or _full_gemini(run):
+        if type(run) in (LocalRun,SoftwareRun) or _full_gemini(run):
             if run.action is None:_inventory(folder,(),{'mission.md'})
             elif run.folder_identity is not None:
                 _inventory(folder,(),{'mission.md','steps'});_inventory(folder,('steps',),{run.action})
@@ -815,6 +827,10 @@ def _run_state(run,st,db):
 
 def _run_connect(run,path,component,pin):
     st=_run_current(run)
+    if type(run) is SoftwareRun:
+        pairs=dict(zip(_schema_for(run).PHASES,('claimed','decision','action','tool')))
+        if pin is not run.pin or path!=st._lease.db or pairs.get(component)!=run.phase or host._anchor_bytes(path)!=run.anchor or component=='software_close' and run.report_pin is None:_deny()
+        return
     if type(run) is GeminiRun:
         pairs=dict(zip(_schema_for(run).PHASES[:4],('claimed','decision','director','effect')))
         if _full_gemini(run):pairs.update(gemini_transport='quota_bound',gemini_action='transport',gemini_tool_dispatch='action',gemini_close='tool')
@@ -851,7 +867,7 @@ def _run_connect(run,path,component,pin):
 def _phase_fence(db,run):
     st=_run_current(run)
     if (st._conn is not db or db._fixture is not run.pin or db._selected_run is not run
-            or db._component=='demo_close' and run.report_pin is None):_deny()
+            or db._component in ('demo_close','software_close') and run.report_pin is None):_deny()
     _run_root(run)
     if type(run) is GeminiRun and db._component in ('gemini_quota','gemini_transport','gemini_action','gemini_tool_dispatch','gemini_close'):_quota_anchor_fence(run)
 
@@ -912,6 +928,9 @@ def _step(run):
 
 def _check_action(run,action):
     _run_current(run)
+    if type(run) is SoftwareRun:
+        if run.phase not in ('decision','action','tool') or type(action) is not dict or hand.ready.dump(action)!=hand.ready.dump(_schema_for(run).action()):_deny()
+        return
     if type(run) is GeminiRun and (not _full_gemini(run) or not run.response_checked or run.phase not in ('transport','action','tool') or (run.phase!='transport' and not run.validated)):_deny()
     if type(run) is LocalRun or _full_gemini(run):
         if type(action) is not dict or hand.ready.dump(action)!=hand.ready.dump(_schema_for(run).action()):_deny()
@@ -955,6 +974,11 @@ def _capture_write(run,root,path,raw):
     from autonomous_ready import dump
     if _run_root(run)!=root or type(raw) is not bytes or not 0<len(raw)<=65536:_deny()
     prefix='steps/'+run.action+'/'
+    if type(run) is SoftwareRun:
+        if path==prefix+'action.json' and run.phase=='action' and raw==dump(action_summary(_schema_for(run).action())).encode():return
+        if run.phase!='tool' or run.bundle is None or dict(run.bundle).get(path[len(prefix):])!=raw or len(raw)>16384 or not path.startswith(prefix):_deny()
+        import execution_authority as authority
+        authority.recheck(_run=run);return
     if type(run) is LocalRun or _full_gemini(run):
         if path==prefix+'action.json' and run.phase=='action' and raw==dump(action_summary(_schema_for(run).action())).encode():return
         if path==prefix+'result.txt' and run.phase=='tool' and raw==_schema_for(run).calculation_text().encode():
@@ -1499,4 +1523,103 @@ def _run_gemini(owner,approval):
         if pin is not None and attempted:
             with _LOCK:
                 if _GEMINI_PENDING.get(pin)==(owner,approval):_GEMINI_PENDING.pop(pin,None)
+                if run is not None and _RUNS.get(pin) is run:del _RUNS[pin]
+
+
+@dataclass(frozen=True,slots=True)
+class SoftwareRunApproval:
+    binding: SoftwareClaimBinding
+    consent_id: str
+    expires_ns: int
+    pins: tuple
+    source_identities: tuple
+    recipe: str='SOFTWARE_CSV_VALIDATOR_V1'
+
+@dataclass(frozen=True,slots=True)
+class SoftwareRunSpent:
+    approval: SoftwareRunApproval
+    disposition: str='SPENT'
+
+@dataclass(eq=False)
+class SoftwareRun(_Run):
+    bundle: tuple|None=None
+
+_SOFTWARE_PENDING=weakref.WeakKeyDictionary()
+
+def software_run_digest(a):
+    if type(a) is not SoftwareRunApproval or type(a.binding) is not SoftwareClaimBinding:_deny()
+    b=a.binding.approval
+    return mh.digest(mh.canonical([a.recipe,a.consent_id,a.expires_ns,a.pins,a.source_identities,b.claim.row(),b.association.row(),
+        b.consent_id,b.policy_sha256,b.source_sha256,b.limits,b.ready_pair.ledger_sha256,
+        b.ready_pair.metadata_sha256,b.anchor_sha256,mh.digest(b.session.token),b.permit.expires_ns]))
+
+def _software_approval(owner,a):
+    import software_delivery_fixture as recipe
+    if (not isinstance(owner,RunOwner) or type(a) is not SoftwareRunApproval or type(a.binding) is not SoftwareClaimBinding
+            or owner is a.binding.owner or type(a.recipe) is not str or a.recipe!=recipe.RECIPE
+            or type(a.pins) is not tuple or a.pins!=recipe.PINS or not mh.hexvalue(a.consent_id,32)
+            or type(a.expires_ns) is not int or not time.monotonic_ns()<a.expires_ns<=time.monotonic_ns()+300_000_000_000
+            or owner.approved_run() is not a):_deny()
+    b=a.binding;c=b.approval.claim
+    observed=owner.observe_run()
+    if (type(observed) is not SoftwareRunApproval or observed is a or observed!=a or observed.binding is not b
+            or b.approval.run_sha256!=software_run_digest(a) or a.consent_id in (c.mission_id,c.approval_id,b.approval.consent_id)):_deny()
+    st=_current(b)
+    if a.consent_id==st._lease.integrity._handoff_source:_deny()
+    if type(a.source_identities) is not tuple or a.source_identities!=recipe.source_identities():_deny()
+    recipe.reviewed_files(a.pins)
+    if a.source_identities!=recipe.source_identities():_deny()
+    return st
+
+def run_software(owner,approval):
+    """One fresh separately approved recipe. Never adopts a claim-only profile."""
+    attempted=False;pin=None;run=None
+    try:
+        st=_software_approval(owner,approval);pin=st._lease.integrity
+        with _LOCK:
+            if pin in _SPENT or pin in _RUN_SPENT:return UNCERTAIN
+            _RUN_SPENT.add(pin);attempted=True
+            spent=owner.consume_run(approval)
+            if type(spent) is not SoftwareRunSpent or spent.approval is not approval or spent.disposition!='SPENT':_deny()
+            _SOFTWARE_PENDING[pin]=(owner,approval)
+        b=approval.binding
+        if _claim_selected(b,b.approval).status!='CLAIMED':_deny()
+        st=_software_approval(owner,approval)
+        with st._transaction():
+            db=st._conn;s=_selected(b,st,db,claimed=True)
+            pair=db._before;anchor=host._anchor_bytes(st._lease.db)
+            if host._decode_anchor(anchor)!=pair:_deny()
+        pin._software_run_claim_digest=_digest(b.approval)
+        run=SoftwareRun(owner,approval,pin,pair,anchor)
+        with _LOCK:_RUNS[pin]=run
+        import autonomous_engine as ae
+        import software_delivery_fixture as recipe
+        m=ae.begin_decision(run.mid,_run=run)
+        action=ae.validate(m,_schema_for(run).RAW_ACTION,_run=run)
+        m=ae.begin_action(run.mid,action,{},_run=run)
+        aid=m['inflight']['id'];root=ae.workspace(run.mid,_run=run)
+        with ae.safe.capture_result(root,run.mid,aid,_run=run) as capture:
+            folder=root/'steps'/aid
+            ae.safe.write_text(root,'steps/'+aid+'/action.json',ae.dump(ae.journal.action_summary(action)),exclusive=True)
+            result=ae.tools.execute(m,action,root,folder,_run=run)
+        rows=capture.rows('evidence')
+        snapshots={x['path']:ae.safe.read_snapshot(root,x['path'],16384,digest=x['sha256'],size=x['size'],
+                                    identity=(x['dev'],x['ino'])) for x in rows}
+        expected={'steps/'+aid+'/'+name:raw for name,raw in run.bundle}
+        expected['steps/'+aid+'/action.json']=ae.dump(ae.journal.action_summary(action)).encode()
+        if snapshots!=expected or len(rows)!=6 or sum(len(raw) for raw in snapshots.values())>65536:_deny()
+        run.report_pin=(aid,capture.folder_identity,rows,snapshots)
+        m=ae.finish_action(run.mid,aid,result=result,capture=capture,_run=run)
+        with _reader(run) as db:
+            from security_control import SecurityControl
+            checked=ae.tools.verified_record(m,m['evidence'][0],'evidence',root,control=SecurityControl.in_transaction(db),_run=run)
+            if checked!=snapshots or run.phase!='closed':_deny()
+        return Receipt('ARTIFACTS_VERIFIED_CLI_HOLD','PAUSED_NO_FURTHER_DISPATCH',mission_id=run.mid)
+    except Exception:
+        if attempted and pin is not None:pin.poison()
+        return UNCERTAIN if attempted else HOLD
+    finally:
+        if pin is not None and attempted:
+            with _LOCK:
+                if _SOFTWARE_PENDING.get(pin)==(owner,approval):_SOFTWARE_PENDING.pop(pin,None)
                 if run is not None and _RUNS.get(pin) is run:del _RUNS[pin]

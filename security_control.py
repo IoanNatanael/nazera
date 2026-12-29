@@ -841,10 +841,10 @@ class SecurityControl:
     def _tx(self,*,_software_op=None):
         if self._connection is not None:
             db = self._connection
-            from security_state import _software_db_pin,_software_claim_scope
+            from security_state import _software_db_pin,_software_claim_scope,_software_runtime_scope
             if _software_db_pin(db) is not None:
-                if _software_op not in ('register_grant','acquire_activity'):raise SecurityDenied('software_claim_only')
-                _software_claim_scope(db)
+                if _software_op in ('register_grant','acquire_activity'):_software_claim_scope(db)
+                else:_software_runtime_scope(db,_software_op)
             if not db.in_transaction:
                 raise SecurityDenied("transaction_required")
             old = db.row_factory
@@ -937,7 +937,9 @@ class SecurityControl:
 
     def release_activity(self, owner):
         _deny_scanner(owner)
-        with self._tx() as db:
+        with self._tx(_software_op='release_activity') as db:
+            from security_state import _software_db_pin,_software_runtime_scope
+            if _software_db_pin(db) is not None and owner!=_software_runtime_scope(db,'release_activity').mid:raise SecurityDenied('software_scope_denied')
             self._policy(db, allow_stopped=True)
             row = db.execute("SELECT owner FROM execution_activity").fetchone()
             if row is not None and row["owner"] != owner:
@@ -948,7 +950,7 @@ class SecurityControl:
             db.execute("DELETE FROM execution_activity WHERE owner=?", (owner,))
 
     def activity(self):
-        with self._tx() as db:
+        with self._tx(_software_op='activity') as db:
             self._policy(db, allow_stopped=True)
             row = db.execute("SELECT owner,kind FROM execution_activity").fetchone()
             return None if row is None else (row["owner"],row["kind"])
@@ -1113,6 +1115,20 @@ class SecurityControl:
             _continuation_private_required(db)
             if not _continuation_reservation_valid(request.action,request.calls,request.tokens):raise _continuation_deny()
         self._policy(db)
+        from security_state import _software_db_pin,_software_runtime_scope
+        if _software_db_pin(db) is not None:
+            run=_software_runtime_scope(db,'reserve' if check_budget else 'dispatch')
+            from project_mission_software_schema import action
+            from software_execution_policy import IDENTITY
+            expected=ExecutionRequest.create(run.mid,'software_publish_v1',action(),seconds=request.seconds)
+            if request!=expected or not 1<=request.seconds<=5:raise SecurityDenied('software_request_denied')
+            grant=db.execute("SELECT * FROM grants WHERE mission=?",(run.mid,)).fetchone()
+            if (grant is None or grant['revoked'] or grant['policy']!=IDENTITY
+                    or self._now()+request.seconds>grant['deadline'] or grant['actions']!=1
+                    or grant['calls'] or grant['tokens'] or grant['capabilities']!='["software_publish_v1"]'
+                    or grant['routes']!='[]' or grant['cloud_data']!='[]'
+                    or check_budget and db.execute('SELECT 1 FROM executions LIMIT 1').fetchone()):raise SecurityDenied('software_request_denied')
+            return grant
         now = self._now()
         grant = db.execute("SELECT * FROM grants WHERE mission=?", (request.mission_id,)).fetchone()
         if grant is None or grant["revoked"] or grant["policy"] != POLICY.identity:
@@ -1189,11 +1205,19 @@ class SecurityControl:
         if type(request) is ExecutionRequest:_deny_scanner(request.mission_id,request.action)
         if not _integer(ttl, 1, MAX_LEASE_SECONDS):
             raise SecurityDenied("invalid_lease_ttl")
-        with self._tx() as db:
+        with self._tx(_software_op='reserve') as db:
+            from security_state import _software_db_pin
+            if _software_db_pin(db) is not None and ttl>5:raise SecurityDenied('software_lease_ttl')
             grant = self._check(db, request)
             return self._reserve_checked(db,request,grant,ttl)
 
     def _reserve_checked(self,db,request,grant,ttl):
+        from security_state import _software_db_pin
+        if _software_db_pin(db) is not None:
+            if not _integer(ttl,1,5) or self._check(db,request)!=grant:raise SecurityDenied('software_reserve_denied')
+            from software_execution_policy import IDENTITY
+            policy=IDENTITY
+        else:policy=POLICY.identity
         ident = uuid.uuid4().hex
         expiry = min(self._now()+ttl, grant["deadline"]-request.seconds)
         if expiry <= self._now():
@@ -1205,7 +1229,7 @@ class SecurityControl:
         cle_budget.reserve_execution(db,ident,request,self._now())
         db.execute("INSERT INTO executions(id,mission,policy,fingerprint,binding,action,destination,calls,tokens,seconds,expiry,state) "
                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,'reserved')",
-                   (ident,request.mission_id,POLICY.identity,request.fingerprint,request.binding,
+                   (ident,request.mission_id,policy,request.fingerprint,request.binding,
                     request.action,request.destination,request.calls,request.tokens,request.seconds,expiry))
         return ExecutionLease(ident, request.mission_id, request.binding, expiry)
 
@@ -1215,13 +1239,19 @@ class SecurityControl:
             raise SecurityDenied("lease_required")
         _deny_scanner(lease.mission_id)
         if type(request) is ExecutionRequest:_deny_scanner(request.mission_id,request.action)
-        with self._tx() as db:
+        with self._tx(_software_op='dispatch') as db:
             self._check(db, request, check_budget=False)
             return self._dispatch_checked(db,lease,request)
 
     def _dispatch_checked(self,db,lease,request):
+        from security_state import _software_db_pin
+        if _software_db_pin(db) is not None:
+            self._check(db,request,check_budget=False)
+            from software_execution_policy import IDENTITY
+            policy=IDENTITY
+        else:policy=POLICY.identity
         row = db.execute("SELECT * FROM executions WHERE id=?", (lease.execution_id,)).fetchone()
-        if (row is None or row["state"] != "reserved" or row["policy"] != POLICY.identity
+        if (row is None or row["state"] != "reserved" or row["policy"] != policy
                 or row["mission"] != request.mission_id or row["mission"] != lease.mission_id
                 or row["binding"] != request.binding or row["binding"] != lease.binding
                 or row["expiry"] != lease.expires_at or row["expiry"] <= self._now()):
@@ -1238,19 +1268,23 @@ class SecurityControl:
     def check_running(self, execution_id, mission_id, *, binding=None):
         """Recheck the live grant immediately before each subsidiary launch."""
         _deny_scanner(mission_id)
-        with self._tx() as db:
+        with self._tx(_software_op='check_running') as db:
             _continuation_generic_deny(db)
             row=db.execute("SELECT mission,action FROM executions WHERE id=?",(execution_id,)).fetchone()
             if row is not None:_deny_scanner(row[0],row[1])
             return self._check_running_checked(db,execution_id,mission_id,binding)
 
     def _check_running_checked(self,db,execution_id,mission_id,binding):
-        self._policy(db)
+        from security_state import _software_db_pin,_software_runtime_scope
+        if _software_db_pin(db) is not None:
+            run=_software_runtime_scope(db,'check_running')
+            if mission_id!=run.mid or not _result_hex(binding,64):raise SecurityDenied('software_scope_denied')
+        policy=self._policy(db)['policy']
         row = db.execute("SELECT e.state,e.mission,e.binding,e.operation_deadline,g.revoked,g.deadline,g.policy "
                          "FROM executions e JOIN grants g ON e.mission=g.mission WHERE e.id=?",
                          (execution_id,)).fetchone()
         if (row is None or row["mission"] != mission_id or row["state"] != "started"
-                or row["revoked"] or row["policy"] != POLICY.identity
+                or row["revoked"] or row["policy"] != policy
                 or (binding is not None and row["binding"]!=binding)
                 or row["operation_deadline"] is None
                 or self._now() >= min(row["deadline"],row["operation_deadline"])):
@@ -1373,7 +1407,7 @@ class SecurityControl:
                 or not _integer(outcome.observed_calls,0,MAX_CALLS)
                 or not _integer(outcome.observed_tokens,0,MAX_TOKENS)):
             raise SecurityDenied("invalid_outcome")
-        with self._tx() as db:
+        with self._tx(_software_op='finalize') as db:
             if _continuation_enabled(db):_continuation_private_required(db)
             self._policy(db, allow_stopped=True)
             row=db.execute("SELECT mission,action FROM executions WHERE id=?",(execution_id,)).fetchone()
@@ -1381,6 +1415,12 @@ class SecurityControl:
             return self._finalize_checked(db,execution_id,outcome)
 
     def _finalize_checked(self,db,execution_id,outcome):
+        from security_state import _software_db_pin,_software_runtime_scope
+        if _software_db_pin(db) is not None:
+            run=_software_runtime_scope(db,'finalize')
+            if (type(outcome) is not ExecutionOutcome or outcome!=ExecutionOutcome('succeeded',True,False,0,0) or
+                    db.execute('SELECT mission,state FROM executions WHERE id=? AND operation_deadline>?',(execution_id,self._now())).fetchone() is None
+                    or db.execute('SELECT mission FROM executions WHERE id=?',(execution_id,)).fetchone()[0]!=run.mid):raise SecurityDenied('software_finalize_denied')
         row = db.execute("SELECT state,calls,tokens FROM executions WHERE id=?", (execution_id,)).fetchone()
         if row is None or row["state"] not in ACTIVE:
             raise SecurityDenied("invalid_execution_state")
@@ -1394,7 +1434,9 @@ class SecurityControl:
         return state
 
     def revoke_mission(self, mission_id):
-        with LAUNCH_GATE,self._tx() as db:
+        with LAUNCH_GATE,self._tx(_software_op='revoke_mission') as db:
+            from security_state import _software_db_pin,_software_runtime_scope
+            if _software_db_pin(db) is not None and mission_id!=_software_runtime_scope(db,'revoke_mission').mid:raise SecurityDenied('software_scope_denied')
             self._policy(db, allow_stopped=True)
             cle_budget.revoke(db,mission_id)
             db.execute("UPDATE grants SET revoked=1 WHERE mission=?", (mission_id,))
@@ -1698,7 +1740,11 @@ class SecurityControl:
         """Trusted admission only; reserve the exact action identity before effects."""
         if not all(_result_hex(v,32) for v in (execution_id,mission_id,action_id)) or not _result_hex(binding,64):
             raise SecurityDenied("result_identity_denied")
-        with self._tx() as db:
+        with self._tx(_software_op='bind_autonomous_action') as db:
+            from security_state import _software_db_pin,_software_runtime_scope
+            if _software_db_pin(db) is not None:
+                run=_software_runtime_scope(db,'bind_autonomous_action')
+                if mission_id!=run.mid or action_id!=run.action or action!='software_publish_v1':raise SecurityDenied('software_scope_denied')
             if _continuation_enabled(db):_continuation_private_required(db)
             self._result_host_transaction(db)
             self._policy(db)
@@ -1720,7 +1766,11 @@ class SecurityControl:
 
     def seal_autonomous_result(self, mission_id, execution_id, action_id, kind, state, role, record, entries, folder_identity, checkpoint):
         """Only in the existing anchored finalization/checkpoint transaction."""
-        with self._tx() as db:
+        with self._tx(_software_op='seal_autonomous_result') as db:
+            from security_state import _software_db_pin,_software_runtime_scope
+            if _software_db_pin(db) is not None:
+                run=_software_runtime_scope(db,'seal_autonomous_result')
+                if (mission_id!=run.mid or action_id!=run.action or kind!='software_publish_v1' or state!='succeeded' or role!='evidence' or run.report_pin is None or entries!=run.report_pin[2]):raise SecurityDenied('software_scope_denied')
             if _continuation_enabled(db):_continuation_private_required(db)
             self._result_host_transaction(db)
             self._policy(db,allow_stopped=True)
@@ -1741,7 +1791,11 @@ class SecurityControl:
 
     def result_receipt(self, mission_id, execution_id, action_id, role):
         """Read only a canonical, terminal receipt from the original anchored ledger."""
-        with self._tx() as db:
+        with self._tx(_software_op='result_receipt') as db:
+            from security_state import _software_db_pin,_software_runtime_scope
+            if _software_db_pin(db) is not None:
+                run=_software_runtime_scope(db,'result_receipt')
+                if mission_id!=run.mid or action_id!=run.action or role!='evidence':raise SecurityDenied('software_scope_denied')
             if self._connection is not None:
                 self._result_host_transaction(db)
             elif not self.anchored:

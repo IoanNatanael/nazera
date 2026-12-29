@@ -454,6 +454,9 @@ def urlopen(request,timeout=120):
         active.metadata_requests=count+1
     timeout=min(float(timeout),float(active.seconds))
     if timeout<=0:raise SecurityDenied('deadline')
+    if active._selected_run is not None:
+        from project_mission_execution import LocalRun
+        if type(active._selected_run) is LocalRun:return _local_memory_response(active._selected_run,request,timeout)
     opener=_build_opener(ProxyHandler({}),NoRedirect(),_Handler(metadata),_TLSHandler(metadata))
     deadline=time.monotonic()+timeout
     response=opener.open(request,timeout=timeout)
@@ -557,3 +560,41 @@ def local_inventory():
     with opener.open('http://127.0.0.1:11434/api/tags',timeout=2) as response:
         raw=_read_local_inventory(response)
     return json.loads(raw)
+
+class _LocalMemorySocket:
+    """Concrete inert sendall port, never a socket or arbitrary callback."""
+    def __init__(self,run,expected):
+        self.run=run;self.expected=expected
+    def gettimeout(self):return 1.0
+    def settimeout(self,value):pass
+    def sendall(self,data):
+        from project_mission_execution import _run_current
+        _run_current(self.run)
+        if self.run.sent or self.run.phase!='transport' or bytes(data)!=self.expected:raise SecurityDenied('selected_memory_send')
+        self.run.sent=True
+
+class _LocalMemoryReply:
+    status=200
+    chunked=False
+    def __init__(self,raw):
+        from email.message import Message
+        from io import BytesIO
+        self.headers=Message();self.headers['Content-Length']=str(len(raw))
+        self.length=len(raw);self.stream=BytesIO(raw)
+    def read1(self,n):
+        data=self.stream.read(n);self.length-=len(data);return data
+    def close(self):self.stream.close()
+
+def _local_memory_response(run,request,timeout):
+    from project_mission_execution import LocalRun,_run_current
+    import execution_authority as authority
+    active=authority.recheck()
+    if (type(run) is not LocalRun or active._selected_run is not run or run.phase!='effect'
+            or run.sent or type(request.data) is not bytes or len(request.data)>16384):raise SecurityDenied('selected_memory_transport')
+    _run_current(run)
+    deadline=time.monotonic()+timeout
+    sender=_FencedSend();sender.sock=_LocalMemorySocket(run,request.data);sender._metadata=False
+    sender.send(request.data)
+    _run_current(run)
+    if not run.sent or not active.transport_claimed:raise SecurityDenied('selected_memory_transport')
+    return _BoundedResponse(_LocalMemoryReply(run.approval.response),deadline)

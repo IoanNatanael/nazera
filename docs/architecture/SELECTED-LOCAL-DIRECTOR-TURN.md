@@ -48,3 +48,51 @@ Old deterministic actual closure and three downloads, and old classic synthetic 
 ## Next gate remains HOLD
 
 Separately authorized fresh profile, exact independently current local-turn proof from claimed state, model-bound request and phase-specific joined writer/reader/effect/first-byte locks, strict memory-only response and actual arithmetic receipt plus atomic pause/revoke/release as specified in design. Current claim-only fixture is not a resume ticket; do not extend/reuse its spent MID. No cloud scope, no UI/START, no provider account/eligibility or real quota qualification. No native/live activation, CI, merge, or prior interrupted campaign replay.
+
+# Gate B — actual synthetic selected local single turn
+
+**GO_SYNTHETIC_SELECTED_LOCAL_TURN / PAUSED_NO_FURTHER_DISPATCH.** Base `572e9203e5cdfd06f4a733ba5e1e4a6fc5736137`. Independently issued new LocalRunApproval, new profile and freshly generated MID. This is not a continuation or adoption of Gate A's consumed fixture. Old claim-only approval with no run digest remains HOLD_NO_DISPATCH; a B-bound claim cannot be invoked through the old claim-only public function. No public START, real provider, model inference, real socket, credentials, or cloud scope.
+
+- Exact separate LocalRunApproval includes consumed consent, exact bound owner, independently observed route/context source, freshness, explicit context bound/overhead, exact prompt SHA and synthetic bounded response bytes. Original LocalTurnApproval optionally binds the canonical B approval digest; actual durable execution-claim digest includes it. Independent observe equality/currentness, same pin/owner/preparation association/selected draft and session, sticky one-use before claim, no reuse of prior claimed pin. Local scope active only during synchronous private wrapper, removed in finally. No retry on loss. Actual _budget_local reads the claimed, anchored checkpoint and sole grant and checks complete single-mission/no-execution fixture inventory. Constructs actual project/mission/grant/inventory hashes and typed Snapshot/Proposal from current data. Actual hybrid.select only approved private/offline synthetic local proof, then actual adaptive_resource_budget.evaluate on actual prospective prompt. Owner fixed context upper and prompt digest, actual quotas.estimate_input + overhead check; 1 call/32768 hard charge independent of advisory estimates. No provider quota or real tokenizer/production eligibility claim. Prospective EID is not actual lease.
+- Existing ae.begin_decision and admit_decision then actual reserve/dispatch in same scoped HostConnection, exact LocalRun request; actual at.invoke/_invoke_impl constructs local request, authority.use_model/provider_sink binds actual prompt/settings, secure_http._admit/_wire_effect, actual _FencedSend.send and joined begin_transport atomically persist transport_started before concrete inert _LocalMemorySocket.sendall. No ordinary opener, socket creation, localhost connection or external transport. _BoundedResponse complete framing + currentness, exact fixture-inert model, done true/stop, typed unique-key JSON, fixed calculate action, strict positive integer reported counts 190+42=232; no other response shape, fallback or missing usage success. Provider response bytes are synthetic owner-approved data, not inferred output.
+- Existing engine validate/begin_action (joined director finalize), actual calculator at.execute and actual sealed capture/result evidence, proof exact 2+2/unit1/value4.0 and fixed limitation; actual verified_record checks anchored receipt and result bytes. Existing finish_action atomic local_close emits action_finished and paused, revokes sole grant and releases exact activity in same transaction; original project/peer/claim/association and mission.md unchanged/rechecked. No further dispatch.
+- New lanes local_decision → local_director_dispatch → local_effect → local_transport → local_action → local_tool_dispatch → local_close. Exact authorizer requires active registered LocalRun plus phase, actual guarded writer, exact fixed SQL column deltas; local schema reconstructs event/checkpoint/typed ledger rows, request/effect/prompt/settings/hash, result binding and evidence receipt; immutable prior events/rows, project parity, anchor-before-commit and positive readback, same exact directory and file inventory/identities before release. No SecurityControl/old execution schema change, no extra DB/table. Ordinary unpinned writers, old selected run capability, old fixtures and classic paths remain separate. Existing STOP latch and marker, identity/revision and owner drift rechecked through every scope reader/writer, effect/send/response/file release. When possible effect is uncertain, retain started row and full reservation, consumed claim, no auto cleanup or repair. Tamper after tool before close retains grant/slot, no positive receipt. STOP after synthetic first byte remains unresolved; not a claim of persisted STOP or actual network traffic.
+
+## Actual Gate B evidence
+
+Same guard conditions as Gate A (Python 3.12.16, SQLite 3.55.0, UID1000, env-i, umask0077, readonly sources, separate 55 s bounded process per selector, no audit denials). The new test harness uses the actual benchmark policy and quotas estimator after inert empty registry bootstrap; no quota DB reservation or actual registry/provider call. Real product MemorySocket only; no transport mock replacing admission or first-byte fence. Independent source/context synthetic observations and fixed synthetic response; no real inference. Actual positive fresh MID `6abec22a40224e2aae8077ec605656a2`; 7 events, 2 terminal executions, used steps1/local1/cloud0/tool1, director succeeded reserved1/32768 observed1/232 cleanup1 transport1, calculate succeeded reserved0/0 observed0/0 cleanup1 transport0. Grant revoked, activity absent, actual evidence value4.0; original association and project/peer rows and independent literal anchor framing match. Ledger SHA256 `633076cf66c6e6ddc7170c59fea1c0f85634f8e759d99c7fb5a88caf39458f2d`; metadata SHA256 `e119b304f1eb00280f50bedf00088a29ce539fe5776ae0227ffc10ce6b2969a7`. These are observed disposable fixture digests, not renewed authority.
+
+| Final actual fresh SelectedLocalTests selector | SHA256 raw PASS |
+|---|---|
+| test_01_actual_selected_local | f091c9a15f848065422d9620cbf7fec191cea009fd96403a5348bebb3ff11b44 |
+| test_02_invalid_model_response | 3e04af2e291e3f5872f59f11efb466ee875bbb079ec4093f01b24df62876c95e |
+| test_03_stale_proof | 672c290c3fae9be4b4cece93b17f96b77d8017bcdc8ffeb76f7f0e5f9eb0bd16 |
+| test_04_context_denial | 126eabca931499f2a881a52b1524fc1be99d0392b4c4c791b0e60986c5d4839d |
+| test_05_stop_after_first_byte | e895680bff9774f7e6c6a949d425dae3de3e40db7f6823daf80d20beee5f7fb0 |
+| test_06_prompt_proof_mismatch | 3b21dc2a3772f13c4d9a41566af2274949841a544fab9f1e2542366d7cd980a6 |
+| test_07_tamper_before_close | 0a3f24eadcd9fbf75ca61212af4befafaa4cb296b4474a460b55c9ff4d03c7f1 |
+| test_08_invalid_usage | 2023b6408602dfef4fa632155261199ca55dbb6d3654a7d41a42cb68d5e9e54d |
+
+Separate old-mode regression selectors:
+
+| Original selector | SHA256 raw PASS |
+|---|---|
+| LocalClaimTests.test_01_actual_ready_claim_narrow_grant | 233507f3049b5ac4000817254738348377d0fa9dcfe2ca304ea265f6171e830a |
+| LocalClaimTests.test_03_no_public_or_ambient_dispatch | c6e5bbddaa1d164379a6966247032e24d798647543e83f47d73fdf5740cd40d3 |
+| SelectedClaimTests.test_01_actual_ready_to_claim | 51ec065624d57a024cc3cd765b3358c959e15beff456dc889279995acd7cbc14 |
+| SelectedClosureTests.test_01_actual_full_closure | 117483894c641b87d8daaa5be666054550aadb67f67cd8e8e4691ee35488a294 |
+| SelectedClosureTests.test_02_stop_before_third_decision | 77bcad3764f4bcc9121883fd21bb8d3ac79210e55db3dcb7861175492f73ed32 |
+| ActualHybridTests.test_04_one_actual_turn_receipt | 8ccea6dcc479aba78b3ae68234fd56b803e41ad0064a01efb9d4bf7be159e707 |
+| ActualHybridTests.test_08_stop_after_transport | fe0e68a83a21003c49fb70f21e56c9668e41d63fcbe9e3fdd2fc79996d8dab31 |
+
+Initial raw preserved: first full-turn attempt 338187e5dc1bbd8515bdbe435c308fc5a3c83846c76c35a188b8bb8cc629e5ab FAIL (actual model and calculator reached, local_close exact schema refused observation content because inherited test-only diagnostic seam returned fixed 'synthetic diagnostic' even for benign actual calculator observation; no false closure, zero audit denials). Changed only new test harness seam for real selected turn to bounded checked identity for benign diagnostic, not schema relaxation. Independent second fixture PASS d46bdd310395e7d311d8437adb9407334400e74ea307ca426b76a017015c7c4d; later exact prompt-digest/root-inventory fence and final independent randomly generated IDs qualified above. Before the final fresh-ID pass, distinct disposable profiles using the old harness literal MID had all eight methods PASS; they were not resumed and are not counted as separate oracles. Raw hashes:
+- final01.log: b5785438b25ecd28b81be0a2ef5306f4968f3b50dc51029f32d1f7ccffa7cff6
+- final02.log: 89576a356126a61fc339608a6ce5721d2fcffd4230330828c0929d72d7f6c484
+- final03.log: 5f2ab2b15e82feadcb9d6fa38a93644d409a33b93363786d901df987078980b9
+- final04.log: e9bdad8129ff1dd76232114b8399294325ad6c217b98ecf0998c5bcf6075987c
+- final05.log: c5aa512c306f519994a9012892223577ef45928e238e18b452b3115f8aa07e06
+- final06.log: 1a4defca503ec745b3ee4fe3010abff5a8abee11323341a6c5baf617837bd9ed
+- final07.log: 80d4994826033e4235d8943d610c42697c9b2524155713a95299c35e8542040f
+- final08.log: b448faa4757ebc3882941613806fa0a8c995b9da1792722cabd67554ca3a56c9
+
+Final verdict 8/8 new and 7/7 named old regressions; no broad suite claim. Raw logs retained in runner during qualification, hashes recorded here. No actual model, credential, real provider, network, native, physical containment, general arbitrary model actions, public route or UI. Selected Gemini/aggregate quota integration, actual production local inference and native activation remain HOLD; no I6/B467 replay or merge.

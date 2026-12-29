@@ -483,6 +483,7 @@ PROJECT_METADATA_BOUNDS_V1 = 'PROJECT_METADATA_BOUNDS_V1'
 PROJECT_MISSION_HANDOFF_V1 = 'PROJECT_MISSION_HANDOFF_V1'
 PROJECT_MISSION_DEMO_EXECUTION_V1 = 'PROJECT_MISSION_DEMO_EXECUTION_V1'
 PROJECT_MISSION_LOCAL_TURN_V1 = 'PROJECT_MISSION_LOCAL_TURN_V1'
+_LOCAL_PHASES=('local_decision','local_director_dispatch','local_effect','local_transport','local_action','local_tool_dispatch','local_close')
 _EXECUTION_POLICIES = (PROJECT_MISSION_DEMO_EXECUTION_V1,PROJECT_MISSION_LOCAL_TURN_V1)
 _HANDOFF_POLICIES = (PROJECT_MISSION_HANDOFF_V1,*_EXECUTION_POLICIES)
 _PROJECT_POLICIES = (PROJECT_METADATA_BOUNDS_V1,*_HANDOFF_POLICIES)
@@ -994,6 +995,26 @@ class HostConnection(sqlite3.Connection):
         handoff=self._fixture.metadata_policy in _HANDOFF_POLICIES
         demo=handoff and self._fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
         local_turn=handoff and self._fixture.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1
+        if local_turn and self._component in _LOCAL_PHASES:
+            if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
+                if self._selected_run is None or not self._handoff_sql or not self._checked or database!='main' or trigger is not None:return no
+                c=self._component
+                if action==sqlite3.SQLITE_UPDATE and arg1=='agent_missions' and arg2=='payload' and c not in ('local_effect','local_transport'):return ok
+                if action==sqlite3.SQLITE_INSERT and arg1=='agent_events' and c in ('local_decision','local_action','local_close'):return ok
+                if c in ('local_director_dispatch','local_tool_dispatch') and arg1=='executions':
+                    if action==sqlite3.SQLITE_INSERT:return ok
+                    if action==sqlite3.SQLITE_UPDATE and arg2 in ('state','operation_deadline','result_binding'):return ok
+                if action==sqlite3.SQLITE_UPDATE and arg1=='executions':
+                    cols={'local_effect':('effect_binding','effect_identity'),'local_transport':('transport_started',),
+                          'local_action':('state','cleanup','observed_calls','observed_tokens'),
+                          'local_close':('state','cleanup','observed_calls','observed_tokens','result_binding')}
+                    if arg2 in cols.get(c,()):return ok
+                if c=='local_close':
+                    if action==sqlite3.SQLITE_UPDATE and arg1=='grants' and arg2=='revoked':return ok
+                    if action==sqlite3.SQLITE_DELETE and arg1=='execution_activity':return ok
+                return no
+            if (action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions'
+                    and self._selected_run is not None and self._handoff_sql and self._checked):return ok
         if demo and self._component in ('demo_decision','demo_action','demo_dispatch','demo_failed','demo_close'):
             if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
                 if (self._selected_run is None or not self._handoff_sql or not self._checked
@@ -1165,7 +1186,7 @@ class HostConnection(sqlite3.Connection):
             demo=handoff and pin.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
             local_turn=handoff and pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1
             claim_only=(demo and self._component=='selected_claim' or local_turn and self._component=='local_claim')
-            scoped=demo and self._component in ('demo_decision','demo_action','demo_dispatch','demo_failed','demo_close')
+            scoped=(demo and self._component in ('demo_decision','demo_action','demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES)
             if handoff:meta,project,state=_metadata_parts(self)
             else:meta=metadata_digest(self)
             after=SnapshotPair(ledger_v1(self),meta)
@@ -1175,8 +1196,8 @@ class HostConnection(sqlite3.Connection):
                 if self._component!='enable':
                     old_meta,old_project,old_state=self._handoff_before
                     if old_meta!=before.metadata_sha256:raise deny()
-                    if not (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close')) and after.ledger_sha256!=before.ledger_sha256:raise deny()
-                    if (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close')) and after.ledger_sha256==before.ledger_sha256:raise deny()
+                    if not (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES and self._component!='local_decision') and after.ledger_sha256!=before.ledger_sha256:raise deny()
+                    if (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES and self._component!='local_decision') and after.ledger_sha256==before.ledger_sha256:raise deny()
                     if self._component!='metadata' and project!=old_project:raise deny()
                     if local_turn:
                         from project_mission_local_turn_schema import transition
@@ -1338,9 +1359,9 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_opera
     path=Path(path).absolute()
     marker=anchor_path(path)
     _require_policy_owner(path,fixture)
-    phase=component in ('demo_decision','demo_action','demo_dispatch','demo_failed','demo_close')
+    phase=component in ('demo_decision','demo_action','demo_dispatch','demo_failed','demo_close',*_LOCAL_PHASES)
     if phase:
-        if fixture is None or fixture.metadata_policy!=PROJECT_MISSION_DEMO_EXECUTION_V1:raise deny()
+        if fixture is None or fixture.metadata_policy!=(PROJECT_MISSION_LOCAL_TURN_V1 if component in _LOCAL_PHASES else PROJECT_MISSION_DEMO_EXECUTION_V1):raise deny()
         from project_mission_execution import _run_connect
         _run_connect(_run,path,component,fixture)
     elif _run is not None:raise deny()
@@ -1349,7 +1370,7 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_opera
                 or (fixture.mode==1 and component!='enable')
                 or (fixture.mode==2 and component not in (('metadata','handoff_claim','handoff_publish','selected_claim','demo_decision','demo_action','demo_dispatch','demo_failed','demo_close')
                      if fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1 else
-                     ('metadata','handoff_claim','handoff_publish','local_claim') if fixture.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1 else
+                     ('metadata','handoff_claim','handoff_publish','local_claim',*_LOCAL_PHASES) if fixture.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1 else
                      ('metadata','handoff_claim','handoff_publish') if fixture.metadata_policy==PROJECT_MISSION_HANDOFF_V1 else ('ledger','metadata')))):raise deny()
         fixture.check(path)
         if fixture.metadata_policy in _HANDOFF_POLICIES and fixture.metadata_stop_observed():raise deny()

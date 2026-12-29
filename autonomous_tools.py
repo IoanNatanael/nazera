@@ -117,9 +117,32 @@ def _invoke_impl(m,route,prompt,structured=False,timeout=None):
         authority.provider_sink('local',prompt,{**settings,'model':model})
         authority.recheck()
         with urlopen(req,timeout=settings['timeout_seconds']) as response:
+            current=authority.current()
+            if current is not None and current._selected_run is not None:
+                from project_mission_execution import LocalRun
+                if type(current._selected_run) is LocalRun:
+                    authority.recheck()
+                    if response.status!=200:raise SecurityDenied('selected_response')
             raw=response.read(4*1024*1024+1)
         if len(raw)>4*1024*1024:raise errors.ExecutionError(errors.Cause('quota','response_size_limit'))
-        obj=json.loads(raw)
+        active=authority.current();selected=False
+        if active is not None and active._selected_run is not None:
+            from project_mission_execution import LocalRun
+            selected=type(active._selected_run) is LocalRun
+        if selected:
+            authority.recheck()
+            from secure_http import _body
+            from project_mission_local_turn_schema import RAW_ACTION
+            if len(raw)>16384:raise SecurityDenied('selected_response')
+            obj=_body(raw.decode('utf-8','strict'))
+            if (set(obj)!={'model','done','done_reason','message','prompt_eval_count','eval_count'}
+                    or obj['model']!='fixture-inert' or obj['done'] is not True or obj['done_reason']!='stop'
+                    or type(obj['message']) is not dict or set(obj['message'])!={'role','content'}
+                    or obj['message']['role']!='assistant' or type(obj['message']['content']) is not str
+                    or type(obj['prompt_eval_count']) is not int or obj['prompt_eval_count']!=190
+                    or type(obj['eval_count']) is not int or obj['eval_count']!=42
+                    or _body(obj['message']['content'])!=RAW_ACTION):raise SecurityDenied('selected_response')
+        else:obj=json.loads(raw)
         if not isinstance(obj,dict) or not isinstance(obj.get('message'),dict):
             raise errors.ExecutionError(errors.Cause('network','invalid_protocol_response'))
         answer=obj['message'].get('content') or ''

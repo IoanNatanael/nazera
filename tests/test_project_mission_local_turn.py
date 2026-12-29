@@ -108,8 +108,16 @@ class LocalClaimTests(unittest.TestCase):
         g=stubs['export_guard'];g.checked_bytes=checked;g.checked_text=checked
         g.permitted=lambda raw,extra=(): checked(raw) is raw and not any(x and x.encode() in (raw if type(raw) is bytes else raw.encode()) for x in extra)
         g.diagnostic=lambda _: "synthetic diagnostic"
+        if getattr(self,'REAL_LOCAL_MODULES',False):
+            stubs.pop('quotas');stubs.pop('benchmark_policy');g.diagnostic=checked
+            stubs['model_registry']=ModuleType('model_registry')
+            stubs['model_registry'].load=lambda:{'catalog':{}}
         stack.enter_context(patch.dict(sys.modules,stubs))
         import autonomous_engine as ae
+        if getattr(self,'REAL_LOCAL_MODULES',False):
+            stubs['model_registry'].load=forbidden
+            for key in ('reserve','reserve_external_mission'):
+                stack.enter_context(patch.object(ae.tools.quotas,key,side_effect=forbidden))
         import app
         self.ae=ae;self.app=app;self.app._session_token='synthetic-stop-token';self.app._closing=False
         self.server=app.LocalServer.__new__(app.LocalServer)
@@ -118,7 +126,11 @@ class LocalClaimTests(unittest.TestCase):
         self.server._project_draft_fixture=draft_http._bind_fixture(self.server._project_read_only_fixture)
         self.selected=goal.GoalSelection(self.p,self.c,self.rev,mh.digest(LOCAL_TURN_GOAL),'ENGINEERING')
         self.g=goal._bind_fixture(GoalOwner(self,self.selected))
-        self.o=Owner(self,self.g);self.o.a=replace(self.o.a,limits=LOCAL_TURN_LIMITS);self.b=hand._bind_local(self.o,self.g,self.o.a)
+        self.o=Owner(self,self.g);self.o.a=replace(self.o.a,limits=LOCAL_TURN_LIMITS)
+        if getattr(self,'REAL_LOCAL_MODULES',False):
+            import uuid
+            self.o.a=replace(self.o.a,mission_id=uuid.uuid4().hex,approval_id=uuid.uuid4().hex)
+        self.b=hand._bind_local(self.o,self.g,self.o.a)
         self.folder=self.f.workspace/'autonomous'/self.o.a.mission_id
         for obj,key in ((storage_paths,'workspace_data'),):
             self.ambient=stack.enter_context(patch.object(obj,key,side_effect=forbidden));self.addCleanup(self.ambient.assert_not_called)

@@ -43,6 +43,7 @@ class LocalTurnApproval:
     # Independent current ready anchor, not a caller-derived start request.
     ready_pair: host.SnapshotPair|None=None
     anchor_sha256: str=''
+    run_sha256: str|None=None
 
 @dataclass(frozen=True,slots=True)
 class LocalTurnSpent:
@@ -102,7 +103,8 @@ def _current(b,*,bound=True):
     if local and (a.route!='local' or a.model!='fixture-inert' or a.recipe!='LOCAL_TURN_RECIPE_V1'
                   or type(a.route) is not str or type(a.model) is not str or type(a.recipe) is not str
                   or type(a.ready_pair) is not host.SnapshotPair or not mh.hexvalue(a.ready_pair.ledger_sha256,64)
-                  or not mh.hexvalue(a.ready_pair.metadata_sha256,64) or not mh.hexvalue(a.anchor_sha256,64)):_deny()
+                  or not mh.hexvalue(a.ready_pair.metadata_sha256,64) or not mh.hexvalue(a.anchor_sha256,64)
+                  or a.run_sha256 is not None and not mh.hexvalue(a.run_sha256,64)):_deny()
     if (type(h) is not (hand._LocalBinding if local else hand._DemoBinding) or type(p) is not hand.ReadPermit
             or type(a.claim) is not mh.Claim or type(a.association) is not mh.Association
             or p.claim!=a.claim or a.association.mission_id!=a.claim.mission_id
@@ -179,6 +181,7 @@ def _digest(a):
         fields.extend([host.PROJECT_MISSION_LOCAL_TURN_V1,a.recipe,a.route,a.model,
                        a.ready_pair.ledger_sha256,a.ready_pair.metadata_sha256,a.anchor_sha256,
                        mh.digest(a.session.token),a.permit.expires_ns])
+        if a.run_sha256 is not None:fields.append(a.run_sha256)
     return mh.digest(mh.canonical(fields))
 
 def _writer_admission(db,admission):
@@ -210,7 +213,7 @@ def claim_selected(binding,approval):
     return _claim_selected(binding,approval)
 
 def claim_local_turn(binding,approval):
-    if type(binding) is not LocalTurnBinding:return HOLD
+    if type(binding) is not LocalTurnBinding or binding.approval.run_sha256 is not None:return HOLD
     return _claim_selected(binding,approval)
 
 def _claim_selected(binding,approval):
@@ -218,6 +221,9 @@ def _claim_selected(binding,approval):
     try:
         if type(binding) not in (Binding,LocalTurnBinding) or binding.approval is not approval:return HOLD
         b=binding; a=approval;store=_current(b);pin=store._lease.integrity
+        if type(b) is LocalTurnBinding and a.run_sha256 is not None:
+            pending=_LOCAL_PENDING.get(pin)
+            if pending is None or pending[1].binding is not b or _local_approval(*pending) is not store:return HOLD
         with store._transaction():
             db=store._conn
             _selected(b,store,db,claimed=False)
@@ -326,9 +332,74 @@ def _run_approval(owner,a):
     if a.consent_id==st._lease.integrity._handoff_source:_deny()
     return st
 
+@dataclass(frozen=True,slots=True)
+class LocalRunApproval:
+    binding: LocalTurnBinding
+    consent_id: str
+    expires_ns: int
+    source_sha256: str
+    route_proof: object
+    context_tokens: int
+    overhead_tokens: int
+    response: bytes
+    prompt_sha256: str
+
+@dataclass(frozen=True,slots=True)
+class LocalRunSpent:
+    approval: LocalRunApproval
+    disposition: str='SPENT'
+
+@dataclass(eq=False)
+class LocalRun(_Run):
+    prompt: str=''
+    sent: bool=False
+    validated: bool=False
+    approved_budget: bool=False
+
+_LOCAL_PENDING=weakref.WeakKeyDictionary()
+
+def local_run_digest(a):
+    import hashlib
+    from dataclasses import asdict
+    import adaptive_resource_budget as budget
+    if type(a) is not LocalRunApproval or type(a.binding) is not LocalTurnBinding:_deny()
+    budget._shape(a.route_proof,budget.Route)
+    return mh.digest(mh.canonical(['LOCAL_TURN_RECIPE_V1',a.binding.approval.claim.row(),a.consent_id,
+        a.expires_ns,a.source_sha256,asdict(a.route_proof),a.context_tokens,a.overhead_tokens,a.prompt_sha256,
+        hashlib.sha256(a.response).hexdigest()]))
+
+def _local_approval(owner,a):
+    import adaptive_resource_budget as budget
+    if (not isinstance(owner,RunOwner) or type(a) is not LocalRunApproval or type(a.binding) is not LocalTurnBinding
+            or not mh.hexvalue(a.consent_id,32) or not mh.hexvalue(a.source_sha256,64) or not mh.hexvalue(a.prompt_sha256,64)
+            or type(a.expires_ns) is not int or not time.monotonic_ns()<a.expires_ns<=time.monotonic_ns()+300_000_000_000
+            or type(a.response) is not bytes or not 1<=len(a.response)<=16384
+            or type(a.context_tokens) is not int or not 1<=a.context_tokens<=4800
+            or type(a.overhead_tokens) is not int or not 0<=a.overhead_tokens<=256
+            or owner.approved_run() is not a):_deny()
+    observed=owner.observe_run()
+    if type(observed) is not LocalRunApproval or observed is a or observed!=a or observed.binding is not a.binding:_deny()
+    r=a.route_proof;budget._shape(r,budget.Route)
+    budget._fresh(r.as_of,int(time.time()),r.expires)
+    if (r.route_id!='local' or r.eligible is not True or r.tier!='FREE' or r.zero_price is not True
+            or r.no_fallback is not True or (r.context_window,r.input_limit,r.max_output)!=(8192,4800,3000)
+            or any(v is not None for v in (r.account_id,r.model,r.neurons_manual,r.neurons_input_rate,r.neurons_output_rate))
+            or a.binding.approval.run_sha256!=local_run_digest(a)):_deny()
+    b=a.binding;c=b.approval.claim
+    if a.consent_id in (c.mission_id,c.approval_id,b.approval.consent_id):_deny()
+    st=_current(b)
+    if a.consent_id==st._lease.integrity._handoff_source:_deny()
+    return st
+
+def _schema_for(run):
+    if type(run) is LocalRun:
+        import project_mission_local_turn_schema as local
+        return local
+    return schema
+
 def _run_current(run,mid=None):
-    if type(run) is not _Run or _RUNS.get(run.pin) is not run or (mid is not None and mid!=run.mid):_deny()
-    st=_run_approval(run.owner,run.approval)
+    if type(run) not in (_Run,LocalRun) or _RUNS.get(run.pin) is not run or (mid is not None and mid!=run.mid):_deny()
+    st=(_local_approval if type(run) is LocalRun else _run_approval)(run.owner,run.approval)
     if st._lease.integrity is not run.pin or run.pin.metadata_stop_observed():_deny()
     return st
 
@@ -349,7 +420,11 @@ def _run_root(run,mid=None):
     if type(run) is _Historical:return _historical_root(run,mid)
     st=_run_current(run,mid);a=run.approval.binding.approval
     with hand._directory(st,a.permit,run.mid,create=False) as (folder,fd,_,info):
-        hand._file(folder,fd,info,a.claim,a.association)
+        hand._file(folder,fd,info,a.claim,a.association,pin=run.pin)
+        if type(run) is LocalRun:
+            if run.action is None:_inventory(folder,(),{'mission.md'})
+            elif run.folder_identity is not None:
+                _inventory(folder,(),{'mission.md','steps'});_inventory(folder,('steps',),{run.action})
         if run.action is not None and run.folder_identity is not None:
             import safe_artifacts as safe
             if (safe.result_folder_identity(folder,'steps/'+run.action)!=run.folder_identity
@@ -378,7 +453,7 @@ def _check_pinned(root,pinned):
 
 def _run_state(run,st,db):
     a=run.approval.binding.approval
-    s=schema.state(db,run.pin)
+    s=_schema_for(run).state(db,run.pin)
     if (s[1]!=(a.claim.row(),) or s[4]!=(a.association.row(),) or not s[6]
             or s[6][0][1]!=a.consent_id or s[6][0][4]!=_digest(a)):_deny()
     hand._selected(st,a.binding.goal.approval.selection,a.claim.root_identity,a.claim.root_binding_sha256,current=True)
@@ -387,6 +462,13 @@ def _run_state(run,st,db):
 
 def _run_connect(run,path,component,pin):
     st=_run_current(run)
+    if type(run) is LocalRun:
+        pairs=dict(zip(_schema_for(run).PHASES,('claimed','decision','director','effect','transport','action','tool')))
+        if (pin is not run.pin or path!=st._lease.db or pairs.get(component)!=run.phase
+                or not run.approved_budget or host._anchor_bytes(path)!=run.anchor
+                or component=='local_action' and not run.validated
+                or component=='local_close' and run.report_pin is None):_deny()
+        return
     pairs={k:(v,) for k,v in zip(schema.PHASES,('claimed','decision','action','dispatched'))}
     if run.approval.recipe in (FULL_RECIPE,CLOSURE_RECIPE) and run.prior is not None:
         pairs={key:values+(second,) for (key,values),second in zip(pairs.items(),('failed','decision2','action2','dispatched2'))}
@@ -418,16 +500,16 @@ def _phase_writer(run,component):
                     st._schema()
                     if db._before!=run.expected or db._anchor_before!=run.anchor:_deny()
                     state=_run_state(run,st,db)
-                    if schema.phase(state)!=run.phase:_deny()
+                    if _schema_for(run).phase(state)!=run.phase:_deny()
                     db._handoff_sql=True
                     try:yield db
                     finally:db._handoff_sql=False
                     _phase_fence(db,run)
                     state=_run_state(run,st,db)
-                    next_phase=schema.phase(state)
+                    next_phase=_schema_for(run).phase(state)
                     db.commit()
                     with host.read_transaction(st._lease.db,fixture=run.pin) as check:
-                        if schema.state(check,run.pin)!=state:_deny()
+                        if _schema_for(run).state(check,run.pin)!=state:_deny()
                         pair=check._before;anchor=host._anchor_bytes(st._lease.db)
                         if host._decode_anchor(anchor)!=pair:_deny()
                     _phase_fence(db,run)
@@ -445,7 +527,7 @@ def _reader(run):
         db=st._conn
         if db._before!=run.expected or host._anchor_bytes(st._lease.db)!=run.anchor:_deny()
         s=_run_state(run,st,db)
-        if schema.phase(s)!=run.phase:_deny()
+        if _schema_for(run).phase(s)!=run.phase:_deny()
         yield db
     _run_current(run)
     if host._anchor_bytes(st._lease.db)!=run.anchor:_deny()
@@ -460,6 +542,9 @@ def _step(run):
 
 def _check_action(run,action):
     _run_current(run)
+    if type(run) is LocalRun:
+        if type(action) is not dict or hand.ready.dump(action)!=hand.ready.dump(_schema_for(run).action()):_deny()
+        return
     from autonomous_ready import dump
     if type(action) is not dict or dump(action)!=dump(schema.action(_step(run),run.isa_prior[0] if run.isa_prior is not None else None)):_deny()
 
@@ -499,6 +584,12 @@ def _capture_write(run,root,path,raw):
     from autonomous_ready import dump
     if _run_root(run)!=root or type(raw) is not bytes or not 0<len(raw)<=65536:_deny()
     prefix='steps/'+run.action+'/'
+    if type(run) is LocalRun:
+        if path==prefix+'action.json' and run.phase=='action' and raw==dump(action_summary(_schema_for(run).action())).encode():return
+        if path==prefix+'result.txt' and run.phase=='tool' and raw==_schema_for(run).calculation_text().encode():
+            import execution_authority as authority
+            authority.recheck(_run=run);return
+        _deny()
     if path==prefix+'action.json':
         if run.phase not in ('action','action2','action3') or raw!=dump(action_summary(schema.action(_step(run),run.isa_prior[0] if run.isa_prior is not None else None))).encode('utf-8'):_deny()
     elif run.phase=='dispatched2' and run.approval.recipe in (FULL_RECIPE,CLOSURE_RECIPE) and path in {
@@ -746,3 +837,111 @@ def download_selected(binding,permit,project_id,conversation_id,mid,name):
     if type(name) is not str or name not in ARTIFACT_NAMES:return None
     result=_historical_verified(binding,permit,project_id,conversation_id,mid,name)
     return result[1] if result is not None else None
+
+def _budget_local(run):
+    """Build the existing advisory types from the real claimed joined state."""
+    import math
+    import hashlib
+    import adaptive_resource_budget as b
+    import hybrid_director as hybrid
+    import autonomous_engine as ae
+    from dataclasses import replace
+    a=run.approval;c=a.binding.approval.claim
+    with _reader(run) as db:
+        m=ae.load(db,run.mid)
+        row=db.execute('SELECT actions,calls,tokens,seconds,deadline,policy,revoked,capabilities,routes,cloud_data FROM grants WHERE mission=?',(run.mid,)).fetchone()
+        if db.execute('SELECT COUNT(*) FROM agent_missions').fetchone()!=(1,) or db.execute('SELECT COUNT(*) FROM executions').fetchone()!=(0,):_deny()
+        checkpoint=mh.digest(hand.ready.dump(m))
+    now=math.ceil(time.time()); deadline=math.floor(row[4])
+    b._fresh(a.route_proof.as_of,now,a.route_proof.expires)
+    limits=b.MissionLimits(**m['limits']); used=b.Counters(**m['used'])
+    g=b.Grant(run.mid,'0'*64,row[5],bool(row[6]),*row[:4],deadline,
+              tuple(__import__('json').loads(row[7])),tuple(__import__('json').loads(row[8])),tuple(__import__('json').loads(row[9])))
+    g=replace(g,grant_sha256=b._grant_pin(g))
+    missions=(b.MissionUsage(run.mid,c.project_id,used),);inventory=b._inventory_pin(missions,())
+    project=b.ProjectLimit(limits.steps,limits.local,limits.cloud,limits.tool,row[0],row[1],row[2],row[3],deadline)
+    projected={**m,'used':{**m['used'],'steps':1,'local':1}}
+    run.prompt=_schema_for(run).prompt(projected)
+    actual=run.prompt.encode()
+    if mh.digest(run.prompt)!=a.prompt_sha256 or ae.tools.quotas.estimate_input(run.prompt)+a.overhead_tokens>a.context_tokens:_deny()
+    work=mh.digest(a.consent_id+'work')[:32];actionid=mh.digest(a.consent_id+'action')[:32]
+    def make(payload):
+        digest=mh.digest(payload)
+        from security_control import ExecutionRequest
+        sec=min(deadline-now-1,240)
+        req=ExecutionRequest.create(run.mid,'director',{'prompt':payload,'structured':True},destination='local',
+                data_class='LOCAL',calls=1,tokens=32768,seconds=sec)
+        proof=b.RequestProof('local',mh.digest(a.consent_id+'prospective')[:32],req.fingerprint,
+            b._request_binding(req.fingerprint,1,32768,sec),digest,mh.digest(a.source_sha256+digest),True,a.context_tokens)
+        p=b.Proposal(1,run.mid,g.grant_sha256,checkpoint,inventory,now,work,actionid,1,1,'director','local',
+            digest,False,False,len(payload.encode()),len(payload),a.overhead_tokens,(proof,))
+        s=b.Snapshot(1,'ISOLATED_SYNTHETIC',c.project_id,c.root_binding_sha256,True,inventory,True,
+            run.mid,checkpoint,g,work,now,now,deadline,'running',False,True,True,False,False,
+            limits,used,'local',('local',),(),project,missions,(),(),(a.route_proof,),2,p)
+        return s,p
+    s,p=make(m['goal'])
+    proof=hybrid.RouteProof(a.source_sha256,mh.digest(m['goal']),'fixture-inert',True,90,'fixture-current-suite',False,s,p)
+    approval=hybrid.Approval(hybrid.SCOPE,a.source_sha256,mh.digest(m['goal']),c.project_id,'PRIVATE',True,
+        'fixture-current-suite',a.route_proof.as_of,a.route_proof.expires,(hybrid.proof_digest(proof),))
+    choice=hybrid.select(approval,(proof,),enabled=True,now=now)
+    s,p=make(run.prompt);d=b.evaluate(s,p)
+    if (choice.status,choice.route,choice.model,choice.estimated_calls)!=('SYNTHETIC_CHOSEN','local','fixture-inert',1) or d.status!='ADVISORY_CONTINUE' or d.route!='local' or d.estimated_calls!=1:_deny()
+    run.approved_budget=True
+
+def run_local_turn(owner,approval):
+    """Fresh, one-shot synthetic local turn; never adopt a prior claimed pin."""
+    attempted=False;run=None;pin=None
+    try:
+        st=_local_approval(owner,approval);pin=st._lease.integrity
+        with _LOCK:
+            if pin in _SPENT or pin in _RUN_SPENT:return UNCERTAIN
+            _RUN_SPENT.add(pin);attempted=True
+            spent=owner.consume_run(approval)
+            if type(spent) is not LocalRunSpent or spent.approval is not approval or spent.disposition!='SPENT':_deny()
+            _LOCAL_PENDING[pin]=(owner,approval)
+        b=approval.binding
+        if _claim_selected(b,b.approval).status!='CLAIMED':return UNCERTAIN
+        st=_local_approval(owner,approval)
+        with st._transaction():
+            db=st._conn;s=_selected(b,st,db,claimed=True)
+            pair=db._before;anchor=host._anchor_bytes(st._lease.db)
+            if host._decode_anchor(anchor)!=pair:_deny()
+        run=LocalRun(owner,approval,pin,pair,anchor)
+        with _LOCK:_RUNS[pin]=run
+        _budget_local(run)
+        import autonomous_engine as ae
+        import execution_authority as authority
+        m=ae.begin_decision(run.mid,_run=run)
+        fresh=ae.admit_decision(run.mid,'local',run.prompt,True,_run=run)
+        f=fresh['inflight']
+        with authority.scope(run.mid,f['security_execution'],'director','local',f['security_seconds'],
+                             args={'prompt':run.prompt,'structured':True},local_model='fixture-inert',_run=run):
+            answer,usage=ae.tools.invoke(fresh,'local',run.prompt,True)
+        import json
+        raw=json.loads(answer)
+        if raw!=_schema_for(run).RAW_ACTION or usage!=_schema_for(run).USAGE:_deny()
+        action=ae.validate(fresh,raw,_run=run);run.validated=True
+        m=ae.begin_action(run.mid,action,usage,_run=run)
+        aid=m['inflight']['id'];root=ae.workspace(run.mid,_run=run)
+        with ae.safe.capture_result(root,run.mid,aid,_run=run) as capture:
+            folder=ae.tools.safe_path(root,'steps/'+aid)
+            ae.safe.write_text(root,'steps/'+aid+'/action.json',ae.dump(ae.journal.action_summary(action)),exclusive=True)
+            result=ae.tools.execute(m,action,root,folder,_run=run)
+        # Pin the actual captured evidence before atomic close.
+        rows=capture.rows('evidence')
+        snapshots={x['path']:ae.safe.read_snapshot(root,x['path'],65536,digest=x['sha256'],size=x['size'],
+                                    identity=(x['dev'],x['ino'])) for x in rows}
+        run.report_pin=(aid,capture.folder_identity,rows,snapshots)
+        m=ae.finish_action(run.mid,aid,result=result,capture=capture,_run=run)
+        with _reader(run) as db:
+            from security_control import SecurityControl
+            checked=ae.tools.verified_record(m,m['evidence'][0],'evidence',root,control=SecurityControl.in_transaction(db),_run=run)
+            if checked!=snapshots or run.phase!='closed':_deny()
+        return Receipt('SYNTHETIC_LOCAL_TURN_VERIFIED','PAUSED_NO_FURTHER_DISPATCH',mission_id=run.mid)
+    except Exception:
+        return UNCERTAIN if attempted else HOLD
+    finally:
+        if pin is not None and attempted:
+            with _LOCK:
+                if _LOCAL_PENDING.get(pin)==(owner,approval):_LOCAL_PENDING.pop(pin,None)
+                if run is not None and _RUNS.get(pin) is run:del _RUNS[pin]

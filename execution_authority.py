@@ -90,9 +90,13 @@ def request(m, kind, args, *, route="", refs=(),_run=None):
     # Mission and provider quotas are ceilings on the same invocation, not
     # additive usage counters. The execution ledger stores one reservation.
     if _run is not None:
-        from project_mission_execution import _run_current,_check_action
-        _run_current(_run,m['id']);_check_action(_run,args)
-        if kind not in ('calculate','isa','finish') or kind!=args['kind'] or route or list(refs)!=args['evidence']:raise SecurityDenied('selected_recipe')
+        from project_mission_execution import _run_current,_check_action,LocalRun
+        _run_current(_run,m['id'])
+        if type(_run) is LocalRun and kind=='director':
+            if _run.phase!='decision' or route!='local' or refs or args!={'prompt':_run.prompt,'structured':True}:raise SecurityDenied('selected_recipe')
+        else:
+            _check_action(_run,args)
+            if kind not in ('calculate','isa','finish') or kind!=args['kind'] or route or list(refs)!=args['evidence']:raise SecurityDenied('selected_recipe')
     elif is_stopped():raise SecurityDenied('emergency_stop')
     if kind == "simulate" and native_simulation_denied():
         raise SecurityDenied("restricted_native_simulation")
@@ -152,6 +156,28 @@ def current():
 
 def recheck(active=None,*,_run=None):
     active=active or current()
+    if active is not None and active._selected_run is not None:
+        from project_mission_execution import LocalRun,_reader,_run_current,_check_action
+        scope_run=active._selected_run
+        if type(scope_run) is LocalRun:
+            if active is not current() or (_run is not None and _run is not scope_run):raise SecurityDenied('selected_scope')
+            _run_current(scope_run,active.mission_id)
+            if active.action=='director':
+                if (scope_run.phase not in ('director','effect','transport') or active.route!='local' or active.local_model!='fixture-inert'
+                        or active.references or active.arguments!={'prompt':scope_run.prompt,'structured':True}):raise SecurityDenied('selected_scope')
+                calls,tokens=1,32768
+            else:
+                if scope_run.phase!='tool' or active.action!='calculate' or active.route or active.references:raise SecurityDenied('selected_scope')
+                _check_action(scope_run,active.arguments);calls,tokens=0,0
+            req=ExecutionRequest.create(active.mission_id,active.action,active.arguments,destination=active.route,
+                references=active.references,data_class='LOCAL',calls=calls,tokens=tokens,seconds=active.seconds)
+            with _reader(scope_run) as db:
+                ledger=SecurityControl.in_transaction(db)
+                ledger.check_running(active.execution_id,active.mission_id,binding=req.binding)
+                import autonomous_engine as ae
+                f=ae.load(db,active.mission_id)['inflight']
+                if ledger.activity()!=(active.mission_id,'autonomous') or f.get('security_execution')!=active.execution_id:raise SecurityDenied('selected_scope')
+            return active
     if _run is not None or (active is not None and active._selected_run is not None):
         from project_mission_execution import _reader,_run_current,_check_action
         if (active is None or active._selected_run is not _run or _run is None
@@ -235,7 +261,13 @@ def provider_sink(route,prompt,settings=None):
         if not export_guard.permitted(prompt.encode("utf-8")):
             raise SecurityDenied("known_secret_or_registry_unavailable")
         payload={"prompt_sha256":digest,"settings":settings or {}}
-        control().bind_effect(active.execution_id,active.mission_id,route,payload,
+        from project_mission_execution import LocalRun,_phase_writer
+        if type(active._selected_run) is LocalRun:
+            from project_mission_local_turn_schema import settings as expected_settings
+            if payload!={'prompt_sha256':digest,'settings':expected_settings(active.seconds)}:raise SecurityDenied('selected_effect')
+            with _phase_writer(active._selected_run,'local_effect') as db:
+                SecurityControl.in_transaction(db).bind_effect(active.execution_id,active.mission_id,route,payload,identity={'prompt_sha256':digest})
+        else:control().bind_effect(active.execution_id,active.mission_id,route,payload,
                               identity={"prompt_sha256":digest})
         active.effect_payload=json.loads(json.dumps(payload,allow_nan=False))
         active.effect_used=True
@@ -271,7 +303,10 @@ def tool_sink(kind,route,payload):
 def effect_payload():
     active=recheck()
     if not active.effect_used or active.effect_payload is None:raise SecurityDenied('effect_not_bound')
-    control().verify_effect(active.execution_id,active.effect_payload)
+    from project_mission_execution import LocalRun,_reader
+    if type(active._selected_run) is LocalRun:
+        with _reader(active._selected_run) as db:SecurityControl.in_transaction(db).verify_effect(active.execution_id,active.effect_payload)
+    else:control().verify_effect(active.execution_id,active.effect_payload)
     return active.effect_payload
 
 
@@ -330,6 +365,13 @@ def begin_transport():
     quota_required=active.action in ('director','delegate','review','local_model') and active.route!='local'
     # NVIDIA specialized operator calls also consume an external reservation.
     quota_required=quota_required or (active.route.startswith('nvidia:') and active.action!='metadata')
+    from project_mission_execution import LocalRun,_phase_writer
+    if type(active._selected_run) is LocalRun:
+        if quota_required or active.route!='local' or active.action!='director':raise SecurityDenied('selected_transport')
+        with _phase_writer(active._selected_run,'local_transport') as db:
+            SecurityControl.in_transaction(db).begin_transport(active.execution_id,active.mission_id,'local',False)
+        active.transport_claimed=True
+        return
     ledger=control()
     if quota_required:validate_quota(active,ledger.quota_receipt(active.execution_id))
     if active.route=="crossref":

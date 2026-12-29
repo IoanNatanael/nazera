@@ -193,6 +193,9 @@ def _shape(b,*,registered):
             ref=_BOUND.get(s)
             if ref is None or ref() is not b or getattr(s,ATTR,None) is not b or getattr(s,READ_ATTR,None) is not b:
                 _BLOCKED.add(s);_deny()
+    if registered and hand.pump_input_http_isolated(s):
+        from project_pump_input_http import registered as http_registered
+        if not http_registered(s,b):_deny()
     if _mixed(s,getattr(a.read,"pin",None)):_deny()
     if (type(a.read) is not _FixtureReadBinding or type(a.draft) is not _FixtureDraftBinding
             or type(a.read.store) is not ProtectedFixtureStore or a.draft.read is not a.read
@@ -298,6 +301,9 @@ class InputSaved:
     draft_sha256:str
     status:str="INPUT_SAVED"
     operational_authority:bool=False
+    # Private release evidence; not part of the public projection or equality.
+    pair:host.SnapshotPair|None=field(default=None,repr=False,compare=False)
+    anchor_sha256:str|None=field(default=None,repr=False,compare=False)
 
 UNCERTAIN="UNCERTAIN"
 CONFLICT="CONFLICT"
@@ -486,8 +492,9 @@ def save_input(b,owner,approval,read_owner,p,c,raw,*,new_read_owner=None):
         if (type(new) is not InputRead or (new.revision,new.parameters,new.draft_sha256)!=(request.expected_revision+1,request.parameters,request.goal_sha256)
                 or host._decode_anchor(host._anchor_bytes(store._lease.db))!=w.after):_deny()
         _save_observed(w)
-        if host._decode_anchor(host._anchor_bytes(store._lease.db))!=w.after or authority._STOP.is_set():_deny()
-        return InputSaved(new.revision,new.draft_sha256)
+        anchor=host._anchor_bytes(store._lease.db)
+        if host._decode_anchor(anchor)!=w.after or authority._STOP.is_set():_deny()
+        return InputSaved(new.revision,new.draft_sha256,pair=w.after,anchor_sha256=_sha(anchor))
     except Exception as exc:
         if attempt:
             if not w.consumed or w.writing or pin._failed:

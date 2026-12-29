@@ -29,6 +29,7 @@ _POST={
     '/api/autonomous','/api/missions','/api/projects',
 }
 _DYNAMIC_GET=(
+    r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/pump-input',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/missions/[a-f0-9]{32}/pump-result',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/missions/[a-f0-9]{32}/pump-result/artifacts/(curve\.csv|curve\.svg|report\.md|verification\.json)',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/missions/[a-f0-9]{32}/research-result',
@@ -52,6 +53,7 @@ _DYNAMIC_GET=(
     r'/api/missions/[a-f0-9]{12}/prompt/[a-z0-9_-]{1,24}',
 )
 _DYNAMIC_POST=(
+    r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/pump-input',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/missions/[a-f0-9]{32}/offline-demo',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/mission-preparation',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/messages',

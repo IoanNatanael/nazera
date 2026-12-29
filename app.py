@@ -1152,6 +1152,53 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection=True
             return
 
+    def _pump_input_request(self,route,*,write):
+        self.close_connection=True
+        captured=None
+        try:
+            from project_pump_input_http import capture,execute,release,finish,HOLD,INVALID
+            from project_pump_input import parse_body,MAX_BODY_BYTES
+            try:self.guard()
+            except (TypeError,ValueError):return self.respond(400,INVALID,handoff_wire=True)
+            token=_header_token(self.headers)
+            if not _valid_token(token):return self.respond(403,HOLD,handoff_wire=True)
+            lengths=self.headers.get_all('Content-Length',[])
+            types=self.headers.get_all('Content-Type',[])
+            if (len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1
+                    or len(self.headers.get_all('Sec-Fetch-Site',[]))>1
+                    or any(self.headers.get_all(k,[]) for k in ('Transfer-Encoding','Content-Encoding','Expect'))
+                    or len(list(self.headers.keys()))!=len({k.lower() for k in self.headers.keys()})
+                    or self.headers.get('Origin') not in (None,'http://'+self.headers['Host'])):
+                return self.respond(400,INVALID,handoff_wire=True)
+            raw=None
+            if write:
+                if (len(lengths)!=1 or not re.fullmatch(r'[1-9][0-9]{0,8}',lengths[0])
+                        or types not in (['application/json'],['application/json; charset=utf-8'])):
+                    return self.respond(400,INVALID,handoff_wire=True)
+                n=int(lengths[0])
+                if n>MAX_BODY_BYTES:return self.respond(400,INVALID,handoff_wire=True)
+                raw=self.rfile.read(n)
+                if len(raw)!=n:return self.respond(400,INVALID,handoff_wire=True)
+                try:parse_body(raw)
+                except Exception:return self.respond(400,INVALID,handoff_wire=True)
+            elif lengths not in ([],['0']) or types:
+                return self.respond(400,INVALID,handoff_wire=True)
+            server=getattr(self,'server',None)
+            def current():
+                return (not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+                        and _valid_token(token) and _header_token(self.headers)==token
+                        and getattr(self,'server',None) is server)
+            if not current():return self.respond(403,HOLD,handoff_wire=True)
+            status,data,captured=capture(route,server,token,write)
+            if captured is None:return self.respond(status,data,handoff_wire=True)
+            status,data,proof=execute(captured,raw,current,write)
+            return self.respond(status,data,mutation_effect_possible=write and (status==200 or data=={"error":"HOLD_DENIED","outcome":"UNCERTAIN"}),
+                draft_fence=lambda:release(captured,data,proof,current,write,export_guard.permitted),handoff_wire=True)
+        except Exception:
+            self.close_connection=True
+        finally:
+            if captured is not None:finish(captured)
+
     def _pump_result_request(self,route):
         # Exact authenticated GET only, no consent or execution path.
         self.close_connection=True
@@ -1203,7 +1250,11 @@ class Handler(BaseHTTPRequestHandler):
             research_scope=pump_scope or research_isolated(server)
             software_scope=software_isolated(server)  # classification only, even before auth
             route=self.validated_route()
+            from project_pump_input_http import is_route as pump_input_route
+            if pump_input_route(route):return self._pump_input_request(route,write=False)
             if pump_route(route):
+                from project_mission_handoff import pump_input_isolated
+                if pump_input_isolated(server):return self.respond(403,{"error":"HOLD_DENIED"},handoff_wire=True)
                 return self._pump_result_request(route)
             if pump_scope or pump_isolated(server):
                 return self.respond(403,{"error":"HOLD_DENIED"},handoff_wire=True)
@@ -1445,10 +1496,19 @@ class Handler(BaseHTTPRequestHandler):
             server=getattr(self,'server',None)
             from project_mission_software_http import isolated as software_isolated
             from project_mission_handoff import research_isolated,pump_isolated
-            if pump_isolated(server):return self.respond(403,{"error":"HOLD_DENIED"},handoff_wire=True)
+            pump_scope=pump_isolated(server)
+            research_scope=pump_scope or research_isolated(server)
+            if pump_scope:
+                route=self.validated_route()
+                from project_pump_input_http import is_route as pump_input_route
+                if pump_input_route(route,True):return self._pump_input_request(route,write=True)
+                return self.respond(403,{"error":"HOLD_DENIED"},handoff_wire=True)
+            route=self.validated_route()
+            from project_pump_input_http import is_route as pump_input_route
+            if pump_input_route(route,True):return self._pump_input_request(route,write=True)
             research_scope=research_isolated(server)
             software_scope=software_isolated(server)
-            route=self.validated_route();self.guard()
+            self.guard()
             if route.path==PAIR_PATH:return self.respond(400,{'error':'Pairing rejected'})
             if not _valid_token(_header_token(self.headers)): return self.respond(403,{'error':'Token invalid'})
             # Canonical pairing and STOP are handled before ordinary dispatch.

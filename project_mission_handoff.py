@@ -25,15 +25,33 @@ _EXECUTION_SERVERS=weakref.WeakSet()
 _RESEARCH_SERVERS=weakref.WeakSet()
 _PUMP_SERVERS=weakref.WeakSet()
 _PUMP_INPUT_SERVERS=weakref.WeakSet()
+_PUMP_INPUT_HTTP_SERVERS=weakref.WeakSet()
 _ATTR='_project_mission_handoff_fixture'
+
+def pump_input_http_isolated(server):
+    if server is None:return False
+    with _SERVERS_LOCK:
+        try:seen=server in _PUMP_INPUT_HTTP_SERVERS
+        except TypeError:seen=False
+        yes=seen or hasattr(server,'_project_pump_input_http_fixture') or hasattr(server,'_project_pump_input_http_read_permit')
+        if yes:
+            try:_PUMP_INPUT_HTTP_SERVERS.add(server)
+            except TypeError:pass
+    if yes:
+        # Metadata-only observation on every classified request, including
+        # unrelated routes and deletion/orphan before the dedicated bridge.
+        from project_pump_input_http import observe_marker
+        observe_marker(server)
+    return yes
 
 def pump_input_isolated(server):
     """Denial classification only; no input permission or writer."""
     if server is None:return False
+    http=pump_input_http_isolated(server)
     with _SERVERS_LOCK:
         try:seen=server in _PUMP_INPUT_SERVERS
         except TypeError:seen=False
-        yes=seen or hasattr(server,'_project_pump_input_fixture') or hasattr(server,'_project_pump_input_read_permit')
+        yes=seen or http or hasattr(server,'_project_pump_input_fixture') or hasattr(server,'_project_pump_input_read_permit')
         if yes:
             try:_PUMP_INPUT_SERVERS.add(server);_PUMP_SERVERS.add(server);_EXECUTION_SERVERS.add(server)
             except TypeError:pass

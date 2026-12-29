@@ -30,7 +30,7 @@ _CONFLICTS=('_adaptive_budget_preview_fixture','_project_mission_research_http_f
     '_project_goal_preflight_fixture')
 
 def _mixed(server):
-    return hand.research_isolated(server) or any(hasattr(server,k) for k in _CONFLICTS)
+    return hand.pump_input_isolated(server) or hand.research_isolated(server) or any(hasattr(server,k) for k in _CONFLICTS)
 
 @dataclass(frozen=True,slots=True,weakref_slot=True)
 class Binding:
@@ -129,6 +129,7 @@ def pinned(c):
     try:
         if type(c) is not Capture or type(c.binding) is not Binding:return False
         b=c.binding;s=b.server;p=c.permit;ga=b.handoff.goal.approval
+        if hand.pump_input_isolated(s):return False
         with _LOCK:
             ref=_BOUND.get(s)
             if ref is None or ref() is not b:return False

@@ -56,6 +56,11 @@
       <p class="muted" id="selected-research-scope">Conversație selectată · cercetare offline</p>
       <p class="muted">Doar citire · navigarea generală este blocată.</p>
     </section>
+    <section id="selected-pump-input-rail" hidden inert aria-label="Parametri PUMP">
+      <div class="eyebrow">PROIECT SELECTAT</div>
+      <p class="muted" id="selected-pump-input-scope">Conversație selectată · date de intrare</p>
+      <p class="muted">O salvare aprobată independent · fără execuție.</p>
+    </section>
     <section id="selected-pump-rail" hidden inert aria-label="Selecție PUMP">
       <div class="eyebrow">PROIECT SELECTAT</div>
       <p class="muted" id="selected-pump-scope">Conversație selectată · necesar hidraulic</p>
@@ -143,6 +148,36 @@
           <button id="selected-research-verification" type="button" class="quiet" disabled>Proveniență</button>
           <button id="selected-research-fixture" type="button" class="quiet" disabled>Fixture JSON</button>
         </div>
+      </div>
+    </section>
+    <section id="selected-pump-input-panel" hidden inert aria-labelledby="selected-pump-input-title">
+      <div class="eyebrow">PROIECT · INPUT FIXTURE</div>
+      <h1 id="selected-pump-input-title">Inginerie · parametri hidraulici</h1>
+      <p class="muted">Date sintetice; nu se fac calcule, măsurători sau selecție de pompă. 0 modele · 0 cloud.</p>
+      <div class="project-draft-panel">
+        <h2>Parametri selectați</h2>
+        <p id="selected-pump-input-status" class="project-read-status" role="status" aria-live="polite"></p>
+        <p id="selected-pump-input-revision" class="muted"></p>
+        <button id="selected-pump-input-read" type="button" class="primary" disabled>Citește parametrii</button>
+        <div class="pump-input-grid">
+          <label for="selected-pump-input-hstatic_mm">Înălțime statică Hstatic (m)<input id="selected-pump-input-hstatic_mm" type="text" inputmode="decimal" maxlength="24" autocomplete="off" spellcheck="false" disabled></label>
+          <label for="selected-pump-input-diameter_um">Diametru D (m)<input id="selected-pump-input-diameter_um" type="text" inputmode="decimal" maxlength="24" autocomplete="off" spellcheck="false" disabled></label>
+          <label for="selected-pump-input-length_mm">Lungime L (m)<input id="selected-pump-input-length_mm" type="text" inputmode="decimal" maxlength="24" autocomplete="off" spellcheck="false" disabled></label>
+          <label for="selected-pump-input-friction_ppm">Factor Darcy f (1)<input id="selected-pump-input-friction_ppm" type="text" inputmode="decimal" maxlength="24" autocomplete="off" spellcheck="false" disabled></label>
+          <label for="selected-pump-input-sum_k_milli">Pierderi locale ΣK (1)<input id="selected-pump-input-sum_k_milli" type="text" inputmode="decimal" maxlength="24" autocomplete="off" spellcheck="false" disabled></label>
+          <label for="selected-pump-input-efficiency_ppm">Randament η (fracție)<input id="selected-pump-input-efficiency_ppm" type="text" inputmode="decimal" maxlength="24" autocomplete="off" spellcheck="false" disabled></label>
+          <label for="selected-pump-input-density_g_m3">Densitate ρ (kg/m³)<input id="selected-pump-input-density_g_m3" type="text" inputmode="decimal" maxlength="24" autocomplete="off" spellcheck="false" disabled></label>
+          <label for="selected-pump-input-qmax_l_h">Debit maxim Qmax (m³/h)<input id="selected-pump-input-qmax_l_h" type="text" inputmode="decimal" maxlength="24" autocomplete="off" spellcheck="false" disabled></label>
+          <label for="selected-pump-input-points">Puncte (2–21)<input id="selected-pump-input-points" type="text" inputmode="decimal" maxlength="24" autocomplete="off" spellcheck="false" disabled></label>
+        </div>
+        <p class="muted">Cifre ASCII, punct zecimal, fără rotunjire. Toate câmpurile sunt obligatorii.</p>
+        <div class="pump-input-actions">
+          <button id="selected-pump-input-example" type="button" class="quiet" disabled>Încarcă exemplul</button>
+          <button id="selected-pump-input-cancel" type="button" class="quiet" disabled>Anulează editarea</button>
+        </div>
+        <label class="pump-input-confirm"><input id="selected-pump-input-confirm" type="checkbox" disabled> Confirm datele afișate pentru o singură încercare de salvare.</label>
+        <p class="muted">Confirmarea locală nu este autorizație. Numai aprobarea independentă exactă este acceptată de server.</p>
+        <button id="selected-pump-input-save" type="button" class="primary" disabled>Salvează parametrii</button>
       </div>
     </section>
     <section id="selected-pump-panel" hidden inert aria-labelledby="selected-pump-title">

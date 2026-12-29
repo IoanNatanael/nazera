@@ -327,3 +327,12 @@ body.project-workspace .active-agent{max-width:100%;flex-wrap:wrap;flex-shrink:1
 #selected-pump-panel .agent-usage{margin:14px 0}
 #selected-pump-panel h3{margin:16px 0 6px}
 .selected-pump-downloads{display:flex;flex-wrap:wrap;gap:12px}
+
+#selected-pump-input-rail{border-top:1px solid var(--line);padding-top:12px}
+#selected-pump-input-panel .project-draft-panel{max-width:760px;margin:18px 0;min-width:0}
+.pump-input-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:16px 0}
+.pump-input-grid label{display:flex;flex-direction:column;gap:6px;min-width:0;color:var(--text)}
+.pump-input-grid input{width:100%;box-sizing:border-box;font-variant-numeric:tabular-nums}
+.pump-input-actions{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
+.pump-input-confirm{display:flex;align-items:flex-start;gap:9px;margin:14px 0}
+.pump-input-confirm input{width:auto;flex:none;margin-top:3px}

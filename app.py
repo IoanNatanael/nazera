@@ -495,10 +495,10 @@ def _render_selected_research_fixture(server):
 def _render_selected_pump_fixture(server):
     """Private in-process historical PUMP presentation; never a served shell."""
     from project_mission_pump_http import presentation,isolated
-    from project_mission_handoff import research_isolated
+    from project_mission_handoff import research_isolated,pump_input_isolated
     session=_session_token
     def current():
-        return (not research_isolated(server) and not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+        return (not pump_input_isolated(server) and not research_isolated(server) and not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
                 and isinstance(session,str) and _valid_token(session) and isolated(server))
     if not current():return None
     ids=presentation(server,session,current)
@@ -508,6 +508,29 @@ def _render_selected_pump_fixture(server):
     if page.count('<html ')!=1 or presentation(server,session,current)!=ids or not current():return None
     p,c,mid=ids
     page=page.replace('<html ',f'<html data-selected-pump-fixture="1" data-selected-pump-project="{p}" data-selected-pump-conversation="{c}" data-selected-pump-mid="{mid}" ',1)
+    for key,value in {'PROJECT_NAME':PROJECT_NAME,'PROJECT_MARK':PROJECT_NAME[0],
+                      'AGENT_NAME':AGENT_NAME,'APP_VERSION':VERSION,'SLOGAN':SLOGAN,
+                      'ORIGIN_SLOGAN':ORIGIN_SLOGAN}.items():
+        page=page.replace(f'__{key}__',escape(value))
+    return page if presentation(server,session,current)==ids and current() else None
+
+
+def _render_selected_pump_input_fixture(server):
+    """Private in-process metadata only; never a public renderer or route."""
+    from project_pump_input_http import presentation
+    from project_mission_handoff import pump_input_http_isolated
+    session=_session_token
+    def current():
+        return (not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+                and isinstance(session,str) and _valid_token(session) and pump_input_http_isolated(server))
+    if not current():return None
+    ids=presentation(server,session,current)
+    if ids is None:return None
+    try:page=(e.ROOT/'static/index.html').read_text(encoding='utf-8')
+    except (OSError,UnicodeError):return None
+    if page.count('<html ')!=1 or presentation(server,session,current)!=ids or not current():return None
+    p,c,phase=ids
+    page=page.replace('<html ',f'<html data-selected-pump-input-fixture="1" data-selected-pump-input-project="{p}" data-selected-pump-input-conversation="{c}" data-selected-pump-input-phase="{phase}" ',1)
     for key,value in {'PROJECT_NAME':PROJECT_NAME,'PROJECT_MARK':PROJECT_NAME[0],
                       'AGENT_NAME':AGENT_NAME,'APP_VERSION':VERSION,'SLOGAN':SLOGAN,
                       'ORIGIN_SLOGAN':ORIGIN_SLOGAN}.items():

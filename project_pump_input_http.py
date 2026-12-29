@@ -221,3 +221,36 @@ def finish(captured):
             # positive HTTP result; preserve spent and poison, no adoption.
             b.slot.approval.read.pin.poison()
     finally:state.lock.release()
+
+
+def presentation(server,session,current):
+    """Metadata-only private marker; phase is not admission or consent."""
+    try:
+        if not hand.pump_input_http_isolated(server) or current() is not True:return None
+        b=getattr(server,ATTR,None)
+        if type(b) is not Binding or not registered(server,b.slot):return None
+        a=b.slot.approval
+        if type(session) is not str or not secrets.compare_digest(session,a.session.token):return None
+        with _LOCK:state=_BOUND.get(server)
+        if state is None or state.ref() is not b or not state.lock.acquire(False):return None
+        try:
+            phase=state.phase
+            if phase not in ('OLD','NEW') or not _current(b,current):return None
+            spent=a.read.pin in api._ATTEMPTED
+            if phase=='OLD':
+                if spent or state.saved is not None or state.request is not None:return None
+                expected=(b.approval.pair,b.approval.anchor_sha256)
+            else:
+                r=state.saved;q=state.request
+                if (not spent or type(r) is not api.InputSaved or type(q) is not api.InputRequest
+                        or (r.revision,r.draft_sha256,r.status,r.operational_authority)!=(b.new.expected_revision,b.new.old_sha256,'INPUT_SAVED',False)
+                        or q.goal_sha256!=b.approval.goal_sha256 or q.body_sha256!=b.approval.body_sha256
+                        or type(r.pair) is not host.SnapshotPair or not api.mh.hexvalue(r.anchor_sha256,64)):return None
+                expected=(r.pair,r.anchor_sha256)
+            st=_observed(b)
+            if _anchor(st)!=expected:return None
+            if (_observed(b) is not st or not _current(b,current) or _anchor(st)!=expected
+                    or state.phase!=phase or (a.read.pin in api._ATTEMPTED)!=spent):return None
+            return a.project_id,a.conversation_id,phase
+        finally:state.lock.release()
+    except Exception:return None

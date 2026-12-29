@@ -2,11 +2,39 @@ const identity = document.documentElement.dataset;
 const selectedOfflineKeys=['selectedOfflineFixture','selectedOfflineProject','selectedOfflineConversation','selectedOfflineMid'];
 const selectedOfflineInitial=selectedOfflineKeys.map(k=>identity[k]);
 const selectedOfflinePresented=selectedOfflineKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
+const pumpInputKeys=['selectedPumpInputFixture','selectedPumpInputProject','selectedPumpInputConversation','selectedPumpInputPhase'];
+const pumpInputRoot=document.documentElement;
+const pumpInputInitial=pumpInputKeys.map(k=>identity[k]);
+const pumpInputOwn=ds=>Object.keys(ds||{}).filter(k=>k.startsWith('selectedPumpInput'));
+const pumpInputPresented=pumpInputOwn(identity).length>0;
+const pumpInputConflicts=[...selectedOfflineKeys,'selectedPumpFixture','selectedPumpProject','selectedPumpConversation','selectedPumpMid','selectedResearchFixture','selectedResearchProject','selectedResearchConversation','selectedResearchMid','selectedSoftwareFixture','selectedSoftwareProject','selectedSoftwareConversation','selectedSoftwareMid','offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
+const pumpInputInitialValid=pumpInputPresented&&pumpInputOwn(identity).length===pumpInputKeys.length&&pumpInputInitial[0]==='1'&&pumpInputInitial.slice(1,3).every(x=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x))&&['OLD','NEW'].includes(pumpInputInitial[3])&&!pumpInputConflicts.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
+let pumpInputSeen=pumpInputPresented;
+function pumpInputRestricted(){
+  if(pumpInputOwn(document.documentElement.dataset).length)pumpInputSeen=true;
+  return pumpInputSeen
+}
+if(typeof MutationObserver==='function'){
+  const all=[...pumpInputKeys,...pumpInputConflicts].map(k=>'data-'+k.replace(/[A-Z]/g,m=>'-'+m.toLowerCase()));
+  new MutationObserver(records=>{
+    if(pumpInputOwn(document.documentElement.dataset).length||
+       records.some(r=>r.attributeName?.startsWith('data-selected-pump-input-')||Array.from(r.addedNodes||[]).some(n=>n.dataset&&pumpInputOwn(n.dataset).length)))pumpInputSeen=true;
+    if(pumpInputView&&pumpInputClosed)return;
+    if(!pumpInputView){
+      if(pumpInputPresented&&(document.documentElement!==pumpInputRoot||records.some(r=>r.target===pumpInputRoot&&(all.includes(r.attributeName)||r.attributeName?.startsWith('data-selected-pump-input-'))||Array.from(r.removedNodes||[]).some(n=>pumpResultWithin(pumpInputRoot,n)))))pumpInputClosed=true;
+      if(pumpInputSeen&&!pumpInputPresented&&!pumpInputClosed){pumpInputClosed=true;pumpResultQuarantine()}
+      return
+    }
+    const v=pumpInputView,watched=[v.main,v.aside,v.header,v.stop,...Object.values(v.nodes)];
+    if(records.some(r=>r.target===pumpInputRoot&&(all.includes(r.attributeName)||r.attributeName?.startsWith('data-selected-pump-input-'))||Array.from(r.removedNodes||[]).some(n=>watched.some(w=>pumpResultWithin(w,n))))||
+       !pumpInputCurrent())pumpInputInvalidate()
+  }).observe(document,{subtree:true,childList:true,attributes:true})
+}
 const pumpResultKeys=['selectedPumpFixture','selectedPumpProject','selectedPumpConversation','selectedPumpMid'];
 const pumpResultRoot=document.documentElement;
 const pumpResultInitial=pumpResultKeys.map(k=>identity[k]);
 const pumpResultPresented=pumpResultKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
-const pumpResultConflictKeys=[...selectedOfflineKeys,'selectedResearchFixture','selectedResearchProject','selectedResearchConversation','selectedResearchMid','selectedSoftwareFixture','selectedSoftwareProject','selectedSoftwareConversation','selectedSoftwareMid','offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
+const pumpResultConflictKeys=[...pumpInputKeys,...selectedOfflineKeys,'selectedResearchFixture','selectedResearchProject','selectedResearchConversation','selectedResearchMid','selectedSoftwareFixture','selectedSoftwareProject','selectedSoftwareConversation','selectedSoftwareMid','offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
 const pumpResultInitialValid=pumpResultPresented&&pumpResultInitial[0]==='1'&&pumpResultInitial.slice(1).every(x=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x))&&!pumpResultConflictKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
 let pumpResultSeen=pumpResultPresented;
 function pumpResultRestricted(){
@@ -41,7 +69,7 @@ const researchResultKeys=['selectedResearchFixture','selectedResearchProject','s
 const researchResultRoot=document.documentElement;
 const researchResultInitial=researchResultKeys.map(k=>identity[k]);
 const researchResultPresented=researchResultKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
-const researchResultConflictKeys=[...selectedOfflineKeys,...pumpResultKeys,'selectedSoftwareFixture','selectedSoftwareProject','selectedSoftwareConversation','selectedSoftwareMid','offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
+const researchResultConflictKeys=[...pumpInputKeys,...selectedOfflineKeys,...pumpResultKeys,'selectedSoftwareFixture','selectedSoftwareProject','selectedSoftwareConversation','selectedSoftwareMid','offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
 const researchResultInitialValid=researchResultPresented&&researchResultInitial[0]==='1'&&researchResultInitial.slice(1).every(x=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x))&&!researchResultConflictKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
 let researchResultSeen=researchResultPresented;
 function researchResultRestricted(){
@@ -75,14 +103,14 @@ const softwareResultKeys=['selectedSoftwareFixture','selectedSoftwareProject','s
 const softwareResultRoot=document.documentElement;
 const softwareResultInitial=softwareResultKeys.map(k=>identity[k]);
 const softwareResultPresented=softwareResultKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
-const softwareResultConflictKeys=[...selectedOfflineKeys,...pumpResultKeys,...researchResultKeys,'offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
+const softwareResultConflictKeys=[...pumpInputKeys,...selectedOfflineKeys,...pumpResultKeys,...researchResultKeys,'offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
 const softwareResultInitialValid=softwareResultPresented&&softwareResultInitial[0]==='1'&&softwareResultInitial.slice(1).every(x=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x))&&!softwareResultConflictKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
 let softwareResultSeen=softwareResultPresented;
 function softwareResultRestricted(){
   if(softwareResultKeys.some(k=>Object.prototype.hasOwnProperty.call(document.documentElement.dataset,k)))softwareResultSeen=true;
   return softwareResultSeen
 }
-function selectedOfflineRestricted(){return pumpResultRestricted()||researchResultRestricted()||softwareResultRestricted()||selectedOfflinePresented||selectedOfflineKeys.some(k=>Object.prototype.hasOwnProperty.call(document.documentElement.dataset,k))}
+function selectedOfflineRestricted(){return pumpInputRestricted()||pumpResultRestricted()||researchResultRestricted()||softwareResultRestricted()||selectedOfflinePresented||selectedOfflineKeys.some(k=>Object.prototype.hasOwnProperty.call(document.documentElement.dataset,k))}
 
 if(typeof MutationObserver==='function'){
   const markerAttrs=[...softwareResultKeys,...softwareResultConflictKeys].map(k=>'data-'+k.replace(/[A-Z]/g,m=>'-'+m.toLowerCase()));
@@ -103,10 +131,10 @@ if(typeof MutationObserver==='function'){
 const $=id=>document.getElementById(id); let token=null, pairingBusy=false, pairingInvalid=false; let selected=null, providers={}, polling=false; let projectMode=false, offlineView=identity.offlineDemo==='1';
 const labels={planning:'Planificare',approval:'Așteaptă aprobarea',running:'În execuție',done:'Finalizat',failed:'Eșuat',interrupted:'Întrerupt',pending:'În așteptare',waiting:'Așteaptă ChatGPT'};
 async function downloadFile(path,name){if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())throw Error('HOLD · fixture selectat');if(offlineDemoActive())throw Error('HOLD · demo offline');if(typeof projectMode!=='undefined'&&projectMode)throw Error('HOLD · vizualizare doar în citire');const current=requireSession();let r=await fetch(path,{headers:{'X-Studio-Token':current},cache:'no-store',redirect:'error'});if(offlineDemoActive()||current!==token||typeof projectMode!=='undefined'&&projectMode)throw Error('Sesiune închisă');if(r.status===503)throw Error('Server local ocupat; reîncearcă manual.');if(!r.ok){let j=await r.json();checkSessionResponse(r,j,current);throw Error(j.error||'Export blocat')}let blob=await r.blob();if(offlineDemoActive()||current!==token||typeof projectMode!=='undefined'&&projectMode)throw Error('Sesiune închisă');let href=URL.createObjectURL(blob);let a=document.createElement('a');a.href=href;a.download=name||'export';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),1000)}
-function offlineDemoActive(){return (typeof pumpResultRestricted==='function'&&pumpResultRestricted())||(typeof researchResultRestricted==='function'&&researchResultRestricted())||(typeof softwareResultRestricted==='function'&&softwareResultRestricted())||(typeof offlineView!=='undefined'&&offlineView)||document.documentElement?.dataset?.offlineDemo==='1'}
+function offlineDemoActive(){return (typeof pumpInputRestricted==='function'&&pumpInputRestricted())||(typeof pumpResultRestricted==='function'&&pumpResultRestricted())||(typeof researchResultRestricted==='function'&&researchResultRestricted())||(typeof softwareResultRestricted==='function'&&softwareResultRestricted())||(typeof offlineView!=='undefined'&&offlineView)||document.documentElement?.dataset?.offlineDemo==='1'}
 function requireSession(){if(!token)throw Error('LOCKED · asociere necesară');return token}
 function lockSession(){
-  if(typeof pumpResultInvalidate==='function'&&typeof pumpResultRestricted==='function'&&pumpResultRestricted())pumpResultInvalidate();else if(typeof researchResultInvalidate==='function'&&typeof researchResultRestricted==='function'&&researchResultRestricted())researchResultInvalidate();else if(typeof softwareResultInvalidate==='function'&&typeof softwareResultRestricted==='function'&&softwareResultRestricted())softwareResultInvalidate();else if(typeof selectedOfflineInvalidate==='function'&&typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())selectedOfflineInvalidate();
+  if(typeof pumpInputRestricted==='function'&&pumpInputRestricted())pumpInputInvalidate();else if(typeof pumpResultInvalidate==='function'&&typeof pumpResultRestricted==='function'&&pumpResultRestricted())pumpResultInvalidate();else if(typeof researchResultInvalidate==='function'&&typeof researchResultRestricted==='function'&&researchResultRestricted())researchResultInvalidate();else if(typeof softwareResultInvalidate==='function'&&typeof softwareResultRestricted==='function'&&softwareResultRestricted())softwareResultInvalidate();else if(typeof selectedOfflineInvalidate==='function'&&typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())selectedOfflineInvalidate();
   token=null;pairingInvalid=true;cancelObservation();if(typeof offlineIsaClear==='function')offlineIsaClear();
   if(typeof projectSessionClear==='function')projectSessionClear();
   for(const node of document.querySelectorAll('body > aside, body > main')){node.inert=true;node.hidden=true}
@@ -129,6 +157,7 @@ async function api(path,body,signal){
   const checkView=()=>{
     if(current!==token||projectRead&&signal?.aborted)throw Error('Sesiune închisă');
     if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted()&&!(path==='/api/security/emergency-stop'&&body!==undefined))throw Error('HOLD · fixture selectat');
+    if(typeof pumpInputRestricted==='function'&&pumpInputRestricted()&&!(path==='/api/security/emergency-stop'&&body&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).length===0))throw Error('HOLD · input PUMP');
     if(typeof pumpResultRestricted==='function'&&pumpResultRestricted()&&!(path==='/api/security/emergency-stop'&&body&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).length===0))throw Error('HOLD · fixture PUMP');
     if(typeof researchResultRestricted==='function'&&researchResultRestricted()&&!(path==='/api/security/emergency-stop'&&body&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).length===0))throw Error('HOLD · fixture RESEARCH');
     if(typeof softwareResultRestricted==='function'&&softwareResultRestricted()&&!(path==='/api/security/emergency-stop'&&body&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).length===0))throw Error('HOLD · fixture SOFTWARE');
@@ -830,7 +859,7 @@ $('emergency-stop').onclick=async()=>{
   if(stopPending||button.disabled||!confirm('Soliciți blocarea execuțiilor? Persistența și terminarea necesită confirmare.'))return
   cancelObservation()
   stopPending=button.disabled=true
-  if(typeof pumpResultRestricted==='function'&&pumpResultRestricted()){pumpResultInvalidate();$('security-state').textContent='STOP solicitat; persistență și terminare neconfirmate'}else if(typeof researchResultRestricted==='function'&&researchResultRestricted()){researchResultInvalidate();$('security-state').textContent='STOP solicitat; persistență și terminare neconfirmate'}else if(typeof softwareResultRestricted==='function'&&softwareResultRestricted()){softwareResultInvalidate();$('security-state').textContent='STOP solicitat; persistență și terminare neconfirmate'}else if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())selectedOfflineInvalidate();
+  if(typeof pumpInputRestricted==='function'&&pumpInputRestricted()){pumpInputInvalidate();$('security-state').textContent='STOP solicitat; persistență și terminare neconfirmate'}else if(typeof pumpResultRestricted==='function'&&pumpResultRestricted()){pumpResultInvalidate();$('security-state').textContent='STOP solicitat; persistență și terminare neconfirmate'}else if(typeof researchResultRestricted==='function'&&researchResultRestricted()){researchResultInvalidate();$('security-state').textContent='STOP solicitat; persistență și terminare neconfirmate'}else if(typeof softwareResultRestricted==='function'&&softwareResultRestricted()){softwareResultInvalidate();$('security-state').textContent='STOP solicitat; persistență și terminare neconfirmate'}else if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())selectedOfflineInvalidate();
   if(typeof offlineIsaClear==='function')offlineIsaClear();
   projectCreateStopReady=false;projectCreateInvalidate();if(typeof budgetClear==='function')budgetClear();
   try{
@@ -2364,7 +2393,7 @@ let offlineIsaView=null;
 const offlineIsaCsv='# SYNTHETIC_ISA_REFERENCE; dry standard atmosphere; no measurements; T0=288.15 K; p0=101325 Pa; lapse=0.0065 K/m; g=9.80665 m/s^2; R=287.05287 J/(kg K)\r\n'+
   'altitude_m,density_kg_m3\r\n0,1.2250\r\n1000,1.1116\r\n2000,1.0065\r\n';
 function offlineIsaCurrent(v){
-  return !(typeof pumpResultRestricted==='function'&&pumpResultRestricted())&&!(typeof researchResultRestricted==='function'&&researchResultRestricted())&&!!v&&v===offlineIsaView&&identity.offlineDemo==='1'&&offlineDemoActive()&&!projectMode&&
+  return !(typeof pumpInputRestricted==='function'&&pumpInputRestricted())&&!(typeof pumpResultRestricted==='function'&&pumpResultRestricted())&&!(typeof researchResultRestricted==='function'&&researchResultRestricted())&&!!v&&v===offlineIsaView&&identity.offlineDemo==='1'&&offlineDemoActive()&&!projectMode&&
     !Object.prototype.hasOwnProperty.call(identity,'projectRegisterFixture')&&identity.projectCreateFixture!=='1'&&identity.projectAppendFixture!=='1'&&identity.projectDraftFixture!=='1'&&identity.budgetPreviewFixture!=='1'&&
     !!token&&token===v.session&&!pairingInvalid&&document.querySelector('body > main')===v.main&&
     !v.main.hidden&&!v.main.inert&&v.main.isConnected===true&&v.button.parentNode===v.main&&
@@ -2440,6 +2469,7 @@ async function offlineIsaDownload(v,event){
   }
 }
 function showOfflineDemo(){
+  if(typeof pumpInputRestricted==='function'&&pumpInputRestricted())return;
   if(typeof pumpResultRestricted==='function'&&pumpResultRestricted()||typeof researchResultRestricted==='function'&&researchResultRestricted())return;
   if(typeof softwareResultRestricted==='function'&&softwareResultRestricted())return;
   offlineIsaClear();
@@ -2512,7 +2542,7 @@ $('pairing-form').onsubmit=async ev=>{
     $('pairing-status').textContent='Asociere nereușită sau răspuns pierdut. Cere manual un cod nou în consolă.';
   }finally{code='';pairingBusy=false;button.disabled=false}
 };
-window.addEventListener('pagehide',()=>{if(typeof pumpResultRestricted==='function'&&pumpResultRestricted())pumpResultInvalidate();else if(typeof researchResultRestricted==='function'&&researchResultRestricted())researchResultInvalidate();else if(typeof softwareResultRestricted==='function'&&softwareResultRestricted())softwareResultInvalidate();else if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())selectedOfflineInvalidate();token=null;pairingInvalid=true;cancelObservation();if(typeof offlineIsaClear==='function')offlineIsaClear();if(typeof projectSessionClear==='function')projectSessionClear()});
+window.addEventListener('pagehide',()=>{if(typeof pumpInputRestricted==='function'&&pumpInputRestricted())pumpInputInvalidate();else if(typeof pumpResultRestricted==='function'&&pumpResultRestricted())pumpResultInvalidate();else if(typeof researchResultRestricted==='function'&&researchResultRestricted())researchResultInvalidate();else if(typeof softwareResultRestricted==='function'&&softwareResultRestricted())softwareResultInvalidate();else if(typeof selectedOfflineRestricted==='function'&&selectedOfflineRestricted())selectedOfflineInvalidate();token=null;pairingInvalid=true;cancelObservation();if(typeof offlineIsaClear==='function')offlineIsaClear();if(typeof projectSessionClear==='function')projectSessionClear()});
 window.addEventListener('pageshow',event=>{if(event.persisted)lockSession()});
 
 // NZ503 private candidate surface. The actual isolated HTTP server still
@@ -2534,7 +2564,7 @@ let selectedOfflineView=null,selectedOfflineFlight=null,selectedOfflineAttempted
 let selectedOfflineUrls=new Set();
 function selectedOfflineMarker(){
   const ds=document.documentElement.dataset;
-  return selectedOfflinePresented&&!pumpResultRestricted()&&!researchResultRestricted()&&!softwareResultRestricted()&&!selectedOfflineClosed&&ds===identity&&
+  return selectedOfflinePresented&&!pumpInputRestricted()&&!pumpResultRestricted()&&!researchResultRestricted()&&!softwareResultRestricted()&&!selectedOfflineClosed&&ds===identity&&
     selectedOfflineInitial[0]==='1'&&selectedOfflineInitial.slice(1).every(projectId)&&
     selectedOfflineKeys.every((k,i)=>ds[k]===selectedOfflineInitial[i])&&
     !['offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture',
@@ -2736,7 +2766,7 @@ let softwareResultView=null,softwareResultFlight=null,softwareResultVerified=fal
 const softwareResultUrls=new Map();
 function softwareResultMarker(){
   const ds=document.documentElement.dataset;
-  return softwareResultInitialValid&&!pumpResultRestricted()&&!researchResultRestricted()&&!softwareResultClosed&&document.documentElement===softwareResultRoot&&ds===identity&&
+  return softwareResultInitialValid&&!pumpInputRestricted()&&!pumpResultRestricted()&&!researchResultRestricted()&&!softwareResultClosed&&document.documentElement===softwareResultRoot&&ds===identity&&
     softwareResultKeys.every((k,i)=>ds[k]===softwareResultInitial[i])&&
     !softwareResultConflictKeys.some(k=>Object.prototype.hasOwnProperty.call(ds,k))
 }
@@ -2924,7 +2954,7 @@ let researchResultView=null,researchResultFlight=null,researchResultVerified=fal
 const researchResultUrls=new Map();
 function researchResultMarker(){
   const ds=document.documentElement.dataset;
-  return researchResultInitialValid&&!pumpResultRestricted()&&!researchResultClosed&&document.documentElement===researchResultRoot&&ds===identity&&
+  return researchResultInitialValid&&!pumpInputRestricted()&&!pumpResultRestricted()&&!researchResultClosed&&document.documentElement===researchResultRoot&&ds===identity&&
     researchResultKeys.every((k,i)=>ds[k]===researchResultInitial[i])&&
     !researchResultConflictKeys.some(k=>Object.prototype.hasOwnProperty.call(ds,k))
 }
@@ -3146,7 +3176,7 @@ let pumpResultView=null,pumpResultFlight=null,pumpResultVerified=false,pumpResul
 const pumpResultUrls=new Map();
 function pumpResultMarker(){
   const ds=document.documentElement.dataset;
-  return pumpResultInitialValid&&!researchResultRestricted()&&!softwareResultRestricted()&&!pumpResultClosed&&document.documentElement===pumpResultRoot&&ds===identity&&
+  return pumpResultInitialValid&&!pumpInputRestricted()&&!researchResultRestricted()&&!softwareResultRestricted()&&!pumpResultClosed&&document.documentElement===pumpResultRoot&&ds===identity&&
     pumpResultKeys.every((k,i)=>ds[k]===pumpResultInitial[i])&&
     !pumpResultConflictKeys.some(k=>Object.prototype.hasOwnProperty.call(ds,k))
 }
@@ -3197,6 +3227,7 @@ function pumpResultInvalidate(){
   pumpResultControls('HOLD · context invalidat. Nicio reluare automată.')
 }
 function pumpResultQuarantine(){
+  if(pumpInputView)pumpInputInvalidate();
   if(pumpResultView)pumpResultInvalidate();
   cancelObservation();offlineIsaClear();projectSessionClear();budgetClear();
   if(researchResultView)researchResultInvalidate();
@@ -3335,4 +3366,264 @@ if(pumpResultPresented){
     if(document.hidden){pumpResultAbort();pumpResultControls('HOLD · vizualizare ascunsă.')}
     else if(pumpResultView)pumpResultControls('Verifică din nou manual rezultatul.')
   })
+}
+
+// NZ544 input-only. Authoritative scaled integers and one-use consent remain
+// with the separately bound host. This page never creates a permit.
+const pumpInputLimits=Object.freeze({
+  density_g_m3:[900000,1100000,3],diameter_um:[1000,5000000,6],
+  efficiency_ppm:[10000,1000000,6],friction_ppm:[0,1000000,6],
+  hstatic_mm:[0,1000000,3],length_mm:[0,10000000,3],points:[2,21,0],
+  qmax_l_h:[0,1000000,3],sum_k_milli:[0,1000000,3]
+});
+const pumpInputFields=Object.keys(pumpInputLimits);
+const pumpInputExample=Object.freeze({density_g_m3:998000,diameter_um:25000,efficiency_ppm:650000,
+  friction_ppm:25000,hstatic_mm:8000,length_mm:30000,points:5,qmax_l_h:2000,sum_k_milli:5000});
+const pumpInputIds=['panel','rail','scope','status','revision','read','example','cancel','confirm','save',...pumpInputFields];
+let pumpInputView=null,pumpInputClosed=false,pumpInputFlight=null,pumpInputProof=null,
+    pumpInputAttempted=false,pumpInputSubmitted=null,pumpInputConfirmed=null,pumpInputExpiry=null;
+function pumpInputMarker(){
+  const ds=document.documentElement.dataset;
+  return pumpInputInitialValid&&!pumpInputClosed&&!pumpResultRestricted()&&!researchResultRestricted()&&!softwareResultRestricted()&&
+    document.documentElement===pumpInputRoot&&ds===identity&&pumpInputOwn(ds).length===pumpInputKeys.length&&pumpInputKeys.every((k,i)=>ds[k]===pumpInputInitial[i])&&
+    !pumpInputConflicts.some(k=>Object.prototype.hasOwnProperty.call(ds,k))
+}
+function pumpInputNodes(){
+  const pairs=pumpInputIds.map(k=>[k,$('selected-pump-input-'+k)]);
+  return pairs.every(([,n])=>n&&n.isConnected)?Object.fromEntries(pairs):null
+}
+function pumpInputVisible(node,ancestor){
+  for(let n=node;n;n=n.parentNode){
+    if(n.hidden||n.inert)return false;
+    if(n===ancestor)return true
+  }
+  return false
+}
+function pumpInputCurrent(){
+  const v=pumpInputView,n=pumpInputNodes();
+  return !!v&&!!n&&pumpInputMarker()&&!pairingInvalid&&!projectMode&&typeof token==='string'&&token===v.session&&
+    !stopPending&&!v.stop.disabled&&!document.hidden&&v.main.isConnected&&v.aside.isConnected&&v.header.isConnected&&v.stop.isConnected&&
+    document.querySelector('main')===v.main&&document.querySelector('aside')===v.aside&&
+    v.header.parentNode===v.main&&n.panel.parentNode===v.main&&n.rail.parentNode===v.aside&&
+    !v.header.hidden&&!v.header.inert&&!v.stop.hidden&&!v.stop.inert&&!v.main.hidden&&!v.main.inert&&!v.aside.hidden&&!v.aside.inert&&
+    !n.panel.hidden&&!n.panel.inert&&!n.rail.hidden&&!n.rail.inert&&$('emergency-stop')===v.stop&&pumpResultWithin(v.stop,v.header)&&
+    pumpInputIds.every(k=>n[k]===v.nodes[k])&&pumpInputVisible(n.scope,n.rail)&&
+    pumpInputIds.filter(k=>!['panel','rail','scope'].includes(k)).every(k=>pumpInputVisible(n[k],n.panel))&&
+    Array.from(v.main.children).every(x=>x===v.header||x===n.panel||x.hidden&&x.inert)&&
+    Array.from(v.aside.children).every(x=>x===n.rail||['brand','brand-origin'].includes(x.className)||x.hidden&&x.inert)
+}
+// No floating conversion or rounding: concatenate bounded ASCII digits.
+function pumpInputInteger(text,k){
+  const [lo,hi,d]=pumpInputLimits[k];
+  if(typeof text!=='string'||text.length>24||/[^0-9.]/.test(text)||!(/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/).test(text))throw Error('INVALID');
+  const [whole,fraction='']=text.split('.');
+  if(fraction.length>d||whole.length>10)throw Error('INVALID');
+  const digits=whole+fraction.padEnd(d,'0');
+  const v=Number(digits);
+  if(!Number.isSafeInteger(v)||v<lo||v>hi)throw Error('INVALID');
+  return v
+}
+function pumpInputDecimal(v,k){
+  const [lo,hi,d]=pumpInputLimits[k];
+  if(!Number.isSafeInteger(v)||v<lo||v>hi)throw Error('INVALID');
+  if(!d)return String(v);
+  const x=String(v).padStart(d+1,'0'),fraction=x.slice(-d).replace(/0+$/,'');
+  return x.slice(0,-d)+(fraction?'.'+fraction:'')
+}
+function pumpInputParams(obj){
+  if(!obj||Array.isArray(obj)||Object.keys(obj).join(',')!==pumpInputFields.join(','))throw Error('INVALID');
+  for(const k of pumpInputFields)pumpInputDecimal(obj[k],k);
+  return Object.freeze({...obj})
+}
+function pumpInputValues(){
+  const n=pumpInputView.nodes;
+  return Object.freeze(Object.fromEntries(pumpInputFields.map(k=>[k,pumpInputInteger(n[k].value,k)])))
+}
+function pumpInputStamp(){return JSON.stringify(pumpInputFields.map(k=>pumpInputView.nodes[k].value))}
+function pumpInputSet(params){
+  const n=pumpInputView.nodes;
+  for(const k of pumpInputFields)n[k].value=params===null?'':pumpInputDecimal(params[k],k);
+  n.confirm.checked=false;pumpInputConfirmed=null
+}
+function pumpInputEditReady(){
+  return pumpInputCurrent()&&pumpInputView.phase==='OLD'&&!pumpInputFlight&&!pumpInputAttempted&&!!pumpInputProof&&Date.now()<pumpInputProof.until
+}
+function pumpInputClear(){
+  clearTimeout(pumpInputExpiry);pumpInputExpiry=null;pumpInputProof=null;pumpInputConfirmed=null;
+  for(const n of [pumpInputView?.nodes,pumpInputNodes()])if(n){
+    for(const k of pumpInputFields)n[k].value='';
+    n.confirm.checked=false;n.revision.textContent=''
+  }
+}
+function pumpInputAbort(){
+  const op=pumpInputFlight;pumpInputFlight=null;
+  if(op){clearTimeout(op.timer);op.controller.abort()}
+}
+function pumpInputControls(message){
+  const n=pumpInputView?.nodes||pumpInputNodes();if(!n)return;
+  const live=pumpInputCurrent(),edit=pumpInputEditReady();
+  n.read.disabled=!live||!!pumpInputFlight;
+  for(const k of pumpInputFields)n[k].disabled=!edit;
+  n.example.disabled=n.cancel.disabled=n.confirm.disabled=!edit;
+  let valid=false,dirty=false,canonical=null;
+  if(edit)try{
+    canonical=JSON.stringify(pumpInputValues());valid=true;
+    dirty=canonical!==JSON.stringify(pumpInputProof.parameters)
+  }catch(_){}
+  n.save.disabled=!(edit&&valid&&dirty&&n.confirm.checked&&pumpInputConfirmed===canonical);
+  if(message!==undefined)n.status.textContent=message;
+  else if(edit)n.status.textContent=!valid?'Date incomplete sau invalide.':dirty?'Modificări locale nesalvate.':'Parametri citiți · fără modificări.';
+}
+function pumpInputInvalidate(){
+  if(pumpInputClosed)return;
+  pumpInputClosed=true;pumpInputAbort();pumpInputClear();pumpInputSubmitted=null;
+  if(pumpInputView)pumpInputView.nodes.scope.textContent='';
+  pumpInputControls('HOLD · context invalidat. Nicio reluare automată.')
+}
+function pumpInputMount(){
+  if(pumpInputView||!pumpInputMarker()||pairingInvalid||typeof token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(token)||
+    typeof MutationObserver!=='function'||document.hidden||typeof crypto==='undefined'||typeof crypto.subtle?.digest!=='function')return false;
+  const nodes=pumpInputNodes(),main=document.querySelector('main'),aside=document.querySelector('aside'),header=main?.querySelector('header'),stop=$('emergency-stop');
+  if(!nodes||!main||!aside||!header||!stop||nodes.panel.parentNode!==main||nodes.rail.parentNode!==aside||stopPending||stop.disabled||projectMode)return false;
+  pumpInputView=Object.freeze({nodes:Object.freeze(nodes),main,aside,header,stop,session:token,scope:Object.freeze(pumpInputInitial.slice(1,3)),phase:pumpInputInitial[3]});
+  for(const child of main.children){const keep=child===header||child===nodes.panel;child.hidden=!keep;child.inert=!keep}
+  for(const child of aside.children){const keep=child===nodes.rail||['brand','brand-origin'].includes(child.className);child.hidden=!keep;child.inert=!keep}
+  main.hidden=aside.hidden=false;main.inert=aside.inert=false;
+  $('pairing-panel').hidden=true;$('security-state').textContent='Fixture input PUMP · execuție blocată';
+  pumpInputClear();pumpInputControls('HOLD · citește manual parametrii.');
+  if(!pumpInputCurrent()){pumpInputInvalidate();return false}
+  return true
+}
+function pumpInputOpCurrent(op){
+  return pumpInputFlight===op&&!op.controller.signal.aborted&&pumpInputCurrent()&&
+    (op.kind!=='save'||op.stamp===pumpInputStamp()&&(op.dispatched||Date.now()<op.until))
+}
+async function pumpInputHash(text,op){
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
+  if(!pumpInputOpCurrent(op)||Object.prototype.toString.call(digest)!=='[object ArrayBuffer]'||digest.byteLength!==32)throw Error('HOLD');
+  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')
+}
+async function pumpInputBytes(r,op){
+  const length=r.headers?.get('Content-Length');
+  if(r.status!==200||r.ok!==true||r.redirected!==false||r.headers?.get('Content-Type')!=='application/json; charset=utf-8'||
+    r.headers?.get('Content-Encoding')!==null||r.headers?.get('Content-Range')!==null||r.headers?.get('Content-Disposition')!==null||
+    typeof length!=='string'||!/^[1-9][0-9]{0,3}$/.test(length)||Number(length)>2048||!r.body||typeof r.body.getReader!=='function')throw Error('HOLD');
+  const want=Number(length),bytes=new Uint8Array(want),reader=r.body.getReader();let size=0,done=false;
+  try{
+    while(!done){
+      const part=await reader.read();if(!pumpInputOpCurrent(op)||!part||typeof part.done!=='boolean')throw Error('HOLD');
+      done=part.done;if(done){if(part.value!==undefined)throw Error('HOLD');break}
+      if(!(part.value instanceof Uint8Array)||!part.value.byteLength||size+part.value.byteLength>want)throw Error('HOLD');
+      bytes.set(part.value,size);size+=part.value.byteLength
+    }
+    if(size!==want||!pumpInputOpCurrent(op)||bytes.some(b=>b<32||b>126))throw Error('HOLD');
+    return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)
+  }finally{if(!done)try{Promise.resolve(reader.cancel()).catch(()=>{})}catch(_){}reader.releaseLock()}
+}
+function pumpInputObject(raw,keys){
+  const obj=JSON.parse(raw);
+  if(!obj||Array.isArray(obj)||Object.keys(obj).join(',')!==keys||JSON.stringify(obj)!==raw||
+    !Number.isSafeInteger(obj.revision)||obj.revision<0||typeof obj.draft_sha256!=='string'||!/^[0-9a-f]{64}$/.test(obj.draft_sha256)||
+    obj.operational_authority!==false)throw Error('HOLD');
+  return obj
+}
+function pumpInputUnknown(message){
+  pumpInputAbort();pumpInputClear();pumpInputControls(message)
+}
+async function pumpInputRequest(kind,event){
+  if(event?.isTrusted!==true)return;
+  if(!pumpInputCurrent()){pumpInputInvalidate();return}
+  if(pumpInputFlight)return;
+  const n=pumpInputView.nodes,save=kind==='save';
+  if(save&&n.save.disabled||!save&&(kind!=='read'||n.read.disabled))return;
+  let parameters=null,revision=null,canonical=null,stamp=null,until=null;
+  if(save){
+    try{
+      if(!pumpInputEditReady()||!n.confirm.checked)throw Error('HOLD');
+      parameters=pumpInputValues();canonical=JSON.stringify(parameters);stamp=pumpInputStamp();
+      if(canonical!==pumpInputConfirmed||canonical===JSON.stringify(pumpInputProof.parameters)||
+        pumpInputProof.revision>=Number.MAX_SAFE_INTEGER)throw Error('HOLD');
+      revision=pumpInputProof.revision;until=pumpInputProof.until;pumpInputAttempted=true;
+      clearTimeout(pumpInputExpiry);pumpInputExpiry=null;n.confirm.checked=false;pumpInputConfirmed=null
+    }catch(_){pumpInputControls('HOLD · date sau confirmare invalide.');return}
+  }else pumpInputClear();
+  const op=pumpInputFlight={kind,stamp,until,dispatched:false,controller:new AbortController()};
+  op.timer=setTimeout(()=>{
+    if(pumpInputFlight!==op)return;
+    if(!pumpInputCurrent()){pumpInputInvalidate();return}
+    pumpInputUnknown(save?'UNCERTAIN · citește manual aceeași selecție. Nu retrimite.':'HOLD · citire expirată.')
+  },5000);
+  pumpInputControls(save?'Salvare în curs · o singură încercare…':'Citire în curs…');
+  const [p,c]=pumpInputView.scope,path='/api/projects/'+p+'/conversations/'+c+'/pump-input';
+  const options={signal:op.controller.signal,cache:'no-store',redirect:'error',credentials:'omit',
+    headers:{'X-Studio-Token':pumpInputView.session}};
+  try{
+    if(save){
+      const hash=await pumpInputHash('PUMP_SYSTEM_DEMAND_V1\n'+canonical,op);
+      if(!pumpInputOpCurrent(op))throw Error('HOLD');
+      pumpInputSubmitted=Object.freeze({revision:revision+1,hash,parameters});
+      options.method='POST';options.headers['Content-Type']='application/json';
+      options.body=JSON.stringify({expected_revision:revision,parameters})
+    }
+    if(!pumpInputOpCurrent(op))throw Error('HOLD');
+    op.dispatched=true;const r=await fetch(path,options);
+    if(!pumpInputOpCurrent(op))throw Error('HOLD');
+    const raw=await pumpInputBytes(r,op);
+    if(!pumpInputOpCurrent(op))throw Error('HOLD');
+    if(save){
+      const result=pumpInputObject(raw,'status,revision,draft_sha256,operational_authority');
+      if(result.status!=='INPUT_SAVED'||result.revision!==pumpInputSubmitted.revision||result.draft_sha256!==pumpInputSubmitted.hash)throw Error('HOLD');
+      pumpInputClear();
+      n.status.textContent='Răspuns de salvare verificat · citește manual pentru confirmarea datelor persistate. Nu retrimite.'
+    }else{
+      const result=pumpInputObject(raw,'revision,draft_sha256,parameters,operational_authority');
+      const params=result.parameters===null?null:pumpInputParams(result.parameters);
+      if(params===null&&result.revision!==0||params!==null&&result.revision===0)throw Error('HOLD');
+      const hash=await pumpInputHash(params===null?'':'PUMP_SYSTEM_DEMAND_V1\n'+JSON.stringify(params),op);
+      if(hash!==result.draft_sha256||!pumpInputOpCurrent(op))throw Error('HOLD');
+      if(pumpInputAttempted){
+        const sent=pumpInputSubmitted;
+        if(!sent||sent.revision!==result.revision||sent.hash!==hash||
+            JSON.stringify(params)!==JSON.stringify(sent.parameters))throw Error('HOLD');
+        pumpInputSet(params);n.revision.textContent='Revizia '+result.revision;
+        n.status.textContent='Salvare confirmată prin citire independentă · blocat pentru alte salvări.'
+      }else if(pumpInputView.phase==='NEW'){
+        if(params===null||result.revision<1)throw Error('HOLD');
+        pumpInputSet(params);n.revision.textContent='Revizia '+result.revision;
+        n.status.textContent='Parametri persistați · salvarea rămâne blocată.'
+      }else{
+        pumpInputProof=Object.freeze({revision:result.revision,parameters:params,hash,until:Date.now()+30000});
+        pumpInputSet(params);n.revision.textContent='Revizia '+result.revision;
+        pumpInputExpiry=setTimeout(()=>{if(!pumpInputFlight){pumpInputClear();pumpInputControls('HOLD · citire expirată; citește manual.')}},30000)
+      }
+    }
+  }catch(_){
+    if(pumpInputFlight===op){
+      if(!pumpInputCurrent()){pumpInputInvalidate();return}
+      pumpInputUnknown(pumpInputAttempted?'UNCERTAIN · verifică manual aceeași selecție. Nu retrimite.':'HOLD · date indisponibile sau invalide.')
+    }
+  }finally{
+    if(pumpInputFlight===op){
+      clearTimeout(op.timer);pumpInputFlight=null;
+      if(!pumpInputCurrent())pumpInputInvalidate();else pumpInputControls()
+    }
+  }
+}
+if(pumpInputPresented){
+  $('pairing-form').hidden=true;$('pairing-status').textContent='HOLD · prezentare privată; sesiune asociată independent necesară.';
+  const n=pumpInputNodes();
+  if(n){
+    n.read.onclick=e=>pumpInputRequest('read',e);n.save.onclick=e=>pumpInputRequest('save',e);
+    const edit=()=>{if(!pumpInputCurrent()){pumpInputInvalidate();return}n.confirm.checked=false;pumpInputConfirmed=null;pumpInputControls()};
+    for(const k of pumpInputFields)n[k].oninput=edit;
+    n.example.onclick=e=>{if(e?.isTrusted===true&&pumpInputEditReady()){pumpInputSet(pumpInputExample);pumpInputControls()}};
+    n.cancel.onclick=e=>{if(e?.isTrusted===true&&pumpInputEditReady()){pumpInputSet(pumpInputProof.parameters);pumpInputControls()}};
+    n.confirm.onchange=e=>{
+      pumpInputConfirmed=null;
+      if(e?.isTrusted===true&&pumpInputEditReady()&&n.confirm.checked)try{pumpInputConfirmed=JSON.stringify(pumpInputValues())}catch(_){}
+      else n.confirm.checked=false;
+      pumpInputControls()
+    }
+  }
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)pumpInputInvalidate()})
 }

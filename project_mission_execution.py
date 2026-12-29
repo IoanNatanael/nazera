@@ -1963,6 +1963,10 @@ def pump_run_digest(a):
         b.ready_pair.metadata_sha256,b.anchor_sha256,mh.digest(b.session.token),b.permit.expires_ns]))
 
 def _pump_approval(owner,a):
+    if (type(a) is PumpRunApproval and type(a.binding) is PumpPublicationClaimBinding
+            and type(a.binding.approval) is PumpPublicationClaimApproval
+            and type(a.binding.approval.binding) is hand._PumpBinding
+            and hand.pump_input_isolated(a.binding.approval.binding.goal.approval.server)):_deny()
     import pump_delivery_fixture as recipe
     if (not isinstance(owner,PumpRunOwner) or type(a) is not PumpRunApproval or type(a.binding) is not PumpPublicationClaimBinding
             or owner is a.binding.owner or type(a.recipe) is not str or a.recipe!=recipe.RECIPE

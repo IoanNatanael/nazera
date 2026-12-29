@@ -311,13 +311,18 @@ class _FixtureStore(Store):
         raise ScopeError("HOLD_DENIED" if lease.integrity.metadata_stop_observed() else "LIMIT") from None
 
     @contextmanager
-    def _transaction(self, write=False, init=False, *, _pump_input=None):
+    def _transaction(self, write=False, init=False, *, _pump_input=None,_pump_ready_reader=None):
         lease = self._lease
         # Exact input pin classification survives marker loss and another Store
         # instance on the same pin. No generic metadata writer in this lane.
         require(self._busy.acquire(False), "HOLD_DENIED")
-        unbound=None
+        unbound=None;read_reservation=None;read_positive=False
         try:
+            if _pump_ready_reader is not None and (write or init or _pump_input is not None):require(False,"HOLD_DENIED")
+            if not write and (_pump_ready_reader is not None or (lease.integrity is not None
+                    and lease.integrity.metadata_policy==host.PROJECT_MISSION_PUMP_DEMAND_V1 and lease.integrity.mode==2)):
+                from project_pump_ready_run import store_read_enter,store_read_exit
+                read_reservation=store_read_enter(self,_pump_ready_reader)
             if _pump_input is not None or (write and lease.integrity is not None
                     and lease.integrity.metadata_policy==host.PROJECT_MISSION_PUMP_DEMAND_V1):
                 import project_pump_input as pump_input
@@ -329,13 +334,15 @@ class _FixtureStore(Store):
             if not write:
                 # The host opens mode=ro and begins before yielding. FK enforcement
                 # cannot be enabled mid-read. Check integrity in that snapshot.
-                with host.read_transaction(lease.db,fixture=lease.integrity) as db:
+                with host.read_transaction(lease.db,fixture=lease.integrity,
+                      **({'_pump_ready_reader':_pump_ready_reader} if _pump_ready_reader is not None else {})) as db:
                     require(type(db) is host.HostConnection, "HOLD_DENIED")
                     self._conn = db
                     require(db.execute("PRAGMA query_only").fetchone() == (1,), "HOLD_DENIED")
                     yield self._schema()
                     self._schema()
                 lease.check()
+                read_positive=True
                 return
             kwargs=({"fixture":lease.integrity,"component":"metadata"}
                     if lease.integrity is not None else {})
@@ -400,6 +407,7 @@ class _FixtureStore(Store):
         except Exception:
             raise ScopeError("STORE_ERROR") from None
         finally:
+            if read_reservation is not None:store_read_exit(read_reservation,read_positive)
             if _pump_input is not None:pump_input._leave_transaction(self,_pump_input)
             if unbound is not None:pump_input._release_unbound(self,unbound)
             self._conn = None

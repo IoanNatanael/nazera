@@ -91,6 +91,7 @@ class _Context:
     ticket:object=None
     invalid:bool=False
     attempted:bool=False
+    ready_proof:object=None
 
     @property
     def pin(self):return self.store._lease.integrity
@@ -342,11 +343,16 @@ def prepare_confirmed_input(owner,permit,p,c):
         with hand._directory(st,permit.approval,claim.mission_id,create=False) as (folder,fd,parent,info):
             with st._transaction():
                 association=hand._scoped(st._conn,st,binding,claim,current=True)
+                meta,project,selected_state=host._metadata_parts(st._conn)
+                if meta!=ctx.pair.metadata_sha256 or selected_state[1]!=(claim.row(),) or selected_state[4]!=(association.row(),):api._deny()
                 hand._file(folder,fd,info,claim,association,pin=pin)
             hand._file(folder,fd,info,claim,association,pin=pin)
         check_pair(ctx)
+        from project_pump_ready_run import ReadyPublicationProof
+        proof=ReadyPublicationProof(ctx,permit,binding,receipt,claim,association,ctx.pair,ctx.raw,project,getattr(pin,'_pump_enable_proof',None))
         with api._LOCK:
-            if not _registered_locked(ctx) or authority._STOP.is_set() or not api._expiry(permit.expires_ns):api._deny()
+            if not _registered_locked(ctx) or authority._STOP.is_set() or not api._expiry(permit.expires_ns) or ctx.ready_proof is not None:api._deny()
+            ctx.ready_proof=proof
             state.phase='READY_ONLY'
         return receipt
     except Exception:

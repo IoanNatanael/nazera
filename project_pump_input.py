@@ -276,7 +276,12 @@ def read_slot(b,owner,permit,p,c):
     token=None;pin=None
     try:
         a=_selected(b,p,c);pin=a.read.pin
-        from project_pump_input_ready import read_enter,read_exit
+        from project_pump_input_ready import read_enter,read_exit,retired,observe_retired
+        # The exact selected pair was checked above. A retired direct read
+        # must observe actual marker drift before its unconditional denial.
+        if retired(pin):
+            observe_retired(a.server,b)
+            _deny()
         token=read_enter(pin)
         _shape(b,registered=True);_permit(b,owner,permit)
         st=_current(b);a=b.approval

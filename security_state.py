@@ -2342,6 +2342,12 @@ class HostConnection(sqlite3.Connection):
             if software and self._component=='enable':_software_enable_current(pin)
             if claim_only:_release_fence(self,self._selected_admission)
             if scoped:_phase_fence(self,self._selected_run)
+            if pump_claim and self._component=='enable':
+                # Retain exact independently checked enable identity solely
+                # as provenance for a later same-pin READY preflight. The
+                # temporary active enable pointer is still cleared normally.
+                if getattr(pin,'_pump_enable_proof',None) is not None:raise deny()
+                pin._pump_enable_proof=pin._pump_enable
         except BaseException:
             pin.poison()
             # SQLite rollback only. A committed DB cannot be undone here.
@@ -2571,7 +2577,7 @@ def operator_admission(path):
         db.close()
 
 @contextmanager
-def read_transaction(path,*,timeout=0.1,fixture=None,reference=None,require_reference=False):
+def read_transaction(path,*,timeout=0.1,fixture=None,reference=None,require_reference=False,_pump_ready_reader=None):
     """Existing host store only; coherent, anchored DELETE-journal read.
 
     No writer reservation, creation, DDL or anchor publication. The actual
@@ -2581,6 +2587,11 @@ def read_transaction(path,*,timeout=0.1,fixture=None,reference=None,require_refe
     path=Path(path).absolute()
     marker=anchor_path(path)
     _require_policy_owner(path,fixture)
+    reservation=None
+    if (_pump_ready_reader is not None or (type(fixture) is FixturePin and fixture.mode==2
+            and fixture.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1)):
+        from project_pump_ready_run import host_read_enter,host_read_exit
+        reservation=host_read_enter(fixture,path,_pump_ready_reader,reference,require_reference)
     if type(require_reference) is not bool:raise deny()
     if fixture is not None:
         if type(fixture) is not FixturePin:raise deny()
@@ -2601,7 +2612,7 @@ def read_transaction(path,*,timeout=0.1,fixture=None,reference=None,require_refe
         raise deny()
     if path.is_symlink() or marker.is_symlink() or not path.is_file():
         raise deny()
-    db=None
+    db=None;positive=False
     try:
         # Keep the existing HostConnection anchor contract for receipt checks.
         # SQLite mode=ro enforces read-only even for an accidental DML call.
@@ -2623,15 +2634,21 @@ def read_transaction(path,*,timeout=0.1,fixture=None,reference=None,require_refe
         if reference is not None and before!=reference:raise deny()
         db._before=before
         db._checked=True
+        if _pump_ready_reader is not None:
+            from project_pump_ready_run import checked_reader
+            checked_reader(_pump_ready_reader,db)
         yield db
         # A writer may have published its precommit anchor while this reader
         # still holds the old DB snapshot. Refuse that ambiguous result rather
         # than accepting an old anchor or waiting for the writer.
         if not db.in_transaction or validate(db,path)!=before:
             raise deny()
+        positive=True
     except sqlite3.Error:
         raise deny() from None
     finally:
         if db is not None:
             try:db.rollback()
             finally:db.close()
+        if reservation is not None:
+            host_read_exit(reservation,positive)

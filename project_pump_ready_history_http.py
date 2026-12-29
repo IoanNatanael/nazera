@@ -160,3 +160,69 @@ def release(c,data,proof,current):
         now,raw=_proof(c,current)
         return now==proof and raw==data and pinned(c) and current() is True
     except Exception:return False
+
+
+def presentation(server,session,current):
+    """Metadata-only private renderer gate; no historical read or issuance."""
+    from project_mission_handoff_schema import claim_fields,hexvalue
+    import security_state as host
+    import restricted_policy
+    try:
+        # Classify first, even if the request has lost its pairing.
+        if not isolated(server):return None
+        with api._LOCK:b=_BOUND.get(server)
+        if type(b) is not Binding or b.server is not server:return None
+        p=b.permit;t=p.terminal;ctx=t.context;pin=b.pin;x=t.envelope.proof
+        ids=_ids(p);c=Capture(b,None,session)
+
+        def idle_locked():
+            approved=history._APPROVED.get(pin)
+            return (_BOUND.get(server) is b and ready._registered_locked(x.context)
+                    and (approved is None or (approved[0] is b.owner and approved[1] is p))
+                    and pin not in history._ACTIVE and not lane._READS.get(pin)
+                    and pin not in history.execution._HISTORICAL_PUMP
+                    and ctx.ticket is None and ctx.writer is None)
+
+        # The existing callback guard has a pure flag-only entry/exit. Take
+        # it atomically under the existing metadata lock to exclude concurrent
+        # or nested history admission. The independent ports run outside it.
+        guard=lane.callback_guard(pin)
+        with api._LOCK:
+            if not idle_locked() or ctx.observing:return None
+            guard.__enter__()
+        try:
+            if (not pinned(c) or current() is not True or not ready._paired(x.permit.bridge.slot)
+                    or restricted_policy.RESTRICTED_SESSION is not True
+                    or authority.RESTRICTED_SESSION is not True or restricted_policy.OFFLINE_DEMO is not False):return None
+            history._shape(b.owner,p,*ids)
+            history._structural(t,registered=True)
+            if b.owner.approved_history() is not p:return None
+            seen=b.owner.observe_history()
+            if (type(seen) is not history.HistoryPermit or seen is p or seen!=p
+                    or seen.terminal is not t or seen.original is not p.original):return None
+            enable,issuer=x.enable_proof
+            observed=issuer.observe_enable()
+            if (issuer.approved_enable() is not enable or type(observed) is not host.EnableApproval
+                    or observed is enable or observed!=enable or observed.identity is not enable.identity):return None
+            # Reuse the original metadata/lease/identity observations, not the
+            # content-bearing history.current or hand._read_fields/_workspace.
+            st=ready._observed(x.context.owner,x.permit)
+            q=p.original
+            if (st is not ctx.store or st._lease.integrity is not pin
+                    or q.original.claim is not x.claim or q.original.goal is not x.binding.goal
+                    or not any(v is q.original.workspace_exclusion for v in st._exclusions)
+                    or hand._claim(x.binding,x.permit.approval,st)!=x.claim):return None
+            claim_fields(x.claim,pin)
+            hand._session(x.binding.owner,q.original.session)
+            if b.owner.approved_history() is not p or not ready._paired(x.permit.bridge.slot):return None
+            history._shape(b.owner,p,*ids)
+            history._structural(t,registered=True)
+            if (not pinned(c) or current() is not True or not ready._paired(x.permit.bridge.slot)
+                    or restricted_policy.RESTRICTED_SESSION is not True
+                    or authority.RESTRICTED_SESSION is not True or restricted_policy.OFFLINE_DEMO is not False):return None
+            with api._LOCK:
+                if not ctx.observing or not idle_locked():return None
+            return ids if all(hexvalue(v,32) for v in ids) else None
+        finally:
+            with api._LOCK:guard.__exit__(None,None,None)
+    except Exception:return None

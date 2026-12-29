@@ -494,11 +494,15 @@ def _render_selected_research_fixture(server):
 
 def _render_selected_pump_fixture(server):
     """Private in-process historical PUMP presentation; never a served shell."""
-    from project_mission_pump_http import presentation,isolated
     from project_mission_handoff import research_isolated,pump_input_isolated
+    same_pin=pump_input_isolated(server)
+    if same_pin:
+        from project_pump_ready_history_http import presentation,isolated
+    else:
+        from project_mission_pump_http import presentation,isolated
     session=_session_token
     def current():
-        return (not pump_input_isolated(server) and not research_isolated(server) and not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+        return (pump_input_isolated(server)==same_pin and not research_isolated(server) and not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
                 and isinstance(session,str) and _valid_token(session) and isolated(server))
     if not current():return None
     ids=presentation(server,session,current)

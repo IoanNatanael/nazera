@@ -320,7 +320,15 @@ def _claim_component(b):
 def _claim_spent_type(b):
     return {Binding:Spent,LocalTurnBinding:LocalTurnSpent,GeminiTurnBinding:GeminiTurnSpent,SoftwareClaimBinding:SoftwareClaimSpent,ResearchClaimBinding:ResearchClaimSpent,ResearchPublicationClaimBinding:ResearchPublicationClaimSpent,PumpPublicationClaimBinding:PumpPublicationClaimSpent}[type(b)]
 
-def _current(b,*,bound=True):
+def _current(b,*,bound=True,_ready_run=None):
+    if _ready_run is not None:
+        from project_pump_ready_run import validate_context,callback_guard
+        st=validate_context(_ready_run,b)
+        with callback_guard(st._lease.integrity):
+            return _current_fields(b,bound=bound,_ready_run=_ready_run)
+    return _current_fields(b,bound=bound)
+
+def _current_fields(b,*,bound=True,_ready_run=None):
     local=type(b) is LocalTurnBinding
     gemini=type(b) is GeminiTurnBinding
     pump_b=type(b) is PumpPublicationClaimBinding
@@ -329,7 +337,11 @@ def _current(b,*,bound=True):
     software=type(b) is SoftwareClaimBinding
     if type(b) not in (Binding,LocalTurnBinding,GeminiTurnBinding,SoftwareClaimBinding,ResearchClaimBinding,ResearchPublicationClaimBinding,PumpPublicationClaimBinding) or not isinstance(b.owner,Owner) or type(b.approval) is not (PumpPublicationClaimApproval if pump_b else ResearchPublicationClaimApproval if research_b else ResearchClaimApproval if research_claim else SoftwareClaimApproval if software else GeminiTurnApproval if gemini else LocalTurnApproval if local else Approval):_deny()
     a=b.approval; p=a.permit; h=a.binding
-    if pump_b and hand.pump_input_isolated(h.goal.approval.server):_deny()
+    if _ready_run is not None:
+        from project_pump_ready_run import _PREFLIGHT,_Preflight
+        if (not pump_b or type(_ready_run) is not _Preflight or _PREFLIGHT.get(h.goal.approval.read.pin) is not _ready_run
+                or _ready_run.permit.binding is not b or not _ready_run.observing):_deny()
+    if pump_b and hand.pump_input_isolated(h.goal.approval.server) and _ready_run is None:_deny()
     if software:
         from software_execution_policy import IDENTITY
         from project_mission_software_schema import SOURCE_SHA256
@@ -397,12 +409,12 @@ def _current(b,*,bound=True):
         export=b.owner.observe_export()
         if type(export) is not GeminiPublicExport or export is a.export or export!=a.export:_deny()
         _gemini_proof(a)
-    store=hand._common(h)
+    store=hand._common_fields(h) if _ready_run is not None else hand._common(h)
     # Exact approved preparation claim and independent read permit; no new
     # selection inferred from a supplied path/MID or generic ready status.
     if (a.claim.mission_id!=h.approval.mission_id or a.claim.approval_id!=h.approval.approval_id
             or a.claim!=hand._claim(h,h.approval,store)
-            or hand._read_permit(h,p,a.claim.mission_id) is not store):_deny()
+            or (hand._read_fields(h,p,a.claim.mission_id,store) if _ready_run is not None else hand._read_permit(h,p,a.claim.mission_id)) is not store):_deny()
     hand._session(h.owner,a.session)
     pin=store._lease.integrity
     if research_claim and b.owner is pin._research_owner:_deny()
@@ -451,12 +463,20 @@ def _bind_claim(owner,approval,cls):
     return b
 
 def _file(b,store):
+    from project_pump_ready_run import callback_guard
+    with callback_guard(store._lease.integrity):return _file_fields(b,store)
+
+def _file_fields(b,store):
     a=b.approval
     with hand._directory(store,a.permit,a.claim.mission_id,create=False) as (folder,fd,_,st):
         hand._file(folder,fd,st,a.claim,a.association,pin=store._lease.integrity)
         if (folder/'steps').exists() or (folder/'steps').is_symlink():_deny()
 
 def _selected(b,store,db,*,claimed):
+    from project_pump_ready_run import callback_guard
+    with callback_guard(store._lease.integrity):return _selected_fields(b,store,db,claimed=claimed)
+
+def _selected_fields(b,store,db,*,claimed):
     a=b.approval; pin=store._lease.integrity
     if type(b) in (LocalTurnBinding,GeminiTurnBinding,SoftwareClaimBinding,ResearchClaimBinding,ResearchPublicationClaimBinding,PumpPublicationClaimBinding):
         if type(b) is PumpPublicationClaimBinding:
@@ -496,6 +516,9 @@ def _digest(a):
         fields.extend([host.PROJECT_MISSION_PUMP_DEMAND_V1,a.policy_sha256,a.input_pins,a.recipe,
                        a.ready_pair.ledger_sha256,a.ready_pair.metadata_sha256,a.anchor_sha256,
                        mh.digest(a.session.token),a.permit.expires_ns,a.run_sha256])
+        from project_pump_ready_run import claim_digest
+        scope=claim_digest(a)
+        if scope is not None:fields.append(scope)
     elif type(a) is LocalTurnApproval:
         fields.extend([host.PROJECT_MISSION_LOCAL_TURN_V1,a.recipe,a.route,a.model,
                        a.ready_pair.ledger_sha256,a.ready_pair.metadata_sha256,a.anchor_sha256,
@@ -510,7 +533,9 @@ def _digest(a):
 
 def _writer_admission(db,admission):
     if type(admission) is not _Admission:_deny()
-    b=admission.binding; a=b.approval; store=_current(b)
+    b=admission.binding; a=b.approval
+    from project_pump_ready_run import for_db
+    store=_current(b,_ready_run=for_db(db))
     if (b.owner._active is not admission or b.owner._entered or
             type(admission.receipt) is not _claim_spent_type(b) or admission.receipt.approval is not a
             or admission.receipt.disposition!='SPENT' or store._conn is not db
@@ -522,7 +547,9 @@ def _writer_admission(db,admission):
     return a.claim,a.association,a.consent_id,_digest(a)
 
 def _release_fence(db,admission):
-    b=admission.binding;store=_current(b)
+    b=admission.binding
+    from project_pump_ready_run import for_db
+    ctx=for_db(db);store=_current(b,_ready_run=ctx)
     if b.owner._active is not admission or not b.owner._entered or store._conn is not db:_deny()
     if type(b) is SoftwareClaimBinding and b.approval.run_sha256 is not None:
         pending=_SOFTWARE_PENDING.get(store._lease.integrity)
@@ -532,12 +559,14 @@ def _release_fence(db,admission):
         if pending is None or pending[1].binding is not b or _research_approval(*pending) is not store:_deny()
     if type(b) is PumpPublicationClaimBinding:
         pending=_PUMP_PENDING.get(store._lease.integrity)
-        if pending is None or pending[1].binding is not b or _pump_approval(*pending) is not store:_deny()
+        if pending is None or pending[1].binding is not b or _pump_approval(*pending,_ready_run=ctx) is not store:_deny()
     _file(b,store)
 
 def _finish_admission(db,admission):
     _release_fence(db,admission)
-    b=admission.binding;store=_current(b)
+    b=admission.binding
+    from project_pump_ready_run import for_db
+    store=_current(b,_ready_run=for_db(db))
     state=_selected(b,store,db,claimed=True)
     if state[6][0][1]!=b.approval.consent_id or state[6][0][4]!=_digest(b.approval):_deny()
 
@@ -561,17 +590,19 @@ def claim_research(binding,approval):
     if type(binding) is not ResearchClaimBinding:return HOLD
     return _claim_selected(binding,approval)
 
-def _claim_selected(binding,approval):
+def _claim_selected(binding,approval,*,_ready_run=None):
+    from project_pump_ready_run import selected_reader,callback_guard
+    ctx=_ready_run
     attempted=False
     try:
         if type(binding) not in (Binding,LocalTurnBinding,GeminiTurnBinding,SoftwareClaimBinding,ResearchClaimBinding,ResearchPublicationClaimBinding,PumpPublicationClaimBinding) or binding.approval is not approval:return HOLD
-        b=binding; a=approval;store=_current(b);pin=store._lease.integrity
+        b=binding; a=approval;store=_current(b,_ready_run=ctx);pin=store._lease.integrity
         if type(b) is ResearchPublicationClaimBinding:
             pending=_RESEARCH_PENDING.get(pin)
             if pending is None or pending[1].binding is not b or _research_approval(*pending) is not store:return HOLD
         if type(b) is PumpPublicationClaimBinding:
             pending=_PUMP_PENDING.get(pin)
-            if pending is None or pending[1].binding is not b or _pump_approval(*pending) is not store:return HOLD
+            if pending is None or pending[1].binding is not b or _pump_approval(*pending,_ready_run=ctx) is not store:return HOLD
         if type(b) is SoftwareClaimBinding and a.run_sha256 is not None:
             pending=_SOFTWARE_PENDING.get(pin)
             if pending is None or pending[1].binding is not b or _software_approval(*pending) is not store:return HOLD
@@ -581,34 +612,44 @@ def _claim_selected(binding,approval):
         if type(b) is GeminiTurnBinding and a.run_sha256 is not None:
             pending=_GEMINI_PENDING.get(pin)
             if pending is None or pending[1].binding is not b or _gemini_run_approval(*pending) is not store:return HOLD
-        with store._transaction():
+        with (selected_reader(ctx) if ctx is not None else store._transaction()):
             db=store._conn
             _selected(b,store,db,claimed=False)
             before=db._before;raw=host._anchor_bytes(store._lease.db)
             if host._decode_anchor(raw)!=before:_deny()
-        if _current(b) is not store or host._anchor_bytes(store._lease.db)!=raw:_deny()
+        if _current(b,_ready_run=ctx) is not store or host._anchor_bytes(store._lease.db)!=raw:_deny()
         with LAUNCH_GATE:
-            with _LOCK:
-                if pin in _SPENT:return UNCERTAIN
-                if _current(b) is not store:_deny()
-                _SPENT.add(pin);attempted=True
-                spent=b.owner.consume_execution(a)
+            if ctx is not None:
+                if _current(b,_ready_run=ctx) is not store or ctx.phase!='RUN_SPENT':_deny()
+                with _LOCK:
+                    if pin in _SPENT:return UNCERTAIN
+                    _SPENT.add(pin);attempted=True
+                with callback_guard(pin):spent=b.owner.consume_execution(a)
                 if type(spent) is not _claim_spent_type(b) or spent.approval is not a or spent.disposition!='SPENT':_deny()
                 admission=_Admission(b,spent,before,raw)
-                b.owner._active=admission
+                ctx.admission=admission;b.owner._active=admission
+            else:
+                with _LOCK:
+                    if pin in _SPENT:return UNCERTAIN
+                    if _current(b,_ready_run=ctx) is not store:_deny()
+                    _SPENT.add(pin);attempted=True
+                    spent=b.owner.consume_execution(a)
+                    if type(spent) is not _claim_spent_type(b) or spent.approval is not a or spent.disposition!='SPENT':_deny()
+                    admission=_Admission(b,spent,before,raw)
+                    b.owner._active=admission
             try:
-                with hand._writer(store,_claim_component(b)) as db:
+                with hand._writer(store,_claim_component(b),_ready_run=ctx) as db:
                     ex=host.selected_claim(db,admission)
                     db.commit()
-                with store._transaction():
+                with (selected_reader(ctx) if ctx is not None else store._transaction()):
                     state=_selected(b,store,store._conn,claimed=True)
                     if state[6]!=(ex.row(),):_deny()
                     pair=store._conn._before
                     observed=host._anchor_bytes(store._lease.db)
                     if host._decode_anchor(observed)!=pair or pair==before:_deny()
-                if _current(b) is not store or host._anchor_bytes(store._lease.db)!=observed:_deny()
+                if _current(b,_ready_run=ctx) is not store or host._anchor_bytes(store._lease.db)!=observed:_deny()
                 _file(b,store)
-                if _current(b) is not store or host._anchor_bytes(store._lease.db)!=observed:_deny()
+                if _current(b,_ready_run=ctx) is not store or host._anchor_bytes(store._lease.db)!=observed:_deny()
                 return Receipt('CLAIMED','HOLD_NO_DISPATCH',mission_id=a.claim.mission_id)
             finally:b.owner._active=None
     except Exception:
@@ -942,7 +983,10 @@ def _schema_for(run):
 
 def _run_current(run,mid=None):
     if type(run) not in (_Run,LocalRun,GeminiRun,SoftwareRun,ResearchRun,PumpRun) or _RUNS.get(run.pin) is not run or (mid is not None and mid!=run.mid):_deny()
-    st=(_pump_approval if type(run) is PumpRun else _research_approval if type(run) is ResearchRun else _software_approval if type(run) is SoftwareRun else _gemini_run_approval if type(run) is GeminiRun else _local_approval if type(run) is LocalRun else _run_approval)(run.owner,run.approval)
+    from project_pump_ready_run import for_run
+    if type(run) is PumpRun:
+        st=_pump_approval(run.owner,run.approval,_ready_run=for_run(run))
+    else:st=(_pump_approval if type(run) is PumpRun else _research_approval if type(run) is ResearchRun else _software_approval if type(run) is SoftwareRun else _gemini_run_approval if type(run) is GeminiRun else _local_approval if type(run) is LocalRun else _run_approval)(run.owner,run.approval)
     if st._lease.integrity is not run.pin or run.pin.metadata_stop_observed():_deny()
     return st
 
@@ -965,7 +1009,8 @@ def _run_root(run,mid=None):
     if type(run) is _HistoricalResearch:return _historical_research_root(run,mid)
     if type(run) is _HistoricalPump:return _historical_pump_root(run,mid)
     st=_run_current(run,mid);a=run.approval.binding.approval
-    with hand._directory(st,a.permit,run.mid,create=False) as (folder,fd,_,info):
+    from project_pump_ready_run import callback_guard
+    with callback_guard(run.pin),hand._directory(st,a.permit,run.mid,create=False) as (folder,fd,_,info):
         hand._file(folder,fd,info,a.claim,a.association,pin=run.pin)
         if type(run) is GeminiRun and not _full_gemini(run):_inventory(folder,(),{'mission.md'})
         if type(run) in (LocalRun,SoftwareRun,ResearchRun,PumpRun) or _full_gemini(run):
@@ -1003,7 +1048,8 @@ def _run_state(run,st,db):
     s=_schema_for(run).state(db,run.pin)
     if (s[1]!=(a.claim.row(),) or s[4]!=(a.association.row(),) or not s[6]
             or s[6][0][1]!=a.consent_id or s[6][0][4]!=_digest(a)):_deny()
-    hand._selected(st,a.binding.goal.approval.selection,a.claim.root_identity,a.claim.root_binding_sha256,current=True)
+    from project_pump_ready_run import callback_guard
+    with callback_guard(run.pin):hand._selected(st,a.binding.goal.approval.selection,a.claim.root_identity,a.claim.root_binding_sha256,current=True)
     _run_root(run)
     return s
 
@@ -1064,12 +1110,16 @@ def _phase_fence(db,run):
 @contextmanager
 def _phase_writer(run,component):
     st=_run_current(run)
+    from project_pump_ready_run import for_run,writer_ticket,writer_finish,child_reader
+    ctx=for_run(run) if type(run) is PumpRun else None
+    ticket=None;positive=False
     with LAUNCH_GATE:
         _run_connect(run,st._lease.db,component,run.pin)
         if not st._busy.acquire(False):_deny()
         try:
+            if ctx is not None:ticket=writer_ticket(ctx,component,run)
             with closing(host.connect(st._lease.db,must_exist=True,timeout=.1,fixture=run.pin,
-                                      component=component,_run=run)) as db:
+                                      component=component,_run=run,**({'_ready_run_ticket':ticket} if ticket is not None else {}))) as db:
                 db.execute('PRAGMA foreign_keys=ON');db.execute('BEGIN IMMEDIATE')
                 st._conn=db
                 try:
@@ -1084,22 +1134,28 @@ def _phase_writer(run,component):
                     state=_run_state(run,st,db)
                     next_phase=_schema_for(run).phase(state)
                     db.commit()
-                    with host.read_transaction(st._lease.db,fixture=run.pin) as check:
+                    with (child_reader(db,'phase') if ticket is not None else host.read_transaction(st._lease.db,fixture=run.pin)) as check:
                         if _schema_for(run).state(check,run.pin)!=state:_deny()
                         pair=check._before;anchor=host._anchor_bytes(st._lease.db)
                         if host._decode_anchor(anchor)!=pair:_deny()
                     _phase_fence(db,run)
                     if host._anchor_bytes(st._lease.db)!=anchor:_deny()
                     run.expected=pair;run.anchor=anchor;run.phase=next_phase
+                    positive=True
                 finally:
                     if db.in_transaction:db.rollback()
                     st._conn=None
-        finally:st._busy.release()
+        finally:
+            try:
+                if ticket is not None:writer_finish(ticket,positive)
+            finally:st._busy.release()
 
 @contextmanager
 def _reader(run):
     st=_run_current(run)
-    with st._transaction():
+    from project_pump_ready_run import for_run,selected_reader
+    ctx=for_run(run) if type(run) is PumpRun else None
+    with (selected_reader(ctx) if ctx is not None else st._transaction()):
         db=st._conn
         if db._before!=run.expected or host._anchor_bytes(st._lease.db)!=run.anchor:_deny()
         s=_run_state(run,st,db)
@@ -1962,11 +2018,20 @@ def pump_run_digest(a):
         b.consent_id,b.policy_sha256,b.input_pins,b.limits,b.ready_pair.ledger_sha256,
         b.ready_pair.metadata_sha256,b.anchor_sha256,mh.digest(b.session.token),b.permit.expires_ns]))
 
-def _pump_approval(owner,a):
+def _pump_approval(owner,a,*,_ready_run=None):
+    if _ready_run is not None:
+        from project_pump_ready_run import validate_context,callback_guard
+        ctx=_ready_run
+        if ctx.owner is not owner or ctx.permit.run is not a:_deny()
+        st=validate_context(ctx,a.binding)
+        with callback_guard(st._lease.integrity):return _pump_approval_fields(owner,a,_ready_run=ctx,store=st)
+    return _pump_approval_fields(owner,a)
+
+def _pump_approval_fields(owner,a,*,_ready_run=None,store=None):
     if (type(a) is PumpRunApproval and type(a.binding) is PumpPublicationClaimBinding
             and type(a.binding.approval) is PumpPublicationClaimApproval
             and type(a.binding.approval.binding) is hand._PumpBinding
-            and hand.pump_input_isolated(a.binding.approval.binding.goal.approval.server)):_deny()
+            and hand.pump_input_isolated(a.binding.approval.binding.goal.approval.server) and _ready_run is None):_deny()
     import pump_delivery_fixture as recipe
     if (not isinstance(owner,PumpRunOwner) or type(a) is not PumpRunApproval or type(a.binding) is not PumpPublicationClaimBinding
             or owner is a.binding.owner or type(a.recipe) is not str or a.recipe!=recipe.RECIPE
@@ -1979,7 +2044,7 @@ def _pump_approval(owner,a):
     observed=owner.observe_run()
     if (type(observed) is not PumpRunApproval or observed is a or observed!=a or observed.binding is not b
             or b.approval.run_sha256!=pump_run_digest(a) or a.consent_id in (c.mission_id,c.approval_id,b.approval.consent_id)):_deny()
-    st=_current(b)
+    st=_current_fields(b,_ready_run=_ready_run) if _ready_run is not None else _current(b)
     if any(owner is x for x in (b.approval.binding.owner,b.approval.binding.goal.owner,st._lease.integrity._pump_owner)) or a.consent_id==st._lease.integrity._handoff_source:_deny()
     if (type(a.source_identities) is not tuple or a.source_identities!=recipe.source_identities()
             or any(type(row) is not tuple or len(row)!=5 or any(type(v) is not int for v in row) for row in a.source_identities)):_deny()
@@ -1987,31 +2052,48 @@ def _pump_approval(owner,a):
     if a.source_identities!=recipe.source_identities():_deny()
     return st
 
-def run_pump(owner,approval):
+def run_pump(owner,approval,*,_ready_run=None):
     """One fresh separately approved recipe. Never adopts a claim-only profile."""
     attempted=False;pin=None;run=None
+    from project_pump_ready_run import enter_core,selected_reader,callback_guard
+    ctx=_ready_run
     try:
-        st=_pump_approval(owner,approval);pin=st._lease.integrity
+        if ctx is not None:enter_core(ctx,owner,approval)
+        st=_pump_approval(owner,approval,_ready_run=ctx);pin=st._lease.integrity
         if pin in _SPENT or pin in _RUN_SPENT:return UNCERTAIN
-        with st._transaction():
+        with (selected_reader(ctx) if ctx is not None else st._transaction()):
             _selected(approval.binding,st,st._conn,claimed=False)
-        if _pump_approval(owner,approval) is not st or __import__('hashlib').sha256(host._anchor_bytes(st._lease.db)).hexdigest()!=approval.binding.approval.anchor_sha256:_deny()
-        with _LOCK:
-            if pin in _SPENT or pin in _RUN_SPENT:return UNCERTAIN
-            _RUN_SPENT.add(pin);attempted=True
-            spent=owner.consume_run(approval)
+        if _pump_approval(owner,approval,_ready_run=ctx) is not st or __import__('hashlib').sha256(host._anchor_bytes(st._lease.db)).hexdigest()!=approval.binding.approval.anchor_sha256:_deny()
+        if ctx is not None:
+            with _LOCK:
+                if pin in _SPENT or pin in _RUN_SPENT:return UNCERTAIN
+                _RUN_SPENT.add(pin);attempted=True
+            with callback_guard(pin):spent=owner.consume_run(approval)
             if type(spent) is not PumpRunSpent or spent.approval is not approval or spent.disposition!='SPENT':_deny()
-            _PUMP_PENDING[pin]=(owner,approval)
+            with _LOCK:_PUMP_PENDING[pin]=(owner,approval)
+            ctx.phase='RUN_SPENT'
+        else:
+            with _LOCK:
+                if pin in _SPENT or pin in _RUN_SPENT:return UNCERTAIN
+                _RUN_SPENT.add(pin);attempted=True
+                spent=owner.consume_run(approval)
+                if type(spent) is not PumpRunSpent or spent.approval is not approval or spent.disposition!='SPENT':_deny()
+                _PUMP_PENDING[pin]=(owner,approval)
         b=approval.binding
-        if _claim_selected(b,b.approval).status!='CLAIMED':_deny()
-        st=_pump_approval(owner,approval)
-        with st._transaction():
+        if _claim_selected(b,b.approval,_ready_run=ctx).status!='CLAIMED':_deny()
+        st=_pump_approval(owner,approval,_ready_run=ctx)
+        with (selected_reader(ctx) if ctx is not None else st._transaction()):
             db=st._conn;s=_selected(b,st,db,claimed=True)
             pair=db._before;anchor=host._anchor_bytes(st._lease.db)
             if host._decode_anchor(anchor)!=pair:_deny()
-        pin._pump_run_claim_digest=_digest(b.approval)
+        digest=_digest(b.approval)
+        if ctx is not None:
+            from project_pump_input import _LOCK as marker_lock
+            with marker_lock:ctx.claim_digest=digest;pin._pump_run_claim_digest=digest
+        else:pin._pump_run_claim_digest=digest
         run=PumpRun(owner,approval,pin,pair,anchor)
         with _LOCK:_RUNS[pin]=run
+        if ctx is not None:ctx.run=run;ctx.phase='RUNNING'
         import autonomous_engine as ae
         import pump_delivery_fixture as recipe
         m=ae.begin_decision(run.mid,_run=run)
@@ -2031,7 +2113,10 @@ def run_pump(owner,approval):
         recipe.verify_bundle(approval.binding.approval.binding.approval.parameters,{k.rsplit('/',1)[1]:v for k,v in snapshots.items() if not k.endswith('/action.json')})
         if getattr(pin,'_pump_result_witness',None) is not None:_deny()
         run.report_pin=(aid,capture.folder_identity,rows,snapshots)
-        pin._pump_result_witness=_schema_for(run).witness(run,rows,snapshots)
+        witness=_schema_for(run).witness(run,rows,snapshots)
+        if ctx is not None:
+            with marker_lock:ctx.witness=witness;pin._pump_result_witness=witness
+        else:pin._pump_result_witness=witness
         m=ae.finish_action(run.mid,aid,result=result,capture=capture,_run=run)
         with _reader(run) as db:
             from security_control import SecurityControl
@@ -2039,6 +2124,9 @@ def run_pump(owner,approval):
             if checked!=snapshots or run.phase!='closed':_deny()
         _run_root(run)
         if host._anchor_bytes(st._lease.db)!=run.anchor:_deny()
+        if ctx is not None:
+            if ctx.writer is not None or ctx.ticket is not None or run.expected!=ctx.pair or run.anchor!=ctx.raw:_deny()
+            ctx.phase='PAUSED_NO_FURTHER_DISPATCH'
         return Receipt('PUMP_ARTIFACTS_VERIFIED','PAUSED_NO_FURTHER_DISPATCH',mission_id=run.mid)
     except Exception:
         if attempted and pin is not None:pin.poison()

@@ -325,6 +325,10 @@ def _common(b,*,bound=True):
     if pump_input_isolated(a.server):
         from project_pump_input_ready import admit_common
         if type(b) is not _PumpBinding or not admit_common(b,bound):_deny()
+    return _common_fields(b,bound=bound)
+
+def _common_fields(b,*,bound=True):
+    a=b.goal.approval
     if bound and (b.owner._binding is not b or getattr(a.server,_ATTR,None) is not b):_deny()
     policy={Binding:host.PROJECT_MISSION_HANDOFF_V1,_DemoBinding:host.PROJECT_MISSION_DEMO_EXECUTION_V1,
             _LocalBinding:host.PROJECT_MISSION_LOCAL_TURN_V1,_GeminiBinding:host.PROJECT_MISSION_GEMINI_TURN_V1,_SoftwareBinding:host.PROJECT_MISSION_SOFTWARE_DELIVERY_V1,_ResearchBinding:host.PROJECT_MISSION_RESEARCH_DELIVERY_V1,_PumpBinding:host.PROJECT_MISSION_PUMP_DEMAND_V1}[type(b)]
@@ -376,8 +380,12 @@ def _approval(b,a,*,bound=True):
 def _read_permit(b,p,mid):
     if pump_input_isolated(b.goal.approval.server):_deny()
     store=_common(b)
-    if (type(p) is not ReadPermit or p.goal is not b.goal or b.owner.approved_read() is not p
-            or not _same(p,b.owner.observe_read(),ReadPermit)
+    if (type(p) is not ReadPermit or b.owner.approved_read() is not p
+            or not _same(p,b.owner.observe_read(),ReadPermit)):_deny()
+    return _read_fields(b,p,mid,store)
+
+def _read_fields(b,p,mid,store):
+    if (type(p) is not ReadPermit or p.goal is not b.goal
             or type(p.expires_ns) is not int or not time.monotonic_ns()<p.expires_ns
             or type(p.claim) is not mh.Claim or mid!=p.claim.mission_id):_deny()
     s=b.goal.approval.selection
@@ -457,16 +465,21 @@ def _claim(b,a,store):
                     a.root_identity,a.root_binding_sha256)
 
 @contextmanager
-def _writer(store,component,*,_input_ready=None):
+def _writer(store,component,*,_input_ready=None,_ready_run=None):
     if not store._busy.acquire(False):_deny()
-    ticket=None;positive=False
+    ticket=None;run_ticket=None;positive=False
     try:
         pin=store._lease.integrity
         if _input_ready is not None:
             from project_pump_input_ready import issue_ticket,finish_ticket
             ticket=issue_ticket(_input_ready,component)
+        if _ready_run is not None:
+            from project_pump_ready_run import writer_ticket,writer_finish
+            if ticket is not None: _deny()
+            run_ticket=writer_ticket(_ready_run,component,_ready_run.admission)
         with closing(host.connect(store._lease.db,must_exist=True,timeout=.1,fixture=pin,component=component,
-                                  **({'_input_ready_ticket':ticket} if ticket is not None else {}))) as db:
+                                  **({'_input_ready_ticket':ticket} if ticket is not None else {}),
+                                  **({'_ready_run_ticket':run_ticket} if run_ticket is not None else {}))) as db:
             db.execute('PRAGMA foreign_keys=ON')
             db.execute('BEGIN IMMEDIATE')
             store._conn=db
@@ -480,6 +493,7 @@ def _writer(store,component,*,_input_ready=None):
     finally:
         try:
             if ticket is not None:finish_ticket(_input_ready,ticket,positive)
+            if run_ticket is not None:writer_finish(run_ticket,positive)
         finally:store._busy.release()
 
 def _preflight(b,a,store,claim,*,claimed):

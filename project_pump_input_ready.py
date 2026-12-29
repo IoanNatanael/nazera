@@ -167,7 +167,12 @@ def _observed(owner,p):
 def _registered_locked(ctx):
     p=ctx.permit;b=p.bridge;s=b.slot;a=s.approval;server=a.server;pin=ctx.pin
     expected=ctx.binding if ctx.published else None
-    good=(not hand.research_isolated(server) and api._BOUND.get(server) is not None and api._BOUND[server]() is s
+    from project_pump_ready_run import _PREFLIGHT,markers_locked
+    new=_PREFLIGHT.get(pin)
+    published=new is not None and new.published
+    server_exceptions=(hand._ATTR,'_project_mission_execution_fixture') if published else (hand._ATTR,)
+    pin_exceptions=('_pump_binding','_pump_mid','_pump_active','_pump_execution_binding','_pump_result_witness') if published else ('_pump_binding','_pump_mid','_pump_active')
+    good=((not published or markers_locked(ctx)) and (not hand.research_isolated(server) and api._BOUND.get(server) is not None and api._BOUND[server]() is s
           and getattr(server,api.ATTR,None) is s and getattr(server,api.READ_ATTR,None) is s
           and getattr(server,http.ATTR,None) is b and getattr(server,http.READ_ATTR,None) is b.old
           and getattr(server,'_project_read_only_fixture',None) is a.read
@@ -180,9 +185,9 @@ def _registered_locked(ctx):
           and (getattr(server,hand._ATTR,None) is expected if ctx.published else not hasattr(server,hand._ATTR))
           and getattr(pin,'_pump_binding',None) is expected
           and getattr(pin,'_pump_mid',None)==(p.approval.mission_id if ctx.published else None)
-          and not any(hasattr(server,k) for k in api._CONFLICTS if k!=hand._ATTR)
-          and not any(getattr(pin,k,None) is not None for k in api._PIN_CONFLICTS if k not in ('_pump_binding','_pump_mid','_pump_active'))
-          and (getattr(pin,'_pump_active',None) is None or getattr(pin,'_pump_active',None) is expected))
+          and not any(hasattr(server,k) for k in api._CONFLICTS if k not in server_exceptions)
+          and not any(getattr(pin,k,None) is not None for k in api._PIN_CONFLICTS if k not in pin_exceptions)
+          and (getattr(pin,'_pump_active',None) is None or getattr(pin,'_pump_active',None) is expected)))
     if not good:ctx.invalid=True;api._BLOCKED.add(server)
     return good and not ctx.invalid
 

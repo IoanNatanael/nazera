@@ -1455,6 +1455,8 @@ def run_offline_demo(paths):
 
 def _serve(server, paths):
     try:
+        from security_state import deny_software_workspace
+        deny_software_workspace(paths.workspace)
         if _handoff_session(server):raise RuntimeError('READY_ONLY fixture cannot start')
         e.recover()
         ae.recover()

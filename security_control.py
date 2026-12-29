@@ -760,6 +760,8 @@ class SecurityControl:
     """
     def __init__(self, path, *, clock=time.time, anchored=False):
         self.path = Path(path).absolute()
+        from security_state import _software_pin_for_path
+        if _software_pin_for_path(self.path) is not None:raise SecurityDenied('software_bootstrap_only')
         self.clock = clock
         self._connection = None
         from security_state import anchor_path
@@ -770,6 +772,8 @@ class SecurityControl:
     @classmethod
     def initialize(cls, path, *, clock=time.time):
         path = Path(path).absolute()
+        from security_state import _software_pin_for_path
+        if _software_pin_for_path(path) is not None:raise SecurityDenied('software_bootstrap_only')
         # Exclusive create; never silently replace an existing/corrupt ledger.
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(fd)
@@ -791,6 +795,12 @@ class SecurityControl:
         """
         if not db.in_transaction:
             raise SecurityDenied("transaction_required")
+        from security_state import _software_db_pin, _software_install_scope, _software_catalog
+        software=_software_db_pin(db)
+        if software is not None:
+            if install is not True:raise SecurityDenied('software_bootstrap_only')
+            _software_install_scope(db)
+            _software_catalog(db,initial=True)
         expected = {"control", "grants", "executions", "execution_activity"}
         found = {row[0] for row in db.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
@@ -798,22 +808,38 @@ class SecurityControl:
         if not found and install:
             for stmt in _SCHEMA.split(";"):
                 if stmt.strip():
+                    if software is not None and stmt.strip().startswith('CREATE TABLE executions ('):
+                        stmt=stmt.strip()[:-1]+', result_binding TEXT)'
                     db.execute(stmt)
-            db.execute("INSERT INTO control VALUES(1,?,0)", (POLICY.identity,))
+            if software is not None:
+                from software_execution_policy import IDENTITY
+                identity=IDENTITY
+            else:identity=POLICY.identity
+            db.execute("INSERT INTO control VALUES(1,?,0)", (identity,))
         elif found != expected:
             raise SecurityDenied("ledger_unavailable")
         obj = cls.__new__(cls)
         obj.path = None
         obj.clock = clock
         obj._connection = db
-        with obj._tx() as tx:
-            obj._policy(tx, allow_stopped=True)
+        if software is not None:
+            _software_catalog(db)
+            old=db.row_factory
+            try:
+                db.row_factory=sqlite3.Row
+                obj._policy(db)
+            finally:db.row_factory=old
+        else:
+            with obj._tx() as tx:
+                obj._policy(tx, allow_stopped=True)
         return obj
 
     @contextmanager
     def _tx(self):
         if self._connection is not None:
             db = self._connection
+            from security_state import _software_db_pin
+            if _software_db_pin(db) is not None:raise SecurityDenied('software_bootstrap_only')
             if not db.in_transaction:
                 raise SecurityDenied("transaction_required")
             old = db.row_factory
@@ -827,6 +853,8 @@ class SecurityControl:
             return
         db = None
         try:
+            from security_state import _software_pin_for_path
+            if _software_pin_for_path(self.path) is not None:raise SecurityDenied('software_bootstrap_only')
             if not self.path.is_file() or self.path.is_symlink():
                 raise SecurityDenied("ledger_unavailable")
             if self.anchored:
@@ -858,8 +886,15 @@ class SecurityControl:
         return now
 
     def _policy(self, db, *, allow_stopped=False):
+        from security_state import _software_db_pin, _software_install_scope
+        software=_software_db_pin(db)
+        if software is not None:
+            _software_install_scope(db)
+            from software_execution_policy import IDENTITY
+            identity=IDENTITY
+        else:identity=POLICY.identity
         row = db.execute("SELECT policy,stopped FROM control WHERE singleton=1").fetchone()
-        if row is None or row["policy"] != POLICY.identity or row["stopped"] not in (0,1):
+        if row is None or row["policy"] != identity or row["stopped"] not in (0,1):
             raise SecurityDenied("policy_unavailable")
         if row["stopped"] and not allow_stopped:
             raise SecurityDenied("emergency_stop")
@@ -1099,6 +1134,9 @@ class SecurityControl:
 
     def authorize(self, request):
         """Informational only. reserve() repeats every check atomically."""
+        from security_state import _software_db_pin
+        if self._connection is not None and _software_db_pin(self._connection) is not None:
+            raise SecurityDenied('software_bootstrap_only')
         try:
             if type(request) is ExecutionRequest:_deny_scanner(request.mission_id,request.action)
             with self._tx() as db:

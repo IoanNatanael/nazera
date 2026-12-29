@@ -58,6 +58,9 @@ def _deny_gemini_ambient(workspace=None):
     # ae.create otherwise writes mission.md before opening the checked DB.
     # Refuse the new pinned workspace before route discovery or file effects.
     from security_state import _BOUNDED_FIXTURES, PROJECT_MISSION_GEMINI_TURN_V1
+    from security_state import PROJECT_MISSION_SOFTWARE_DELIVERY_V1,deny_software_workspace
+    if any(p.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1 for p in _BOUNDED_FIXTURES.values()):
+        deny_software_workspace(workspace if workspace is not None else storage_paths.workspace_data())
     pins=tuple(p for p in _BOUNDED_FIXTURES.values() if p.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1)
     if pins:
         path=Path(workspace if workspace is not None else storage_paths.workspace_data()).resolve()

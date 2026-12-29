@@ -484,9 +484,10 @@ PROJECT_MISSION_HANDOFF_V1 = 'PROJECT_MISSION_HANDOFF_V1'
 PROJECT_MISSION_DEMO_EXECUTION_V1 = 'PROJECT_MISSION_DEMO_EXECUTION_V1'
 PROJECT_MISSION_LOCAL_TURN_V1 = 'PROJECT_MISSION_LOCAL_TURN_V1'
 PROJECT_MISSION_GEMINI_TURN_V1 = 'PROJECT_MISSION_GEMINI_TURN_V1'
+from software_execution_policy import POLICY_NAME as PROJECT_MISSION_SOFTWARE_DELIVERY_V1
 _LOCAL_PHASES=('local_decision','local_director_dispatch','local_effect','local_transport','local_action','local_tool_dispatch','local_close')
 _GEMINI_PHASES=('gemini_decision','gemini_dispatch','gemini_effect','gemini_quota','gemini_transport','gemini_action','gemini_tool_dispatch','gemini_close')
-_EXECUTION_POLICIES = (PROJECT_MISSION_DEMO_EXECUTION_V1,PROJECT_MISSION_LOCAL_TURN_V1,PROJECT_MISSION_GEMINI_TURN_V1)
+_EXECUTION_POLICIES = (PROJECT_MISSION_DEMO_EXECUTION_V1,PROJECT_MISSION_LOCAL_TURN_V1,PROJECT_MISSION_GEMINI_TURN_V1,PROJECT_MISSION_SOFTWARE_DELIVERY_V1)
 _HANDOFF_POLICIES = (PROJECT_MISSION_HANDOFF_V1,*_EXECUTION_POLICIES)
 _PROJECT_POLICIES = (PROJECT_METADATA_BOUNDS_V1,*_HANDOFF_POLICIES)
 _BOUNDS_TEXT_CAP = 4194304
@@ -499,7 +500,48 @@ _BOUNDS_MESSAGES = 4096
 _BOUNDED_FIXTURES = {}
 
 
+def _software_pin_for_path(path):
+    pins=tuple(p for p in _BOUNDED_FIXTURES.values()
+               if p.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1)
+    if not pins:return None
+    resolved=Path(path).absolute().resolve()
+    for pin in pins:
+        if resolved==Path(pin.identity.database):return pin
+    # Deny a moved/hard-link alias of a registered inode too; never use
+    # this lookup as a policy selector without the exact canonical pin.
+    try:info=resolved.stat()
+    except FileNotFoundError:return None
+    for pin in pins:
+        if (info.st_dev,info.st_ino,info.st_uid)==pin.identity.database_identity:return pin
+    return None
+
+
+def deny_software_workspace(workspace):
+    if _software_pin_for_path(Path(workspace)/'studio.sqlite') is not None:raise deny()
+
+
+def _software_db_pin(db):
+    # Raw connection paths are used only to DENY, never to select a policy.
+    if not any(p.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1
+               for p in _BOUNDED_FIXTURES.values()):return None
+    rows=db.execute('PRAGMA database_list').fetchall()
+    actual=[_software_pin_for_path(row[2]) for row in rows if row[2]]
+    actual=[pin for pin in actual if pin is not None]
+    if type(db) is HostConnection:
+        attached=getattr(db,'_fixture',None)
+        pin=_software_pin_for_path(db.host_path)
+        if (actual or pin is not None or
+                (type(attached) is FixturePin and attached.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1)):
+            if (pin is None or attached is not pin or actual!=[pin]
+                    or str(db.host_path)!=pin.identity.database):raise deny()
+            return pin
+    elif actual:raise deny()
+    return None
+
+
 def _require_policy_owner(path,pin):
+    software=_software_pin_for_path(path)
+    if software is not None and (pin is not software or str(path)!=software.identity.database):raise deny()
     if pin is not None and type(pin) is not FixturePin:raise deny()
     selected=_BOUNDED_FIXTURES.get(str(path))
     if selected is not None:
@@ -528,6 +570,7 @@ class FixturePin:
     A poisoned lease may not be reopened, repaired, or reused.
     """
     def __init__(self, identity, expected_mode, observe, *, stop_latch=None):
+        if type(identity) is FixtureIdentity and identity.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:raise deny()
         if (type(identity) is not FixtureIdentity or type(expected_mode) is not int
                 or expected_mode not in (1, 2) or not callable(observe)):
             raise deny()
@@ -633,9 +676,159 @@ class FixturePin:
             fresh = self._observe()
             if type(fresh) is not FixtureIdentity or fresh != self.identity:
                 raise deny()
+            if self.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:_software_current(self)
         except Exception:
             self.poison()
             raise deny() from None
+
+
+@dataclass(frozen=True)
+class SoftwareBootstrapApproval:
+    approval_id: str
+    identity: FixtureIdentity
+    policy_sha256: str
+    catalogue_sha256: str
+    expires_ns: int
+    stop_latch: object
+
+
+@dataclass(frozen=True)
+class SoftwareBootstrapSpent:
+    approval: SoftwareBootstrapApproval
+    disposition: str
+
+
+@dataclass(frozen=True)
+class SoftwareBootstrapReceipt:
+    pin: FixturePin
+    policy_sha256: str
+    ledger_sha256: str
+    anchor_sha256: str
+    status: str = 'SOFTWARE_IDENTITY_BOOTSTRAP_VERIFIED'
+    operational_status: str = 'HOLD_NO_ENABLE_NO_CLAIM'
+
+
+class SoftwareBootstrapOwner:
+    """Independent synthetic issuance/observation port; no SQL or callback."""
+    def approved_bootstrap(self):raise NotImplementedError
+    def observe_bootstrap(self):raise NotImplementedError
+    def observe_identity(self):raise NotImplementedError
+    def consume_bootstrap(self,approval):raise NotImplementedError
+
+
+def _software_current(pin):
+    import stat
+    import profile_guard
+    import execution_authority as authority
+    import restricted_policy
+    from software_execution_policy import IDENTITY
+    from project_mission_execution_schema import CLASSIC
+    catalogue=hashlib.sha256(revision_json(sorted(CLASSIC,key=lambda r:r[:3])).encode('ascii')).hexdigest()
+    a=pin._software_approval;owner=pin._software_owner;i=pin.identity
+    observed=owner.observe_bootstrap()
+    if (type(a) is not SoftwareBootstrapApproval or a.identity is not i
+            or not isinstance(owner,SoftwareBootstrapOwner) or owner.approved_bootstrap() is not a
+            or type(observed) is not SoftwareBootstrapApproval or observed is a or observed!=a
+            or a.policy_sha256!=IDENTITY or a.catalogue_sha256!=catalogue or not _hex(a.approval_id,32)
+            or restricted_policy.RESTRICTED_SESSION is not True or restricted_policy.OFFLINE_DEMO is not False
+            or type(a.expires_ns) is not int or not time.monotonic_ns()<a.expires_ns<=time.monotonic_ns()+300_000_000_000
+            or a.stop_latch is not authority._STOP or pin._stop_latch is not a.stop_latch
+            or os.name!='posix' or os.geteuid()==0 or profile_guard._PID!=os.getpid() or pin.metadata_stop_observed()):raise deny()
+    fresh=owner.observe_identity()
+    if type(fresh) is not FixtureIdentity or fresh is i or fresh!=i:raise deny()
+    profile,workspace,path=map(Path,(i.profile,i.workspace,i.database))
+    if workspace!=profile/'workspace' or path!=workspace/'studio.sqlite':raise deny()
+    for obj,expected,directory in ((profile,i.profile_identity,True),(workspace,i.workspace_identity,True),(path,i.database_identity,False)):
+        st=obj.lstat()
+        if (obj.resolve(strict=True)!=obj or st.st_uid!=os.geteuid() or st.st_mode&0o077
+                or (st.st_dev,st.st_ino,st.st_uid)!=expected
+                or not (stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode) and st.st_nlink==1)):raise deny()
+    if type(i.lock_identities) is not tuple or len(i.lock_identities)!=2:raise deny()
+    for obj,entry in zip((profile,workspace),i.lock_identities,strict=True):
+        if type(entry) is not tuple or len(entry)!=5 or entry[0]!=str(obj) or type(entry[1]) is not int:raise deny()
+        fd=entry[1]
+        if profile_guard._HANDLES.get(str(obj))!=fd:raise deny()
+        st=os.fstat(fd);named=(obj/'.nazera-process.lock').lstat()
+        if ((st.st_dev,st.st_ino,st.st_uid)!=entry[2:] or (named.st_dev,named.st_ino,named.st_uid)!=entry[2:]
+                or not stat.S_ISREG(named.st_mode) or named.st_nlink!=1 or named.st_mode&0o077):raise deny()
+    return a
+
+
+def _software_catalog(db,*,initial=False):
+    from project_native_transaction_owner import _CLASSIC
+    from project_mission_execution_schema import CLASSIC
+    from software_execution_policy import IDENTITY
+    if initial:
+        _catalog(db,frozenset(r for r in _CLASSIC if r[2]=='missions'))
+        return
+    _catalog(db,CLASSIC)
+    if [tuple(r) for r in db.execute('SELECT singleton,policy,stopped FROM control LIMIT 2')]!=[(1,IDENTITY,0)]:raise deny()
+    for name in ('missions','grants','executions','execution_activity'):
+        if db.execute('SELECT 1 FROM '+name+' LIMIT 1').fetchone() is not None:raise deny()
+
+
+def _software_install_scope(db):
+    pin=_software_db_pin(db)
+    if (pin is None or type(db) is not HostConnection or db._fixture is not pin
+            or pin._software_stage!='active' or db._component!='software_bootstrap'
+            or pin._software_connection is not db or not db.in_transaction or not db._checked or db._before is not None
+            or db._anchor_before is not None or not db._software_sql):raise deny()
+    pin.check(db.host_path)
+    return pin
+
+
+def bootstrap_software(owner,approval):
+    """One exact private A0 attempt, before any SQLite bootstrap."""
+    import profile_guard
+    from contextlib import closing
+    from project_scope_adapter import LEGACY_TABLES
+    from security_control import SecurityControl, LAUNCH_GATE
+    from software_execution_policy import IDENTITY
+    if (not isinstance(owner,SoftwareBootstrapOwner) or type(approval) is not SoftwareBootstrapApproval
+            or type(approval.identity) is not FixtureIdentity
+            or approval.identity.metadata_policy!=PROJECT_MISSION_SOFTWARE_DELIVERY_V1):raise deny()
+    i=approval.identity;path=Path(i.database)
+    pin=FixturePin.__new__(FixturePin)
+    pin._identity=i;pin._mode=1;pin._observe=owner.observe_identity
+    pin._failed=False;pin._stop_latch=approval.stop_latch;pin._stop_seen=False
+    pin._enable_spent=False;pin._enable_lock=threading.Lock();pin._handoff_source=None
+    pin._software_owner=owner;pin._software_approval=approval;pin._software_stage='registered'
+    pin._software_expected=None;pin._software_connection=None
+    # Owner observation outside profile lock; the actual held lock descriptors
+    # and empty inode are rechecked at every stage, never adopted.
+    _software_current(pin)
+    with profile_guard._LOCK:
+        if (str(path) in _BOUNDED_FIXTURES or path.stat().st_size!=0 or _anchor_bytes(path) is not None
+                or set(p.name for p in path.parent.iterdir())!={path.name,'.nazera-process.lock'}
+                or set(p.name for p in path.parent.parent.iterdir())!={'workspace','.nazera-process.lock'}):raise deny()
+        _BOUNDED_FIXTURES[str(path)]=pin
+    try:
+        pin.check(path)
+        # Registration is sticky before invoking the independent one-shot port.
+        pin._software_stage='consuming'
+        spent=owner.consume_bootstrap(approval)
+        if type(spent) is not SoftwareBootstrapSpent or spent.approval is not approval or spent.disposition!='SPENT':raise deny()
+        pin._software_stage='active'
+        pin.check(path)
+        with LAUNCH_GATE,closing(connect(path,must_exist=True,timeout=.1,fixture=pin,component='software_bootstrap')) as db:
+            pin._software_connection=db
+            try:
+                db.execute('PRAGMA foreign_keys=ON');db.execute('BEGIN IMMEDIATE')
+                db._software_sql=True
+                try:
+                    db.execute(LEGACY_TABLES['missions'])
+                    SecurityControl.in_transaction(db,install=True)
+                finally:db._software_sql=False
+                db.commit()
+            finally:pin._software_connection=None
+        pin.check(path)
+        if pin._software_stage!='ready':raise deny()
+        ledger,raw=pin._software_expected
+        if _anchor_bytes(path)!=raw:raise deny()
+        return SoftwareBootstrapReceipt(pin,IDENTITY,ledger,hashlib.sha256(raw).hexdigest())
+    except BaseException:
+        pin.poison()
+        raise deny() from None
 
 
 @dataclass(frozen=True)
@@ -711,6 +904,7 @@ def _metadata_parts(db):
     try:
         pin=getattr(db,'_fixture',None)
         _require_policy_owner(db.host_path,pin)
+        if pin is not None and pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:raise deny()
         bounded=pin is not None and pin.metadata_policy in _PROJECT_POLICIES
         handoff=pin is not None and pin.metadata_policy in _HANDOFF_POLICIES
         if handoff:
@@ -855,6 +1049,19 @@ def _fixture_mode(db, path):
 
 def _validate_pair(db,path):
     mode=_fixture_mode(db,path)
+    pin=getattr(db,'_fixture',None)
+    if pin is not None and pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
+        if mode!=1:raise deny()
+        if pin._software_stage=='active' and db._component=='software_bootstrap':
+            _catalog(db,frozenset())
+            if _anchor_bytes(path) is not None:raise deny()
+            return None,None
+        if pin._software_stage!='readback' or db._component!='read':raise deny()
+        _software_catalog(db)
+        raw=_anchor_bytes(path);ledger=ledger_v1(db)
+        if pin._software_expected!=(ledger,raw) or raw is None or _decode_anchor(raw)!=ledger:raise deny()
+        pin.check(path)
+        return ledger,raw
     # Any explicitly selected project fixture rejects the continuation
     # column before project metadata or the old anchor can be accepted.
     if getattr(db,'_fixture',None) is not None and _continuation_schema(db):raise deny()
@@ -895,6 +1102,7 @@ def enable_project_metadata(db, approval, authority):
     if (type(db) is not HostConnection or type(pin) is not FixturePin
             or pin.mode!=1 or db._component!='enable' or not db._checked
             or not db.in_transaction or type(db._before) is not str
+            or pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1
             or _continuation_schema(db)):
         raise deny()
     with pin._enable_lock:
@@ -986,6 +1194,7 @@ class HostConnection(sqlite3.Connection):
     _handoff_before=None
     _selected_admission=None
     _selected_run=None
+    _software_sql=False
 
     def _fixture_guard(self, action, arg1, arg2, database, trigger):
         # Defense in depth for the cooperating fixture API, including Cursor.
@@ -996,6 +1205,20 @@ class HostConnection(sqlite3.Connection):
             return ok if self._transaction_sql else no
         if action in (sqlite3.SQLITE_ATTACH,sqlite3.SQLITE_DETACH,sqlite3.SQLITE_SAVEPOINT):
             return no
+        if self._fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
+            if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE,
+                          sqlite3.SQLITE_CREATE_TABLE,sqlite3.SQLITE_CREATE_INDEX,sqlite3.SQLITE_REINDEX):
+                if (self._component!='software_bootstrap' or not self._software_sql or not self._checked
+                        or self._fixture._software_stage!='active' or self._fixture._software_connection is not self
+                        or database!='main' or trigger is not None):return no
+                if action==sqlite3.SQLITE_CREATE_TABLE:return ok if arg1 in (*TABLES,'missions') else no
+                indexes={'execution_mission','execution_replay','execution_effect_replay',
+                         'sqlite_autoindex_missions_1','sqlite_autoindex_grants_1','sqlite_autoindex_executions_1'}
+                if action==sqlite3.SQLITE_CREATE_INDEX:return ok if arg1 in indexes and arg2 in (*TABLES,'missions') else no
+                if action==sqlite3.SQLITE_REINDEX:return ok if arg1 in indexes else no
+                if action==sqlite3.SQLITE_INSERT:return ok if arg1 in ('sqlite_master','sqlite_schema','control') else no
+                if action==sqlite3.SQLITE_UPDATE:return ok if arg1 in ('sqlite_master','sqlite_schema') and arg2 in ('type','name','tbl_name','rootpage','sql') else no
+                return no
         handoff=self._fixture.metadata_policy in _HANDOFF_POLICIES
         demo=handoff and self._fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
         local_turn=handoff and self._fixture.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1
@@ -1181,6 +1404,7 @@ class HostConnection(sqlite3.Connection):
 
     def commit(self):
         if self._fixture is not None:
+            if self._fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:return self._software_commit()
             return self._fixture_commit()
         if self._checked:
             if self.host_path.name not in RELATED:_continuation_commit_guard(self)
@@ -1196,6 +1420,38 @@ class HostConnection(sqlite3.Connection):
             self._checked=False
             self._before=None
             self._continuation_before=None;self._continuation_transition=False;self._continuation_private=False;self._continuation_qualification=None
+
+    def _software_commit(self):
+        pin=self._fixture
+        try:
+            if (self._component!='software_bootstrap' or pin._software_stage!='active'
+                    or pin._software_connection is not self or not self._checked or not self.in_transaction or self._before is not None
+                    or self._anchor_before is not None or self._software_sql
+                    or self.execute('PRAGMA foreign_keys').fetchone()!=(1,)):raise deny()
+            pin.check(self.host_path);_software_catalog(self)
+            after=ledger_v1(self)
+            if after is None or _anchor_bytes(self.host_path) is not None:raise deny()
+            pin.check(self.host_path)
+            write_anchor(self.host_path,after)
+            raw=_anchor_bytes(self.host_path)
+            if raw is None or _decode_anchor(raw)!=after:raise deny()
+            pin.check(self.host_path)
+            self._control(super().commit)
+            pin._software_expected=(after,raw)
+            pin._software_stage='readback'
+            with read_transaction(self.host_path,fixture=pin) as reader:
+                if reader._before!=after:raise deny()
+            pin.check(self.host_path)
+            if _anchor_bytes(self.host_path)!=raw:raise deny()
+            pin._software_stage='ready'
+        except BaseException:
+            pin.poison()
+            try:self._control(super().rollback)
+            except Exception:pass
+            raise deny() from None
+        finally:
+            self._checked=False;self._before=None;self._anchor_before=None
+            self._software_sql=False
 
     def _fixture_commit(self):
         pin=self._fixture
@@ -1395,7 +1651,11 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_opera
         from project_mission_execution import _run_connect
         _run_connect(_run,path,component,fixture)
     elif _run is not None:raise deny()
-    if fixture is not None:
+    if fixture is not None and fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
+        if (type(fixture) is not FixturePin or not must_exist or _operator_existing is not None
+                or fixture.mode!=1 or component!='software_bootstrap' or fixture._software_stage!='active'):raise deny()
+        fixture.check(path)
+    elif fixture is not None:
         if (type(fixture) is not FixturePin or not must_exist or _operator_existing is not None
                 or (fixture.mode==1 and component!='enable')
                 or (fixture.mode==2 and component not in (('metadata','handoff_claim','handoff_publish','selected_claim','demo_decision','demo_action','demo_dispatch','demo_failed','demo_close')
@@ -1464,7 +1724,10 @@ def read_transaction(path,*,timeout=0.1,fixture=None,reference=None,require_refe
     _require_policy_owner(path,fixture)
     if type(require_reference) is not bool:raise deny()
     if fixture is not None:
-        if type(fixture) is not FixturePin or fixture.mode!=2:raise deny()
+        if type(fixture) is not FixturePin:raise deny()
+        if fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
+            if fixture.mode!=1 or fixture._software_stage!='readback' or reference is not None or require_reference:raise deny()
+        elif fixture.mode!=2:raise deny()
         fixture.check(path)
     if (require_reference and reference is None or
             reference is not None and (fixture is None or type(reference) is not SnapshotPair

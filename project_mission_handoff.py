@@ -32,7 +32,9 @@ def research_isolated(server):
     with _SERVERS_LOCK:
         try:seen=server in _RESEARCH_SERVERS
         except TypeError:seen=False
-        yes=(seen or type(getattr(server,_ATTR,None)) is _ResearchBinding
+        yes=(seen or hasattr(server,'_project_mission_research_http_fixture')
+             or hasattr(server,'_project_mission_research_http_read_permit')
+             or type(getattr(server,_ATTR,None)) is _ResearchBinding
              or type(pin) is host.FixturePin and pin.metadata_policy==host.PROJECT_MISSION_RESEARCH_DELIVERY_V1)
         if yes:
             try:
@@ -42,6 +44,7 @@ def research_isolated(server):
 
 def execution_isolated(server):
     if server is None:return False
+    if research_isolated(server):return True
     read=getattr(server,'_project_read_only_fixture',None)
     pin=getattr(read,'pin',None)
     with _SERVERS_LOCK:

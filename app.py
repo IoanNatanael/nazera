@@ -429,9 +429,10 @@ def render_index(server=None):
 def _render_selected_offline_fixture(server):
     """Private in-process presentation. Not a route, pairing or launch path."""
     from project_mission_execution_http import presentation,isolated
+    from project_mission_handoff import research_isolated
     session=_session_token
     def current():
-        return (not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+        return (not research_isolated(server) and not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
                 and isinstance(session,str) and _valid_token(session) and isolated(server))
     if not current():return None
     ids=presentation(server,session,current)
@@ -450,9 +451,10 @@ def _render_selected_offline_fixture(server):
 def _render_selected_software_fixture(server):
     """Private in-process historical presentation; never a served shell."""
     from project_mission_software_http import presentation,isolated
+    from project_mission_handoff import research_isolated
     session=_session_token
     def current():
-        return (not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+        return (not research_isolated(server) and not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
                 and isinstance(session,str) and _valid_token(session) and isolated(server))
     if not current():return None
     ids=presentation(server,session,current)
@@ -740,6 +742,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection=True
                 _stop_exchange(reader,prefix)
                 return
+            from project_mission_handoff import research_isolated
+            research_scope=research_isolated(getattr(self,'server',None))
             self.request.settimeout(5)
             self.raw_requestline=prefix if prefix.endswith(b'\n') else prefix+self.rfile.readline(65537-len(prefix))
             if len(self.raw_requestline)>65536:
@@ -747,6 +751,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(414);return
             if not self.parse_request():return
             method='do_'+self.command
+            if research_scope and self.command not in ('GET','POST'):
+                self.close_connection=True
+                self.respond(400,{'error':'INVALID'},handoff_wire=True);return
             if not hasattr(self,method):
                 self.send_error(501);return
             getattr(self,method)()
@@ -1061,16 +1068,61 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection=True
             return
 
+    def _research_result_request(self,route):
+        # Exact authenticated GET only, no consent or execution path.
+        self.close_connection=True
+        try:
+            from project_mission_research_http import capture,execute,release,HOLD,INVALID,MIME,isolated,downloadable
+            try:self.guard()
+            except (TypeError,ValueError):return self.respond(400,INVALID,handoff_wire=True)
+            if not _valid_token(_header_token(self.headers)):return self.respond(403,HOLD,handoff_wire=True)
+            if (len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1
+                    or len(self.headers.get_all('Sec-Fetch-Site',[]))>1
+                    or self.headers.get_all('Content-Length',[]) not in ([],['0'])
+                    or any(self.headers.get_all(k,[]) for k in ('Content-Type','Transfer-Encoding','Content-Encoding','Expect'))
+                    or len(list(self.headers.keys()))!=len({k.lower() for k in self.headers.keys()})
+                    or self.headers.get('Origin') not in (None,'http://'+self.headers['Host'])):
+                return self.respond(400,INVALID,handoff_wire=True)
+            server=getattr(self,'server',None);token=_header_token(self.headers)
+            def current():
+                return (not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+                        and _valid_token(token) and _header_token(self.headers)==token
+                        and getattr(self,'server',None) is server
+                        and not hasattr(server,'_adaptive_budget_preview_fixture') and isolated(server))
+            if not current():return self.respond(403,HOLD,handoff_wire=True)
+            status,data,pinned=capture(route,server,token)
+            if pinned is None:return self.respond(status,data,handoff_wire=True)
+            status,data,proof=execute(pinned,current)
+            def fence():return release(pinned,data,proof,current)
+            if status==200 and pinned.artifact is not None:
+                name=pinned.artifact
+                try:allowed=downloadable(pinned,name,data,current)
+                except Exception:allowed=False
+                if allowed is not True:return self.respond(403,HOLD,handoff_wire=True)
+                return self.respond(200,data,MIME[name],{'Content-Disposition':f'attachment; filename="{name}"'},
+                                    csp=DOWNLOAD_CSP,draft_fence=fence,handoff_wire=True)
+            return self.respond(status,data,draft_fence=fence,handoff_wire=True)
+        except Exception:
+            # Wire loss is not permission to send another response.
+            self.close_connection=True
+            return
+
     def do_GET(self):
+        research_scope=False
         try:
             server=getattr(self,'server',None)
             from project_mission_software_http import isolated as software_isolated,is_route as software_route
             from project_mission_handoff import research_isolated
+            from project_mission_research_http import is_route as research_route
             research_scope=research_isolated(server)
             software_scope=software_isolated(server)  # classification only, even before auth
-            route=self.validated_route();self.guard();path=route.path;parts=list(route.parts)
+            route=self.validated_route()
+            if research_route(route):
+                # Dedicated handler validates exact framing and pairing before scope or I/O.
+                return self._research_result_request(route)
+            self.guard();path=route.path;parts=list(route.parts)
             if route.private and not _valid_token(_header_token(self.headers)):return self.respond(403,{'error':'Token invalid'})
-            if research_scope or research_isolated(server):return self.respond(403,{"error":"HOLD_DENIED"})
+            if research_scope or research_isolated(server):return self.respond(403,{"error":"HOLD_DENIED"},handoff_wire=True)
             if software_route(route):return self._software_result_request(route)
             if software_scope or software_isolated(server):return self.respond(403,{'error':'HOLD_DENIED'})
             from project_mission_execution_http import isolated,is_route
@@ -1292,8 +1344,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self.download(raw,name)
             self.respond(404,{'error':'Rută necunoscută'})
         except Exception as x:
+            if research_scope:
+                self.close_connection=True
+                if isinstance(x,OSError):return
+                return self.respond(400,{'error':'INVALID'},handoff_wire=True)
             self.respond(400,{'error':export_guard.diagnostic(x)[:500],'version':VERSION})
     def do_POST(self):
+        research_scope=False
         try:
             server=getattr(self,'server',None)
             from project_mission_software_http import isolated as software_isolated
@@ -1304,7 +1361,7 @@ class Handler(BaseHTTPRequestHandler):
             if route.path==PAIR_PATH:return self.respond(400,{'error':'Pairing rejected'})
             if not _valid_token(_header_token(self.headers)): return self.respond(403,{'error':'Token invalid'})
             # Canonical pairing and STOP are handled before ordinary dispatch.
-            if research_scope or research_isolated(server):return self.respond(403,{"error":"HOLD_DENIED"})
+            if research_scope or research_isolated(server):return self.respond(403,{"error":"HOLD_DENIED"},handoff_wire=True)
             if software_scope or software_isolated(server):return self.respond(403,{'error':'HOLD_DENIED'})
             from project_mission_execution_http import isolated,is_route
             if is_route(route,True):return self._selected_offline_request(route,write=True)
@@ -1495,6 +1552,10 @@ class Handler(BaseHTTPRequestHandler):
                     check_agent_idle();return self.respond(200,e.public_mission(e.start(parts[2],parts[3]=='retry')))
             self.respond(404,{'error':'Rută necunoscută'})
         except Exception as x:
+            if research_scope:
+                self.close_connection=True
+                if isinstance(x,OSError):return
+                return self.respond(400,{'error':'INVALID'},handoff_wire=True)
             self.respond(400,{'error':export_guard.diagnostic(x)[:500],'version':VERSION})
     def log_message(self,*args): pass
 

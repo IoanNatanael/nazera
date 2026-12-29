@@ -764,6 +764,8 @@ class SecurityControl:
         if _software_pin_for_path(self.path) is not None:raise SecurityDenied('software_bootstrap_only')
         from security_state import _research_pin_for_path
         if _research_pin_for_path(self.path) is not None:raise SecurityDenied('research_bootstrap_only')
+        from security_state import _pump_pin_for_path
+        if _pump_pin_for_path(self.path) is not None:raise SecurityDenied('pump_bootstrap_only')
         self.clock = clock
         self._connection = None
         from security_state import anchor_path
@@ -778,6 +780,8 @@ class SecurityControl:
         if _software_pin_for_path(path) is not None:raise SecurityDenied('software_bootstrap_only')
         from security_state import _research_pin_for_path
         if _research_pin_for_path(path) is not None:raise SecurityDenied('research_bootstrap_only')
+        from security_state import _pump_pin_for_path
+        if _pump_pin_for_path(path) is not None:raise SecurityDenied('pump_bootstrap_only')
         # Exclusive create; never silently replace an existing/corrupt ledger.
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(fd)
@@ -817,6 +821,15 @@ class SecurityControl:
             else:
                 if install is not False:raise SecurityDenied('research_claim_only')
                 _research_join_scope(db)
+        from security_state import _pump_db_pin, _pump_install_scope, _pump_catalog, _pump_join_scope
+        pump=_pump_db_pin(db)
+        if pump is not None:
+            if pump.mode==1:
+                if install is not True:raise SecurityDenied('pump_bootstrap_only')
+                _pump_install_scope(db);_pump_catalog(db,initial=True)
+            else:
+                if install is not False:raise SecurityDenied('pump_claim_only')
+                _pump_join_scope(db)
         expected = {"control", "grants", "executions", "execution_activity"}
         found = {row[0] for row in db.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
@@ -824,7 +837,7 @@ class SecurityControl:
         if not found and install:
             for stmt in _SCHEMA.split(";"):
                 if stmt.strip():
-                    if (software is not None or research is not None) and stmt.strip().startswith('CREATE TABLE executions ('):
+                    if (software is not None or research is not None or pump is not None) and stmt.strip().startswith('CREATE TABLE executions ('):
                         stmt=stmt.strip()[:-1]+', result_binding TEXT)'
                     db.execute(stmt)
             if software is not None:
@@ -832,6 +845,9 @@ class SecurityControl:
                 identity=IDENTITY
             elif research is not None:
                 from research_execution_policy import IDENTITY
+                identity=IDENTITY
+            elif pump is not None:
+                from pump_execution_policy import IDENTITY
                 identity=IDENTITY
             else:identity=POLICY.identity
             db.execute("INSERT INTO control VALUES(1,?,0)", (identity,))
@@ -855,6 +871,13 @@ class SecurityControl:
                 db.row_factory=sqlite3.Row
                 obj._policy(db)
             finally:db.row_factory=old
+        elif pump is not None:
+            if pump.mode==1:_pump_catalog(db)
+            old=db.row_factory
+            try:
+                db.row_factory=sqlite3.Row
+                obj._policy(db)
+            finally:db.row_factory=old
         else:
             with obj._tx() as tx:
                 obj._policy(tx, allow_stopped=True)
@@ -872,6 +895,8 @@ class SecurityControl:
             if _research_db_pin(db) is not None:
                 if _software_op in ('register_grant','acquire_activity'):_research_claim_scope(db)
                 else:_research_runtime_scope(db,_software_op)
+            from security_state import _pump_db_pin
+            if _pump_db_pin(db) is not None:raise SecurityDenied("pump_ready_only")
             if not db.in_transaction:
                 raise SecurityDenied("transaction_required")
             old = db.row_factory
@@ -889,6 +914,8 @@ class SecurityControl:
             if _software_pin_for_path(self.path) is not None:raise SecurityDenied('software_bootstrap_only')
             from security_state import _research_pin_for_path
             if _research_pin_for_path(self.path) is not None:raise SecurityDenied('research_bootstrap_only')
+            from security_state import _pump_pin_for_path
+            if _pump_pin_for_path(self.path) is not None:raise SecurityDenied('pump_bootstrap_only')
             if not self.path.is_file() or self.path.is_symlink():
                 raise SecurityDenied("ledger_unavailable")
             if self.anchored:
@@ -934,7 +961,14 @@ class SecurityControl:
             else:_research_join_scope(db)
             from research_execution_policy import IDENTITY
             identity=IDENTITY
-        elif software is None:identity=POLICY.identity
+        from security_state import _pump_db_pin,_pump_install_scope,_pump_join_scope
+        pump=_pump_db_pin(db)
+        if pump is not None:
+            if pump.mode==1:_pump_install_scope(db)
+            else:_pump_join_scope(db)
+            from pump_execution_policy import IDENTITY
+            identity=IDENTITY
+        elif software is None and research is None:identity=POLICY.identity
         row = db.execute("SELECT policy,stopped FROM control WHERE singleton=1").fetchone()
         if row is None or row["policy"] != identity or row["stopped"] not in (0,1):
             raise SecurityDenied("policy_unavailable")

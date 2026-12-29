@@ -148,9 +148,14 @@ def enable_fixture(pin, approval, authority):
     if research:
         if pin._research_stage!='ready' or getattr(pin,'_research_enable',None) is not None or pin._enable_spent:raise ScopeError('HOLD_DENIED')
         pin._research_enable=(approval,authority)
+    pump=pin.metadata_policy==host.PROJECT_MISSION_PUMP_DEMAND_V1
+    if pump:
+        if pin._pump_stage!='ready' or getattr(pin,'_pump_enable',None) is not None or pin._enable_spent:raise ScopeError('HOLD_DENIED')
+        pin._pump_enable=(approval,authority)
     try:
         if software:host._software_enable_current(pin)
         if research:host._research_enable_current(pin)
+        if pump:host._pump_enable_current(pin)
         with closing(host.connect(path,must_exist=True,timeout=0.1,
                                   fixture=pin,component="enable")) as db:
             db.execute("PRAGMA foreign_keys=ON")
@@ -169,6 +174,7 @@ def enable_fixture(pin, approval, authority):
     finally:
         if software:pin._software_enable=None
         if research:pin._research_enable=None
+        if pump:pin._pump_enable=None
 
 
 def temporary_fixture():

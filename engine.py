@@ -93,6 +93,8 @@ def all_missions():
     if any(p.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1 for p in _BOUNDED_FIXTURES.values()):deny_software_workspace(workspace_data())
     from security_state import _BOUNDED_FIXTURES,PROJECT_MISSION_RESEARCH_DELIVERY_V1,deny_research_workspace
     if any(p.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1 for p in _BOUNDED_FIXTURES.values()):deny_research_workspace(workspace_data())
+    from security_state import _BOUNDED_FIXTURES,PROJECT_MISSION_PUMP_DEMAND_V1,deny_pump_workspace
+    if any(p.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 for p in _BOUNDED_FIXTURES.values()):deny_pump_workspace(workspace_data())
     from security_state import read_transaction, anchor_path
     path=workspace_data()/'studio.sqlite'
     marker=anchor_path(path)
@@ -112,6 +114,8 @@ def workspace(mid):
     if any(p.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1 for p in _BOUNDED_FIXTURES.values()):deny_software_workspace(workspace_data())
     from security_state import _BOUNDED_FIXTURES,PROJECT_MISSION_RESEARCH_DELIVERY_V1,deny_research_workspace
     if any(p.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1 for p in _BOUNDED_FIXTURES.values()):deny_research_workspace(workspace_data())
+    from security_state import _BOUNDED_FIXTURES,PROJECT_MISSION_PUMP_DEMAND_V1,deny_pump_workspace
+    if any(p.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 for p in _BOUNDED_FIXTURES.values()):deny_pump_workspace(workspace_data())
     if not re.fullmatch(r'[0-9a-f]{12}',mid): raise ValueError('ID invalid')
     return safe.ensure_directory(workspace_data(),'workspaces/'+mid)
 
@@ -294,6 +298,8 @@ def create(goal,mode,providers,profile='balanced',advisor=False,budget=60,*,advi
     if any(p.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1 for p in _BOUNDED_FIXTURES.values()):deny_software_workspace(workspace_data())
     from security_state import _BOUNDED_FIXTURES,PROJECT_MISSION_RESEARCH_DELIVERY_V1,deny_research_workspace
     if any(p.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1 for p in _BOUNDED_FIXTURES.values()):deny_research_workspace(workspace_data())
+    from security_state import _BOUNDED_FIXTURES,PROJECT_MISSION_PUMP_DEMAND_V1,deny_pump_workspace
+    if any(p.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 for p in _BOUNDED_FIXTURES.values()):deny_pump_workspace(workspace_data())
     if not isinstance(goal,str) or not goal.strip() or len(goal)>200000: raise ValueError('Misiune invalidă (max. 200000 caractere)')
     export_guard.checked_text(goal)
     if mode not in ('demo','live') or not isinstance(providers,list) or any(p not in PROVIDERS for p in providers): raise ValueError('Configurare invalidă')
@@ -1056,6 +1062,8 @@ def recover():
     if any(p.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1 for p in _BOUNDED_FIXTURES.values()):deny_software_workspace(workspace_data())
     from security_state import _BOUNDED_FIXTURES,PROJECT_MISSION_RESEARCH_DELIVERY_V1,deny_research_workspace
     if any(p.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1 for p in _BOUNDED_FIXTURES.values()):deny_research_workspace(workspace_data())
+    from security_state import _BOUNDED_FIXTURES,PROJECT_MISSION_PUMP_DEMAND_V1,deny_pump_workspace
+    if any(p.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 for p in _BOUNDED_FIXTURES.values()):deny_pump_workspace(workspace_data())
     for m in all_missions():
         if m['status'] in ('running','planning'):
             for t in m.get('tasks',[]):

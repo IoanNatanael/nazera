@@ -429,10 +429,10 @@ def render_index(server=None):
 def _render_selected_offline_fixture(server):
     """Private in-process presentation. Not a route, pairing or launch path."""
     from project_mission_execution_http import presentation,isolated
-    from project_mission_handoff import research_isolated
+    from project_mission_handoff import research_isolated,pump_isolated
     session=_session_token
     def current():
-        return (not research_isolated(server) and not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+        return (not pump_isolated(server) and not research_isolated(server) and not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
                 and isinstance(session,str) and _valid_token(session) and isolated(server))
     if not current():return None
     ids=presentation(server,session,current)
@@ -451,10 +451,10 @@ def _render_selected_offline_fixture(server):
 def _render_selected_software_fixture(server):
     """Private in-process historical presentation; never a served shell."""
     from project_mission_software_http import presentation,isolated
-    from project_mission_handoff import research_isolated
+    from project_mission_handoff import research_isolated,pump_isolated
     session=_session_token
     def current():
-        return (not research_isolated(server) and not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+        return (not pump_isolated(server) and not research_isolated(server) and not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
                 and isinstance(session,str) and _valid_token(session) and isolated(server))
     if not current():return None
     ids=presentation(server,session,current)
@@ -753,8 +753,8 @@ class Handler(BaseHTTPRequestHandler):
             prefix=reader.prefix(ordinary=True)
             if prefix==PAIR_PREFIX:
                 self.close_connection=True
-                from project_mission_handoff import research_isolated
-                if research_isolated(getattr(self,'server',None)):
+                from project_mission_handoff import research_isolated,pump_isolated
+                if pump_isolated(getattr(self,'server',None)) or research_isolated(getattr(self,'server',None)):
                     _stop_reply(reader.request,reader.deadline,403,{'error':'Pairing rejected'})
                     return
                 _pair_exchange(reader,prefix)
@@ -763,8 +763,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection=True
                 _stop_exchange(reader,prefix)
                 return
-            from project_mission_handoff import research_isolated
-            research_scope=research_isolated(getattr(self,'server',None))
+            from project_mission_handoff import research_isolated,pump_isolated
+            research_scope=pump_isolated(getattr(self,'server',None)) or research_isolated(getattr(self,'server',None))
             self.request.settimeout(5)
             self.raw_requestline=prefix if prefix.endswith(b'\n') else prefix+self.rfile.readline(65537-len(prefix))
             if len(self.raw_requestline)>65536:
@@ -1133,8 +1133,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             server=getattr(self,'server',None)
             from project_mission_software_http import isolated as software_isolated,is_route as software_route
-            from project_mission_handoff import research_isolated
+            from project_mission_handoff import research_isolated,pump_isolated
             from project_mission_research_http import is_route as research_route
+            if pump_isolated(server):return self.respond(403,{"error":"HOLD_DENIED"},handoff_wire=True)
             research_scope=research_isolated(server)
             software_scope=software_isolated(server)  # classification only, even before auth
             route=self.validated_route()
@@ -1375,7 +1376,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             server=getattr(self,'server',None)
             from project_mission_software_http import isolated as software_isolated
-            from project_mission_handoff import research_isolated
+            from project_mission_handoff import research_isolated,pump_isolated
+            if pump_isolated(server):return self.respond(403,{"error":"HOLD_DENIED"},handoff_wire=True)
             research_scope=research_isolated(server)
             software_scope=software_isolated(server)
             route=self.validated_route();self.guard()
@@ -1615,6 +1617,8 @@ def _serve(server, paths):
         deny_software_workspace(paths.workspace)
         from security_state import deny_research_workspace
         deny_research_workspace(paths.workspace)
+        from security_state import deny_pump_workspace
+        deny_pump_workspace(paths.workspace)
         if _handoff_session(server):raise RuntimeError('READY_ONLY fixture cannot start')
         e.recover()
         ae.recover()

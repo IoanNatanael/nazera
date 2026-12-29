@@ -22,6 +22,8 @@ SOFTWARE_LIMITS=(4,0,0,1,180)
 RESEARCH_POLICY='PROJECT_MISSION_RESEARCH_DELIVERY_V1'
 RESEARCH_GOAL='Synthetic research: deliver an offline bibliography on wind turbine power prediction limits.'
 RESEARCH_LIMITS=(4,0,0,1,180)
+PUMP_POLICY='PROJECT_MISSION_PUMP_DEMAND_V1'
+PUMP_LIMITS=(4,0,0,1,180)
 LIMITS={'steps':(4,40,16),'local':(0,40,16),'cloud':(0,30,0),'tool':(1,24,10),'seconds':(60,7200,1800)}
 def dump(obj):
     return json.dumps(obj,ensure_ascii=False,allow_nan=False,sort_keys=True)
@@ -44,13 +46,17 @@ def created_payload(m):
 def demo_limits():
     return {'steps':4,'local':0,'cloud':0,'tool':3,'seconds':180}
 
-def fixture_goal(policy=None):
+def fixture_goal(policy=None,*,parameters=None):
+    if policy==PUMP_POLICY:
+        from project_mission_pump_schema import canonical_goal
+        return canonical_goal(parameters)
     if policy==RESEARCH_POLICY:return RESEARCH_GOAL
     if policy==SOFTWARE_POLICY:return SOFTWARE_GOAL
     if policy==GEMINI_TURN_POLICY:return GEMINI_TURN_GOAL
     return LOCAL_TURN_GOAL if policy==LOCAL_TURN_POLICY else DEMO_GOAL
 
 def fixture_limits(policy=None):
+    if policy==PUMP_POLICY:return PUMP_LIMITS
     if policy==RESEARCH_POLICY:return RESEARCH_LIMITS
     if policy==SOFTWARE_POLICY:return SOFTWARE_LIMITS
     if policy==GEMINI_TURN_POLICY:return GEMINI_TURN_LIMITS
@@ -75,7 +81,11 @@ def research_checkpoint(mid,now):
     m['title']='Demo RESEARCH · bibliografie offline'
     return m
 
-def fixture_checkpoint(mid,now,*,policy=None):
+def fixture_checkpoint(mid,now,*,policy=None,parameters=None):
+    if policy==PUMP_POLICY:
+        m=checkpoint(mid,now,fixture_goal(policy,parameters=parameters),'demo','local','fixture-inert',[],False,False,False,False,[],dict(zip(('steps','local','cloud','tool','seconds'),PUMP_LIMITS)))
+        m['title']='Inginerie · necesar hidraulic sintetic'
+        return m
     if policy==RESEARCH_POLICY:return research_checkpoint(mid,now)
     if policy==SOFTWARE_POLICY:return software_checkpoint(mid,now)
     if policy==GEMINI_TURN_POLICY:return gemini_turn_checkpoint(mid,now)

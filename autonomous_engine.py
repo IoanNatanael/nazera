@@ -53,6 +53,8 @@ def _deny_claim_only(mid):
     if any(p.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1 and getattr(p,'_software_mid',None)==mid for p in pins):raise SecurityDenied('selected_software_claim_only')
     from security_state import PROJECT_MISSION_RESEARCH_DELIVERY_V1
     if any(p.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1 and getattr(p,'_research_mid',None)==mid for p in pins):raise SecurityDenied('selected_research_claim_only')
+    from security_state import PROJECT_MISSION_PUMP_DEMAND_V1
+    if any(p.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 and getattr(p,'_pump_mid',None)==mid for p in pins):raise SecurityDenied('selected_pump_ready_only')
     if any(pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1 and getattr(pin,'_local_mid',None)==mid for pin in pins):
         raise SecurityDenied('selected_local_claim_only')
     if any(pin.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1 and getattr(pin,'_gemini_mid',None)==mid for pin in pins):
@@ -68,6 +70,9 @@ def _deny_gemini_ambient(workspace=None):
     from security_state import PROJECT_MISSION_RESEARCH_DELIVERY_V1,deny_research_workspace
     if any(p.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1 for p in _BOUNDED_FIXTURES.values()):
         deny_research_workspace(workspace if workspace is not None else storage_paths.workspace_data())
+    from security_state import PROJECT_MISSION_PUMP_DEMAND_V1,deny_pump_workspace
+    if any(p.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 for p in _BOUNDED_FIXTURES.values()):
+        deny_pump_workspace(workspace if workspace is not None else storage_paths.workspace_data())
     pins=tuple(p for p in _BOUNDED_FIXTURES.values() if p.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1)
     if pins:
         path=Path(workspace if workspace is not None else storage_paths.workspace_data()).resolve()

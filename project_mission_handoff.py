@@ -23,7 +23,21 @@ _SERVERS=weakref.WeakSet()
 _SERVERS_LOCK=threading.Lock()
 _EXECUTION_SERVERS=weakref.WeakSet()
 _RESEARCH_SERVERS=weakref.WeakSet()
+_PUMP_SERVERS=weakref.WeakSet()
 _ATTR='_project_mission_handoff_fixture'
+
+def pump_isolated(server):
+    if server is None:return False
+    pin=getattr(getattr(server,'_project_read_only_fixture',None),'pin',None)
+    with _SERVERS_LOCK:
+        try:seen=server in _PUMP_SERVERS
+        except TypeError:seen=False
+        yes=(seen or type(getattr(server,_ATTR,None)) is _PumpBinding
+             or type(pin) is host.FixturePin and pin.metadata_policy==host.PROJECT_MISSION_PUMP_DEMAND_V1)
+        if yes:
+            try:_PUMP_SERVERS.add(server);_EXECUTION_SERVERS.add(server)
+            except TypeError:pass
+        return yes
 
 def research_isolated(server):
     """Sticky denial classification, never a route or capability."""
@@ -44,7 +58,7 @@ def research_isolated(server):
 
 def execution_isolated(server):
     if server is None:return False
-    if research_isolated(server):return True
+    if pump_isolated(server) or research_isolated(server):return True
     read=getattr(server,'_project_read_only_fixture',None)
     pin=getattr(read,'pin',None)
     with _SERVERS_LOCK:
@@ -92,6 +106,12 @@ class Approval:
     parent_identity: tuple
     session: Session
     limits: tuple=(4,0,0,3,180)
+
+@dataclass(frozen=True,slots=True)
+class PumpApproval(Approval):
+    parameters: object=None
+    policy_sha256: str=''
+    tool_sha256: str=''
 
 @dataclass(frozen=True,slots=True)
 class Spent:
@@ -154,6 +174,10 @@ class _ResearchBinding(Binding):
     pass
 
 @dataclass(frozen=True,slots=True)
+class _PumpBinding(Binding):
+    pass
+
+@dataclass(frozen=True,slots=True)
 class Receipt:
     status: str
     execution: str='HOLD_NOT_STARTED'
@@ -205,6 +229,10 @@ def _bind_research(owner,goal_binding,approval):
     if approval is None:_deny()
     return _bind(owner,goal_binding,approval,_ResearchBinding)
 
+def _bind_pump(owner,goal_binding,approval):
+    if type(approval) is not PumpApproval or not isinstance(owner,Owner) or type(goal_binding) is not goal.GoalBinding:_deny()
+    return _bind(owner,goal_binding,approval,_PumpBinding)
+
 def _bind(owner,goal_binding,approval,cls):
     b=cls(owner,goal_binding,approval)
     with owner._lock:
@@ -214,7 +242,8 @@ def _bind(owner,goal_binding,approval,cls):
         with _SERVERS_LOCK:
             _SERVERS.add(server)
             if cls is _ResearchBinding:_RESEARCH_SERVERS.add(server)
-            if cls in (_DemoBinding,_LocalBinding,_GeminiBinding,_SoftwareBinding,_ResearchBinding):_EXECUTION_SERVERS.add(server)
+            if cls is _PumpBinding:_PUMP_SERVERS.add(server)
+            if cls in (_DemoBinding,_LocalBinding,_GeminiBinding,_SoftwareBinding,_ResearchBinding,_PumpBinding):_EXECUTION_SERVERS.add(server)
         if hasattr(server,_ATTR):_deny()
         _common(b,bound=False)
         if approval is not None:_approval(b,approval,bound=False)
@@ -234,6 +263,10 @@ def _bind(owner,goal_binding,approval,cls):
             pin=goal_binding.approval.read.pin
             if approval is None or getattr(pin,'_research_mid',None) is not None:_deny()
             pin._research_mid=approval.mission_id
+        elif cls is _PumpBinding:
+            pin=goal_binding.approval.read.pin
+            if getattr(pin,'_pump_binding',None) is not None:_deny()
+            pin._pump_mid=approval.mission_id;pin._pump_binding=b
         owner._binding=b
         setattr(server,_ATTR,b)
     return b
@@ -245,18 +278,26 @@ def _session(owner,approved):
             or type(s.token) is not str or not s.token or not s.token.isascii() or len(s.token)>128):_deny()
 
 def _common(b,*,bound=True):
-    if type(b) not in (Binding,_DemoBinding,_LocalBinding,_GeminiBinding,_SoftwareBinding,_ResearchBinding) or not isinstance(b.owner,Owner) or type(b.goal) is not goal.GoalBinding:_deny()
+    if type(b) not in (Binding,_DemoBinding,_LocalBinding,_GeminiBinding,_SoftwareBinding,_ResearchBinding,_PumpBinding) or not isinstance(b.owner,Owner) or type(b.goal) is not goal.GoalBinding:_deny()
     a=b.goal.approval
     if bound and (b.owner._binding is not b or getattr(a.server,_ATTR,None) is not b):_deny()
     policy={Binding:host.PROJECT_MISSION_HANDOFF_V1,_DemoBinding:host.PROJECT_MISSION_DEMO_EXECUTION_V1,
-            _LocalBinding:host.PROJECT_MISSION_LOCAL_TURN_V1,_GeminiBinding:host.PROJECT_MISSION_GEMINI_TURN_V1,_SoftwareBinding:host.PROJECT_MISSION_SOFTWARE_DELIVERY_V1,_ResearchBinding:host.PROJECT_MISSION_RESEARCH_DELIVERY_V1}[type(b)]
+            _LocalBinding:host.PROJECT_MISSION_LOCAL_TURN_V1,_GeminiBinding:host.PROJECT_MISSION_GEMINI_TURN_V1,_SoftwareBinding:host.PROJECT_MISSION_SOFTWARE_DELIVERY_V1,_ResearchBinding:host.PROJECT_MISSION_RESEARCH_DELIVERY_V1,_PumpBinding:host.PROJECT_MISSION_PUMP_DEMAND_V1}[type(b)]
     if (type(b) is _SoftwareBinding and bound and
             (b.approval is None or getattr(a.read.pin,'_software_mid',None)!=b.approval.mission_id)):_deny()
     if (type(b) is _ResearchBinding and bound and
             (b.approval is None or getattr(a.read.pin,'_research_mid',None)!=b.approval.mission_id)):_deny()
     if (a.read.pin.metadata_policy!=policy or
-            a.selection.category!=('RESEARCH' if type(b) is _ResearchBinding else 'SOFTWARE' if type(b) is _SoftwareBinding else 'ENGINEERING') or a.selection.draft_sha256!=mh.digest(ready.fixture_goal(policy))
+            a.selection.category!=('RESEARCH' if type(b) is _ResearchBinding else 'SOFTWARE' if type(b) is _SoftwareBinding else 'ENGINEERING') or a.selection.draft_sha256!=mh.digest(ready.fixture_goal(policy,parameters=b.approval.parameters if type(b) is _PumpBinding else None))
             or os.name!='posix'):_deny()
+    if type(b) is _PumpBinding:
+        from project_mission_pump_schema import canonical_goal, TOOL_SHA, IDENTITY
+        pa=b.approval
+        if (type(pa) is not PumpApproval or pa.policy_sha256!=IDENTITY or pa.tool_sha256!=TOOL_SHA
+                or mh.digest(canonical_goal(pa.parameters))!=a.selection.draft_sha256
+                or b.owner is b.goal.owner or b.owner is a.read.pin._pump_owner
+                or bound and (getattr(a.read.pin,'_pump_binding',None) is not b or getattr(a.read.pin,'_pump_mid',None)!=pa.mission_id)
+                or any(hasattr(a.server,k) for k in ('_project_mission_execution_fixture','_project_mission_software_http_fixture','_project_mission_research_http_fixture','_project_mission_research_http_read_permit','_project_mission_software_http_read_permit'))):_deny()
     store=goal._current(b.goal,a.selection,'P')
     if type(b) is _ResearchBinding:
         from project_mission_research_schema import check_inputs
@@ -269,9 +310,10 @@ def _same(a,b,cls):
             and a==b)
 
 def _approval(b,a,*,bound=True):
+    if type(b) is _PumpBinding and (type(a) is not PumpApproval or b.approval is not a):_deny()
     store=_common(b,bound=bound)
-    if (type(a) is not Approval or b.approval is not a or a.goal is not b.goal
-            or b.owner.approved_handoff() is not a or not _same(a,b.owner.observe_handoff(),Approval)
+    if (type(a) is not (PumpApproval if type(b) is _PumpBinding else Approval) or b.approval is not a or a.goal is not b.goal
+            or b.owner.approved_handoff() is not a or not _same(a,b.owner.observe_handoff(),type(a))
             or not mh.hexvalue(a.approval_id,32) or not mh.hexvalue(a.mission_id,32)
             or a.approval_id==a.mission_id or type(a.expires_ns) is not int
             or not time.monotonic_ns()<a.expires_ns<=time.monotonic_ns()+300_000_000_000
@@ -336,7 +378,17 @@ def _selected(store,selection,root_identity,root_hash,*,current):
     if (summary.revision!=selection.revision if current else summary.revision<selection.revision):_deny()
     root=store._scope(selection.project_id)
     if root[4]!=root_identity or mh.root_digest(root)!=root_hash:_deny()
-    if current and goal._validate_selected(summary,store._view(summary),selection)!=ready.fixture_goal(store._lease.integrity.metadata_policy):_deny()
+    pin=store._lease.integrity
+    if current or pin.metadata_policy==host.PROJECT_MISSION_PUMP_DEMAND_V1:
+        text=goal._validate_selected(summary,store._view(summary),selection)
+        if text!=_expected_goal(pin):_deny()
+
+def _expected_goal(pin):
+    if pin is not None and pin.metadata_policy==host.PROJECT_MISSION_PUMP_DEMAND_V1:
+        b=getattr(pin,'_pump_binding',None)
+        if type(b) is not _PumpBinding or type(b.approval) is not PumpApproval:_deny()
+        return ready.fixture_goal(pin.metadata_policy,parameters=b.approval.parameters)
+    return ready.fixture_goal(pin.metadata_policy if pin is not None else None)
 
 def _claim(b,a,store):
     s=b.goal.approval.selection
@@ -345,6 +397,8 @@ def _claim(b,a,store):
              s.revision,s.draft_sha256,s.category,b.goal.approval.generation,mh.pin_digest(pin),
              a.root_identity,a.root_binding_sha256,a.expires_ns,a.limits,
              a.parent_identity,a.workspace_exclusion.object_identity]))
+    if type(b) is _PumpBinding:
+        consent=mh.digest(mh.canonical([consent,a.policy_sha256,a.tool_sha256,_expected_goal(pin),mh.digest(a.session.token)]))
     return mh.Claim(a.approval_id,a.mission_id,s.project_id,s.conversation_id,s.revision,
                     s.draft_sha256,b.goal.approval.generation,mh.pin_digest(pin),consent,
                     a.root_identity,a.root_binding_sha256)
@@ -393,7 +447,7 @@ def _directory(store,permit,mid,*,create):
 def _file(folder,fd,st,claim,association=None,*,pin=None):
     before=_private(os.stat('mission.md',dir_fd=fd,follow_symlinks=False),False)
     if _fid(folder.lstat())!=_fid(st):_deny()
-    expected=ready.fixture_goal(pin.metadata_policy if pin is not None else None).encode('utf-8')
+    expected=_expected_goal(pin).encode('utf-8')
     size=len(expected)
     raw=safe.read_snapshot(folder,'mission.md',16384,digest=claim.draft_sha256,size=size,
                            identity=(before.st_dev,before.st_ino))
@@ -417,9 +471,16 @@ def _receipt(c,pin=None):
                    conversation_id=c.conversation_id,saved_revision=c.saved_revision,
                    mode='live' if pin is not None and pin.metadata_policy in (host.PROJECT_MISSION_LOCAL_TURN_V1,host.PROJECT_MISSION_GEMINI_TURN_V1) else 'demo')
 
+def _pump_writer_check(db,pin,claim):
+    b=getattr(pin,'_pump_active',None)
+    if type(b) is not _PumpBinding or b is not getattr(pin,'_pump_binding',None) or not b.owner._spent:_deny()
+    store=_approval(b,b.approval)
+    if store._lease.integrity is not pin or store._conn is not db or _claim(b,b.approval,store)!=claim:_deny()
+
 def prepare_ready(binding,approval):
     """Claim -> one exclusive actual file -> atomic trio. Never start or replay."""
     b,a=binding,approval
+    active_pin=None
     try:
         store=_approval(b,a)
         c=_claim(b,a,store)
@@ -431,6 +492,8 @@ def prepare_ready(binding,approval):
             if _approval(b,a) is not store:_deny()
             spent=b.owner.consume_handoff(a)
             if type(spent) is not Spent or spent.approval is not a or spent.disposition!='SPENT':_deny()
+        if type(b) is _PumpBinding:
+            active_pin=store._lease.integrity;active_pin._pump_active=b
         with _writer(store,'handoff_claim') as db:
             if _approval(b,a) is not store or any(mh.state(db,store._lease.integrity)[1:]):_deny()
             _selected(store,b.goal.approval.selection,c.root_identity,c.root_binding_sha256,current=True)
@@ -440,10 +503,10 @@ def prepare_ready(binding,approval):
         _preflight(b,a,store,c,claimed=True)
         with _directory(store,a,c.mission_id,create=True) as (folder,fd,parent,st):
             if _approval(b,a) is not store:_deny()
-            if safe.write_text(folder,'mission.md',ready.fixture_goal(store._lease.integrity.metadata_policy),exclusive=True)!=c.draft_sha256:_deny()
+            if safe.write_text(folder,'mission.md',_expected_goal(store._lease.integrity),exclusive=True)!=c.draft_sha256:_deny()
             os.fsync(fd);os.fsync(parent)
             file_id,size=_file(folder,fd,st,c,pin=store._lease.integrity)
-            now=time.time();m=ready.fixture_checkpoint(c.mission_id,now,policy=store._lease.integrity.metadata_policy)
+            now=time.time();m=ready.fixture_checkpoint(c.mission_id,now,policy=store._lease.integrity.metadata_policy,parameters=a.parameters if type(b) is _PumpBinding else None)
             checkpoint=ready.dump(m);created=time.time()
             event=(1,c.mission_id,created,'created',ready.created_payload(m))
             association=mh.Association(c.mission_id,mh.digest(checkpoint),1,mh.digest(mh.canonical(event)),
@@ -471,7 +534,10 @@ def prepare_ready(binding,approval):
         if _approval(b,a) is not store:_deny()
         return _receipt(c,store._lease.integrity)
     except Exception:
+        if active_pin is not None:active_pin.poison()
         return HOLD
+    finally:
+        if active_pin is not None:active_pin._pump_active=None
 
 def read_ready(binding,permit,mid):
     """Separate current exact historic read permit, never renew mutation."""

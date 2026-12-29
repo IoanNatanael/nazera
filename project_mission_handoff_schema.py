@@ -3,7 +3,7 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 import math
-from autonomous_ready import DEMO_GOAL, dump, fixture_checkpoint, created_payload, fixture_goal, GEMINI_TURN_POLICY
+from autonomous_ready import DEMO_GOAL, dump, fixture_checkpoint, created_payload, fixture_goal, GEMINI_TURN_POLICY, PUMP_POLICY
 from project_scope_adapter import LEGACY_CATALOG, LEGACY_TABLES
 
 POLICY = "PROJECT_MISSION_HANDOFF_V1"
@@ -109,7 +109,7 @@ def claim_fields(c,pin):
           and type(c.saved_revision) is int and 0<=c.saved_revision<=2**63-1
           and all(hexvalue(x,64) for x in (c.draft_sha256,c.owner_pin_sha256,c.consent_sha256,c.root_binding_sha256))
           and c.approval_id!=pin._handoff_source
-          and c.owner_pin_sha256==pin_digest(pin) and c.draft_sha256==digest(fixture_goal(pin.metadata_policy))
+          and c.owner_pin_sha256==pin_digest(pin) and (pin.metadata_policy==PUMP_POLICY or c.draft_sha256==digest(fixture_goal(pin.metadata_policy)))
           and identity(c.root_identity))
 
 def selected(db,c,pin,*,current):
@@ -121,10 +121,14 @@ def selected(db,c,pin,*,current):
           (summary[0]==c.saved_revision if current else summary[0]>=c.saved_revision))
     project=db.execute('SELECT id,name,root_path,root_key,root_identity FROM projects WHERE id=?',(c.project_id,)).fetchone()
     check(project is not None and project[4]==c.root_identity and root_digest(project)==c.root_binding_sha256)
-    if current:
+    if current or pin.metadata_policy==PUMP_POLICY:
         draft=db.execute('SELECT draft FROM conversations WHERE project_id=? AND id=? AND revision=?',
                          (c.project_id,c.conversation_id,c.saved_revision)).fetchone()
-        check(draft==(fixture_goal(pin.metadata_policy),) and digest(draft[0])==c.draft_sha256)
+        if pin.metadata_policy==PUMP_POLICY:
+            from project_mission_pump_schema import parse_goal
+            check(draft is not None and type(draft[0]) is str and digest(draft[0])==c.draft_sha256)
+            parse_goal(draft[0])
+        else:check(draft==(fixture_goal(pin.metadata_policy),) and digest(draft[0])==c.draft_sha256)
 
 def payloads(c,checkpoint,event,*,pin=None):
     # Exact current ae.create ready shape, not an engine constructor or execution.
@@ -133,7 +137,11 @@ def payloads(c,checkpoint,event,*,pin=None):
         m=json.loads(checkpoint)
         now=m['created']
         check(positive_time(now))
-        expected=fixture_checkpoint(c.mission_id,now,policy=pin.metadata_policy if pin is not None else None)
+        params=None
+        if pin is not None and pin.metadata_policy==PUMP_POLICY:
+            from project_mission_pump_schema import parse_goal
+            params=parse_goal(m['goal']);check(digest(m['goal'])==c.draft_sha256)
+        expected=fixture_checkpoint(c.mission_id,now,policy=pin.metadata_policy if pin is not None else None,parameters=params)
         # Canonical byte equality also rejects duplicates, bool/int substitutions,
         # additional fields, variants and unknown/nonfinite values.
         check(checkpoint==dump(expected))
@@ -158,7 +166,7 @@ def association(c,checkpoint,event,a,*,pin=None):
     check(a.mission_id==c.mission_id and type(a.created_seq) is int and a.created_seq==1
           and a.checkpoint_sha256==digest(checkpoint) and a.created_event_sha256==digest(canonical(event))
           and a.mission_file_sha256==c.draft_sha256 and type(a.mission_file_bytes) is int
-          and a.mission_file_bytes==len(fixture_goal(pin.metadata_policy if pin is not None else None).encode('utf-8'))
+          and a.mission_file_bytes==len((json.loads(checkpoint)['goal'] if pin is not None and pin.metadata_policy==PUMP_POLICY else fixture_goal(pin.metadata_policy if pin is not None else None)).encode('utf-8'))
           and identity(a.directory_identity) and identity(a.file_identity)
           and a.directory_identity!=a.file_identity)
 

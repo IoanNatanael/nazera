@@ -795,12 +795,15 @@ class SecurityControl:
         """
         if not db.in_transaction:
             raise SecurityDenied("transaction_required")
-        from security_state import _software_db_pin, _software_install_scope, _software_catalog
+        from security_state import _software_db_pin, _software_install_scope, _software_catalog, _software_join_scope
         software=_software_db_pin(db)
         if software is not None:
-            if install is not True:raise SecurityDenied('software_bootstrap_only')
-            _software_install_scope(db)
-            _software_catalog(db,initial=True)
+            if software.mode==1:
+                if install is not True:raise SecurityDenied('software_bootstrap_only')
+                _software_install_scope(db);_software_catalog(db,initial=True)
+            else:
+                if install is not False:raise SecurityDenied('software_claim_only')
+                _software_join_scope(db)
         expected = {"control", "grants", "executions", "execution_activity"}
         found = {row[0] for row in db.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
@@ -823,7 +826,7 @@ class SecurityControl:
         obj.clock = clock
         obj._connection = db
         if software is not None:
-            _software_catalog(db)
+            if software.mode==1:_software_catalog(db)
             old=db.row_factory
             try:
                 db.row_factory=sqlite3.Row
@@ -835,11 +838,13 @@ class SecurityControl:
         return obj
 
     @contextmanager
-    def _tx(self):
+    def _tx(self,*,_software_op=None):
         if self._connection is not None:
             db = self._connection
-            from security_state import _software_db_pin
-            if _software_db_pin(db) is not None:raise SecurityDenied('software_bootstrap_only')
+            from security_state import _software_db_pin,_software_claim_scope
+            if _software_db_pin(db) is not None:
+                if _software_op not in ('register_grant','acquire_activity'):raise SecurityDenied('software_claim_only')
+                _software_claim_scope(db)
             if not db.in_transaction:
                 raise SecurityDenied("transaction_required")
             old = db.row_factory
@@ -886,10 +891,11 @@ class SecurityControl:
         return now
 
     def _policy(self, db, *, allow_stopped=False):
-        from security_state import _software_db_pin, _software_install_scope
+        from security_state import _software_db_pin, _software_install_scope,_software_join_scope
         software=_software_db_pin(db)
         if software is not None:
-            _software_install_scope(db)
+            if software.mode==1:_software_install_scope(db)
+            else:_software_join_scope(db)
             from software_execution_policy import IDENTITY
             identity=IDENTITY
         else:identity=POLICY.identity
@@ -916,9 +922,15 @@ class SecurityControl:
         _deny_scanner(owner)
         if not _identifier(owner) or kind not in ("autonomous", "classic", "shadow", "operator"):
             raise SecurityDenied("invalid_activity")
-        with self._tx() as db:
+        with self._tx(_software_op='acquire_activity') as db:
             _continuation_generic_deny(db)
             self._policy(db)
+            from security_state import _software_db_pin,_software_claim_scope
+            if _software_db_pin(db) is not None:
+                _,mid=_software_claim_scope(db)
+                from software_execution_policy import IDENTITY
+                row=db.execute('SELECT mission,policy,revoked FROM grants WHERE mission=?',(mid,)).fetchone()
+                if owner!=mid or kind!='autonomous' or row is None or tuple(row)!=(mid,IDENTITY,0):raise SecurityDenied('software_claim_denied')
             if db.execute("SELECT 1 FROM execution_activity").fetchone():
                 raise SecurityDenied("activity_busy")
             db.execute("INSERT INTO execution_activity VALUES(1,?,?)", (owner,kind))
@@ -954,6 +966,24 @@ class SecurityControl:
             if type(grant.capabilities) is frozenset:
                 for cap in grant.capabilities:_deny_scanner(action=cap)
         now = self._now()
+        from security_state import _software_db_pin,_software_claim_scope
+        if self._connection is not None and _software_db_pin(self._connection) is not None:
+            with self._tx(_software_op='register_grant') as db:
+                self._policy(db)
+                _,mid=_software_claim_scope(db)
+                if (type(grant) is not MissionGrant or grant.mission_id!=mid or type(grant.policy_version) is not str
+                        or grant.policy_version!='execution/software-csv-fixture/1.0'
+                        or type(grant.capabilities) is not frozenset or grant.capabilities!=frozenset(('software_publish_v1',))
+                        or type(grant.routes) is not frozenset or grant.routes
+                        or type(grant.cloud_data) is not frozenset or grant.cloud_data
+                        or not all(type(v) is int for v in (grant.actions,grant.calls,grant.tokens,grant.seconds))
+                        or (grant.actions,grant.calls,grant.tokens,grant.seconds)!=(1,0,0,180)
+                        or not _number(grant.deadline) or not now<grant.deadline<=now+180):
+                    raise SecurityDenied('software_grant_denied')
+                self._software_registration=grant
+                try:self._insert_grant(db,grant)
+                finally:self._software_registration=None
+            return
         if (type(grant) is not MissionGrant or not _identifier(grant.mission_id)
                 or grant.policy_version != POLICY.version
                 or type(grant.capabilities) is not frozenset or not grant.capabilities <= POLICY.capabilities
@@ -971,10 +1001,17 @@ class SecurityControl:
             self._insert_grant(db,grant)
 
     def _insert_grant(self,db,grant):
+        from security_state import _software_db_pin,_software_claim_scope
+        if _software_db_pin(db) is not None:
+            _,mid=_software_claim_scope(db)
+            if self._connection is not db or getattr(self,'_software_registration',None) is not grant or grant.mission_id!=mid:raise SecurityDenied('software_grant_denied')
+            from software_execution_policy import IDENTITY
+            identity=IDENTITY
+        else:identity=POLICY.identity
         if db.execute("SELECT 1 FROM grants WHERE mission=?", (grant.mission_id,)).fetchone():
             raise SecurityDenied("grant_exists")
         db.execute("INSERT INTO grants(mission,policy,revoked,capabilities,routes,cloud_data,actions,calls,tokens,seconds,deadline) VALUES(?,?,0,?,?,?,?,?,?,?,?)", (
-            grant.mission_id, POLICY.identity, _json(sorted(grant.capabilities)),
+            grant.mission_id, identity, _json(sorted(grant.capabilities)),
             _json(sorted(grant.routes)), _json(sorted(grant.cloud_data)),
             grant.actions, grant.calls, grant.tokens, grant.seconds, grant.deadline,
         ))

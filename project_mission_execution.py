@@ -47,6 +47,27 @@ class LocalTurnApproval:
     run_sha256: str|None=None
 
 @dataclass(frozen=True,slots=True)
+class SoftwareClaimApproval:
+    binding: hand._SoftwareBinding
+    claim: mh.Claim
+    association: mh.Association
+    permit: hand.ReadPermit
+    consent_id: str
+    session: hand.Session
+    expires_ns: int
+    ready_pair: host.SnapshotPair
+    anchor_sha256: str
+    policy_sha256: str
+    source_sha256: str
+    recipe: str='SOFTWARE_CSV_VALIDATOR_V1'
+    limits: tuple=(4,0,0,1,180)
+
+@dataclass(frozen=True,slots=True)
+class SoftwareClaimSpent:
+    approval: SoftwareClaimApproval
+    disposition: str='SPENT'
+
+@dataclass(frozen=True,slots=True)
 class GeminiTurnProof:
     scope: str
     source_sha256: str
@@ -154,6 +175,11 @@ class GeminiTurnBinding:
     approval: GeminiTurnApproval
 
 @dataclass(frozen=True,slots=True)
+class SoftwareClaimBinding:
+    owner: Owner
+    approval: SoftwareClaimApproval
+
+@dataclass(frozen=True,slots=True)
 class _Admission:
     binding: Binding
     receipt: Spent
@@ -215,16 +241,25 @@ def _gemini_proof(a):
     return mh.digest(mh.canonical(asdict(p)))
 
 def _claim_component(b):
-    return {Binding:'selected_claim',LocalTurnBinding:'local_claim',GeminiTurnBinding:'gemini_claim'}[type(b)]
+    return {Binding:'selected_claim',LocalTurnBinding:'local_claim',GeminiTurnBinding:'gemini_claim',SoftwareClaimBinding:'software_claim'}[type(b)]
 
 def _claim_spent_type(b):
-    return {Binding:Spent,LocalTurnBinding:LocalTurnSpent,GeminiTurnBinding:GeminiTurnSpent}[type(b)]
+    return {Binding:Spent,LocalTurnBinding:LocalTurnSpent,GeminiTurnBinding:GeminiTurnSpent,SoftwareClaimBinding:SoftwareClaimSpent}[type(b)]
 
 def _current(b,*,bound=True):
     local=type(b) is LocalTurnBinding
     gemini=type(b) is GeminiTurnBinding
-    if type(b) not in (Binding,LocalTurnBinding,GeminiTurnBinding) or not isinstance(b.owner,Owner) or type(b.approval) is not (GeminiTurnApproval if gemini else LocalTurnApproval if local else Approval):_deny()
+    software=type(b) is SoftwareClaimBinding
+    if type(b) not in (Binding,LocalTurnBinding,GeminiTurnBinding,SoftwareClaimBinding) or not isinstance(b.owner,Owner) or type(b.approval) is not (SoftwareClaimApproval if software else GeminiTurnApproval if gemini else LocalTurnApproval if local else Approval):_deny()
     a=b.approval; p=a.permit; h=a.binding
+    if software:
+        from software_execution_policy import IDENTITY
+        from project_mission_software_schema import SOURCE_SHA256
+        if (type(a.policy_sha256) is not str or a.policy_sha256!=IDENTITY
+                or type(a.source_sha256) is not str or a.source_sha256!=SOURCE_SHA256
+                or type(a.recipe) is not str or a.recipe!='SOFTWARE_CSV_VALIDATOR_V1'
+                or type(a.ready_pair) is not host.SnapshotPair or not mh.hexvalue(a.ready_pair.ledger_sha256,64)
+                or not mh.hexvalue(a.ready_pair.metadata_sha256,64) or not mh.hexvalue(a.anchor_sha256,64)):_deny()
     if local and (a.route!='local' or a.model!='fixture-inert' or a.recipe!='LOCAL_TURN_RECIPE_V1'
                   or type(a.route) is not str or type(a.model) is not str or type(a.recipe) is not str
                   or type(a.ready_pair) is not host.SnapshotPair or not mh.hexvalue(a.ready_pair.ledger_sha256,64)
@@ -235,11 +270,11 @@ def _current(b,*,bound=True):
                    or type(a.ready_pair) is not host.SnapshotPair or not mh.hexvalue(a.ready_pair.ledger_sha256,64)
                    or not mh.hexvalue(a.ready_pair.metadata_sha256,64) or not mh.hexvalue(a.anchor_sha256,64)
                    or a.run_sha256 is not None and not mh.hexvalue(a.run_sha256,64)):_deny()
-    if (type(h) is not (hand._GeminiBinding if gemini else hand._LocalBinding if local else hand._DemoBinding) or type(p) is not hand.ReadPermit
+    if (type(h) is not (hand._SoftwareBinding if software else hand._GeminiBinding if gemini else hand._LocalBinding if local else hand._DemoBinding) or type(p) is not hand.ReadPermit
             or type(a.claim) is not mh.Claim or type(a.association) is not mh.Association
             or p.claim!=a.claim or a.association.mission_id!=a.claim.mission_id
             or not mh.hexvalue(a.consent_id,32) or a.consent_id in (a.claim.approval_id,a.claim.mission_id)
-            or type(a.limits) is not tuple or a.limits!=((4,0,1,1,600) if gemini else (4,1,0,1,600) if local else (4,0,0,3,180))
+            or type(a.limits) is not tuple or a.limits!=((4,0,0,1,180) if software else (4,0,1,1,600) if gemini else (4,1,0,1,600) if local else (4,0,0,3,180))
             or any(type(x) is not int for x in a.limits)
             or type(a.expires_ns) is not int or not time.monotonic_ns()<a.expires_ns<=time.monotonic_ns()+300_000_000_000):_deny()
     server=h.goal.approval.server
@@ -249,7 +284,7 @@ def _current(b,*,bound=True):
     if (type(observed) is not type(a) or observed is a or observed!=a
             or observed.binding is not h or observed.permit is not p):_deny()
     if h.approval is None or a.claim.mission_id!=h.approval.mission_id or a.claim.approval_id!=h.approval.approval_id:_deny()
-    if local or gemini:
+    if local or gemini or software:
         sel=h.goal.approval.selection
         if (a.claim.project_id,a.claim.conversation_id,a.claim.saved_revision,a.claim.draft_sha256,a.claim.owner_generation)!=(
                 sel.project_id,sel.conversation_id,sel.revision,sel.draft_sha256,h.goal.approval.generation):_deny()
@@ -267,7 +302,7 @@ def _current(b,*,bound=True):
             or hand._read_permit(h,p,a.claim.mission_id) is not store):_deny()
     hand._session(h.owner,a.session)
     pin=store._lease.integrity
-    if (pin.metadata_policy!=(host.PROJECT_MISSION_GEMINI_TURN_V1 if gemini else host.PROJECT_MISSION_LOCAL_TURN_V1 if local else host.PROJECT_MISSION_DEMO_EXECUTION_V1) or
+    if (pin.metadata_policy!=(host.PROJECT_MISSION_SOFTWARE_DELIVERY_V1 if software else host.PROJECT_MISSION_GEMINI_TURN_V1 if gemini else host.PROJECT_MISSION_LOCAL_TURN_V1 if local else host.PROJECT_MISSION_DEMO_EXECUTION_V1) or
             pin.metadata_stop_observed() or a.consent_id==pin._handoff_source):_deny()
     return store
 
@@ -282,6 +317,10 @@ def bind_local_turn(owner,approval):
 def bind_gemini_turn(owner,approval):
     if not isinstance(owner,GeminiClaimOwner) or type(approval) is not GeminiTurnApproval or type(approval.binding) is not hand._GeminiBinding:_deny()
     return _bind_claim(owner,approval,GeminiTurnBinding)
+
+def bind_software_claim(owner,approval):
+    if not isinstance(owner,Owner) or type(approval) is not SoftwareClaimApproval or type(approval.binding) is not hand._SoftwareBinding:_deny()
+    return _bind_claim(owner,approval,SoftwareClaimBinding)
 
 def _bind_claim(owner,approval,cls):
     b=cls(owner,approval)
@@ -301,8 +340,10 @@ def _file(b,store):
 
 def _selected(b,store,db,*,claimed):
     a=b.approval; pin=store._lease.integrity
-    if type(b) in (LocalTurnBinding,GeminiTurnBinding):
-        if type(b) is GeminiTurnBinding:
+    if type(b) in (LocalTurnBinding,GeminiTurnBinding,SoftwareClaimBinding):
+        if type(b) is SoftwareClaimBinding:
+            import project_mission_software_schema as local_schema
+        elif type(b) is GeminiTurnBinding:
             import project_mission_gemini_turn_schema as local_schema
         else:import project_mission_local_turn_schema as local_schema
         state=local_schema.state(db,pin)
@@ -319,7 +360,11 @@ def _digest(a):
     # No raw token or draft text; original claim binds generation/root/pin.
     fields=[a.consent_id,a.claim.row(),a.association.row(),
              a.expires_ns,a.limits,a.permit.parent_identity,a.permit.workspace_exclusion.object_identity]
-    if type(a) is LocalTurnApproval:
+    if type(a) is SoftwareClaimApproval:
+        fields.extend([host.PROJECT_MISSION_SOFTWARE_DELIVERY_V1,a.policy_sha256,a.source_sha256,a.recipe,
+                       a.ready_pair.ledger_sha256,a.ready_pair.metadata_sha256,a.anchor_sha256,
+                       mh.digest(a.session.token),a.permit.expires_ns])
+    elif type(a) is LocalTurnApproval:
         fields.extend([host.PROJECT_MISSION_LOCAL_TURN_V1,a.recipe,a.route,a.model,
                        a.ready_pair.ledger_sha256,a.ready_pair.metadata_sha256,a.anchor_sha256,
                        mh.digest(a.session.token),a.permit.expires_ns])
@@ -367,10 +412,14 @@ def claim_gemini_turn(binding,approval):
     if type(binding) is not GeminiTurnBinding or binding.approval.run_sha256 is not None:return HOLD
     return _claim_selected(binding,approval)
 
+def claim_software(binding,approval):
+    if type(binding) is not SoftwareClaimBinding:return HOLD
+    return _claim_selected(binding,approval)
+
 def _claim_selected(binding,approval):
     attempted=False
     try:
-        if type(binding) not in (Binding,LocalTurnBinding,GeminiTurnBinding) or binding.approval is not approval:return HOLD
+        if type(binding) not in (Binding,LocalTurnBinding,GeminiTurnBinding,SoftwareClaimBinding) or binding.approval is not approval:return HOLD
         b=binding; a=approval;store=_current(b);pin=store._lease.integrity
         if type(b) is LocalTurnBinding and a.run_sha256 is not None:
             pending=_LOCAL_PENDING.get(pin)
@@ -409,7 +458,22 @@ def _claim_selected(binding,approval):
                 return Receipt('CLAIMED','HOLD_NO_DISPATCH',mission_id=a.claim.mission_id)
             finally:b.owner._active=None
     except Exception:
+        if attempted and type(binding) is SoftwareClaimBinding:pin.poison()
         return UNCERTAIN if attempted else HOLD
+
+def _software_claim_grant(db,m,pin):
+    from autonomous_ready import software_checkpoint,dump
+    from security_control import MissionGrant
+    from software_execution_policy import IDENTITY
+    admission=db._selected_admission
+    if (type(admission) is not _Admission or type(admission.binding) is not SoftwareClaimBinding
+            or db._fixture is not pin or db._component!='software_claim' or not db._handoff_sql or not db._checked
+            or m['id']!=admission.binding.approval.claim.mission_id or admission.binding.approval.policy_sha256!=IDENTITY):_deny()
+    _release_fence(db,admission)
+    expected=software_checkpoint(m['id'],m['created']);expected['deadline']=m['deadline']
+    if dump(m)!=dump(expected) or not mh.positive_time(m['deadline']):_deny()
+    return MissionGrant(m['id'],frozenset(('software_publish_v1',)),frozenset(),
+                        1,0,0,180,m['deadline'],frozenset(),'execution/software-csv-fixture/1.0')
 
 def _local_claim_grant(db,m,pin):
     # Only the actual host's admitted joined claim may choose the narrow grant.

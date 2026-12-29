@@ -127,6 +127,10 @@ class _GeminiBinding(Binding):
     """Fresh private synthetic PUBLIC Gemini preparation, claim only."""
 
 @dataclass(frozen=True,slots=True)
+class _SoftwareBinding(Binding):
+    pass
+
+@dataclass(frozen=True,slots=True)
 class Receipt:
     status: str
     execution: str='HOLD_NOT_STARTED'
@@ -170,6 +174,10 @@ def _bind_gemini(owner,goal_binding,approval):
     if not isinstance(owner,Owner) or type(goal_binding) is not goal.GoalBinding:_deny()
     return _bind(owner,goal_binding,approval,_GeminiBinding)
 
+def _bind_software(owner,goal_binding,approval):
+    if approval is None:_deny()
+    return _bind(owner,goal_binding,approval,_SoftwareBinding)
+
 def _bind(owner,goal_binding,approval,cls):
     b=cls(owner,goal_binding,approval)
     with owner._lock:
@@ -178,7 +186,7 @@ def _bind(owner,goal_binding,approval,cls):
         # Sticky classification is recorded even if subsequent approval fails.
         with _SERVERS_LOCK:
             _SERVERS.add(server)
-            if cls in (_DemoBinding,_LocalBinding,_GeminiBinding):_EXECUTION_SERVERS.add(server)
+            if cls in (_DemoBinding,_LocalBinding,_GeminiBinding,_SoftwareBinding):_EXECUTION_SERVERS.add(server)
         if hasattr(server,_ATTR):_deny()
         _common(b,bound=False)
         if approval is not None:_approval(b,approval,bound=False)
@@ -190,6 +198,10 @@ def _bind(owner,goal_binding,approval,cls):
             pin=goal_binding.approval.read.pin
             if approval is None or getattr(pin,'_gemini_mid',None) is not None:_deny()
             pin._gemini_mid=approval.mission_id
+        elif cls is _SoftwareBinding:
+            pin=goal_binding.approval.read.pin
+            if approval is None or getattr(pin,'_software_mid',None) is not None:_deny()
+            pin._software_mid=approval.mission_id
         owner._binding=b
         setattr(server,_ATTR,b)
     return b
@@ -201,13 +213,15 @@ def _session(owner,approved):
             or type(s.token) is not str or not s.token or not s.token.isascii() or len(s.token)>128):_deny()
 
 def _common(b,*,bound=True):
-    if type(b) not in (Binding,_DemoBinding,_LocalBinding,_GeminiBinding) or not isinstance(b.owner,Owner) or type(b.goal) is not goal.GoalBinding:_deny()
+    if type(b) not in (Binding,_DemoBinding,_LocalBinding,_GeminiBinding,_SoftwareBinding) or not isinstance(b.owner,Owner) or type(b.goal) is not goal.GoalBinding:_deny()
     a=b.goal.approval
     if bound and (b.owner._binding is not b or getattr(a.server,_ATTR,None) is not b):_deny()
     policy={Binding:host.PROJECT_MISSION_HANDOFF_V1,_DemoBinding:host.PROJECT_MISSION_DEMO_EXECUTION_V1,
-            _LocalBinding:host.PROJECT_MISSION_LOCAL_TURN_V1,_GeminiBinding:host.PROJECT_MISSION_GEMINI_TURN_V1}[type(b)]
+            _LocalBinding:host.PROJECT_MISSION_LOCAL_TURN_V1,_GeminiBinding:host.PROJECT_MISSION_GEMINI_TURN_V1,_SoftwareBinding:host.PROJECT_MISSION_SOFTWARE_DELIVERY_V1}[type(b)]
+    if (type(b) is _SoftwareBinding and bound and
+            (b.approval is None or getattr(a.read.pin,'_software_mid',None)!=b.approval.mission_id)):_deny()
     if (a.read.pin.metadata_policy!=policy or
-            a.selection.category!='ENGINEERING' or a.selection.draft_sha256!=mh.digest(ready.fixture_goal(policy))
+            a.selection.category!=('SOFTWARE' if type(b) is _SoftwareBinding else 'ENGINEERING') or a.selection.draft_sha256!=mh.digest(ready.fixture_goal(policy))
             or os.name!='posix'):_deny()
     return goal._current(b.goal,a.selection,'P')
 

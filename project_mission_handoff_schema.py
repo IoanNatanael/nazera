@@ -148,6 +148,9 @@ def association(c,checkpoint,event,a,*,pin=None):
     check(type(a) is Association)
     if c.draft_sha256==digest(fixture_goal(GEMINI_TURN_POLICY)):
         check(pin is not None and pin.metadata_policy==GEMINI_TURN_POLICY)
+    from autonomous_ready import SOFTWARE_POLICY
+    if c.draft_sha256==digest(fixture_goal(SOFTWARE_POLICY)):
+        check(pin is not None and pin.metadata_policy==SOFTWARE_POLICY)
     payloads(c,checkpoint,event,pin=pin)
     check(a.mission_id==c.mission_id and type(a.created_seq) is int and a.created_seq==1
           and a.checkpoint_sha256==digest(checkpoint) and a.created_event_sha256==digest(canonical(event))

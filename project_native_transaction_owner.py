@@ -140,7 +140,12 @@ def enable_fixture(pin, approval, authority):
     POSIX fixtures. Does not provision a path or emulate Windows locks."""
     require(type(pin) is host.FixturePin and pin.mode==1,"HOLD_DENIED")
     path=Path(pin.identity.database)
+    software=pin.metadata_policy==host.PROJECT_MISSION_SOFTWARE_DELIVERY_V1
+    if software:
+        if pin._software_stage!='ready' or getattr(pin,'_software_enable',None) is not None or pin._enable_spent:raise ScopeError('HOLD_DENIED')
+        pin._software_enable=(approval,authority)
     try:
+        if software:host._software_enable_current(pin)
         with closing(host.connect(path,must_exist=True,timeout=0.1,
                                   fixture=pin,component="enable")) as db:
             db.execute("PRAGMA foreign_keys=ON")
@@ -156,6 +161,8 @@ def enable_fixture(pin, approval, authority):
     except BaseException:
         pin.poison()
         raise ScopeError("STORE_ERROR") from None
+    finally:
+        if software:pin._software_enable=None
 
 
 def temporary_fixture():
@@ -242,6 +249,10 @@ class _FixtureStore(Store):
                 self._lease.integrity.metadata_policy==host.PROJECT_MISSION_HANDOFF_V1):
             from project_mission_handoff_schema import CATALOG
             full=_FULL | CATALOG
+        elif (self._lease.integrity is not None and
+                self._lease.integrity.metadata_policy==host.PROJECT_MISSION_SOFTWARE_DELIVERY_V1):
+            from project_mission_software_schema import FULL
+            full=FULL
         elif (self._lease.integrity is not None and
                 self._lease.integrity.metadata_policy==host.PROJECT_MISSION_GEMINI_TURN_V1):
             from project_mission_gemini_turn_schema import FULL

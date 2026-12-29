@@ -754,6 +754,45 @@ def _software_current(pin):
     return a
 
 
+class SoftwareEnableOwner:
+    """Distinct independent immutable enable approval, not bootstrap owner."""
+    def approved_enable(self):raise NotImplementedError
+    def observe_enable(self):raise NotImplementedError
+    def consume(self,approval):raise NotImplementedError
+
+
+def _software_enable_current(pin):
+    a,owner=getattr(pin,'_software_enable',(None,None))
+    if (type(a) is not EnableApproval or not isinstance(owner,SoftwareEnableOwner)
+            or owner is pin._software_owner or owner.approved_enable() is not a
+            or a.identity is not pin.identity or a.approval_id==pin._software_approval.approval_id
+            or type(a.expires_ns) is not int or a.expires_ns<=time.monotonic_ns()):raise deny()
+    seen=owner.observe_enable()
+    if type(seen) is not EnableApproval or seen is a or seen!=a or seen.identity is not a.identity:raise deny()
+    pin.check(Path(pin.identity.database))
+    return a,owner
+
+
+def _software_join_scope(db):
+    pin=_software_db_pin(db)
+    if (pin is None or type(db) is not HostConnection or db._fixture is not pin
+            or pin.mode!=2 or pin._software_stage!='enabled' or not db._checked
+            or not db.in_transaction or type(db._before) is not SnapshotPair
+            or db._component not in ('read','metadata','handoff_claim','handoff_publish','software_claim')):raise deny()
+    pin.check(db.host_path)
+    return pin
+
+
+def _software_claim_scope(db):
+    pin=_software_join_scope(db)
+    from project_mission_execution import _release_fence,SoftwareClaimBinding,_Admission
+    a=db._selected_admission
+    if (db._component!='software_claim' or not db._handoff_sql or type(a) is not _Admission
+            or type(a.binding) is not SoftwareClaimBinding):raise deny()
+    _release_fence(db,a)
+    return pin,a.binding.approval.claim.mission_id
+
+
 def _software_catalog(db,*,initial=False):
     from project_native_transaction_owner import _CLASSIC
     from project_mission_execution_schema import CLASSIC
@@ -904,13 +943,14 @@ def _metadata_parts(db):
     try:
         pin=getattr(db,'_fixture',None)
         _require_policy_owner(db.host_path,pin)
-        if pin is not None and pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:raise deny()
         bounded=pin is not None and pin.metadata_policy in _PROJECT_POLICIES
         handoff=pin is not None and pin.metadata_policy in _HANDOFF_POLICIES
         if handoff:
             import project_mission_handoff_schema as mh
         demo=handoff and pin.metadata_policy in _EXECUTION_POLICIES
-        if pin is not None and pin.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1:
+        if pin is not None and pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
+            import project_mission_software_schema as ex
+        elif pin is not None and pin.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1:
             import project_mission_gemini_turn_schema as ex
         elif pin is not None and pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1:
             import project_mission_local_turn_schema as ex
@@ -1050,13 +1090,13 @@ def _fixture_mode(db, path):
 def _validate_pair(db,path):
     mode=_fixture_mode(db,path)
     pin=getattr(db,'_fixture',None)
-    if pin is not None and pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
-        if mode!=1:raise deny()
+    if pin is not None and pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1 and mode==1:
         if pin._software_stage=='active' and db._component=='software_bootstrap':
             _catalog(db,frozenset())
             if _anchor_bytes(path) is not None:raise deny()
             return None,None
-        if pin._software_stage!='readback' or db._component!='read':raise deny()
+        if pin._software_stage=='ready' and db._component=='enable':_software_enable_current(pin)
+        elif pin._software_stage!='readback' or db._component!='read':raise deny()
         _software_catalog(db)
         raw=_anchor_bytes(path);ledger=ledger_v1(db)
         if pin._software_expected!=(ledger,raw) or raw is None or _decode_anchor(raw)!=ledger:raise deny()
@@ -1102,7 +1142,6 @@ def enable_project_metadata(db, approval, authority):
     if (type(db) is not HostConnection or type(pin) is not FixturePin
             or pin.mode!=1 or db._component!='enable' or not db._checked
             or not db.in_transaction or type(db._before) is not str
-            or pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1
             or _continuation_schema(db)):
         raise deny()
     with pin._enable_lock:
@@ -1111,7 +1150,12 @@ def enable_project_metadata(db, approval, authority):
         try:
             pin.check(db.host_path)
             demo=pin.metadata_policy in _EXECUTION_POLICIES
-            if demo:
+            if pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
+                current,issuer=_software_enable_current(pin)
+                if current is not approval or issuer is not authority:raise deny()
+                from project_mission_software_schema import bootstrap_check, DDL as execution_ddl
+                bootstrap_check(db)
+            elif demo:
                 from project_mission_execution_schema import bootstrap_check, DDL as execution_ddl
                 bootstrap_check(db)
             else:_catalog(db,_CLASSIC)
@@ -1205,7 +1249,7 @@ class HostConnection(sqlite3.Connection):
             return ok if self._transaction_sql else no
         if action in (sqlite3.SQLITE_ATTACH,sqlite3.SQLITE_DETACH,sqlite3.SQLITE_SAVEPOINT):
             return no
-        if self._fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
+        if self._fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1 and self._component=='software_bootstrap':
             if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE,
                           sqlite3.SQLITE_CREATE_TABLE,sqlite3.SQLITE_CREATE_INDEX,sqlite3.SQLITE_REINDEX):
                 if (self._component!='software_bootstrap' or not self._software_sql or not self._checked
@@ -1223,6 +1267,7 @@ class HostConnection(sqlite3.Connection):
         demo=handoff and self._fixture.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
         local_turn=handoff and self._fixture.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1
         gemini_turn=handoff and self._fixture.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1
+        software=handoff and self._fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1
         if gemini_turn and self._component in _GEMINI_PHASES:
             if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
                 if self._selected_run is None or not self._handoff_sql or not self._checked or database!='main' or trigger is not None:return no
@@ -1279,12 +1324,12 @@ class HostConnection(sqlite3.Connection):
                 return no
             if (action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions'
                     and self._selected_run is not None and self._handoff_sql and self._checked):return ok
-        if ((demo and self._component=='selected_claim') or (local_turn and self._component=='local_claim') or (gemini_turn and self._component=='gemini_claim')) and action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
-            if not self._handoff_sql or not self._checked or database!='main' or trigger is not None or ((local_turn or gemini_turn) and self._selected_admission is None):return no
+        if ((demo and self._component=='selected_claim') or (local_turn and self._component=='local_claim') or (gemini_turn and self._component=='gemini_claim') or (software and self._component=='software_claim')) and action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
+            if not self._handoff_sql or not self._checked or database!='main' or trigger is not None or ((local_turn or gemini_turn or software) and self._selected_admission is None):return no
             if action==sqlite3.SQLITE_INSERT:return ok if arg1 in ('grants','execution_activity','agent_events','project_agent_execution_claim') else no
             if action==sqlite3.SQLITE_UPDATE:return ok if arg1=='agent_missions' and arg2=='payload' else no
             return no
-        if (demo or local_turn or gemini_turn) and self._component=='read' and action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions' and self._checked:return ok
+        if (demo or local_turn or gemini_turn or software) and self._component=='read' and action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions' and self._checked:return ok
         if handoff and action==sqlite3.SQLITE_REINDEX:
             # SQLite emits REINDEX while building this one fixed new index.
             return ok if (self._component=='enable' and self._handoff_sql and self._checked
@@ -1298,7 +1343,7 @@ class HostConnection(sqlite3.Connection):
                 if self._component=='enable':
                     if action in (sqlite3.SQLITE_CREATE_TABLE,sqlite3.SQLITE_CREATE_INDEX):
                         name=arg1 if action==sqlite3.SQLITE_CREATE_TABLE else arg2
-                        return ok if name in (*SCHEMA_MAP,*mh.TABLE_NAMES,*(['project_agent_execution_claim'] if demo or local_turn or gemini_turn else [])) else no
+                        return ok if name in (*SCHEMA_MAP,*mh.TABLE_NAMES,*(['project_agent_execution_claim'] if demo or local_turn or gemini_turn or software else [])) else no
                     return ok if arg1 in (*SCHEMA_MAP,'agent_journal_meta','sqlite_master','sqlite_schema') else no
                 if action!=sqlite3.SQLITE_INSERT:return no
                 allowed={'handoff_claim':(mh.CLAIM_TABLE,),
@@ -1308,7 +1353,7 @@ class HostConnection(sqlite3.Connection):
             if not self._checked or database!='main' or trigger is not None:return no
             from project_scope import SCHEMA_MAP
             if self._component=='metadata':
-                if (demo or local_turn or gemini_turn) and self._handoff_before is not None and self._handoff_before[2][6]:return no
+                if (demo or local_turn or gemini_turn or software) and self._handoff_before is not None and self._handoff_before[2][6]:return no
                 return ok if arg1 in SCHEMA_MAP else no
             if self._component=='ledger':return ok if arg1 in (*TABLES,'missions') else no
             if self._component=='enable':return ok if arg1 in (*SCHEMA_MAP,'sqlite_master','sqlite_schema') else no
@@ -1404,7 +1449,7 @@ class HostConnection(sqlite3.Connection):
 
     def commit(self):
         if self._fixture is not None:
-            if self._fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:return self._software_commit()
+            if self._fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1 and self._component=='software_bootstrap':return self._software_commit()
             return self._fixture_commit()
         if self._checked:
             if self.host_path.name not in RELATED:_continuation_commit_guard(self)
@@ -1467,7 +1512,8 @@ class HostConnection(sqlite3.Connection):
             demo=handoff and pin.metadata_policy==PROJECT_MISSION_DEMO_EXECUTION_V1
             local_turn=handoff and pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1
             gemini_turn=handoff and pin.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1
-            claim_only=(demo and self._component=='selected_claim' or local_turn and self._component=='local_claim' or gemini_turn and self._component=='gemini_claim')
+            software=handoff and pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1
+            claim_only=(demo and self._component=='selected_claim' or local_turn and self._component=='local_claim' or gemini_turn and self._component=='gemini_claim' or software and self._component=='software_claim')
             scoped=(demo and self._component in ('demo_decision','demo_action','demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES or gemini_turn and self._component in _GEMINI_PHASES)
             if handoff:meta,project,state=_metadata_parts(self)
             else:meta=metadata_digest(self)
@@ -1481,7 +1527,10 @@ class HostConnection(sqlite3.Connection):
                     if not (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES and self._component!='local_decision' or gemini_turn and self._component in _GEMINI_PHASES and self._component!='gemini_decision') and after.ledger_sha256!=before.ledger_sha256:raise deny()
                     if (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES and self._component!='local_decision' or gemini_turn and self._component in _GEMINI_PHASES and self._component!='gemini_decision') and after.ledger_sha256==before.ledger_sha256:raise deny()
                     if self._component!='metadata' and project!=old_project:raise deny()
-                    if gemini_turn:
+                    if software:
+                        from project_mission_software_schema import transition
+                        transition(self,pin,self._component,old_state,state)
+                    elif gemini_turn:
                         from project_mission_gemini_turn_schema import transition
                         transition(self,pin,self._component,old_state,state)
                     elif local_turn:
@@ -1514,20 +1563,25 @@ class HostConnection(sqlite3.Connection):
             if (pin.metadata_policy==PROJECT_METADATA_BOUNDS_V1 and self._component=='metadata'
                     and pin.metadata_stop_observed()):raise deny()
             if handoff and pin.metadata_stop_observed():raise deny()
+            if software and self._component=='enable':_software_enable_current(pin)
             if after!=before:
                 write_anchor(self.host_path,after)
             if handoff and pin.metadata_stop_observed():raise deny()
+            if software and self._component=='enable':_software_enable_current(pin)
             if claim_only:_release_fence(self,self._selected_admission)
             if scoped:_phase_fence(self,self._selected_run)
             # Never restore the anchor if the following commit or readback
             # fails. A failed publication may already have replaced it.
             self._control(super().commit)
-            if self._component=='enable':pin._mode=2
+            if self._component=='enable':
+                pin._mode=2
+                if software:pin._software_stage='enabled'
             with read_transaction(self.host_path,fixture=pin,reference=after,
                                   require_reference=True) as reader:
                 if reader._before!=after:raise deny()
             pin.check(self.host_path)
             if handoff and pin.metadata_stop_observed():raise deny()
+            if software and self._component=='enable':_software_enable_current(pin)
             if claim_only:_release_fence(self,self._selected_admission)
             if scoped:_phase_fence(self,self._selected_run)
         except BaseException:
@@ -1615,7 +1669,7 @@ def selected_claim(db,admission):
     pin=getattr(db,'_fixture',None)
     if type(pin) is not FixturePin or pin.metadata_policy not in _EXECUTION_POLICIES:raise deny()
     component={PROJECT_MISSION_LOCAL_TURN_V1:'local_claim',PROJECT_MISSION_GEMINI_TURN_V1:'gemini_claim',
-               PROJECT_MISSION_DEMO_EXECUTION_V1:'selected_claim'}[pin.metadata_policy]
+               PROJECT_MISSION_DEMO_EXECUTION_V1:'selected_claim',PROJECT_MISSION_SOFTWARE_DELIVERY_V1:'software_claim'}[pin.metadata_policy]
     pin=_handoff_writer(db,component)
     claim,association,consent_id,consent_digest=_writer_admission(db,admission)
     db._selected_admission=admission
@@ -1653,7 +1707,11 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_opera
     elif _run is not None:raise deny()
     if fixture is not None and fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
         if (type(fixture) is not FixturePin or not must_exist or _operator_existing is not None
-                or fixture.mode!=1 or component!='software_bootstrap' or fixture._software_stage!='active'):raise deny()
+                or not (fixture.mode==1 and ((component=='software_bootstrap' and fixture._software_stage=='active')
+                                     or (component=='enable' and fixture._software_stage=='ready' and getattr(fixture,'_software_enable',None) is not None))
+                        or fixture.mode==2 and fixture._software_stage=='enabled'
+                        and component in ('metadata','handoff_claim','handoff_publish','software_claim'))):raise deny()
+        if component=='enable':_software_enable_current(fixture)
         fixture.check(path)
     elif fixture is not None:
         if (type(fixture) is not FixturePin or not must_exist or _operator_existing is not None
@@ -1726,7 +1784,8 @@ def read_transaction(path,*,timeout=0.1,fixture=None,reference=None,require_refe
     if fixture is not None:
         if type(fixture) is not FixturePin:raise deny()
         if fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
-            if fixture.mode!=1 or fixture._software_stage!='readback' or reference is not None or require_reference:raise deny()
+            if not (fixture.mode==1 and fixture._software_stage=='readback' and reference is None and not require_reference
+                    or fixture.mode==2 and fixture._software_stage=='enabled'):raise deny()
         elif fixture.mode!=2:raise deny()
         fixture.check(path)
     if (require_reference and reference is None or

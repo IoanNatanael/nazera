@@ -1306,7 +1306,9 @@ def _pump_claim_scope(db):
 
 def _pump_runtime_scope(db,op):
     pin=_pump_join_scope(db)
-    from project_mission_execution import _RUNS,PumpRun,_run_current,_phase_fence,_run_root
+    from project_mission_execution import _RUNS,PumpRun,_run_current,_phase_fence,_run_root,_historical_pump_scope
+    if db._component=="read" and op=="result_receipt" and pin not in _RUNS:
+        return _historical_pump_scope(db,pin)
     run=_RUNS.get(pin)
     if type(run) is not PumpRun:raise deny()
     st=_run_current(run)

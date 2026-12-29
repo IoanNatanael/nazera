@@ -962,6 +962,7 @@ def _run_root(run,mid=None):
     if type(run) is _Historical:return _historical_root(run,mid)
     if type(run) is _HistoricalSoftware:return _historical_software_root(run,mid)
     if type(run) is _HistoricalResearch:return _historical_research_root(run,mid)
+    if type(run) is _HistoricalPump:return _historical_pump_root(run,mid)
     st=_run_current(run,mid);a=run.approval.binding.approval
     with hand._directory(st,a.permit,run.mid,create=False) as (folder,fd,_,info):
         hand._file(folder,fd,info,a.claim,a.association,pin=run.pin)
@@ -2558,4 +2559,306 @@ def research_terminal(owner,binding,permit,project_id,conversation_id,mid):
 def research_download(owner,binding,permit,project_id,conversation_id,mid,name):
     if type(name) is not str or name not in RESEARCH_ARTIFACT_NAMES:return None
     result=_research_verified(owner,binding,permit,project_id,conversation_id,mid,name)
+    return result[1] if result is not None else None
+
+
+PUMP_ARTIFACT_NAMES=('curve.csv','curve.svg','report.md','verification.json')
+_PUMP_CAPTURE_NAMES=frozenset((*PUMP_ARTIFACT_NAMES,'action.json','result.txt'))
+
+
+@dataclass(frozen=True,slots=True)
+class PumpArtifactReadPermit:
+    binding: hand._PumpBinding=field(repr=False)
+    original: hand.ReadPermit=field(repr=False)
+    pin: host.FixturePin=field(repr=False)
+    association: mh.Association=field(repr=False)
+    terminal_pair: host.SnapshotPair=field(repr=False)
+    anchor_sha256: str=field(repr=False)
+    execution_claim_sha256: str=field(repr=False)
+    execution_id: str=field(repr=False)
+    action_id: str=field(repr=False)
+    record_sha256: str=field(repr=False)
+    source_identities: tuple=field(repr=False)
+    steps_identity: tuple=field(repr=False)
+    witness: object=field(repr=False)
+    execution_binding: PumpPublicationClaimBinding=field(repr=False)
+    read_id: str=field(repr=False)
+    expires_ns: int
+
+
+class PumpArtifactReadOwner(ABC):
+    @abstractmethod
+    def approved_artifacts(self): ...
+    @abstractmethod
+    def observe_artifacts(self): ...
+
+
+@dataclass(eq=False)
+class _HistoricalPump:
+    owner: PumpArtifactReadOwner
+    permit: PumpArtifactReadPermit
+    anchor: bytes=field(repr=False)
+
+    @property
+    def mid(self):return self.permit.original.claim.mission_id
+
+    @property
+    def action(self):return self.permit.action_id
+
+    @property
+    def eid(self):return self.permit.execution_id
+
+
+@dataclass(frozen=True,slots=True)
+class PumpTerminalProof:
+    status: str
+    execution: str
+    used: tuple
+    events: int
+    receipts: int
+    artifacts: int
+    captured_files: int
+    head_m: float
+    hydraulic_w: float
+    shaft_w: float
+    evidence_status: str="MODEL_ASSUMPTIONS_NOT_MEASURED"
+    measured: bool=False
+    operational_authority: bool=False
+
+
+_HISTORICAL_PUMP=weakref.WeakKeyDictionary()
+
+
+def _pump_read_shape(binding,permit,project_id,conversation_id,mid):
+    from project_mission_pump_schema import PumpResultWitness, canonical_goal, TOOL_SHA
+    # Compare exact requested pair before consulting any owner, store or root.
+    if (any(type(v) is not str for v in (project_id,conversation_id,mid))
+            or type(binding) is not hand._PumpBinding or type(permit) is not PumpArtifactReadPermit
+            or permit.binding is not binding or type(binding.goal) is not hand.goal.GoalBinding
+            or type(binding.goal.approval) is not hand.goal.GoalApproval or type(binding.approval) is not hand.PumpApproval
+            or type(binding.goal.approval.selection) is not hand.goal.GoalSelection
+            or type(permit.original) is not hand.ReadPermit or permit.original.goal is not binding.goal
+            or type(permit.original.claim) is not mh.Claim or type(permit.association) is not mh.Association
+            or type(permit.original.session) is not hand.Session or type(permit.original.session.token) is not str
+            or not permit.original.session.token or type(permit.original.session.closing) is not bool or permit.original.session.closing
+            or type(permit.original.expires_ns) is not int or permit.original.expires_ns<=time.monotonic_ns()
+            or permit.pin is not binding.goal.approval.read.pin
+            or (project_id,conversation_id,mid)!=(binding.goal.approval.selection.project_id,binding.goal.approval.selection.conversation_id,binding.approval.mission_id)
+            or (permit.original.claim.approval_id,permit.original.claim.saved_revision,permit.original.claim.draft_sha256,permit.original.claim.owner_generation)!=(
+                binding.approval.approval_id,binding.goal.approval.selection.revision,binding.goal.approval.selection.draft_sha256,binding.goal.approval.generation)
+            or any(not mh.hexvalue(v,32) for v in (project_id,conversation_id,mid))
+            or (project_id,conversation_id,mid)!=(permit.original.claim.project_id,permit.original.claim.conversation_id,permit.original.claim.mission_id)
+            or permit.association.mission_id!=mid or type(permit.pin) is not host.FixturePin
+            or permit.pin.metadata_policy!=host.PROJECT_MISSION_PUMP_DEMAND_V1
+            or type(permit.association.created_seq) is not int or permit.association.created_seq!=1
+            or type(permit.association.mission_file_bytes) is not int or permit.association.mission_file_bytes!=len(canonical_goal(binding.approval.parameters).encode("ascii"))
+            or permit.association.mission_file_sha256!=permit.original.claim.draft_sha256
+            or any(not mh.hexvalue(v,64) for v in (permit.association.checkpoint_sha256,permit.association.created_event_sha256,permit.association.mission_file_sha256))
+            or not mh.identity(permit.association.directory_identity) or not mh.identity(permit.association.file_identity)
+            or permit.association.directory_identity==permit.association.file_identity
+            or type(permit.terminal_pair) is not host.SnapshotPair or type(permit.source_identities) is not tuple
+            or len(permit.source_identities)!=2 or any(type(row) is not tuple or len(row)!=5 or
+                any(type(v) is not int or v<0 for v in row) for row in permit.source_identities)
+            or type(permit.steps_identity) is not tuple or len(permit.steps_identity)!=2
+            or any(type(v) is not int or v<=0 for v in permit.steps_identity)
+            or any(not mh.hexvalue(v,64) for v in (permit.terminal_pair.ledger_sha256,permit.terminal_pair.metadata_sha256,
+                    permit.anchor_sha256,permit.execution_claim_sha256,permit.record_sha256))
+            or any(not mh.hexvalue(v,32) for v in (permit.execution_id,permit.action_id,permit.read_id))
+            or len({permit.execution_id,permit.action_id,permit.read_id,mid,permit.original.claim.approval_id})!=5
+            or type(permit.witness) is not PumpResultWitness
+            or permit.witness is not getattr(permit.pin,'_pump_result_witness',None)
+            or (permit.witness.eid,permit.witness.aid,permit.witness.record_sha256,permit.witness.steps,
+                permit.witness.goal_sha256,permit.witness.tool_sha256)!=(permit.execution_id,permit.action_id,
+                permit.record_sha256,permit.steps_identity,permit.original.claim.draft_sha256,TOOL_SHA)
+            or type(permit.execution_binding) is not PumpPublicationClaimBinding
+            or permit.execution_binding is not getattr(permit.pin,'_pump_execution_binding',None)
+            or type(permit.execution_binding.approval) is not PumpPublicationClaimApproval
+            or permit.execution_binding.approval.binding is not binding
+            or permit.execution_binding.approval.claim!=permit.original.claim
+            or permit.execution_binding.approval.association!=permit.association
+            or permit.original.session!=permit.execution_binding.approval.session
+            or permit.original.session!=binding.approval.session
+            or getattr(binding.goal.approval.server,'_project_mission_execution_fixture',None) is not permit.execution_binding
+            or any(hasattr(binding.goal.approval.server,k) for k in ('_adaptive_budget_preview_fixture',
+                '_project_mission_research_http_fixture','_project_mission_research_http_read_permit',
+                '_project_mission_software_http_fixture','_project_mission_software_http_read_permit',
+                '_project_mission_execution_http_fixture','_project_mission_execution_http_read_permit',
+                '_project_mission_handoff_read_permit','_project_create_conversation_fixture',
+                '_project_append_note_fixture','_project_register_fixture','_project_context_preview_fixture',
+                '_project_goal_preflight_fixture'))
+            or type(permit.expires_ns) is not int or not time.monotonic_ns()<permit.expires_ns<=time.monotonic_ns()+300_000_000_000):_deny()
+    mh.claim_fields(permit.original.claim,permit.pin)
+
+
+def _pump_read_approval(owner,binding,p,mid):
+    import hashlib
+    import pump_delivery_fixture as recipe
+    c=p.original.claim
+    _pump_read_shape(binding,p,c.project_id,c.conversation_id,mid)
+    if (not isinstance(owner,PumpArtifactReadOwner) or isinstance(owner,(Owner,RunOwner,hand.Owner,host.PumpBootstrapOwner,host.PumpEnableOwner,host.ResearchBootstrapOwner,host.ResearchEnableOwner,host.SoftwareBootstrapOwner,host.SoftwareEnableOwner,hand.goal.GoalFixtureOwner))
+            or owner is binding.owner or owner is binding.goal.owner or owner is p.execution_binding.owner or owner.approved_artifacts() is not p):_deny()
+    observed=owner.observe_artifacts()
+    if (type(observed) is not PumpArtifactReadPermit or observed is p or observed!=p
+            or observed.binding is not binding or observed.original is not p.original or observed.pin is not p.pin
+            or observed.witness is not p.witness or observed.execution_binding is not p.execution_binding
+            or owner.approved_artifacts() is not p):_deny()
+    pin=p.pin
+    if (pin.metadata_policy!=host.PROJECT_MISSION_PUMP_DEMAND_V1 or pin.mode!=2 or pin.metadata_stop_observed()
+            or getattr(pin,'_pump_mid',None)!=mid or getattr(pin,'_pump_run_claim_digest',None)!=p.execution_claim_sha256
+            or pin in _RUNS or pin in _PUMP_PENDING or pin not in _RUN_SPENT or pin not in _SPENT
+            or p.read_id in (pin._handoff_source,p.execution_binding.approval.consent_id)
+            or _digest(p.execution_binding.approval)!=p.execution_claim_sha256):_deny()
+    store=hand._read_permit(binding,p.original,mid)
+    if (store._lease.integrity is not pin or c!=hand._claim(binding,binding.approval,store)
+            or recipe.source_identities()!=p.source_identities):_deny()
+    recipe.reviewed_files(recipe.PINS)
+    if recipe.source_identities()!=p.source_identities:_deny()
+    raw=host._anchor_bytes(store._lease.db)
+    if type(raw) is not bytes or hashlib.sha256(raw).hexdigest()!=p.anchor_sha256 or host._decode_anchor(raw)!=p.terminal_pair:_deny()
+    return store,raw
+
+
+def _historical_pump_current(scope,mid=None):
+    if (type(scope) is not _HistoricalPump or _HISTORICAL_PUMP.get(scope.permit.pin) is not scope
+            or mid is not None and mid!=scope.mid):_deny()
+    store,raw=_pump_read_approval(scope.owner,scope.permit.binding,scope.permit,scope.mid)
+    if raw!=scope.anchor:_deny()
+    return store
+
+
+def _historical_pump_root(scope,mid=None):
+    store=_historical_pump_current(scope,mid);p=scope.permit
+    with hand._directory(store,p.original,scope.mid,create=False) as (folder,fd,_,info):
+        hand._file(folder,fd,info,p.original.claim,p.association,pin=p.pin)
+        _inventory(folder,(),{'mission.md','steps'})
+        _inventory(folder,('steps',),{p.action_id})
+        _inventory(folder,('steps',p.action_id),_PUMP_CAPTURE_NAMES)
+        import safe_artifacts as safe
+        if (safe.result_folder_identity(folder,'steps')!=p.steps_identity
+                or safe.result_folder_identity(folder,'steps/'+p.action_id)!=p.witness.folder):_deny()
+    _historical_pump_current(scope,mid)
+    return folder
+
+
+def _historical_pump_state(scope,db):
+    import project_mission_pump_schema as sw
+    import autonomous_engine as ae
+    from security_control import result_record_digest
+    st=_historical_pump_current(scope);p=scope.permit;c=p.original.claim
+    if (type(db) is not host.HostConnection or st._conn is not db or db._fixture is not p.pin
+            or db._component!='read' or not db._checked or not db.in_transaction
+            or db._before!=p.terminal_pair or db._selected_run is not None or db._handoff_sql):_deny()
+    # SecurityControl's joined methods may temporarily use sqlite3.Row.
+    previous=db.row_factory
+    db.row_factory=None
+    try:
+        if db.execute('PRAGMA query_only').fetchone()!=(1,):_deny()
+        s=sw.state(db,p.pin)
+        if (sw.phase(s)!='closed' or s[1]!=(c.row(),) or s[4]!=(p.association.row(),)
+                or len(s[3])!=7 or len(s[6])!=1 or s[6][0][4]!=p.execution_claim_sha256
+                or s[6][0][1]==p.read_id or len(s[7])!=1 or s[7][0][0]!=p.execution_id):_deny()
+        hand._selected(st,p.binding.goal.approval.selection,c.root_identity,c.root_binding_sha256,current=True)
+        m=ae.load(db,scope.mid)
+        if (m['status']!='paused' or m['reason']!=sw.REASON or m['inflight'] is not None
+                or m['used']!={'steps':1,'tool':1,'cloud':0,'local':0} or m['uncertain']
+                or m['reviews'] or m['diagnostics'] or m['report'] is not None or len(m['evidence'])!=1):_deny()
+        record=m['evidence'][0]
+        if (record['id']!=p.action_id or record['execution_id']!=p.execution_id
+                or record['kind']!='pump_publish_v1' or result_record_digest(record)!=p.record_sha256):_deny()
+        _historical_pump_root(scope)
+        return m,record
+    finally:
+        db.row_factory=previous
+
+
+def _historical_pump_scope(db,pin):
+    scope=_HISTORICAL_PUMP.get(pin)
+    if type(scope) is not _HistoricalPump or scope.permit.pin is not pin:_deny()
+    _historical_pump_state(scope,db)
+    return scope
+
+
+def _pump_verified(owner,binding,p,project_id,conversation_id,mid,name):
+    scope=None
+    try:
+        if name is not None and (type(name) is not str or name not in PUMP_ARTIFACT_NAMES):_deny()
+        _pump_read_shape(binding,p,project_id,conversation_id,mid)
+        st,anchor=_pump_read_approval(owner,binding,p,mid)
+        scope=_HistoricalPump(owner,p,anchor)
+        with _LOCK:
+            if p.pin in _HISTORICAL_PUMP or p.pin in _RUNS:_deny()
+            _HISTORICAL_PUMP[p.pin]=scope
+        from security_control import SecurityControl
+        import autonomous_engine as ae
+        import autonomous_tools as at
+        import pump_delivery_fixture as recipe
+        import export_guard
+        with st._transaction():
+            db=st._conn;m,record=_historical_pump_state(scope,db)
+            root=_historical_pump_root(scope)
+            control=SecurityControl.in_transaction(db)
+            receipt=control.result_receipt(mid,p.execution_id,p.action_id,'evidence')
+            snapshots=at.verified_record(m,record,'evidence',root,control=control,_run=scope)
+            prefix='steps/'+p.action_id+'/'
+            entries=tuple(receipt['files'])
+            if (receipt['record_sha256']!=p.record_sha256 or receipt['terminal_state']!='succeeded'
+                    or set(snapshots)!={prefix+n for n in _PUMP_CAPTURE_NAMES}
+                    or len(entries)!=6 or sum(len(raw) for raw in snapshots.values())>65536
+                    or tuple(tuple(x[k] for k in ("path","size","sha256","role","dev","ino")) for x in entries)!=p.witness.entries
+                    or (receipt["folder_dev"],receipt["folder_ino"])!=p.witness.folder
+                    or any(type(raw) is not bytes or not 0<len(raw)<=16384 for raw in snapshots.values())):_deny()
+            # Read-only independent verification of the actual sealed bundle,
+            # never import/call the producer or regenerate any output.
+            params=p.binding.approval.parameters
+            recipe.verify_bundle(params,{n:snapshots[prefix+n] for n in recipe.NAMES})
+            import json
+            last=json.loads(snapshots[prefix+'verification.json'])['last']
+            if recipe.identity(snapshots[prefix+'verification.json'])[1]!=p.witness.verification_sha256:_deny()
+            if at.evidence_rows(m,[p.action_id],root,control=control,_run=scope)!=[(record,snapshots)]:_deny()
+            pinned=(p.action_id,(receipt['folder_dev'],receipt['folder_ino']),entries,snapshots)
+            raw=None
+            if name is not None:
+                raw=ae._download_records(m,prefix+name,root,control=control,_run=scope)
+                if type(raw) is not bytes or raw!=snapshots[prefix+name]:_deny()
+            def recheck():
+                current=_historical_pump_root(scope)
+                _check_pinned(current,pinned)
+                _historical_pump_current(scope)
+            recheck()
+        # Success of the protected read exit is mandatory. Recheck all six
+        # files and exact owner/anchor across export, then a fresh anchored
+        # read of the same closed state, not a second execution or repair.
+        recheck()
+        proof=PumpTerminalProof('PUMP_ARTIFACTS_VERIFIED','PAUSED_NO_FURTHER_DISPATCH',
+                                (1,1,0,0),7,1,4,6,last["head_m"],last["hydraulic_w"],last["shaft_w"])
+        # Proof and attachment both cross the existing export boundary. SVG is
+        # only a private sealed snapshot, never a generic downloadable format.
+        candidate=raw if raw is not None else mh.canonical(asdict(proof)).encode("ascii")
+        candidate.decode("utf-8","strict")
+        if export_guard.checked_bytes(candidate)!=candidate:_deny()
+        if not export_guard.permitted(candidate,extra=(p.read_id,p.original.claim.approval_id,
+                p.original.session.token,p.execution_binding.approval.consent_id)):_deny()
+        recheck()
+        with st._transaction():
+            m2,r2=_historical_pump_state(scope,st._conn)
+            if m2!=m or r2!=record:_deny()
+            recheck()
+        recheck()
+        return proof,raw
+    except Exception:
+        return None
+    finally:
+        if scope is not None:
+            with _LOCK:
+                if _HISTORICAL_PUMP.get(p.pin) is scope:del _HISTORICAL_PUMP[p.pin]
+
+
+def pump_terminal(owner,binding,permit,project_id,conversation_id,mid):
+    result=_pump_verified(owner,binding,permit,project_id,conversation_id,mid,None)
+    return result[0] if result is not None else None
+
+
+def pump_download(owner,binding,permit,project_id,conversation_id,mid,name):
+    if type(name) is not str or name not in PUMP_ARTIFACT_NAMES:return None
+    result=_pump_verified(owner,binding,permit,project_id,conversation_id,mid,name)
     return result[1] if result is not None else None

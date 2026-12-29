@@ -782,6 +782,7 @@ def _inventory(root,sub,names):
 
 def _run_root(run,mid=None):
     if type(run) is _Historical:return _historical_root(run,mid)
+    if type(run) is _HistoricalSoftware:return _historical_software_root(run,mid)
     st=_run_current(run,mid);a=run.approval.binding.approval
     with hand._directory(st,a.permit,run.mid,create=False) as (folder,fd,_,info):
         hand._file(folder,fd,info,a.claim,a.association,pin=run.pin)
@@ -1623,3 +1624,241 @@ def run_software(owner,approval):
             with _LOCK:
                 if _SOFTWARE_PENDING.get(pin)==(owner,approval):_SOFTWARE_PENDING.pop(pin,None)
                 if run is not None and _RUNS.get(pin) is run:del _RUNS[pin]
+
+# Independent historical SOFTWARE read. No execution owner or run is retained
+# here; the original pin's volatile claim proof must still be current.
+SOFTWARE_ARTIFACT_NAMES=('validator.py','test_validator.py','README.md','verification.json')
+_SOFTWARE_CAPTURE_NAMES=frozenset((*SOFTWARE_ARTIFACT_NAMES,'action.json','result.txt'))
+
+
+@dataclass(frozen=True,slots=True)
+class SoftwareArtifactReadPermit:
+    binding: hand._SoftwareBinding=field(repr=False)
+    original: hand.ReadPermit=field(repr=False)
+    pin: host.FixturePin=field(repr=False)
+    association: mh.Association=field(repr=False)
+    terminal_pair: host.SnapshotPair=field(repr=False)
+    anchor_sha256: str=field(repr=False)
+    execution_claim_sha256: str=field(repr=False)
+    execution_id: str=field(repr=False)
+    action_id: str=field(repr=False)
+    record_sha256: str=field(repr=False)
+    source_identities: tuple=field(repr=False)
+    read_id: str=field(repr=False)
+    expires_ns: int
+
+
+class SoftwareArtifactReadOwner(ABC):
+    @abstractmethod
+    def approved_artifacts(self): ...
+    @abstractmethod
+    def observe_artifacts(self): ...
+
+
+@dataclass(eq=False)
+class _HistoricalSoftware:
+    owner: SoftwareArtifactReadOwner
+    permit: SoftwareArtifactReadPermit
+    anchor: bytes=field(repr=False)
+
+    @property
+    def mid(self):return self.permit.original.claim.mission_id
+
+    @property
+    def action(self):return self.permit.action_id
+
+
+@dataclass(frozen=True,slots=True)
+class SoftwareTerminalProof:
+    status: str
+    execution: str
+    used: tuple
+    events: int
+    receipts: int
+    artifacts: int
+    captured_files: int
+    operational_authority: bool=False
+
+
+_HISTORICAL_SOFTWARE=weakref.WeakKeyDictionary()
+
+
+def _software_read_shape(binding,permit,project_id,conversation_id,mid):
+    # Compare exact requested pair before consulting any owner, store or root.
+    if (type(binding) is not hand._SoftwareBinding or type(permit) is not SoftwareArtifactReadPermit
+            or permit.binding is not binding or type(binding.goal) is not hand.goal.GoalBinding
+            or type(binding.goal.approval) is not hand.goal.GoalApproval or type(binding.approval) is not hand.Approval
+            or type(permit.original) is not hand.ReadPermit or permit.original.goal is not binding.goal
+            or type(permit.original.claim) is not mh.Claim or type(permit.association) is not mh.Association
+            or permit.pin is not binding.goal.approval.read.pin
+            or (project_id,conversation_id,mid)!=(binding.goal.approval.selection.project_id,binding.goal.approval.selection.conversation_id,binding.approval.mission_id)
+            or (permit.original.claim.approval_id,permit.original.claim.saved_revision,permit.original.claim.draft_sha256,permit.original.claim.owner_generation)!=(
+                binding.approval.approval_id,binding.goal.approval.selection.revision,binding.goal.approval.selection.draft_sha256,binding.goal.approval.generation)
+            or any(not mh.hexvalue(v,32) for v in (project_id,conversation_id,mid))
+            or (project_id,conversation_id,mid)!=(permit.original.claim.project_id,permit.original.claim.conversation_id,permit.original.claim.mission_id)
+            or permit.association.mission_id!=mid or type(permit.pin) is not host.FixturePin
+            or type(permit.terminal_pair) is not host.SnapshotPair or type(permit.source_identities) is not tuple
+            or any(not mh.hexvalue(v,64) for v in (permit.terminal_pair.ledger_sha256,permit.terminal_pair.metadata_sha256,
+                    permit.anchor_sha256,permit.execution_claim_sha256,permit.record_sha256))
+            or any(not mh.hexvalue(v,32) for v in (permit.execution_id,permit.action_id,permit.read_id))
+            or len({permit.execution_id,permit.action_id,permit.read_id,mid,permit.original.claim.approval_id})!=5
+            or type(permit.expires_ns) is not int or not time.monotonic_ns()<permit.expires_ns<=time.monotonic_ns()+300_000_000_000):_deny()
+
+
+def _software_read_approval(owner,binding,p,mid):
+    import hashlib
+    import software_delivery_fixture as recipe
+    c=p.original.claim
+    _software_read_shape(binding,p,c.project_id,c.conversation_id,mid)
+    if (not isinstance(owner,SoftwareArtifactReadOwner) or isinstance(owner,(Owner,RunOwner,hand.Owner,host.SoftwareBootstrapOwner))
+            or owner is binding.owner or owner is binding.goal.owner or owner.approved_artifacts() is not p):_deny()
+    observed=owner.observe_artifacts()
+    if (type(observed) is not SoftwareArtifactReadPermit or observed is p or observed!=p
+            or observed.binding is not binding or observed.original is not p.original or observed.pin is not p.pin
+            or owner.approved_artifacts() is not p):_deny()
+    pin=p.pin
+    if (pin.metadata_policy!=host.PROJECT_MISSION_SOFTWARE_DELIVERY_V1 or pin.mode!=2 or pin.metadata_stop_observed()
+            or getattr(pin,'_software_mid',None)!=mid or getattr(pin,'_software_run_claim_digest',None)!=p.execution_claim_sha256
+            or pin in _RUNS or pin in _SOFTWARE_PENDING or pin not in _RUN_SPENT or pin not in _SPENT
+            or p.read_id==pin._handoff_source):_deny()
+    store=hand._read_permit(binding,p.original,mid)
+    if (store._lease.integrity is not pin or c!=hand._claim(binding,binding.approval,store)
+            or recipe.source_identities()!=p.source_identities):_deny()
+    recipe.reviewed_files(recipe.PINS)
+    if recipe.source_identities()!=p.source_identities:_deny()
+    raw=host._anchor_bytes(store._lease.db)
+    if type(raw) is not bytes or hashlib.sha256(raw).hexdigest()!=p.anchor_sha256 or host._decode_anchor(raw)!=p.terminal_pair:_deny()
+    return store,raw
+
+
+def _historical_software_current(scope,mid=None):
+    if (type(scope) is not _HistoricalSoftware or _HISTORICAL_SOFTWARE.get(scope.permit.pin) is not scope
+            or mid is not None and mid!=scope.mid):_deny()
+    store,raw=_software_read_approval(scope.owner,scope.permit.binding,scope.permit,scope.mid)
+    if raw!=scope.anchor:_deny()
+    return store
+
+
+def _historical_software_root(scope,mid=None):
+    store=_historical_software_current(scope,mid);p=scope.permit
+    with hand._directory(store,p.original,scope.mid,create=False) as (folder,fd,_,info):
+        hand._file(folder,fd,info,p.original.claim,p.association,pin=p.pin)
+        _inventory(folder,(),{'mission.md','steps'})
+        _inventory(folder,('steps',),{p.action_id})
+        _inventory(folder,('steps',p.action_id),_SOFTWARE_CAPTURE_NAMES)
+    _historical_software_current(scope,mid)
+    return folder
+
+
+def _historical_software_state(scope,db):
+    import project_mission_software_schema as sw
+    import autonomous_engine as ae
+    from security_control import result_record_digest
+    st=_historical_software_current(scope);p=scope.permit;c=p.original.claim
+    if (type(db) is not host.HostConnection or st._conn is not db or db._fixture is not p.pin
+            or db._component!='read' or not db._checked or not db.in_transaction
+            or db._before!=p.terminal_pair or db._selected_run is not None or db._handoff_sql):_deny()
+    # SecurityControl's joined methods may temporarily use sqlite3.Row.
+    previous=db.row_factory
+    db.row_factory=None
+    try:
+        if db.execute('PRAGMA query_only').fetchone()!=(1,):_deny()
+        s=sw.state(db,p.pin)
+        if (sw.phase(s)!='closed' or s[1]!=(c.row(),) or s[4]!=(p.association.row(),)
+                or len(s[3])!=7 or len(s[6])!=1 or s[6][0][4]!=p.execution_claim_sha256
+                or s[6][0][1]==p.read_id or len(s[7])!=1 or s[7][0][0]!=p.execution_id):_deny()
+        hand._selected(st,p.binding.goal.approval.selection,c.root_identity,c.root_binding_sha256,current=True)
+        m=ae.load(db,scope.mid)
+        if (m['status']!='paused' or m['reason']!=sw.REASON or m['inflight'] is not None
+                or m['used']!={'steps':1,'tool':1,'cloud':0,'local':0} or m['uncertain']
+                or m['reviews'] or m['diagnostics'] or m['report'] is not None or len(m['evidence'])!=1):_deny()
+        record=m['evidence'][0]
+        if (record['id']!=p.action_id or record['execution_id']!=p.execution_id
+                or record['kind']!='software_publish_v1' or result_record_digest(record)!=p.record_sha256):_deny()
+        _historical_software_root(scope)
+        return m,record
+    finally:
+        db.row_factory=previous
+
+
+def _historical_software_scope(db,pin):
+    scope=_HISTORICAL_SOFTWARE.get(pin)
+    if type(scope) is not _HistoricalSoftware or scope.permit.pin is not pin:_deny()
+    _historical_software_state(scope,db)
+    return scope
+
+
+def _software_verified(owner,binding,p,project_id,conversation_id,mid,name):
+    scope=None
+    try:
+        if name is not None and (type(name) is not str or name not in SOFTWARE_ARTIFACT_NAMES):_deny()
+        _software_read_shape(binding,p,project_id,conversation_id,mid)
+        st,anchor=_software_read_approval(owner,binding,p,mid)
+        scope=_HistoricalSoftware(owner,p,anchor)
+        with _LOCK:
+            if p.pin in _HISTORICAL_SOFTWARE or p.pin in _RUNS:_deny()
+            _HISTORICAL_SOFTWARE[p.pin]=scope
+        from security_control import SecurityControl
+        import autonomous_engine as ae
+        import autonomous_tools as at
+        import software_delivery_fixture as recipe
+        import export_guard
+        with st._transaction():
+            db=st._conn;m,record=_historical_software_state(scope,db)
+            root=_historical_software_root(scope)
+            control=SecurityControl.in_transaction(db)
+            receipt=control.result_receipt(mid,p.execution_id,p.action_id,'evidence')
+            snapshots=at.verified_record(m,record,'evidence',root,control=control,_run=scope)
+            prefix='steps/'+p.action_id+'/'
+            entries=tuple(receipt['files'])
+            if (receipt['record_sha256']!=p.record_sha256 or receipt['terminal_state']!='succeeded'
+                    or set(snapshots)!={prefix+n for n in _SOFTWARE_CAPTURE_NAMES}
+                    or len(entries)!=6 or sum(len(raw) for raw in snapshots.values())!=15700
+                    or any(type(raw) is not bytes or not 0<len(raw)<=16384 for raw in snapshots.values())):_deny()
+            # This is comparison against the independently pinned literal
+            # expected observations, not a second run of the validator.
+            expected=recipe.verification(tuple((k,s,v) for k,_,s,v in recipe.vectors()))
+            if snapshots[prefix+'verification.json']!=expected:_deny()
+            for n,raw in recipe.reviewed_files(recipe.PINS):
+                if snapshots[prefix+n]!=raw:_deny()
+            pinned=(p.action_id,(receipt['folder_dev'],receipt['folder_ino']),entries,snapshots)
+            raw=None
+            if name is not None:
+                raw=ae._download_records(m,prefix+name,root,control=control,_run=scope)
+                if type(raw) is not bytes or raw!=snapshots[prefix+name]:_deny()
+            def recheck():
+                current=_historical_software_root(scope)
+                _check_pinned(current,pinned)
+                _historical_software_current(scope)
+            recheck()
+        # Success of the protected read exit is mandatory. Recheck all six
+        # files and exact owner/anchor across export, then a fresh anchored
+        # read of the same closed state, not a second execution or repair.
+        recheck()
+        if raw is not None and export_guard.checked_bytes(raw)!=raw:_deny()
+        recheck()
+        with st._transaction():
+            m2,r2=_historical_software_state(scope,st._conn)
+            if m2!=m or r2!=record:_deny()
+            recheck()
+        recheck()
+        proof=SoftwareTerminalProof('ARTIFACTS_VERIFIED_CLI_HOLD','PAUSED_NO_FURTHER_DISPATCH',
+                                    (1,1,0,0),7,1,4,6)
+        return proof,raw
+    except Exception:
+        return None
+    finally:
+        if scope is not None:
+            with _LOCK:
+                if _HISTORICAL_SOFTWARE.get(p.pin) is scope:del _HISTORICAL_SOFTWARE[p.pin]
+
+
+def software_terminal(owner,binding,permit,project_id,conversation_id,mid):
+    result=_software_verified(owner,binding,permit,project_id,conversation_id,mid,None)
+    return result[0] if result is not None else None
+
+
+def software_download(owner,binding,permit,project_id,conversation_id,mid,name):
+    if type(name) is not str or name not in SOFTWARE_ARTIFACT_NAMES:return None
+    result=_software_verified(owner,binding,permit,project_id,conversation_id,mid,name)
+    return result[1] if result is not None else None

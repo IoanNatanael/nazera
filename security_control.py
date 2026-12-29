@@ -1792,10 +1792,15 @@ class SecurityControl:
     def result_receipt(self, mission_id, execution_id, action_id, role):
         """Read only a canonical, terminal receipt from the original anchored ledger."""
         with self._tx(_software_op='result_receipt') as db:
+            historical=None
             from security_state import _software_db_pin,_software_runtime_scope
             if _software_db_pin(db) is not None:
                 run=_software_runtime_scope(db,'result_receipt')
                 if mission_id!=run.mid or action_id!=run.action or role!='evidence':raise SecurityDenied('software_scope_denied')
+                from project_mission_execution import _HistoricalSoftware
+                if type(run) is _HistoricalSoftware:
+                    historical=run.permit
+                    if execution_id!=historical.execution_id:raise SecurityDenied('software_scope_denied')
             if self._connection is not None:
                 self._result_host_transaction(db)
             elif not self.anchored:
@@ -1809,6 +1814,8 @@ class SecurityControl:
             try:
                 receipt=json.loads(row["result_binding"])
                 _validate_result_receipt(receipt)
+                if historical is not None and (receipt['record_sha256']!=historical.record_sha256 or receipt['terminal_state']!='succeeded'):
+                    raise ValueError('software historical receipt mismatch')
                 if (row["result_binding"]!=_json(receipt) or row["mission"]!=mission_id
                         or receipt["mission_id"]!=mission_id or receipt["execution_id"]!=execution_id
                         or receipt["action_id"]!=action_id or receipt["role"]!=role

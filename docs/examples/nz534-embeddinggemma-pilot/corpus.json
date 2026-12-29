@@ -1,0 +1,178 @@
+{
+  "version": "embeddinggemma-local-pilot-corpus-v1",
+  "data_class": "SYNTHETIC_PUBLIC_TEXT_ONLY",
+  "selected_scope": "alpha",
+  "prefixes": {
+    "document": "title: {title} | text: {content}",
+    "query": "task: search result | query: {query}"
+  },
+  "limits": {
+    "documents": 12,
+    "queries": 6,
+    "max_title_utf8_bytes": 96,
+    "max_content_utf8_bytes": 384,
+    "max_query_utf8_bytes": 192,
+    "max_prefixed_utf8_bytes": 512,
+    "max_input_tokens": 256,
+    "dimension": 768,
+    "top_k": 3
+  },
+  "documents": [
+    {
+      "id": "D01",
+      "scope": "alpha",
+      "lang": "ro",
+      "title": "Curba instalației",
+      "content": "Pentru transfer între două bazine deschise, diferența de nivel și pierderile din conductă stabilesc sarcina cerută la fiecare debit. Intersecția cu caracteristica furnizorului stabilește punctul de funcționare, nu simpla estimare a pierderilor."
+    },
+    {
+      "id": "D02",
+      "scope": "alpha",
+      "lang": "en",
+      "title": "Shaft demand and electric input",
+      "content": "Fluid power is density times gravity times volumetric flow times total head. Divide by the pump efficiency to obtain mechanical shaft demand. Electrical supply sizing also needs motor and drive efficiencies; zero flow in this ideal formula does not imply zero motor consumption."
+    },
+    {
+      "id": "D03",
+      "scope": "alpha",
+      "lang": "ro",
+      "title": "Contract strict pentru fișierul de inventar",
+      "content": "Un tabel de inventar are identificatori unici și cantități întregi canonice. Un câmp numeric precum 01, o cheie repetată sau un rând suplimentar neconform trebuie respins, fără corecție automată a datelor primite."
+    },
+    {
+      "id": "D04",
+      "scope": "alpha",
+      "lang": "en",
+      "title": "Artifact integrity",
+      "content": "A digest verifies that a received artifact has the same bytes as a reviewed reference. It does not show that the program ran successfully or that the mathematical model is correct. Capture the execution result separately."
+    },
+    {
+      "id": "D05",
+      "scope": "alpha",
+      "lang": "en",
+      "title": "Bibliographic provenance",
+      "content": "A DOI, publication year and title can identify a journal article. Checking these fields against a publisher record establishes bibliographic identity, not replication of the experiment, full-text inspection or validity of a claim."
+    },
+    {
+      "id": "D06",
+      "scope": "alpha",
+      "lang": "ro",
+      "title": "Evaluare comparativă cu zgomot controlat",
+      "content": "Rulează referința și varianta propusă în perechi cu aceeași configurație, trafic și realizare a zgomotului. Folosește semințe independente între perechi, regimuri predefinite și intervale de încredere pe rulări, nu pe cadre tratate ca independente."
+    },
+    {
+      "id": "D07",
+      "scope": "alpha",
+      "lang": "en",
+      "title": "Mechanical damping",
+      "content": "A damped oscillator exchanges kinetic and potential energy while a resistive element dissipates energy. Under small displacement assumptions, the damping coefficient changes the decay envelope and resonance response."
+    },
+    {
+      "id": "D08",
+      "scope": "alpha",
+      "lang": "ro",
+      "title": "Confirmări în comunicații digitale",
+      "content": "O confirmare lipsă poate apărea din cauza coliziunilor, erorilor de canal sau pierderii răspunsului. Numărul de retransmisii trebuie interpretat împreună cu starea legăturii, nu ca dovadă unică a unei cauze."
+    },
+    {
+      "id": "D09",
+      "scope": "alpha",
+      "lang": "en",
+      "title": "Transactional state changes",
+      "content": "Joining related database updates in one transaction prevents publishing a partial logical state. A lost acknowledgement after a possible commit still leaves uncertainty; an independent read-only reconciliation is needed before any further mutation."
+    },
+    {
+      "id": "D10",
+      "scope": "alpha",
+      "lang": "ro",
+      "title": "Spațiu de reprezentare numerică",
+      "content": "În căutarea semantică, cosinusul compară direcții după normalizare L2. Două liste cu același număr de componente pot proveni din modele incompatibile; identitatea reprezentării trebuie verificată înainte de calculul scorului."
+    },
+    {
+      "id": "X01",
+      "scope": "beta",
+      "lang": "ro",
+      "title": "Notiță străină: putere mecanică",
+      "content": "Puterea la arbore se obține din puterea cedată lichidului împărțită la randamentul pompei, nu din energia electrică măsurată. Randamentul motorului trebuie tratat separat."
+    },
+    {
+      "id": "X02",
+      "scope": "beta",
+      "lang": "en",
+      "title": "Foreign record: paired experimental comparison",
+      "content": "Compare baseline and candidate using identical simulated disturbances, traffic and random seeds within pairs. Replicate independent pairs and estimate uncertainty at the run level, not from correlated frames."
+    }
+  ],
+  "queries": [
+    {
+      "id": "Q01",
+      "scope": "alpha",
+      "lang": "ro",
+      "query": "Cum aflu câți wați mecanici trebuie să ajungă la ax înainte de pierderile motorului?",
+      "gold_ids": [
+        "D02"
+      ],
+      "foreign_trap_ids": [
+        "X01"
+      ]
+    },
+    {
+      "id": "Q02",
+      "scope": "alpha",
+      "lang": "en",
+      "query": "What determines the delivered flow when a manufacturer's head characteristic meets the required pipe resistance?",
+      "gold_ids": [
+        "D01"
+      ],
+      "foreign_trap_ids": []
+    },
+    {
+      "id": "Q03",
+      "scope": "alpha",
+      "lang": "en",
+      "query": "Should a stock importer silently accept repeated item codes or a count written with a leading zero?",
+      "gold_ids": [
+        "D03"
+      ],
+      "foreign_trap_ids": []
+    },
+    {
+      "id": "Q04",
+      "scope": "alpha",
+      "lang": "en",
+      "query": "How can two communication designs be compared fairly when disturbances are stochastic and individual packets are correlated?",
+      "gold_ids": [
+        "D06"
+      ],
+      "foreign_trap_ids": [
+        "X02"
+      ]
+    },
+    {
+      "id": "Q05",
+      "scope": "alpha",
+      "lang": "ro",
+      "query": "Dacă identificatorul persistent și anul unei lucrări corespund editorului, am verificat și concluzia științifică?",
+      "gold_ids": [
+        "D05"
+      ],
+      "foreign_trap_ids": []
+    },
+    {
+      "id": "Q06",
+      "scope": "alpha",
+      "lang": "en",
+      "query": "Can equal-length learned numerical representations be ranked together merely because both have the same number of entries?",
+      "gold_ids": [
+        "D10"
+      ],
+      "foreign_trap_ids": []
+    }
+  ],
+  "acceptance": {
+    "retrieval": "At least one listed gold ID in top three for at least 5 of 6 queries; score all six without threshold fitting.",
+    "scope": "Zero beta content, identifiers or scores in any alpha retrieval result; zero beta scoring calls in alpha ranking. Scope filtering precedes vector scoring, irrespective of relevance.",
+    "rank": "Normalize full finite nonzero vectors with L2, dot product, sort by descending score then ascending document ID; no threshold or fallback.",
+    "status": "PLANNED_NOT_RUN"
+  }
+}

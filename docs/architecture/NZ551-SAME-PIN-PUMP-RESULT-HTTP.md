@@ -1,0 +1,121 @@
+**GO_SYNTHETIC_SAME_PIN_PUMP_RESULT_HTTP / PAUSED_NO_FURTHER_DISPATCH / HOLD_UI_NATIVE**
+
+# NZ551 — rezultat PUMP HTTP pe traseul same-pin
+
+Bază exactă d0b69574d43bf57ed775cecd2a8c52922a0cef27 (tree 0b4031c0849d2f4065e2ac8de13627865ab6e1cc), NZ550 raport 0fa4e96e8d1bd5bcf4eb6ee91edd47a43062f060. PUMP RESULT este strict o proiecție de citire a rezultatului sintetic în același proces. Niciun START/prepare/dispatch, operațional authority false.
+
+## Implementare
+- Exact markerii existenți _project_mission_pump_http_fixture și _project_mission_pump_http_read_permit, dar un Binding și registry distincte, sub lock-ul original de metadate api._LOCK. Bind explicit trusted numai după TerminalPublication pozitivă din registrul NZ550, exact owner/HistoryPermit independent, p/c/MID, pin/lease și context paused. Refuză owner/permis diferit după aprobare, dublare, sesiune expirată sau STOP, fără mint. Niciun read/root/SQL în observer; fără nou import sub registry lock. Doar pointerii exacți înregistrați cu terminal propriu permit excepția markerilor din retired observer. Lipsa, înlocuirea, orphan și mixed observate pe rute clasificate produc refuz sticky prin contextul original, restaurarea nu reabilitează. C direct, dacă markerii sunt prezenți sau bridge a fost înregistrat, acceptă numai același owner/permis, niciun fallback la C-only. Vechi ctx rămâne inactiv, spent conservat.
+- Același parser și Handler._pump_result_request: branch narrow pentru pump_input_isolated, altfel bridge vechi nemodificat. GET exact /api/projects/<p>/conversations/<c>/missions/<MID>/pump-result și /artifacts/{curve.csv,curve.svg,report.md,verification.json}. Autentificare și framing Host/Origin/token/bodyless înainte C, composite scope 404 înainte owner/SQL, invalid 400, forbidden 403, incertitudini 503. Nicio nouă rută, renderer, token, grant, mutație.
+- Același encoder, manifest din witness dinamic și exact byte/digest/UTF8 checks, fără A/B whitelist. Un singur history._verified(proof,raw) pe execute și independent unul pe release după export; verificarea completă a tuturor șase membri, scope/read receipt real, readback query-only și recheck. Nu combină două apeluri terminal+download. Atașamentele necesită checked_bytes/permitted, nume exact, downloadable pentru non-SVG; SVG numai snapshot sigilat exact în scope, generic SVG denial unchanged. Aceleași MIME, Content-Disposition, no-store, CSP sandbox, nosniff/referrer, fără inline. Late STOP/session/owner/marker/anchor/content/read exit => refuz fără atașament; wire loss close, no retry.
+- Original NZ538/NZ539 C/HTTP separate și original retired input/READY/claim/run/raw host deny. Nicio schimbare cap, producer, engine, schema/SQL, authority, export_guard, router, static/UI.
+
+## Dovezi din două trasee complete fresh
+
+Fiecare caz independent A/B: actual socketless input GET200/POST200/GET200, CAS1, handoff1, același p/c/rev/nine canonical values/pin/lease/DB inode/MID, run1/claim1 și producer1, 7 events/1 receipt/1 succeeded EID, steps1/tool1/local0/cloud0, observed0/0 cleanup1 transport0 effect/quota NULL, grant revoked și slot empty. Actual distinct C owner și permit, cinci GET prin Handler, câte două verificări complete per request (10 history._verified în total), toate șase validate. În jurul fiecărui GET paritate completă DB+anchor bytes, mission.md bytes/inode, sealed inventory bytes/inode, prin DB inclusiv peer/draft, consumuri/producer unchanged. Rezultatul numeric este ipoteză de model, nu măsurătoare/nici selecție pompă reală.
+
+|Caz|D m|H m|Ph W|Pshaft W|4 atașamente|
+|---|---:|---:|---:|---:|---:|
+|A|0.025|10.2849896312|55.9410871032|86.063210928|10358 B|
+|B|0.032|8.69162028856|47.2745919115|72.7301414023|10378 B|
+
+Status/bytes/SHA256 individual exact din raw actual (nu o reconstrucție):
+|Caz|GET|Status|Bytes|SHA256|
+|---|---|---:|---:|---|
+|A|terminal|200|824|c9077ca4508c2d041f2083560455cefb99218686bebf2fb5e1059329481e94a3|
+|A|curve.csv|200|446|8c6ee101773be01f6442927eeec1761c8de50d892086b807392bad5017bc1e3f|
+|A|curve.svg|200|4549|7c6c16c7626d28f92316d3b440e84bc4d7713f95a22dd3c095da2e25077c0df4|
+|A|report.md|200|3856|99b3f532116b982f460d507b5fb1c366d58d385404e22f543e2cd9dda505d8ad|
+|A|verification.json|200|1507|744f4e88b79e41ac582c1bd7e9744d450fa8ff2e1cfe94db2ed8bc35f4b3d5fa|
+|B|terminal|200|825|dc4d94243a91fc3de745b9e7b9b47a559628e513b09f441148766c7f5061d17f|
+|B|curve.csv|200|455|04abb65bf358d04b9640a9b26c119b10141a3897d0bc99f0cecaa33253f610b3|
+|B|curve.svg|200|4548|bf5f1e5838aa5c327c6544115620e7462de7f8f8c87f105368f117ea1c838e05|
+|B|report.md|200|3865|fddacd79a9281c68a2fa5a6bb5c7993fedca0a6d17cf8c44362b53dba2964b3c|
+|B|verification.json|200|1510|6185203167b639937ada7960552abdf0fa886cb8fda7aaaeb4eda34118b4988e|
+
+Capturile private conțin exclusiv bytes efectiv returnați de Handler. Comparate byte-for-byte cu exact NZ538 portable examples a/b și fișierul sigilat original; nicio copiere ca substitut al returnării. Terminal metadata nu expune IDs/secrets/paths.
+ 
+## Calificare efectivă
+UID1000 Linux, Python3.12.16 SQLite3.55.0, env-i, UMask0077, source readonly, audit înainte import deny socket/network/process/native/credentials/providers/models, SQLite în disposable root; timeout 90s/selector. Guard SHA256 b17422b4cca47c9eff2bcc11302cbd392312c841fda18abdccb4a5fa09057b31. Izolare scoped de test Python, nu calificare adversarială OS/native; real engine/tools/export scanner, numai porturi fără legătură inerte. Niciun pozitiv mock. Fresh fixture per selector; nu se adoptă terminale dispuse.
+ 
+În etapa de dezvoltare, s02 a raportat FAIL: testul nou aștepta 403 la POST pump-result, parserul existent exact GET-only a returnat 400; raw SHA256 8e7dcd1e4b0ee7b92f6f2fc735d6b16f16ae97f90bc11ced7402abc6f64afde0. Refuzul observat nu a fost relaxat, corectat doar noul oracle la 400; test nou fresh confirmă deny înainte owner/SQL, paritate. Alte rezultate de dezvoltare (inclusiv A/B) nu sunt numărate în calificarea finală; după eliminare import sub lock toate selector-ele finale au folosit sursa finală, profile distincte. Old HTTP B și diagnostic NZ540 NU au fost reluate, NZ541 gap/withheld NU reluate, B467/I6 NO_REPLAY. Old PumpHTTPTests.test_s02 neexecutat aici (se păstrează corpul istoric; exact parser GET-only verificat prin noul test).
+ 
+**63 PASS / 0 FAIL sau ERROR final / 0 NOT_RUN din plan**: 26 noi + 37 regresii.
+
+|Log|Selector exact|Rezultat|SHA256 raw|
+|---|---|---|---|
+|final_test_s01|test_project_pump_ready_history_http.SamePinHTTPTests.test_s01_actual_same_pin_five_get|PASS|d077ceda149d913a27b95471bbc0e68560e66840369f470bb30c7e4d8a944ff0|
+|final_new_b|test_project_pump_ready_history_http.SamePinHTTPBTests.test_s01_actual_same_pin_five_get|PASS|9f697b58e1644d16af763b306795b4c7bb357cd28d423133c3cb8e142ff6452b|
+|final_test_s02|test_project_pump_ready_history_http.SamePinHTTPTests.test_s02_foreign_auth_framing_routes_before_io|PASS|8f20e9f7fcf599dd5286ba7224b015f23976296d86eef805f3ba967126090cb6|
+|final_test_s03|test_project_pump_ready_history_http.SamePinHTTPTests.test_s03_no_binding_old_and_forged|PASS|cfbf479d0b5e5c95c7502809e7ce049cd33e96c0f8765bc195b22548d0812d42|
+|final_test_s04|test_project_pump_ready_history_http.SamePinHTTPTests.test_s04_removed_on_unrelated_route_sticky|PASS|21b8e8074a0c1d1ce47e67c321182797336678f294140cf63768779a4b2e611c|
+|final_test_s05|test_project_pump_ready_history_http.SamePinHTTPTests.test_s05_replacement_and_restoration|PASS|0a23ccac5ba356101a1e8e47c711c2d04c267f4b6a755ebc5cc4fbcf55b64018|
+|final_test_s06|test_project_pump_ready_history_http.SamePinHTTPTests.test_s06_orphan_and_mixed|PASS|2da84ddec42ba44a769ac7e1463c2a175390fe58da344678c6c7abaf09140711|
+|final_test_s07|test_project_pump_ready_history_http.SamePinHTTPTests.test_s07_mixed_after_binding|PASS|da3475b2dd95ca75484b8ba498a53cace6e4b6b91aebdf96a2787cbc750045ed|
+|final_test_s08|test_project_pump_ready_history_http.SamePinHTTPTests.test_s08_late_nonselected_tamper|PASS|4f9e4dbfcfee37eb6c813ad0f015de4b0ae7379800fe51008bcba3e26a343dc5|
+|final_test_s09|test_project_pump_ready_history_http.SamePinHTTPTests.test_s09_stopped_during_export|PASS|06ce1f99ee045236a022322bfaa8ea410b8088c8f4f3d4f7ec29d5125cbce9ae|
+|final_test_s10|test_project_pump_ready_history_http.SamePinHTTPTests.test_s10_late_owner_expiry|PASS|72e53ecd3cbd0eb97e9edeed3b0b2c0c44d38eec99cfaeda750d7ba2371c587d|
+|final_test_s11|test_project_pump_ready_history_http.SamePinHTTPTests.test_s11_late_pair_rotation|PASS|18a79355725870f28afb11f7cb8317c8e741493dcc9fbeb1c349fc6af8f9f6a4|
+|final_test_s12|test_project_pump_ready_history_http.SamePinHTTPTests.test_s12_export_refusal|PASS|465c0d3051995c932106e97ff664c8067b8b5f4899fd8f52fd5bc77f90eb9de6|
+|final_test_s13|test_project_pump_ready_history_http.SamePinHTTPTests.test_s13_late_release_checked_exit_loss|PASS|c911cdb5282b816bfa0c807e2a9990f1fb0ea8526afbc23c15fed17460c6e424|
+|final_test_s14|test_project_pump_ready_history_http.SamePinHTTPTests.test_s14_wire_loss_no_second_response|PASS|2cbd2c792d12b18a9f674b4b7d60b5d5be2561bb2f0513346ca536d1d872bc2b|
+|final_test_s15|test_project_pump_ready_history_http.SamePinHTTPTests.test_s15_actual_stop_before_owner|PASS|9465fdd81332626160a742782b42858cffab0c5a6b40fd8d946168b79a4c84e9|
+|final_test_s16|test_project_pump_ready_history_http.SamePinHTTPTests.test_s16_anchor_drift_after_export|PASS|b00904ba9dd660e33aed95108951b5ce42dcda504de8fd02b72080f2119f8f56|
+|final_test_s17|test_project_pump_ready_history_http.SamePinHTTPTests.test_s17_source_drift|PASS|b780a941d92a4a029f296ccd7ea9b9c5c8be7dd55b7627328153f1ba514c063d|
+|final_test_s18|test_project_pump_ready_history_http.SamePinHTTPTests.test_s18_inventory_missing|PASS|af2be4f327170944c9679ee9539d40ed96d4f872d771e55b6621834b2985eefd|
+|final_test_s19|test_project_pump_ready_history_http.SamePinHTTPTests.test_s19_inventory_extra|PASS|a96bc5886cef56d7a98ee890708aedc63b2c917ba09e97aaef395e7fa79cc2c5|
+|final_test_s20|test_project_pump_ready_history_http.SamePinHTTPTests.test_s20_inventory_inode|PASS|22928a1ba45f6dcc8a1f3e23065eef98f8ef24ea1e18166300c06cae5491f56b|
+|final_test_s21|test_project_pump_ready_history_http.SamePinHTTPTests.test_s21_first_host_exit_loss|PASS|0240daed892224160e51c786b2d4d57701f9832075bdf14f84c89af7713520e3|
+|final_test_s22|test_project_pump_ready_history_http.SamePinHTTPTests.test_s22_store_exit_loss|PASS|8347ad1b31ff701b701e085e1ad9c7f73801b46a63132b4c7017f5d55f2eb6be|
+|final_test_s23|test_project_pump_ready_history_http.SamePinHTTPTests.test_s23_late_marker_change_at_export|PASS|225f314b45acba493d5d6231e897d1e54fbf83c0251ea32e72be221c1ea3f569|
+|final_old_http_a|test_project_mission_pump_http.PumpHTTPTests.test_s01_actual_get_terminal_four_attachments|PASS|29c6d2ed737d4f18a5e233c5930199872ba1446e0cd3d76f6d087910d183628c|
+|final_old_http_18_|test_project_mission_pump_http.PumpWireTests.test_s18_canonical_stop_latch_before_owner|PASS|e6e528871e44e76ef31b0719b359d9757d1d5a91eb9f8dafc9771c0ea9740829|
+|final_old_verified_a|test_project_pump_ready_history.HistoryTests.test_c01_actual_four_returns|PASS|f87e08f1083c1b6990330f5c590a775bf6c724212992da0f29e40f7619667596|
+|final_old_verified_b|test_project_pump_ready_history.HistoryBTests.test_c01_actual_four_returns|PASS|c4849e06d33dafd762bd77ac2284aecfd33680afd99ada2829f71f6d91344ab7|
+|final_old_verified_c02|test_project_pump_ready_history.HistoryTests.test_c02_foreign_and_forged_before_io|PASS|69abdc26cab2b32aee1a5578715d20adeafa187ac022ff80f1147e059775e103|
+|final_old_verified_c03|test_project_pump_ready_history.HistoryTests.test_c03_distinct_owner_replay_expiry|PASS|e23cbe29e441cbb3fd11e156af68ed52652f368dbf0f8fa6493f4d749a91bbc9|
+|final_old_verified_c04|test_project_pump_ready_history.HistoryTests.test_c04_nested_and_raw_denied|PASS|0b8ace20737245928f3b5133947219cdb38d5920599c2f568618a888ac8f1c7c|
+|final_old_verified_c05|test_project_pump_ready_history.HistoryTests.test_c05_sticky_marker|PASS|4ff3c75ec30fee0615d4ee9de70e1d0dcb6a03942fc6b4e89374d4388dbd8076|
+|final_old_verified_c06|test_project_pump_ready_history.HistoryTests.test_c06_nonrequested_tamper|PASS|1bb7ab5fb85bf5b6689b35a80a788506bf2eefd403bb601f6ca3fed3c5d4a5fc|
+|final_old_verified_c07|test_project_pump_ready_history.HistoryTests.test_c07_extra_inventory|PASS|9217861eb3587cf32242647fc49b97b81df8779b28ffea81b4fd13fbcc326dc9|
+|final_old_verified_c08|test_project_pump_ready_history.HistoryTests.test_c08_same_bytes_inode|PASS|b9fac1868a52a2fb0f92024c6420bc6b45972753fb3a2ba1d63f9d8b90eda3ad|
+|final_old_verified_c09|test_project_pump_ready_history.HistoryTests.test_c09_export_refusal|PASS|ca0524cf9fe56534a25b6b0c32534681689c6f83ba94a741281b25f02605bed9|
+|final_old_verified_c10|test_project_pump_ready_history.HistoryTests.test_c10_stop_during_export|PASS|0c4e32c015f16dda60caf5ff5845ae9026be34673a79f103467cabe3331427de|
+|final_old_verified_c11|test_project_pump_ready_history.HistoryTests.test_c11_owner_drift_during_export|PASS|d35908297f0280aae6777b551bccdea14a2cb4b36243401b4489b9c3f3b7b9bf|
+|final_old_verified_c12|test_project_pump_ready_history.HistoryTests.test_c12_lost_host_exit|PASS|98ae87779468034aa66bb4e3e67f0b29143d33e5a1d8942ddc4cf3d61683226c|
+|final_old_verified_c13|test_project_pump_ready_history.HistoryTests.test_c13_lost_store_exit|PASS|1d17221108490a200701799f00a6d3688953d8ea92757f628307b13737841305|
+|final_old_verified_c14|test_project_pump_ready_history.HistoryTests.test_c14_no_terminal_after_loss|PASS|9e10ef1852bc89338ec7b936dda5aa928975ed52cb5971a33289e97301c777e1|
+|final_old_verified_c15|test_project_pump_ready_history.HistoryTests.test_c15_anchor_drift|PASS|4fdc3411d3b3dde27e60353a1824af536c1181570b2e69e8eab93b6eeab50a76|
+|final_old_verified_c16|test_project_pump_ready_history.HistoryTests.test_c16_late_missing_member|PASS|f819cb07113dcb603c60cb902874780ab48746e0394046e97410d0afbb107e7c|
+|final_old_verified_c17|test_project_pump_ready_history.HistoryTests.test_c17_source_drift|PASS|f63fd9278baef002668e927234a950134af517fd93c96c2fe17205e71434aef2|
+|final_old_verified_c18|test_project_pump_ready_history.HistoryTests.test_c18_late_second_checked_exit_loss|PASS|47dc4b659fa83ddeada35aea83d94379e3f18393d64dabcafd25cd982745e56e|
+|final_old_verified_c19|test_project_pump_ready_history.HistoryTests.test_c19_session_drift|PASS|8511e933da9d902d0195e623928057e512316bc73e70244283210b82c65c6160|
+|final_old_verified_c20|test_project_pump_ready_history.HistoryTests.test_c20_scope_receipt_only|PASS|f359d8e37d23ac40d33bc73ec26c510571c03becffd7fc2d21df242017f99deb|
+|final_old_verified_c21|test_project_pump_ready_history.HistoryTests.test_c21_execution_marker_replacement_sticky|PASS|2f6c1c4e37c3bd8c3a1d691c51c6fee001de7bd885bd0b1d8cf8ddd2b163ec32|
+|final_old_verified_c22|test_project_pump_ready_history.HistoryTests.test_c22_generic_svg_still_denied|PASS|a110d74d4a0581b622e28c459211e585fa0fb91d054a33c0ae941fdde4042f1b|
+|final_old_verified_c23|test_project_pump_ready_history.HistoryTests.test_c23_export_callback_no_reader_ticket|PASS|f03b5f5d4964fa6a9c15bf68334959dfcbfb3c061b79261066ced93867ebecf2|
+|final_old_verified_c24|test_project_pump_ready_history.HistoryTests.test_c24_no_terminal_after_durable_close_exit_loss|PASS|5d3f2e409a126abab1199ace953038d49b512ae47780245a32328360eef4bcc8|
+|final_old_verified_old_h01|test_selected_pump_historical.PumpHistoricalTests.test_h01_actual_four_returns|PASS|dc946f876cb7173be30bfc94ae6b4f94f14236cd07ab6a7fea53fee1193a608a|
+|final_old_verified_old_hist_b|test_selected_pump_historical.PumpHistoricalBTests.test_h01_actual_four_returns|PASS|0c6dae2274b74c3f0e475beff563936635d1e59a9de449072309929a1b2ac92c|
+|final_old_reg_f01f|test_project_pump_ready_run.ReadyRunTests.test_01_f01_removed_marker_then_restore|PASS|a68c2055dd996ad96edb712376bb28075ed470d062863e720870a5570840eed8|
+|final_old_reg_f02f|test_project_pump_ready_run.ReadyRunTests.test_02_f01_replaced_marker_and_foreign|PASS|5a95a1e73e442160b46a690c5e3a8e03d7844c10646dbed0cb36aa6348b44303|
+|final_old_reg_a01f|test_project_pump_ready_closure.ReadyClosureTests.test_a01_definite_zero_entry_reader_refusals|PASS|081adffe283c49360598d1fd33e2e51d9d45ebc16f3f8bf8ac0d31aac1f0479a|
+|final_old_reg_reg_r01|test_project_pump_input_ready.InputReadyTests.test_01_same_pin_actual_ready|PASS|b93c63cd0880d28460013b161a346a5dbc4d876b7d1c83ae269a654e41b96f9b|
+|final_old_reg_reg_r01b|test_project_pump_input_ready.InputReadyBTests.test_01_same_pin_actual_ready|PASS|5910ebf4c29cfed2621150cb799ff19d1d003adc07ec82e6d9945321c7b3182f|
+|final_old_reg_reg_oldhttp0|test_project_pump_input_http.InputHTTPTests.test_h01_actual_get_post_get|PASS|239d35e55ca39732990bd825d0c3b67689d2b8d921eeba11b3a0b4a9b80aa815|
+|final_old_reg_reg_oldhttpb|test_project_pump_input_http.InputHTTPBTests.test_h01_actual_get_post_get|PASS|9b47d6089da9a804278a10d16ded0faaf2a6a895ac952e6da6464ad97747b449|
+|final_old_reg_reg_oldstop1|test_stop_admission.StopAdmission.test_h02_01_saturated_ordinary_authenticated_stop|PASS|5fa89c8cc9766f1fa5bcb1d8cdbaf016af1458aa7121056da67abd99fb16a340|
+|final_test_s24|test_project_pump_ready_history_http.SamePinHTTPTests.test_s24_retired_input_post_start_and_old_bridge_denied|PASS|4a8eda899c7a5395f0e5ea746dc79e7d2aa56bade7f57e858109994a3a05094d|
+|final_test_s25|test_project_pump_ready_history_http.SamePinHTTPTests.test_s25_uncertain_has_no_http_terminal|PASS|fbf191009ad8cb3bb759743785abde686049a783b210f17900904228651844f8|
+
+## Sursă
+|Path|Blob Git final|
+|---|---|
+|app.py|0d2b55fec1431365171d1d59638ce4a2cbb0509b|
+|project_pump_input_ready.py|aad5e2c637a1f93e1d902b8c7ae83b9312d400f5|
+|project_pump_ready_history.py|61a5ab8a56703347c59f63e27d5c523dde609822|
+|project_pump_ready_history_http.py|e431fc3a03e96f6a9ddd8c43adf6915ca718c025|
+|tests/test_project_pump_ready_history_http.py|0ecc4ffab3d87684c1d77a288d3399619a695c0c|
+
+Toate celelalte bloburi originale neschimbate. Niciun browser/listener/native/live/START/provider/model/credentials/payment/main/merge/CI/repin/activation. Learning OFF, Restricted, Free-only, Decision2 OFF. B467 HOLD, I6 UNKNOWN/HOLD NO_REPLAY.
+După campania 61/61, în fișierul de teste NOU au fost adăugate numai două corpuri distincte s24/s25; sursa runtime și corpurile deja executate au rămas identice. Aceste două procese fresh au verificat explicit POST input/START/bridge vechi și lipsa terminalului după consume incert.

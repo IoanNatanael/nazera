@@ -171,8 +171,14 @@ def _registered_locked(ctx):
     new=_PREFLIGHT.get(pin)
     published=new is not None and new.published
     server_exceptions=(hand._ATTR,'_project_mission_execution_fixture') if published else (hand._ATTR,)
+    # Do not import a new module (file I/O) under the registry lock.
+    result_attrs=('_project_mission_pump_http_fixture','_project_mission_pump_http_read_permit')
+    result_bridge=sys.modules.get('project_pump_ready_history_http')
+    result_good=(not any(hasattr(server,k) for k in result_attrs) if result_bridge is None
+                 else result_bridge.markers_locked(ctx))
+    if result_good:server_exceptions+=result_attrs
     pin_exceptions=('_pump_binding','_pump_mid','_pump_active','_pump_execution_binding','_pump_result_witness') if published else ('_pump_binding','_pump_mid','_pump_active')
-    good=((not published or markers_locked(ctx)) and (not hand.research_isolated(server) and api._BOUND.get(server) is not None and api._BOUND[server]() is s
+    good=(result_good and (not published or markers_locked(ctx)) and (not hand.research_isolated(server) and api._BOUND.get(server) is not None and api._BOUND[server]() is s
           and getattr(server,api.ATTR,None) is s and getattr(server,api.READ_ATTR,None) is s
           and getattr(server,http.ATTR,None) is b and getattr(server,http.READ_ATTR,None) is b.old
           and getattr(server,'_project_read_only_fixture',None) is a.read

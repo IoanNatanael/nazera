@@ -103,8 +103,10 @@ def _shape(owner,p,project,conversation,mid):
             or not isinstance(owner,HistoryOwner)):api._deny()
     t=p.terminal;x=t.envelope.proof;q=p.original;ctx=t.context;pin=ctx.pin
     if (project,conversation,mid)!=(x.claim.project_id,x.claim.conversation_id,x.claim.mission_id):api._deny()
+    from project_pump_ready_history_http import registered_locked
     with api._LOCK:
-        if _TERMINALS.get(pin) is not t or not ready._registered_locked(x.context):api._deny()
+        if (_TERMINALS.get(pin) is not t or not ready._registered_locked(x.context)
+                or not registered_locked(x.context,owner,p)):api._deny()
     lane._shape(ctx.owner,t.envelope,project,conversation,mid)
     execution._pump_read_shape_fields(x.binding,q,project,conversation,mid)
     h=x.permit;old=(ctx.owner,t.envelope.reader,t.envelope.binding.owner,h.bridge.slot.owner,h.bridge.reader,

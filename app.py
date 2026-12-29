@@ -1226,7 +1226,11 @@ class Handler(BaseHTTPRequestHandler):
         # Exact authenticated GET only, no consent or execution path.
         self.close_connection=True
         try:
-            from project_mission_pump_http import capture,execute,release,HOLD,INVALID,MIME,isolated,downloadable
+            from project_mission_handoff import pump_input_isolated
+            if pump_input_isolated(getattr(self,'server',None)):
+                from project_pump_ready_history_http import capture,execute,release,HOLD,INVALID,MIME,isolated,downloadable
+            else:
+                from project_mission_pump_http import capture,execute,release,HOLD,INVALID,MIME,isolated,downloadable
             try:self.guard()
             except (TypeError,ValueError):return self.respond(400,INVALID,handoff_wire=True)
             if not _valid_token(_header_token(self.headers)):return self.respond(403,HOLD,handoff_wire=True)
@@ -1276,8 +1280,6 @@ class Handler(BaseHTTPRequestHandler):
             from project_pump_input_http import is_route as pump_input_route
             if pump_input_route(route):return self._pump_input_request(route,write=False)
             if pump_route(route):
-                from project_mission_handoff import pump_input_isolated
-                if pump_input_isolated(server):return self.respond(403,{"error":"HOLD_DENIED"},handoff_wire=True)
                 return self._pump_result_request(route)
             if pump_scope or pump_isolated(server):
                 return self.respond(403,{"error":"HOLD_DENIED"},handoff_wire=True)

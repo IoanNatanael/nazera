@@ -216,8 +216,9 @@ def check_agent_idle():
 
 def _handoff_session(server):
     import project_mission_handoff as hand
+    from project_mission_software_http import isolated as software_isolated
     from project_mission_execution_http import isolated
-    if isolated(server):return True
+    if software_isolated(server) or isolated(server):return True
     # An independently injected receipt pointer without its handoff binding
     # is also an orphan. Classification is sticky and grants no permission.
     if hasattr(server,'_project_mission_handoff_read_permit'):
@@ -233,8 +234,9 @@ def _handoff_project_allowed(server):
     return project_allowed(server,_session_token)
 
 def render_index(server=None):
+    from project_mission_software_http import isolated as software_isolated
     from project_mission_execution_http import isolated
-    if isolated(server):raise RuntimeError('Private selected execution fixture')
+    if software_isolated(server) or isolated(server):raise RuntimeError('Private selected execution fixture')
     page = (e.ROOT / 'static/index.html').read_text(encoding='utf-8')
     if OFFLINE_DEMO:
         if page.count('<html ') != 1:raise RuntimeError('Offline UI unavailable')
@@ -1000,11 +1002,49 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection=True
             return
 
+    def _software_result_request(self,route):
+        # Exact authenticated GET only, no consent or execution path.
+        self.close_connection=True
+        try:
+            from project_mission_software_http import capture,execute,release,HOLD,INVALID,MIME,isolated
+            if (len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1
+                    or len(self.headers.get_all('Sec-Fetch-Site',[]))>1
+                    or self.headers.get_all('Content-Length',[]) not in ([],['0'])
+                    or any(self.headers.get_all(k,[]) for k in ('Content-Type','Transfer-Encoding','Content-Encoding','Expect'))):
+                return self.respond(400,INVALID,handoff_wire=True)
+            server=getattr(self,'server',None);token=_header_token(self.headers)
+            def current():
+                return (not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+                        and _valid_token(token) and _header_token(self.headers)==token
+                        and getattr(self,'server',None) is server
+                        and not hasattr(server,'_adaptive_budget_preview_fixture') and isolated(server))
+            if not current():return self.respond(403,HOLD,handoff_wire=True)
+            status,data,pinned=capture(route,server,token)
+            if pinned is None:return self.respond(status,data,handoff_wire=True)
+            status,data,proof=execute(pinned,current)
+            def fence():return release(pinned,data,proof,current)
+            if status==200 and pinned.artifact is not None:
+                name=pinned.artifact
+                try:allowed=export_guard.software_fixture_downloadable(pinned,name,data,current=current)
+                except Exception:allowed=False
+                if allowed is not True:return self.respond(403,HOLD,handoff_wire=True)
+                return self.respond(200,data,MIME[name],{'Content-Disposition':f'attachment; filename="{name}"'},
+                                    csp=DOWNLOAD_CSP,draft_fence=fence,handoff_wire=True)
+            return self.respond(status,data,draft_fence=fence,handoff_wire=True)
+        except Exception:
+            # Wire loss is not permission to send another response.
+            self.close_connection=True
+            return
+
     def do_GET(self):
         try:
+            server=getattr(self,'server',None)
+            from project_mission_software_http import isolated as software_isolated,is_route as software_route
+            software_scope=software_isolated(server)  # classification only, even before auth
             route=self.validated_route();self.guard();path=route.path;parts=list(route.parts)
             if route.private and not _valid_token(_header_token(self.headers)):return self.respond(403,{'error':'Token invalid'})
-            server=getattr(self,'server',None)
+            if software_route(route):return self._software_result_request(route)
+            if software_scope or software_isolated(server):return self.respond(403,{'error':'HOLD_DENIED'})
             from project_mission_execution_http import isolated,is_route
             if is_route(route,False):return self._selected_offline_request(route,write=False)
             if isolated(server):return self.respond(403,{'error':'HOLD_DENIED'})
@@ -1227,11 +1267,14 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(400,{'error':export_guard.diagnostic(x)[:500],'version':VERSION})
     def do_POST(self):
         try:
+            server=getattr(self,'server',None)
+            from project_mission_software_http import isolated as software_isolated
+            software_scope=software_isolated(server)
             route=self.validated_route();self.guard()
             if route.path==PAIR_PATH:return self.respond(400,{'error':'Pairing rejected'})
             if not _valid_token(_header_token(self.headers)): return self.respond(403,{'error':'Token invalid'})
             # Canonical pairing and STOP are handled before ordinary dispatch.
-            server=getattr(self,'server',None)
+            if software_scope or software_isolated(server):return self.respond(403,{'error':'HOLD_DENIED'})
             from project_mission_execution_http import isolated,is_route
             if is_route(route,True):return self._selected_offline_request(route,write=True)
             if isolated(server):return self.respond(403,{'error':'HOLD_DENIED'})

@@ -95,3 +95,20 @@ def downloadable(name,raw,extra=()):
     try:raw.decode('utf-8',errors='strict')
     except (UnicodeError,AttributeError):return False
     return permitted(raw,extra) and permitted(name.encode('utf-8'),extra)
+
+
+def software_fixture_downloadable(capture,name,raw,*,current):
+    """Two exact reviewed .py attachments in an explicitly bound fixture only.
+
+    The generic downloadable() policy remains unchanged; no path, caller
+    extension or arbitrary executable is accepted.
+    """
+    from project_mission_software_http import export_scope
+    extra=export_scope(capture,name,raw,current)
+    if extra is None:return False
+    try:
+        raw.decode('utf-8',errors='strict')
+        if name in ('validator.py','test_validator.py'):
+            return permitted(raw,extra=extra) and permitted(name.encode('utf-8'),extra=extra)
+        return name in ('README.md','verification.json') and downloadable(name,raw,extra=extra)
+    except (UnicodeError,AttributeError,TypeError,ValueError):return False

@@ -1128,6 +1128,45 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection=True
             return
 
+    def _pump_result_request(self,route):
+        # Exact authenticated GET only, no consent or execution path.
+        self.close_connection=True
+        try:
+            from project_mission_pump_http import capture,execute,release,HOLD,INVALID,MIME,isolated,downloadable
+            try:self.guard()
+            except (TypeError,ValueError):return self.respond(400,INVALID,handoff_wire=True)
+            if not _valid_token(_header_token(self.headers)):return self.respond(403,HOLD,handoff_wire=True)
+            if (len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1
+                    or len(self.headers.get_all('Sec-Fetch-Site',[]))>1
+                    or self.headers.get_all('Content-Length',[]) not in ([],['0'])
+                    or any(self.headers.get_all(k,[]) for k in ('Content-Type','Transfer-Encoding','Content-Encoding','Expect'))
+                    or len(list(self.headers.keys()))!=len({k.lower() for k in self.headers.keys()})
+                    or self.headers.get('Origin') not in (None,'http://'+self.headers['Host'])):
+                return self.respond(400,INVALID,handoff_wire=True)
+            server=getattr(self,'server',None);token=_header_token(self.headers)
+            def current():
+                return (not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+                        and _valid_token(token) and _header_token(self.headers)==token
+                        and getattr(self,'server',None) is server
+                        and not hasattr(server,'_adaptive_budget_preview_fixture') and isolated(server))
+            if not current():return self.respond(403,HOLD,handoff_wire=True)
+            status,data,pinned=capture(route,server,token)
+            if pinned is None:return self.respond(status,data,handoff_wire=True)
+            status,data,proof=execute(pinned,current)
+            def fence():return release(pinned,data,proof,current)
+            if status==200 and pinned.artifact is not None:
+                name=pinned.artifact
+                try:allowed=downloadable(pinned,name,data,current)
+                except Exception:allowed=False
+                if allowed is not True:return self.respond(403,HOLD,handoff_wire=True)
+                return self.respond(200,data,MIME[name],{'Content-Disposition':f'attachment; filename="{name}"'},
+                                    csp=DOWNLOAD_CSP,draft_fence=fence,handoff_wire=True)
+            return self.respond(status,data,draft_fence=fence,handoff_wire=True)
+        except Exception:
+            # Wire loss is not permission to send another response.
+            self.close_connection=True
+            return
+
     def do_GET(self):
         research_scope=False
         try:
@@ -1135,10 +1174,15 @@ class Handler(BaseHTTPRequestHandler):
             from project_mission_software_http import isolated as software_isolated,is_route as software_route
             from project_mission_handoff import research_isolated,pump_isolated
             from project_mission_research_http import is_route as research_route
-            if pump_isolated(server):return self.respond(403,{"error":"HOLD_DENIED"},handoff_wire=True)
-            research_scope=research_isolated(server)
+            from project_mission_pump_http import is_route as pump_route
+            pump_scope=pump_isolated(server)
+            research_scope=pump_scope or research_isolated(server)
             software_scope=software_isolated(server)  # classification only, even before auth
             route=self.validated_route()
+            if pump_route(route):
+                return self._pump_result_request(route)
+            if pump_scope or pump_isolated(server):
+                return self.respond(403,{"error":"HOLD_DENIED"},handoff_wire=True)
             if research_route(route):
                 # Dedicated handler validates exact framing and pairing before scope or I/O.
                 return self._research_result_request(route)

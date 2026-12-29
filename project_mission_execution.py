@@ -2695,6 +2695,10 @@ def _pump_read_approval(owner,binding,p,mid):
     import pump_delivery_fixture as recipe
     c=p.original.claim
     _pump_read_shape(binding,p,c.project_id,c.conversation_id,mid)
+    server=binding.goal.approval.server
+    if any(hasattr(server,k) for k in ('_project_mission_pump_http_fixture','_project_mission_pump_http_read_permit')):
+        from project_mission_pump_http import registered
+        if not registered(server,owner,p):_deny()
     if (not isinstance(owner,PumpArtifactReadOwner) or isinstance(owner,(Owner,RunOwner,hand.Owner,host.PumpBootstrapOwner,host.PumpEnableOwner,host.ResearchBootstrapOwner,host.ResearchEnableOwner,host.SoftwareBootstrapOwner,host.SoftwareEnableOwner,hand.goal.GoalFixtureOwner))
             or owner is binding.owner or owner is binding.goal.owner or owner is p.execution_binding.owner or owner.approved_artifacts() is not p):_deny()
     observed=owner.observe_artifacts()

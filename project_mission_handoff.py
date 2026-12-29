@@ -32,7 +32,9 @@ def pump_isolated(server):
     with _SERVERS_LOCK:
         try:seen=server in _PUMP_SERVERS
         except TypeError:seen=False
-        yes=(seen or type(getattr(server,_ATTR,None)) is _PumpBinding
+        yes=(seen or hasattr(server,'_project_mission_pump_http_fixture')
+             or hasattr(server,'_project_mission_pump_http_read_permit')
+             or type(getattr(server,_ATTR,None)) is _PumpBinding
              or type(pin) is host.FixturePin and pin.metadata_policy==host.PROJECT_MISSION_PUMP_DEMAND_V1)
         if yes:
             try:_PUMP_SERVERS.add(server);_EXECUTION_SERVERS.add(server)

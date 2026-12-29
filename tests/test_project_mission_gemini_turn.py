@@ -96,10 +96,17 @@ class GeminiClaimTests(unittest.TestCase):
             stubs.pop('quotas')
             stubs['model_registry']=ModuleType('model_registry')
             stubs['model_registry'].load=lambda:{'catalog':{}}
+        if getattr(self,'REAL_GEMINI_MODULES',False):
+            stubs.pop('gemini_api');stubs.pop('benchmark_policy')
+            g.diagnostic=checked
+            stubs['credentials']=ModuleType('credentials')
+            stubs['credentials'].load=lambda:None
+            stubs['credentials'].save=stubs['credentials'].forget=forbidden
         stack.enter_context(patch.dict(sys.modules,stubs))
         import autonomous_engine as ae
         if getattr(self,'REAL_QUOTA_MODULES',False):
             stubs['model_registry'].load=forbidden
+            if getattr(self,'REAL_GEMINI_MODULES',False):stubs['credentials'].load=forbidden
             for key in ('reserve','reserve_external_mission','settle'):
                 stack.enter_context(patch.object(ae.tools.quotas,key,side_effect=forbidden))
         import app

@@ -91,9 +91,9 @@ def request(m, kind, args, *, route="", refs=(),_run=None):
     # additive usage counters. The execution ledger stores one reservation.
     data_class='LOCAL'
     if _run is not None:
-        from project_mission_execution import _run_current,_check_action,LocalRun,GeminiRun
+        from project_mission_execution import _run_current,_check_action,LocalRun,GeminiRun,_full_gemini
         _run_current(_run,m['id'])
-        if type(_run) is GeminiRun:
+        if type(_run) is GeminiRun and kind=='director':
             if _run.phase!='decision' or kind!='director' or route!='gemini:gemini-4-hydrogen' or refs or args!={'prompt':_run.prompt,'structured':True}:raise SecurityDenied('selected_recipe')
             data_class='PUBLIC'
         elif type(_run) is LocalRun and kind=='director':
@@ -163,7 +163,32 @@ def recheck(active=None,*,_run=None):
     if active is not None and active._selected_run is not None:
         from project_mission_execution import LocalRun,GeminiRun,_reader,_run_current,_check_action
         scope_run=active._selected_run
-        if type(scope_run) is GeminiRun:raise SecurityDenied('selected_gemini_no_transport')
+        if type(scope_run) is GeminiRun:
+            from project_mission_execution import _full_gemini,_verify_full_quota,_quota_anchor_fence
+            from project_mission_gemini_turn_schema import GEMINI_TURN_ROUTE
+            if (not _full_gemini(scope_run) or active is not current() or (_run is not None and _run is not scope_run)):
+                raise SecurityDenied('selected_gemini_no_transport')
+            _run_current(scope_run,active.mission_id)
+            if active.action=='director':
+                if (scope_run.phase not in ('quota_bound','transport') or active.route!=GEMINI_TURN_ROUTE
+                        or active.execution_id!=scope_run.eid or active.local_model or active.references
+                        or active.arguments!={'prompt':scope_run.prompt,'structured':True}):raise SecurityDenied('selected_scope')
+                calls,tokens,data=1,32768,'PUBLIC'
+            else:
+                if scope_run.phase!='tool' or active.action!='calculate' or active.route or active.references:raise SecurityDenied('selected_scope')
+                _check_action(scope_run,active.arguments);calls,tokens,data=0,0,'LOCAL'
+            _verify_full_quota(scope_run)
+            req=ExecutionRequest.create(active.mission_id,active.action,active.arguments,destination=active.route,
+                references=active.references,data_class=data,calls=calls,tokens=tokens,seconds=active.seconds)
+            with _reader(scope_run) as db:
+                ledger=SecurityControl.in_transaction(db)
+                ledger.check_running(active.execution_id,active.mission_id,binding=req.binding)
+                import autonomous_engine as ae
+                f=ae.load(db,active.mission_id)['inflight']
+                if ledger.activity()!=(active.mission_id,'autonomous') or f.get('security_execution')!=active.execution_id:raise SecurityDenied('selected_scope')
+                if db.execute('SELECT quota_receipt,transport_started FROM executions WHERE id=?',(scope_run.eid,)).fetchone()!=(scope_run.witness.reference,int(scope_run.phase!='quota_bound')):raise SecurityDenied('selected_quota_reference')
+            _quota_anchor_fence(scope_run)
+            return active
         if type(scope_run) is LocalRun:
             if active is not current() or (_run is not None and _run is not scope_run):raise SecurityDenied('selected_scope')
             _run_current(scope_run,active.mission_id)
@@ -255,6 +280,8 @@ def provider_sink(route,prompt,settings=None):
     """Last trusted adapter check before an external/local inference request."""
     with LAUNCH_GATE:
         active=recheck()
+        from project_mission_execution import _full_gemini
+        if _full_gemini(active._selected_run):raise SecurityDenied('selected_prebound_effect')
         if not isinstance(prompt,str) or (settings is not None and not isinstance(settings,dict)):
             raise SecurityDenied("provider_effect_denied")
         digest=hashlib.sha256(prompt.encode("utf-8")).hexdigest()
@@ -308,8 +335,8 @@ def tool_sink(kind,route,payload):
 def effect_payload():
     active=recheck()
     if not active.effect_used or active.effect_payload is None:raise SecurityDenied('effect_not_bound')
-    from project_mission_execution import LocalRun,_reader
-    if type(active._selected_run) is LocalRun:
+    from project_mission_execution import LocalRun,_reader,_full_gemini
+    if type(active._selected_run) is LocalRun or _full_gemini(active._selected_run):
         with _reader(active._selected_run) as db:SecurityControl.in_transaction(db).verify_effect(active.execution_id,active.effect_payload)
     else:control().verify_effect(active.execution_id,active.effect_payload)
     return active.effect_payload
@@ -317,6 +344,8 @@ def effect_payload():
 
 def provider_reservation(route):
     active=recheck()
+    from project_mission_execution import _full_gemini
+    if _full_gemini(active._selected_run):raise SecurityDenied('selected_prebound_quota')
     if active.route!=route or not active.effect_used or active.transport_claimed:
         raise SecurityDenied("quota_binding_denied")
     return active.execution_id
@@ -357,6 +386,8 @@ def validate_quota(active,receipt):
 def record_quota(route,receipt):
     with LAUNCH_GATE:
         active=recheck()
+        from project_mission_execution import _full_gemini
+        if _full_gemini(active._selected_run):raise SecurityDenied('selected_prebound_quota')
         if active.route!=route or not active.effect_used:
             raise SecurityDenied("quota_binding_denied")
         validate_quota(active,receipt)
@@ -370,7 +401,18 @@ def begin_transport():
     quota_required=active.action in ('director','delegate','review','local_model') and active.route!='local'
     # NVIDIA specialized operator calls also consume an external reservation.
     quota_required=quota_required or (active.route.startswith('nvidia:') and active.action!='metadata')
-    from project_mission_execution import LocalRun,_phase_writer
+    from project_mission_execution import LocalRun,_phase_writer,_full_gemini,_verify_full_quota
+    if _full_gemini(active._selected_run):
+        run=active._selected_run
+        if not quota_required or active.action!='director' or run.phase!='quota_bound' or active.execution_id!=run.eid:
+            raise SecurityDenied('selected_transport')
+        _verify_full_quota(run)
+        with _phase_writer(run,'gemini_transport') as db:
+            ledger=SecurityControl.in_transaction(db)
+            if ledger.quota_receipt(run.eid)!=run.witness.reference:raise SecurityDenied('selected_quota_reference')
+            ledger.begin_transport(active.execution_id,active.mission_id,active.route,True)
+        active.transport_claimed=True
+        return
     if type(active._selected_run) is LocalRun:
         if quota_required or active.route!='local' or active.action!='director':raise SecurityDenied('selected_transport')
         with _phase_writer(active._selected_run,'local_transport') as db:
@@ -1260,3 +1302,20 @@ def record_gemini_prewire_quota(run,eid):
     _quota_anchor_fence(run)
     with _phase_writer(run,'gemini_quota') as db:
         SecurityControl.in_transaction(db).record_quota(eid,run.mid,run.witness.reference)
+
+def selected_gemini_sink(prompt,model,mission,settings):
+    """Verify the already bound effect; no duplicate bind or reservation."""
+    from project_mission_execution import _full_gemini,_reader
+    from project_mission_gemini_turn_schema import GEMINI_TURN_ROUTE,settings as expected
+    with LAUNCH_GATE:
+        active=recheck();run=active._selected_run
+        if (not _full_gemini(run) or run.phase!='quota_bound' or active.effect_used or not active.model_used
+                or active.route!=GEMINI_TURN_ROUTE or 'gemini:'+model!=active.route or mission!=run.mid
+                or prompt!=run.prompt or settings!=expected(active.seconds)
+                or active.prompt_digest!=hashlib.sha256(prompt.encode()).hexdigest()):
+            raise SecurityDenied('selected_prebound_effect')
+        payload={'prompt_sha256':active.prompt_digest,'settings':settings}
+        with _reader(run) as db:
+            SecurityControl.in_transaction(db).verify_effect(active.execution_id,payload)
+        active.effect_payload=json.loads(json.dumps(payload,allow_nan=False));active.effect_used=True
+        return active

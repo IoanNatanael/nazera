@@ -485,7 +485,7 @@ PROJECT_MISSION_DEMO_EXECUTION_V1 = 'PROJECT_MISSION_DEMO_EXECUTION_V1'
 PROJECT_MISSION_LOCAL_TURN_V1 = 'PROJECT_MISSION_LOCAL_TURN_V1'
 PROJECT_MISSION_GEMINI_TURN_V1 = 'PROJECT_MISSION_GEMINI_TURN_V1'
 _LOCAL_PHASES=('local_decision','local_director_dispatch','local_effect','local_transport','local_action','local_tool_dispatch','local_close')
-_GEMINI_PHASES=('gemini_decision','gemini_dispatch','gemini_effect','gemini_quota')
+_GEMINI_PHASES=('gemini_decision','gemini_dispatch','gemini_effect','gemini_quota','gemini_transport','gemini_action','gemini_tool_dispatch','gemini_close')
 _EXECUTION_POLICIES = (PROJECT_MISSION_DEMO_EXECUTION_V1,PROJECT_MISSION_LOCAL_TURN_V1,PROJECT_MISSION_GEMINI_TURN_V1)
 _HANDOFF_POLICIES = (PROJECT_MISSION_HANDOFF_V1,*_EXECUTION_POLICIES)
 _PROJECT_POLICIES = (PROJECT_METADATA_BOUNDS_V1,*_HANDOFF_POLICIES)
@@ -1004,13 +1004,19 @@ class HostConnection(sqlite3.Connection):
             if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
                 if self._selected_run is None or not self._handoff_sql or not self._checked or database!='main' or trigger is not None:return no
                 c=self._component
-                if c in ('gemini_decision','gemini_dispatch') and action==sqlite3.SQLITE_UPDATE and arg1=='agent_missions' and arg2=='payload':return ok
-                if c=='gemini_decision' and action==sqlite3.SQLITE_INSERT and arg1=='agent_events':return ok
+                if c in ('gemini_decision','gemini_dispatch','gemini_action','gemini_tool_dispatch','gemini_close') and action==sqlite3.SQLITE_UPDATE and arg1=='agent_missions' and arg2=='payload':return ok
+                if c in ('gemini_decision','gemini_action','gemini_close') and action==sqlite3.SQLITE_INSERT and arg1=='agent_events':return ok
                 if arg1=='executions':
-                    if c=='gemini_dispatch' and action==sqlite3.SQLITE_INSERT:return ok
+                    if c in ('gemini_dispatch','gemini_tool_dispatch') and action==sqlite3.SQLITE_INSERT:return ok
                     cols={'gemini_dispatch':('state','operation_deadline'),'gemini_effect':('effect_binding','effect_identity'),
-                          'gemini_quota':('quota_receipt',)}
+                          'gemini_quota':('quota_receipt',),'gemini_transport':('transport_started',),
+                          'gemini_action':('state','cleanup','observed_calls','observed_tokens'),
+                          'gemini_tool_dispatch':('state','operation_deadline','result_binding'),
+                          'gemini_close':('state','cleanup','observed_calls','observed_tokens','result_binding')}
                     if action==sqlite3.SQLITE_UPDATE and arg2 in cols.get(c,()):return ok
+                if c=='gemini_close':
+                    if action==sqlite3.SQLITE_UPDATE and arg1=='grants' and arg2=='revoked':return ok
+                    if action==sqlite3.SQLITE_DELETE and arg1=='execution_activity':return ok
                 return no
             if (action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions'
                     and self._selected_run is not None and self._handoff_sql and self._checked):return ok

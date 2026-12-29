@@ -157,7 +157,13 @@ def _invoke_impl(m,route,prompt,structured=False,timeout=None):
         if route not in m['routes'] or not m['cloud_confirmed']:
             raise errors.ExecutionError(errors.Cause('permission','policy_restriction'))
         provider,model=route.split(':',1)
-        if not any(route_id(r)==route for r in available_routes()):
+        from project_mission_execution import _full_gemini
+        active=authority.current()
+        selected=active is not None and _full_gemini(active._selected_run)
+        if selected:
+            authority.recheck()
+            if route!='gemini:gemini-4-hydrogen':raise SecurityDenied('selected_route')
+        elif not any(route_id(r)==route for r in available_routes()):
             raise errors.ExecutionError(errors.Cause('provider','model_unavailable'))
         metrics={}
         if provider=='gemini':

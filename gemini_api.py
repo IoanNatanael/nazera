@@ -1,5 +1,5 @@
 """Gemini REST adapter, explicit allowlist, local quota reservations, Windows DPAPI protected credentials."""
-import json, os, threading, time
+import hashlib, json, os, threading, time
 from urllib.parse import urlencode
 import model_registry as registry
 from urllib.request import Request
@@ -105,8 +105,11 @@ def benchmark(model,prompt):
 
 def generate(prompt,test=False,model=None,mission=None,cap=60,metrics=None,benchmark_settings=None):
     import execution_authority as authority
-    with LOCK: selected=model or MODEL
     active=authority.recheck()
+    from project_mission_execution import _full_gemini
+    if _full_gemini(active._selected_run):
+        return _selected_generate(prompt,test,model,mission,cap,metrics,benchmark_settings)
+    with LOCK: selected=model or MODEL
     settings=dict(benchmark_settings or {'max_output_tokens':4096,'temperature':.2})
     settings['timeout_seconds']=min(settings.get('timeout_seconds',120),active.seconds)
     authority.provider_sink('gemini:'+selected,prompt,settings)
@@ -177,8 +180,44 @@ def _director_response(obj,model,maxout,input_limit):
     return u,output
 
 
+def _request(prompt,model,maxout,settings,key):
+    body={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'maxOutputTokens':maxout}}
+    if settings is not None:body['generationConfig']['temperature']=settings['temperature']
+    return Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
+                   data=json.dumps(body).encode(),headers={'Content-Type':'application/json','x-goog-api-key':key})
+
+def _selected_generate(prompt,test,model,mission,cap,metrics,settings):
+    import execution_authority as authority
+    from project_mission_gemini_turn_schema import RAW_ACTION,USAGE
+    if test is not False or type(cap) is not int or cap!=1 or type(metrics) is not dict or metrics:
+        raise ModelUnavailable('Selected synthetic request denied')
+    active=authority.selected_gemini_sink(prompt,model,mission,settings)
+    run=active._selected_run;proof=run.approval.binding.approval.proof
+    req=_request(prompt,model,4096,settings,'SYNTHETIC-NOT-A-KEY')
+    with urlopen(req,timeout=settings['timeout_seconds']) as r:
+        if r.status!=200:raise ModelUnavailable('Selected synthetic response denied')
+        raw=r.read(16385)
+    authority.recheck()
+    if not 1<=len(raw)<=16384 or hashlib.sha256(raw).hexdigest()!=run.approval.response_sha256:
+        raise ModelUnavailable('Selected synthetic response denied')
+    obj=json.loads(raw.decode('utf-8','strict'),object_pairs_hook=_director_json_pairs,parse_constant=_director_json_constant)
+    u,output=_director_response(obj,model,4096,proof.input_upper)
+    decision=json.loads(output,object_pairs_hook=_director_json_pairs,parse_constant=_director_json_constant)
+    if (u['totalTokenCount']>proof.total_upper or decision!=RAW_ACTION
+        or {**u,'requests':1,'modelVersion':model,'finishReason':'STOP'}!=USAGE):
+        raise ModelUnavailable('Selected synthetic response denied')
+    authority.recheck()
+    run.response_checked=True
+    metrics.update(USAGE)
+    return output
+
 def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None,benchmark_settings=None,checked=False):
     global TESTED
+    import execution_authority as authority
+    active=authority.current()
+    if active is not None:
+        from project_mission_execution import GeminiRun
+        if type(active._selected_run) is GeminiRun:raise ModelUnavailable('Selected synthetic request denied')
     director=False
     if checked:
         import execution_authority as authority
@@ -191,9 +230,7 @@ def _generate_impl(prompt,test=False,model=None,mission=None,cap=60,metrics=None
     # TPM is input only; settle with actual input usage when returned.
     maxout=min((benchmark_settings or {}).get('max_output_tokens',4096),meta.get('output') or 4096); estimated=quotas.estimate_input(prompt)
     if meta.get('input') and estimated>meta['input']:raise ModelUnavailable(f'{model}: context prea mare')
-    body={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'maxOutputTokens':maxout}}
-    if benchmark_settings is not None:body['generationConfig']['temperature']=benchmark_settings['temperature']
-    req=Request(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',data=json.dumps(body).encode(),headers={'Content-Type':'application/json','x-goog-api-key':key})
+    req=_request(prompt,model,maxout,benchmark_settings,key)
     for i in range(1):
         if checked:
             import execution_authority as authority

@@ -571,6 +571,16 @@ class GeminiRunApproval:
     quota_anchor_sha256: str
 
 @dataclass(frozen=True,slots=True)
+class FullGeminiApproval(GeminiRunApproval):
+    response: bytes
+    response_sha256: str
+
+@dataclass(frozen=True,slots=True)
+class FullGeminiSpent:
+    approval: FullGeminiApproval
+    disposition: str='SPENT'
+
+@dataclass(frozen=True,slots=True)
 class GeminiRunSpent:
     approval: GeminiRunApproval
     disposition: str='SPENT'
@@ -619,33 +629,52 @@ class GeminiRun(_Run):
     scope_approval: GeminiScopeApproval|None=None
     scope_context: GeminiScopeContext|None=None
     witness: object=None
+    sent: bool=False
+    response_checked: bool=False
+    validated: bool=False
 
 _GEMINI_PENDING=weakref.WeakKeyDictionary()
 
 def gemini_run_digest(a):
+    import hashlib
     import scoped_cloud_budget as quota
-    if type(a) is not GeminiRunApproval or type(a.binding) is not GeminiTurnBinding or type(a.quota_identity) is not quota.Identity:_deny()
-    return mh.digest(mh.canonical(['GEMINI_PREWIRE_V1',a.binding.approval.claim.row(),a.consent_id,a.expires_ns,
-              a.prompt_sha256,a.context_tokens,a.overhead_tokens,asdict(a.quota_identity),a.quota_anchor_sha256]))
+    if type(a) not in (GeminiRunApproval,FullGeminiApproval) or type(a.binding) is not GeminiTurnBinding or type(a.quota_identity) is not quota.Identity:_deny()
+    fields=['GEMINI_PREWIRE_V1',a.binding.approval.claim.row(),a.consent_id,a.expires_ns,
+              a.prompt_sha256,a.context_tokens,a.overhead_tokens,asdict(a.quota_identity),a.quota_anchor_sha256]
+    if type(a) is FullGeminiApproval:
+        if type(a.response) is not bytes or not 1<=len(a.response)<=16384 or hashlib.sha256(a.response).hexdigest()!=a.response_sha256:_deny()
+        fields[0]='GEMINI_FULL_SYNTHETIC_V1';fields.append(a.response_sha256)
+    return mh.digest(mh.canonical(fields))
 
 def _gemini_run_approval(owner,a):
     import scoped_cloud_budget as quota
-    if (not isinstance(owner,GeminiRunOwner) or type(a) is not GeminiRunApproval or type(a.binding) is not GeminiTurnBinding
+    if (not isinstance(owner,GeminiRunOwner) or type(a) not in (GeminiRunApproval,FullGeminiApproval) or type(a.binding) is not GeminiTurnBinding
             or not mh.hexvalue(a.consent_id,32) or not mh.hexvalue(a.prompt_sha256,64) or not mh.hexvalue(a.quota_anchor_sha256,64)
             or type(a.context_tokens) is not int or not 1<=a.context_tokens<=a.binding.approval.proof.input_upper
             or type(a.overhead_tokens) is not int or not 0<=a.overhead_tokens<=256
             or type(a.expires_ns) is not int or not time.monotonic_ns()<a.expires_ns<=time.monotonic_ns()+300_000_000_000
             or owner.approved_run() is not a):_deny()
     observed=owner.observe_run()
-    if type(observed) is not GeminiRunApproval or observed is a or observed!=a or observed.binding is not a.binding:_deny()
+    if type(observed) is not type(a) or observed is a or observed!=a or observed.binding is not a.binding:_deny()
     b=a.binding;c=b.approval.claim
     if (a.consent_id in (c.mission_id,c.approval_id,b.approval.consent_id,b.approval.export.approval_id)
             or b.approval.run_sha256!=gemini_run_digest(a)):_deny()
+    if type(a) is FullGeminiApproval and (b.approval.proof.input_upper,b.approval.proof.total_upper)!=(1800,5896):_deny()
     st=_current(b)
     if a.consent_id==st._lease.integrity._handoff_source:_deny()
     path=quota._identity(a.quota_identity)
     if str(path.parent)!=st._lease.integrity.identity.workspace:_deny()
     return st
+
+def _full_gemini(run):
+    return type(run) is GeminiRun and type(run.approval) is FullGeminiApproval
+
+def _verify_full_quota(run):
+    import scoped_cloud_budget as quota
+    if not _full_gemini(run) or run.witness is None or not quota.reference_matches(run.witness):_deny()
+    binding,_=_check_quota_scope(run)
+    if quota.verify_reservation(binding,run.eid,run.witness.row_id)!=run.witness:_deny()
+    _quota_anchor_fence(run)
 
 def _schema_for(run):
     if type(run) is GeminiRun:
@@ -680,8 +709,8 @@ def _run_root(run,mid=None):
     st=_run_current(run,mid);a=run.approval.binding.approval
     with hand._directory(st,a.permit,run.mid,create=False) as (folder,fd,_,info):
         hand._file(folder,fd,info,a.claim,a.association,pin=run.pin)
-        if type(run) is GeminiRun:_inventory(folder,(),{'mission.md'})
-        if type(run) is LocalRun:
+        if type(run) is GeminiRun and not _full_gemini(run):_inventory(folder,(),{'mission.md'})
+        if type(run) is LocalRun or _full_gemini(run):
             if run.action is None:_inventory(folder,(),{'mission.md'})
             elif run.folder_identity is not None:
                 _inventory(folder,(),{'mission.md','steps'});_inventory(folder,('steps',),{run.action})
@@ -723,10 +752,20 @@ def _run_state(run,st,db):
 def _run_connect(run,path,component,pin):
     st=_run_current(run)
     if type(run) is GeminiRun:
-        pairs=dict(zip(_schema_for(run).PHASES,('claimed','decision','director','effect')))
+        pairs=dict(zip(_schema_for(run).PHASES[:4],('claimed','decision','director','effect')))
+        if _full_gemini(run):pairs.update(gemini_transport='quota_bound',gemini_action='transport',gemini_tool_dispatch='action',gemini_close='tool')
+        if component=='gemini_transport':
+            import execution_authority as authority
+            active=authority.current()
+            if (not _full_gemini(run) or active is None or active._selected_run is not run
+                    or active.execution_id!=run.eid or active.action!='director'
+                    or active.route!='gemini:gemini-4-hydrogen' or not active.model_used
+                    or not active.effect_used or active.transport_claimed or run.sent):_deny()
+        if (component in ('gemini_action','gemini_tool_dispatch','gemini_close') and not run.validated
+                or component=='gemini_close' and run.report_pin is None):_deny()
         if (pin is not run.pin or path!=st._lease.db or pairs.get(component)!=run.phase or not run.approved_budget
                 or host._anchor_bytes(path)!=run.anchor or component=='gemini_quota' and run.witness is None):_deny()
-        if component=='gemini_quota':_quota_anchor_fence(run)
+        if component in ('gemini_quota','gemini_transport','gemini_action','gemini_tool_dispatch','gemini_close'):_quota_anchor_fence(run)
         return
     if type(run) is LocalRun:
         pairs=dict(zip(_schema_for(run).PHASES,('claimed','decision','director','effect','transport','action','tool')))
@@ -750,7 +789,7 @@ def _phase_fence(db,run):
     if (st._conn is not db or db._fixture is not run.pin or db._selected_run is not run
             or db._component=='demo_close' and run.report_pin is None):_deny()
     _run_root(run)
-    if type(run) is GeminiRun and db._component=='gemini_quota':_quota_anchor_fence(run)
+    if type(run) is GeminiRun and db._component in ('gemini_quota','gemini_transport','gemini_action','gemini_tool_dispatch','gemini_close'):_quota_anchor_fence(run)
 
 @contextmanager
 def _phase_writer(run,component):
@@ -809,8 +848,8 @@ def _step(run):
 
 def _check_action(run,action):
     _run_current(run)
-    if type(run) is GeminiRun:_deny()
-    if type(run) is LocalRun:
+    if type(run) is GeminiRun and (not _full_gemini(run) or not run.response_checked or run.phase not in ('transport','action','tool') or (run.phase!='transport' and not run.validated)):_deny()
+    if type(run) is LocalRun or _full_gemini(run):
         if type(action) is not dict or hand.ready.dump(action)!=hand.ready.dump(_schema_for(run).action()):_deny()
         return
     from autonomous_ready import dump
@@ -852,7 +891,7 @@ def _capture_write(run,root,path,raw):
     from autonomous_ready import dump
     if _run_root(run)!=root or type(raw) is not bytes or not 0<len(raw)<=65536:_deny()
     prefix='steps/'+run.action+'/'
-    if type(run) is LocalRun:
+    if type(run) is LocalRun or _full_gemini(run):
         if path==prefix+'action.json' and run.phase=='action' and raw==dump(action_summary(_schema_for(run).action())).encode():return
         if path==prefix+'result.txt' and run.phase=='tool' and raw==_schema_for(run).calculation_text().encode():
             import execution_authority as authority
@@ -1303,6 +1342,15 @@ def _quota_anchor_fence(run):
 
 def run_gemini_prewire(owner,approval):
     """Actual fresh PUBLIC lease + scoped quota binding. No transport capability."""
+    if type(approval) is not GeminiRunApproval:return HOLD
+    return _run_gemini(owner,approval)
+
+def run_full_gemini(owner,approval):
+    """Fresh full synthetic approval only; never adopt B1."""
+    if type(approval) is not FullGeminiApproval:return HOLD
+    return _run_gemini(owner,approval)
+
+def _run_gemini(owner,approval):
     import hashlib
     import scoped_cloud_budget as quota
     attempted=False;run=None;pin=None
@@ -1314,7 +1362,7 @@ def run_gemini_prewire(owner,approval):
             if pin in _SPENT or pin in _RUN_SPENT:return UNCERTAIN
             _RUN_SPENT.add(pin);attempted=True
             spent=owner.consume_run(approval)
-            if type(spent) is not GeminiRunSpent or spent.approval is not approval or spent.disposition!='SPENT':_deny()
+            if type(spent) is not (FullGeminiSpent if type(approval) is FullGeminiApproval else GeminiRunSpent) or spent.approval is not approval or spent.disposition!='SPENT':_deny()
             _GEMINI_PENDING[pin]=(owner,approval)
         b=approval.binding
         if _claim_selected(b,b.approval).status!='CLAIMED':return UNCERTAIN
@@ -1351,7 +1399,36 @@ def run_gemini_prewire(owner,approval):
         _quota_anchor_fence(run)
         _run_current(run)
         if host._anchor_bytes(st._lease.db)!=run.anchor:_deny()
-        return Receipt('QUOTA_BOUND','HOLD_NO_TRANSPORT',mission_id=run.mid)
+        if not _full_gemini(run):return Receipt('QUOTA_BOUND','HOLD_NO_TRANSPORT',mission_id=run.mid)
+        f=fresh['inflight']
+        with authority.scope(run.mid,run.eid,'director',b.approval.route,f['security_seconds'],
+                             args={'prompt':run.prompt,'structured':True},_run=run):
+            answer,usage=ae.tools.invoke(fresh,b.approval.route,run.prompt,True)
+        import json
+        raw=json.loads(answer)
+        if raw!=_schema_for(run).RAW_ACTION or usage!=_schema_for(run).USAGE or not run.sent:_deny()
+        _verify_full_quota(run)
+        action=ae.validate(fresh,raw,_run=run);run.validated=True
+        m=ae.begin_action(run.mid,action,usage,_run=run)
+        aid=m['inflight']['id'];root=ae.workspace(run.mid,_run=run)
+        with ae.safe.capture_result(root,run.mid,aid,_run=run) as capture:
+            folder=ae.tools.safe_path(root,'steps/'+aid)
+            ae.safe.write_text(root,'steps/'+aid+'/action.json',ae.dump(ae.journal.action_summary(action)),exclusive=True)
+            result=ae.tools.execute(m,action,root,folder,_run=run)
+        rows=capture.rows('evidence')
+        snapshots={x['path']:ae.safe.read_snapshot(root,x['path'],65536,digest=x['sha256'],size=x['size'],
+                                    identity=(x['dev'],x['ino'])) for x in rows}
+        run.report_pin=(aid,capture.folder_identity,rows,snapshots)
+        _verify_full_quota(run)
+        m=ae.finish_action(run.mid,aid,result=result,capture=capture,_run=run)
+        with _reader(run) as db:
+            from security_control import SecurityControl
+            checked=ae.tools.verified_record(m,m['evidence'][0],'evidence',root,control=SecurityControl.in_transaction(db),_run=run)
+            if checked!=snapshots or run.phase!='closed':_deny()
+        _verify_full_quota(run)
+        with _reader(run):pass
+        _quota_anchor_fence(run)
+        return Receipt('SYNTHETIC_GEMINI_TURN_VERIFIED','PAUSED_NO_FURTHER_DISPATCH',mission_id=run.mid)
     except Exception:
         return UNCERTAIN if attempted else HOLD
     finally:

@@ -455,8 +455,11 @@ def urlopen(request,timeout=120):
     timeout=min(float(timeout),float(active.seconds))
     if timeout<=0:raise SecurityDenied('deadline')
     if active._selected_run is not None:
-        from project_mission_execution import LocalRun
+        from project_mission_execution import LocalRun,GeminiRun,_full_gemini
         if type(active._selected_run) is LocalRun:return _local_memory_response(active._selected_run,request,timeout)
+        if type(active._selected_run) is GeminiRun:
+            if not _full_gemini(active._selected_run):raise SecurityDenied('selected_memory_transport')
+            return _gemini_memory_response(active._selected_run,request,timeout)
     opener=_build_opener(ProxyHandler({}),NoRedirect(),_Handler(metadata),_TLSHandler(metadata))
     deadline=time.monotonic()+timeout
     response=opener.open(request,timeout=timeout)
@@ -596,5 +599,38 @@ def _local_memory_response(run,request,timeout):
     sender=_FencedSend();sender.sock=_LocalMemorySocket(run,request.data);sender._metadata=False
     sender.send(request.data)
     _run_current(run)
+    if not run.sent or not active.transport_claimed:raise SecurityDenied('selected_memory_transport')
+    return _BoundedResponse(_LocalMemoryReply(run.approval.response),deadline)
+
+class _GeminiMemorySocket:
+    """Concrete inert sendall port, never a socket or caller callback."""
+    def __init__(self,run,expected):
+        self.run=run;self.expected=expected
+    def gettimeout(self):return 1.0
+    def settimeout(self,value):pass
+    def sendall(self,data):
+        import execution_authority as authority
+        active=authority.recheck()
+        if (active._selected_run is not self.run or not active.transport_claimed
+                or self.run.sent or self.run.phase!='transport' or bytes(data)!=self.expected):
+            raise SecurityDenied('selected_memory_send')
+        self.run.sent=True
+
+def _gemini_memory_response(run,request,timeout):
+    from project_mission_execution import _full_gemini
+    import execution_authority as authority
+    active=authority.recheck()
+    expected={'contents':[{'parts':[{'text':run.prompt}]}],
+              'generationConfig':{'maxOutputTokens':4096,'temperature':.2}}
+    if (not _full_gemini(run) or active._selected_run is not run or run.phase!='quota_bound'
+            or run.sent or type(request.data) is not bytes or len(request.data)>16384
+            or request.full_url!='https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent'
+            or request.get_method()!='POST'
+            or {k.lower():v for k,v in request.header_items()}!={'content-type':'application/json','x-goog-api-key':'SYNTHETIC-NOT-A-KEY'}
+            or _body(request.data)!=expected):raise SecurityDenied('selected_memory_transport')
+    deadline=time.monotonic()+timeout
+    sender=_FencedSend();sender.sock=_GeminiMemorySocket(run,request.data);sender._metadata=False
+    sender.send(request.data)
+    authority.recheck()
     if not run.sent or not active.transport_claimed:raise SecurityDenied('selected_memory_transport')
     return _BoundedResponse(_LocalMemoryReply(run.approval.response),deadline)

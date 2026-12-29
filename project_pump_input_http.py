@@ -43,6 +43,8 @@ class _Phase:
 def registered(server,slot):
     """Identity-only fence also used by the underlying input slot."""
     try:
+        from project_pump_input_ready import observe_retired
+        if observe_retired(server,slot) is not None:return False
         with _LOCK:
             state=_BOUND.get(server);b=getattr(server,ATTR,None)
             ok=(server not in _BLOCKED and state is not None and type(b) is Binding and state.ref() is b
@@ -59,6 +61,8 @@ def registered(server,slot):
 
 def observe_marker(server):
     try:
+        from project_pump_input_ready import observe_retired
+        if observe_retired(server) is not None:return
         b=getattr(server,ATTR,None)
         if type(b) is Binding:registered(server,b.slot)
         else:
@@ -91,13 +95,14 @@ def _bind_fixture(slot,reader,old,writer,approval,new_reader,new):
     """Only trusted host injection with previously issued independent permits."""
     api._shape(slot,registered=True)
     s=slot.approval.server
+    if hand.pump_input_http_isolated(s):api._deny()
     with _LOCK:
-        if hand.pump_input_http_isolated(s) or s in _BOUND or s in _BLOCKED:api._deny()
+        if s in _BOUND or s in _BLOCKED or hasattr(s,ATTR) or hasattr(s,READ_ATTR):api._deny()
         b=Binding(slot,reader,old,writer,approval,new_reader,new)
         state=_Phase(weakref.ref(b))
         _BOUND[s]=state
         setattr(s,ATTR,b);setattr(s,READ_ATTR,old)
-        hand.pump_input_http_isolated(s)
+    hand.pump_input_http_isolated(s)
     try:
         st=_observed(b)
         if slot.approval.read.pin in api._ATTEMPTED or _anchor(st)!=(approval.pair,approval.anchor_sha256):api._deny()

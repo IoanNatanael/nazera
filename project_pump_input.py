@@ -187,6 +187,9 @@ def _mixed(server,pin):
 def _shape(b,*,registered):
     if type(b) is not Binding or type(b.approval) is not SlotApproval:_deny()
     a=b.approval;s=a.server
+    from project_pump_input_ready import retired,observe_retired
+    if retired(getattr(a.read,"pin",None)):
+        observe_retired(s,b);_deny()
     # Observe orphan/mixed state even when another metadata check will fail.
     if registered:
         with _LOCK:
@@ -234,14 +237,16 @@ def _bind_fixture(owner,approval):
     """Explicit trusted in-process injection; no public route or permission mint."""
     if type(approval) is not SlotApproval or not isinstance(owner,InputSlotOwner):_deny()
     s=approval.server
+    if hand.pump_input_isolated(s):_deny()
     with _LOCK:
-        if (hand.pump_input_isolated(s) or s in _BOUND or approval.read.pin in _PINS
+        if (s in _BOUND or s in _BLOCKED or approval.read.pin in _PINS
+                or any(hasattr(s,k) for k in (ATTR,READ_ATTR,'_project_pump_input_http_fixture','_project_pump_input_http_read_permit'))
                 or _UNBOUND_WRITES.get(approval.read.pin)):_deny()
         # A failed bind is sticky as well. Never reconstruct a lost input slot.
         b=Binding(approval,owner)
         setattr(s,ATTR,b);setattr(s,READ_ATTR,b)
         _BOUND[s]=weakref.ref(b);_PINS.add(approval.read.pin)
-        hand.pump_input_isolated(s)
+    hand.pump_input_isolated(s)
     try:_current(b)
     except Exception:
         with _LOCK:_BLOCKED.add(s)
@@ -268,8 +273,12 @@ def _permit(b,o,r):
 
 def read_slot(b,owner,permit,p,c):
     """Separate exact read only. Never return unconfirmed or arbitrary draft text."""
+    token=None;pin=None
     try:
-        _selected(b,p,c);_shape(b,registered=True);_permit(b,owner,permit)
+        a=_selected(b,p,c);pin=a.read.pin
+        from project_pump_input_ready import read_enter,read_exit
+        token=read_enter(pin)
+        _shape(b,registered=True);_permit(b,owner,permit)
         st=_current(b);a=b.approval
         with st._transaction():
             db=st._conn
@@ -294,6 +303,8 @@ def read_slot(b,owner,permit,p,c):
         if _current(b) is not st or host._decode_anchor(host._anchor_bytes(st._lease.db))!=pair:_deny()
         return proof
     except Exception:return None
+    finally:
+        if token is not None:read_exit(pin,token)
 
 @dataclass(frozen=True,slots=True)
 class InputSaved:

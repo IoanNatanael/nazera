@@ -262,6 +262,9 @@ def preview(binding=None,selection=None,*,mode=None):
     A later brief/mission needs separate explicit approval.
     """
     try:
+        from project_pump_input import _PINS,_LOCK
+        with _LOCK:
+            if binding.approval.read.pin in _PINS:_deny()
         store=_current(binding,selection,mode)
         first=_read(store,selection)
         if _current(binding,selection,mode) is not store:

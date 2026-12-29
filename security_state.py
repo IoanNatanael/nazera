@@ -2001,6 +2001,9 @@ class HostConnection(sqlite3.Connection):
                 return ok if arg1 in allowed.get(self._component,()) else no
         if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
             if not self._checked or database!='main' or trigger is not None:return no
+            if self._fixture.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 and self._component=='metadata':
+                from project_pump_input_ready import metadata_allowed
+                if not metadata_allowed(self):return no
             from project_scope import SCHEMA_MAP
             if self._component=='metadata':
                 if (demo or local_turn or gemini_turn or software or research_claim) and self._handoff_before is not None and self._handoff_before[2][6]:return no
@@ -2043,6 +2046,9 @@ class HostConnection(sqlite3.Connection):
         if self._fixture is not None and self._fixture.metadata_policy in _HANDOFF_POLICIES:
             self._fixture.check(self.host_path)
             if self._fixture.metadata_stop_observed():raise deny()
+        if self._fixture is not None and self._fixture.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 and self._fixture.mode==2:
+            from project_pump_input_ready import metadata_begin,begin_ticket
+            metadata_begin(self);begin_ticket(self)
         if operator_existing is not None:
             super().execute(f'PRAGMA busy_timeout={_OPERATOR_BUSY_MS}')
         try:
@@ -2069,6 +2075,9 @@ class HostConnection(sqlite3.Connection):
                 if self._fixture.metadata_stop_observed():raise deny()
                 if self._fixture.mode==2:self._handoff_before=_metadata_parts(self)
             self._checked=True
+            if getattr(self,'_input_ready_ticket',None) is not None:
+                from project_pump_input_ready import check_begin
+                check_begin(self)
         except BaseException:
             if self._fixture is not None and self._fixture.metadata_policy in _HANDOFF_POLICIES:
                 self._fixture.poison()
@@ -2103,7 +2112,11 @@ class HostConnection(sqlite3.Connection):
             if self._fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1 and self._component=='software_bootstrap':return self._software_commit()
             if self._fixture.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1 and self._component=='research_bootstrap':return self._research_commit()
             if self._fixture.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 and self._component=='pump_bootstrap':return self._pump_commit()
-            return self._fixture_commit()
+            result=self._fixture_commit()
+            if getattr(self,"_pump_metadata_ticket",None) is not None:
+                from project_pump_input_ready import metadata_end
+                metadata_end(self)
+            return result
         if self._checked:
             if self.host_path.name not in RELATED:_continuation_commit_guard(self)
             after=snapshot(self)
@@ -2219,6 +2232,9 @@ class HostConnection(sqlite3.Connection):
         pin=self._fixture
         try:
             pin.check(self.host_path)
+            if pin.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 and self._component=="metadata":
+                from project_pump_input_ready import metadata_allowed
+                if not metadata_allowed(self):raise deny()
             if (not self._checked or not self.in_transaction or self._component=='read'
                     or self.execute('PRAGMA foreign_keys').fetchone()!=(1,)):
                 raise deny()
@@ -2290,7 +2306,7 @@ class HostConnection(sqlite3.Connection):
             if handoff and pin.metadata_stop_observed():raise deny()
             if pin.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 and self._component in ('handoff_claim','handoff_publish'):
                 from project_mission_handoff import _pump_writer_check
-                _pump_writer_check(self,pin,mh.Claim(*state[1][0]))
+                _pump_writer_check(self,pin,mh.Claim(*state[1][0]),stage="before",after=after)
             if pin.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 and self._component=='enable':_pump_enable_current(pin)
             if research_claim and self._component=='enable':_research_enable_current(pin)
             if software and self._component=='enable':_software_enable_current(pin)
@@ -2299,7 +2315,7 @@ class HostConnection(sqlite3.Connection):
             if handoff and pin.metadata_stop_observed():raise deny()
             if pin.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 and self._component in ('handoff_claim','handoff_publish'):
                 from project_mission_handoff import _pump_writer_check
-                _pump_writer_check(self,pin,mh.Claim(*state[1][0]))
+                _pump_writer_check(self,pin,mh.Claim(*state[1][0]),stage="anchored",after=after)
             if pin.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 and self._component=='enable':_pump_enable_current(pin)
             if research_claim and self._component=='enable':_research_enable_current(pin)
             if software and self._component=='enable':_software_enable_current(pin)
@@ -2320,7 +2336,7 @@ class HostConnection(sqlite3.Connection):
             if handoff and pin.metadata_stop_observed():raise deny()
             if pin.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 and self._component in ('handoff_claim','handoff_publish'):
                 from project_mission_handoff import _pump_writer_check
-                _pump_writer_check(self,pin,mh.Claim(*state[1][0]))
+                _pump_writer_check(self,pin,mh.Claim(*state[1][0]),stage="committed",after=after)
             if pin.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1 and self._component=='enable':_pump_enable_current(pin)
             if research_claim and self._component=='enable':_research_enable_current(pin)
             if software and self._component=='enable':_software_enable_current(pin)
@@ -2344,11 +2360,20 @@ class HostConnection(sqlite3.Connection):
     def rollback(self):
         try:
             self._control(super().rollback)
+            if getattr(self,"_pump_metadata_ticket",None) is not None:
+                from project_pump_input_ready import metadata_end
+                metadata_end(self)
         finally:
             self._checked=False;self._before=None
             self._anchor_before=None;self._enable_pair=None;self._enable_expires=None
             self._handoff_before=None;self._handoff_sql=False;self._selected_admission=None
             self._continuation_before=None;self._continuation_transition=False;self._continuation_private=False;self._continuation_qualification=None
+
+    def close(self):
+        super().close()
+        if getattr(self,"_pump_metadata_ticket",None) is not None:
+            from project_pump_input_ready import metadata_end
+            metadata_end(self)
 
     def __exit__(self,typ,value,tb):
         if typ is None:
@@ -2441,12 +2466,16 @@ def selected_claim(db,admission):
 
 
 def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_operator_existing=None,
-            fixture=None,component=None,_run=None):
+            fixture=None,component=None,_run=None,_input_ready_ticket=None):
     if _operator_existing is not None and (type(_operator_existing) is not bool or _operator_existing!=must_exist):
         raise deny()
     path=Path(path).absolute()
     marker=anchor_path(path)
     _require_policy_owner(path,fixture)
+    if fixture is not None and fixture.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1:
+        from project_pump_input_ready import connect_ticket
+        connect_ticket(fixture,path,component,_input_ready_ticket)
+    elif _input_ready_ticket is not None:raise deny()
     phase=component in ('demo_decision','demo_action','demo_dispatch','demo_failed','demo_close',*_LOCAL_PHASES,*_GEMINI_PHASES,*_SOFTWARE_PHASES,*_RESEARCH_PHASES,*_PUMP_PHASES)
     if phase:
         if fixture is None or fixture.metadata_policy!=(PROJECT_MISSION_PUMP_DEMAND_V1 if component in _PUMP_PHASES else PROJECT_MISSION_RESEARCH_DELIVERY_V1 if component in _RESEARCH_PHASES else PROJECT_MISSION_SOFTWARE_DELIVERY_V1 if component in _SOFTWARE_PHASES else PROJECT_MISSION_GEMINI_TURN_V1 if component in _GEMINI_PHASES else PROJECT_MISSION_LOCAL_TURN_V1 if component in _LOCAL_PHASES else PROJECT_MISSION_DEMO_EXECUTION_V1):raise deny()
@@ -2501,6 +2530,9 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_opera
     db.host_path=path
     try:
         if fixture is not None:db._install_fixture(fixture,component)
+        if _input_ready_ticket is not None:
+            from project_pump_input_ready import bind_db
+            bind_db(_input_ready_ticket,db)
         if phase:db._selected_run=_run
         # Validate before any DDL, using the same serialized snapshot.
         if _operator_existing is None:db.execute('BEGIN IMMEDIATE')

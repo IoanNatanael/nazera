@@ -267,7 +267,7 @@ def _bind_pump(owner,goal_binding,approval):
     if type(approval) is not PumpApproval or not isinstance(owner,Owner) or type(goal_binding) is not goal.GoalBinding:_deny()
     return _bind(owner,goal_binding,approval,_PumpBinding)
 
-def _bind(owner,goal_binding,approval,cls):
+def _bind(owner,goal_binding,approval,cls,*,_input_ready=None):
     b=cls(owner,goal_binding,approval)
     with owner._lock:
         if owner._binding is not None:_deny()
@@ -279,6 +279,10 @@ def _bind(owner,goal_binding,approval,cls):
             if cls is _PumpBinding:_PUMP_SERVERS.add(server)
             if cls in (_DemoBinding,_LocalBinding,_GeminiBinding,_SoftwareBinding,_ResearchBinding,_PumpBinding):_EXECUTION_SERVERS.add(server)
         if hasattr(server,_ATTR):_deny()
+        if _input_ready is not None:
+            from project_pump_input_ready import bind_candidate
+            if cls is not _PumpBinding:_deny()
+            bind_candidate(_input_ready,b)
         _common(b,bound=False)
         if approval is not None:_approval(b,approval,bound=False)
         if cls is _LocalBinding:
@@ -300,6 +304,10 @@ def _bind(owner,goal_binding,approval,cls):
         elif cls is _PumpBinding:
             pin=goal_binding.approval.read.pin
             if getattr(pin,'_pump_binding',None) is not None:_deny()
+            if _input_ready is not None:
+                from project_pump_input_ready import publish_binding
+                publish_binding(_input_ready,b)
+                return b
             pin._pump_mid=approval.mission_id;pin._pump_binding=b
         owner._binding=b
         setattr(server,_ATTR,b)
@@ -314,7 +322,9 @@ def _session(owner,approved):
 def _common(b,*,bound=True):
     if type(b) not in (Binding,_DemoBinding,_LocalBinding,_GeminiBinding,_SoftwareBinding,_ResearchBinding,_PumpBinding) or not isinstance(b.owner,Owner) or type(b.goal) is not goal.GoalBinding:_deny()
     a=b.goal.approval
-    if pump_input_isolated(a.server):_deny()
+    if pump_input_isolated(a.server):
+        from project_pump_input_ready import admit_common
+        if type(b) is not _PumpBinding or not admit_common(b,bound):_deny()
     if bound and (b.owner._binding is not b or getattr(a.server,_ATTR,None) is not b):_deny()
     policy={Binding:host.PROJECT_MISSION_HANDOFF_V1,_DemoBinding:host.PROJECT_MISSION_DEMO_EXECUTION_V1,
             _LocalBinding:host.PROJECT_MISSION_LOCAL_TURN_V1,_GeminiBinding:host.PROJECT_MISSION_GEMINI_TURN_V1,_SoftwareBinding:host.PROJECT_MISSION_SOFTWARE_DELIVERY_V1,_ResearchBinding:host.PROJECT_MISSION_RESEARCH_DELIVERY_V1,_PumpBinding:host.PROJECT_MISSION_PUMP_DEMAND_V1}[type(b)]
@@ -364,6 +374,7 @@ def _approval(b,a,*,bound=True):
     return store
 
 def _read_permit(b,p,mid):
+    if pump_input_isolated(b.goal.approval.server):_deny()
     store=_common(b)
     if (type(p) is not ReadPermit or p.goal is not b.goal or b.owner.approved_read() is not p
             or not _same(p,b.owner.observe_read(),ReadPermit)
@@ -438,33 +449,49 @@ def _claim(b,a,store):
              a.parent_identity,a.workspace_exclusion.object_identity]))
     if type(b) is _PumpBinding:
         consent=mh.digest(mh.canonical([consent,a.policy_sha256,a.tool_sha256,_expected_goal(pin),mh.digest(a.session.token)]))
+        from project_pump_input_ready import context_for,claim_digest
+        ctx=context_for(b)
+        if ctx is not None:consent=claim_digest(ctx,consent)
     return mh.Claim(a.approval_id,a.mission_id,s.project_id,s.conversation_id,s.revision,
                     s.draft_sha256,b.goal.approval.generation,mh.pin_digest(pin),consent,
                     a.root_identity,a.root_binding_sha256)
 
 @contextmanager
-def _writer(store,component):
+def _writer(store,component,*,_input_ready=None):
     if not store._busy.acquire(False):_deny()
+    ticket=None;positive=False
     try:
         pin=store._lease.integrity
-        with closing(host.connect(store._lease.db,must_exist=True,timeout=.1,fixture=pin,component=component)) as db:
+        if _input_ready is not None:
+            from project_pump_input_ready import issue_ticket,finish_ticket
+            ticket=issue_ticket(_input_ready,component)
+        with closing(host.connect(store._lease.db,must_exist=True,timeout=.1,fixture=pin,component=component,
+                                  **({'_input_ready_ticket':ticket} if ticket is not None else {}))) as db:
             db.execute('PRAGMA foreign_keys=ON')
             db.execute('BEGIN IMMEDIATE')
             store._conn=db
             try:
                 store._schema()
                 yield db
+                positive=True
             finally:
                 if db.in_transaction:db.rollback()
                 store._conn=None
-    finally:store._busy.release()
+    finally:
+        try:
+            if ticket is not None:finish_ticket(_input_ready,ticket,positive)
+        finally:store._busy.release()
 
 def _preflight(b,a,store,claim,*,claimed):
+    from project_pump_input_ready import context_for,check_pair
+    ctx=context_for(b)
     with store._transaction():
+        if ctx is not None:check_pair(ctx,store._conn)
         state=mh.state(store._conn,store._lease.integrity)
         if (state[1]!=(claim.row(),) if claimed else bool(state[1])) or any(state[2:]):_deny()
         _selected(store,b.goal.approval.selection,claim.root_identity,claim.root_binding_sha256,current=True)
     if _approval(b,a) is not store:_deny()
+    if ctx is not None:check_pair(ctx)
 
 @contextmanager
 def _directory(store,permit,mid,*,create):
@@ -500,6 +527,9 @@ def _file(folder,fd,st,claim,association=None,*,pin=None):
     return _label(after),size
 
 def _scoped(db,store,b,claim,*,current):
+    from project_pump_input_ready import context_for,check_pair
+    ctx=context_for(b)
+    if ctx is not None:check_pair(ctx,db)
     state=mh.state(db,store._lease.integrity)
     if state[1]!=(claim.row(),) or len(state[4])!=1:_deny()
     _selected(store,b.goal.approval.selection,claim.root_identity,claim.root_binding_sha256,current=current)
@@ -510,18 +540,27 @@ def _receipt(c,pin=None):
                    conversation_id=c.conversation_id,saved_revision=c.saved_revision,
                    mode='live' if pin is not None and pin.metadata_policy in (host.PROJECT_MISSION_LOCAL_TURN_V1,host.PROJECT_MISSION_GEMINI_TURN_V1) else 'demo')
 
-def _pump_writer_check(db,pin,claim):
+def _pump_writer_check(db,pin,claim,*,stage="before",after=None):
     b=getattr(pin,'_pump_active',None)
     if type(b) is not _PumpBinding or b is not getattr(pin,'_pump_binding',None) or not b.owner._spent:_deny()
     store=_approval(b,b.approval)
     if store._lease.integrity is not pin or store._conn is not db or _claim(b,b.approval,store)!=claim:_deny()
+    from project_pump_input_ready import context_for,writer_check,retired
+    if retired(pin):
+        ctx=context_for(b)
+        if ctx is None:_deny()
+        writer_check(db,ctx,stage,after)
 
-def prepare_ready(binding,approval):
+def prepare_ready(binding,approval,*,_input_ready=None):
     """Claim -> one exclusive actual file -> atomic trio. Never start or replay."""
     b,a=binding,approval
     active_pin=None
     attempted_pin=None
     try:
+        if pump_input_isolated(b.goal.approval.server):
+            from project_pump_input_ready import enter_core
+            enter_core(_input_ready,b,a)
+        elif _input_ready is not None:_deny()
         store=_approval(b,a)
         c=_claim(b,a,store)
         _preflight(b,a,store,c,claimed=False)
@@ -536,7 +575,7 @@ def prepare_ready(binding,approval):
         if type(b) is _PumpBinding:
             if _approval(b,a) is not store:_deny()
             active_pin=attempted_pin;active_pin._pump_active=b
-        with _writer(store,'handoff_claim') as db:
+        with _writer(store,'handoff_claim',_input_ready=_input_ready) as db:
             if _approval(b,a) is not store or any(mh.state(db,store._lease.integrity)[1:]):_deny()
             _selected(store,b.goal.approval.selection,c.root_identity,c.root_binding_sha256,current=True)
             host.handoff_claim(db,c)
@@ -553,7 +592,7 @@ def prepare_ready(binding,approval):
             event=(1,c.mission_id,created,'created',ready.created_payload(m))
             association=mh.Association(c.mission_id,mh.digest(checkpoint),1,mh.digest(mh.canonical(event)),
                         c.draft_sha256,size,_label(st),file_id)
-            with _writer(store,'handoff_publish') as db:
+            with _writer(store,'handoff_publish',_input_ready=_input_ready) as db:
                 if _approval(b,a) is not store:_deny()
                 _selected(store,b.goal.approval.selection,c.root_identity,c.root_binding_sha256,current=True)
                 _file(folder,fd,st,c,association,pin=store._lease.integrity)

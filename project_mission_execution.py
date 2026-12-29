@@ -329,6 +329,7 @@ def _current(b,*,bound=True):
     software=type(b) is SoftwareClaimBinding
     if type(b) not in (Binding,LocalTurnBinding,GeminiTurnBinding,SoftwareClaimBinding,ResearchClaimBinding,ResearchPublicationClaimBinding,PumpPublicationClaimBinding) or not isinstance(b.owner,Owner) or type(b.approval) is not (PumpPublicationClaimApproval if pump_b else ResearchPublicationClaimApproval if research_b else ResearchClaimApproval if research_claim else SoftwareClaimApproval if software else GeminiTurnApproval if gemini else LocalTurnApproval if local else Approval):_deny()
     a=b.approval; p=a.permit; h=a.binding
+    if pump_b and hand.pump_input_isolated(h.goal.approval.server):_deny()
     if software:
         from software_execution_policy import IDENTITY
         from project_mission_software_schema import SOURCE_SHA256
@@ -2630,6 +2631,7 @@ _HISTORICAL_PUMP=weakref.WeakKeyDictionary()
 
 
 def _pump_read_shape(binding,permit,project_id,conversation_id,mid):
+    if type(binding) is hand._PumpBinding and hand.pump_input_isolated(binding.goal.approval.server):_deny()
     from project_mission_pump_schema import PumpResultWitness, canonical_goal, TOOL_SHA
     # Compare exact requested pair before consulting any owner, store or root.
     if (any(type(v) is not str for v in (project_id,conversation_id,mid))

@@ -91,9 +91,12 @@ def request(m, kind, args, *, route="", refs=(),_run=None):
     # additive usage counters. The execution ledger stores one reservation.
     data_class='LOCAL'
     if _run is not None:
-        from project_mission_execution import _run_current,_check_action,LocalRun,GeminiRun,SoftwareRun,_full_gemini
+        from project_mission_execution import _run_current,_check_action,LocalRun,GeminiRun,SoftwareRun,_full_gemini,ResearchRun
         _run_current(_run,m['id'])
-        if type(_run) is SoftwareRun:
+        if type(_run) is ResearchRun:
+            if kind!='research_publish_v1' or route or refs or _run.phase!='action':raise SecurityDenied('selected_recipe')
+            _check_action(_run,args)
+        elif type(_run) is SoftwareRun:
             if kind!='software_publish_v1' or route or refs or _run.phase!='action':raise SecurityDenied('selected_recipe')
             _check_action(_run,args)
         elif type(_run) is GeminiRun and kind=='director':
@@ -164,10 +167,21 @@ def current():
 def recheck(active=None,*,_run=None):
     active=active or current()
     if active is not None and active._selected_run is not None:
-        from project_mission_execution import LocalRun,GeminiRun,SoftwareRun,_reader,_run_current,_check_action
+        from project_mission_execution import LocalRun,GeminiRun,SoftwareRun,_reader,_run_current,_check_action,ResearchRun
         scope_run=active._selected_run
         if type(scope_run) is SoftwareRun:
             if active is not current() or (_run is not None and _run is not scope_run) or scope_run.phase!='tool' or active.action!='software_publish_v1' or active.route or active.references or active.local_model or not 1<=active.seconds<=5:raise SecurityDenied('selected_scope')
+            _run_current(scope_run,active.mission_id);_check_action(scope_run,active.arguments)
+            req=ExecutionRequest.create(active.mission_id,active.action,active.arguments,seconds=active.seconds)
+            with _reader(scope_run) as db:
+                ledger=SecurityControl.in_transaction(db)
+                ledger.check_running(active.execution_id,active.mission_id,binding=req.binding)
+                import autonomous_engine as ae
+                f=ae.load(db,active.mission_id)['inflight']
+                if ledger.activity()!=(active.mission_id,'autonomous') or f.get('security_execution')!=active.execution_id:raise SecurityDenied('selected_scope')
+            return active
+        if type(scope_run) is ResearchRun:
+            if active is not current() or (_run is not None and _run is not scope_run) or scope_run.phase!='tool' or active.execution_id!=scope_run.eid or active.action!='research_publish_v1' or active.route or active.references or active.local_model or not 1<=active.seconds<=5 or any((active.model_used,active.effect_used,active.transport_used,active.transport_claimed)):raise SecurityDenied('selected_scope')
             _run_current(scope_run,active.mission_id);_check_action(scope_run,active.arguments)
             req=ExecutionRequest.create(active.mission_id,active.action,active.arguments,seconds=active.seconds)
             with _reader(scope_run) as db:

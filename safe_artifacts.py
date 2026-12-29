@@ -48,11 +48,15 @@ class ResultCapture:
             rows.append({**entry,'path':path,'role':'action' if path==self.prefix+'/action.json' and role!='diagnostic' else role})
         if self._identity()!=self.folder_identity:raise ValueError('Result folder changed')
         if getattr(self,'_selected_run',None) is not None:
-            from project_mission_execution import SoftwareRun
+            from project_mission_execution import SoftwareRun,ResearchRun
             if type(self._selected_run) is SoftwareRun:
                 exact={'action.json','validator.py','test_validator.py','README.md','verification.json','result.txt'}
                 if role!='evidence' or len(rows)!=6 or {x['path'].rsplit('/',1)[-1] for x in rows}!=exact or total>65536 or any(x['size']>16384 for x in rows):
                     raise ValueError('Software capture inventory denied')
+            if type(self._selected_run) is ResearchRun:
+                exact={'action.json','fixture-response.json','sources.json','report.md','verification.json','result.txt'}
+                if role!='evidence' or len(rows)!=6 or {x['path'].rsplit('/',1)[-1] for x in rows}!=exact or total!=4372 or any(x['size']>16384 for x in rows):
+                    raise ValueError('Research capture inventory denied')
         return rows
 
 class ClassicResultCapture(ResultCapture):

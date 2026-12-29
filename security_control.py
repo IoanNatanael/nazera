@@ -868,10 +868,10 @@ class SecurityControl:
             if _software_db_pin(db) is not None:
                 if _software_op in ('register_grant','acquire_activity'):_software_claim_scope(db)
                 else:_software_runtime_scope(db,_software_op)
-            from security_state import _research_db_pin,_research_claim_scope
+            from security_state import _research_db_pin,_research_claim_scope,_research_runtime_scope
             if _research_db_pin(db) is not None:
                 if _software_op in ('register_grant','acquire_activity'):_research_claim_scope(db)
-                else:raise SecurityDenied('research_claim_only')
+                else:_research_runtime_scope(db,_software_op)
             if not db.in_transaction:
                 raise SecurityDenied("transaction_required")
             old = db.row_factory
@@ -982,6 +982,8 @@ class SecurityControl:
         with self._tx(_software_op='release_activity') as db:
             from security_state import _software_db_pin,_software_runtime_scope
             if _software_db_pin(db) is not None and owner!=_software_runtime_scope(db,'release_activity').mid:raise SecurityDenied('software_scope_denied')
+            from security_state import _research_db_pin,_research_runtime_scope
+            if _research_db_pin(db) is not None and owner!=_research_runtime_scope(db,'release_activity').mid:raise SecurityDenied('research_scope_denied')
             self._policy(db, allow_stopped=True)
             row = db.execute("SELECT owner FROM execution_activity").fetchone()
             if row is not None and row["owner"] != owner:
@@ -1181,8 +1183,6 @@ class SecurityControl:
             _continuation_private_required(db)
             if not _continuation_reservation_valid(request.action,request.calls,request.tokens):raise _continuation_deny()
         self._policy(db)
-        from security_state import _research_db_pin
-        if _research_db_pin(db) is not None:raise SecurityDenied('research_claim_only')
         from security_state import _software_db_pin,_software_runtime_scope
         if _software_db_pin(db) is not None:
             run=_software_runtime_scope(db,'reserve' if check_budget else 'dispatch')
@@ -1196,6 +1196,20 @@ class SecurityControl:
                     or grant['calls'] or grant['tokens'] or grant['capabilities']!='["software_publish_v1"]'
                     or grant['routes']!='[]' or grant['cloud_data']!='[]'
                     or check_budget and db.execute('SELECT 1 FROM executions LIMIT 1').fetchone()):raise SecurityDenied('software_request_denied')
+            return grant
+        from security_state import _research_db_pin,_research_runtime_scope
+        if _research_db_pin(db) is not None:
+            run=_research_runtime_scope(db,'reserve' if check_budget else 'dispatch')
+            from project_mission_research_schema import action
+            from research_execution_policy import IDENTITY
+            expected=ExecutionRequest.create(run.mid,'research_publish_v1',action(),seconds=request.seconds)
+            if request!=expected or not 1<=request.seconds<=5:raise SecurityDenied('research_request_denied')
+            grant=db.execute("SELECT * FROM grants WHERE mission=?",(run.mid,)).fetchone()
+            if (grant is None or grant['revoked'] or grant['policy']!=IDENTITY
+                    or self._now()+request.seconds>grant['deadline'] or grant['actions']!=1
+                    or grant['calls'] or grant['tokens'] or grant['capabilities']!='["research_publish_v1"]'
+                    or grant['routes']!='[]' or grant['cloud_data']!='[]'
+                    or check_budget and db.execute('SELECT 1 FROM executions LIMIT 1').fetchone()):raise SecurityDenied('research_request_denied')
             return grant
         now = self._now()
         grant = db.execute("SELECT * FROM grants WHERE mission=?", (request.mission_id,)).fetchone()
@@ -1283,11 +1297,14 @@ class SecurityControl:
 
     def _reserve_checked(self,db,request,grant,ttl):
         from security_state import _research_db_pin
-        if _research_db_pin(db) is not None:raise SecurityDenied('research_claim_only')
         from security_state import _software_db_pin
         if _software_db_pin(db) is not None:
             if not _integer(ttl,1,5) or self._check(db,request)!=grant:raise SecurityDenied('software_reserve_denied')
             from software_execution_policy import IDENTITY
+            policy=IDENTITY
+        elif _research_db_pin(db) is not None:
+            if not _integer(ttl,1,5) or self._check(db,request)!=grant:raise SecurityDenied('research_reserve_denied')
+            from research_execution_policy import IDENTITY
             policy=IDENTITY
         else:policy=POLICY.identity
         ident = uuid.uuid4().hex
@@ -1317,11 +1334,14 @@ class SecurityControl:
 
     def _dispatch_checked(self,db,lease,request):
         from security_state import _research_db_pin
-        if _research_db_pin(db) is not None:raise SecurityDenied('research_claim_only')
         from security_state import _software_db_pin
         if _software_db_pin(db) is not None:
             self._check(db,request,check_budget=False)
             from software_execution_policy import IDENTITY
+            policy=IDENTITY
+        elif _research_db_pin(db) is not None:
+            self._check(db,request,check_budget=False)
+            from research_execution_policy import IDENTITY
             policy=IDENTITY
         else:policy=POLICY.identity
         row = db.execute("SELECT * FROM executions WHERE id=?", (lease.execution_id,)).fetchone()
@@ -1337,6 +1357,11 @@ class SecurityControl:
         cle_budget.check_execution(db,lease.execution_id,request,self._now())
         db.execute("UPDATE executions SET state='started',operation_deadline=? WHERE id=?",
                    (self._now()+request.seconds,lease.execution_id))
+        if _research_db_pin(db) is not None:
+            from security_state import _research_runtime_scope
+            run=_research_runtime_scope(db,'dispatch')
+            if run.eid is not None:raise SecurityDenied('research_execution_replay')
+            run.eid=lease.execution_id
         return lease.execution_id
 
     def check_running(self, execution_id, mission_id, *, binding=None):
@@ -1349,12 +1374,14 @@ class SecurityControl:
             return self._check_running_checked(db,execution_id,mission_id,binding)
 
     def _check_running_checked(self,db,execution_id,mission_id,binding):
-        from security_state import _research_db_pin
-        if _research_db_pin(db) is not None:raise SecurityDenied('research_claim_only')
         from security_state import _software_db_pin,_software_runtime_scope
         if _software_db_pin(db) is not None:
             run=_software_runtime_scope(db,'check_running')
             if mission_id!=run.mid or not _result_hex(binding,64):raise SecurityDenied('software_scope_denied')
+        from security_state import _research_db_pin,_research_runtime_scope
+        if _research_db_pin(db) is not None:
+            run=_research_runtime_scope(db,'check_running')
+            if execution_id!=run.eid or mission_id!=run.mid or not _result_hex(binding,64):raise SecurityDenied('research_scope_denied')
         policy=self._policy(db)['policy']
         row = db.execute("SELECT e.state,e.mission,e.binding,e.operation_deadline,g.revoked,g.deadline,g.policy "
                          "FROM executions e JOIN grants g ON e.mission=g.mission WHERE e.id=?",
@@ -1491,14 +1518,18 @@ class SecurityControl:
             return self._finalize_checked(db,execution_id,outcome)
 
     def _finalize_checked(self,db,execution_id,outcome):
-        from security_state import _research_db_pin
-        if _research_db_pin(db) is not None:raise SecurityDenied('research_claim_only')
         from security_state import _software_db_pin,_software_runtime_scope
         if _software_db_pin(db) is not None:
             run=_software_runtime_scope(db,'finalize')
             if (type(outcome) is not ExecutionOutcome or outcome!=ExecutionOutcome('succeeded',True,False,0,0) or
                     db.execute('SELECT mission,state FROM executions WHERE id=? AND operation_deadline>?',(execution_id,self._now())).fetchone() is None
                     or db.execute('SELECT mission FROM executions WHERE id=?',(execution_id,)).fetchone()[0]!=run.mid):raise SecurityDenied('software_finalize_denied')
+        from security_state import _research_db_pin,_research_runtime_scope
+        if _research_db_pin(db) is not None:
+            run=_research_runtime_scope(db,'finalize')
+            if (execution_id!=run.eid or type(outcome) is not ExecutionOutcome or outcome!=ExecutionOutcome('succeeded',True,False,0,0) or
+                    db.execute('SELECT mission,state FROM executions WHERE id=? AND operation_deadline>?',(execution_id,self._now())).fetchone() is None
+                    or db.execute('SELECT mission FROM executions WHERE id=?',(execution_id,)).fetchone()[0]!=run.mid):raise SecurityDenied('research_finalize_denied')
         row = db.execute("SELECT state,calls,tokens FROM executions WHERE id=?", (execution_id,)).fetchone()
         if row is None or row["state"] not in ACTIVE:
             raise SecurityDenied("invalid_execution_state")
@@ -1515,6 +1546,8 @@ class SecurityControl:
         with LAUNCH_GATE,self._tx(_software_op='revoke_mission') as db:
             from security_state import _software_db_pin,_software_runtime_scope
             if _software_db_pin(db) is not None and mission_id!=_software_runtime_scope(db,'revoke_mission').mid:raise SecurityDenied('software_scope_denied')
+            from security_state import _research_db_pin,_research_runtime_scope
+            if _research_db_pin(db) is not None and mission_id!=_research_runtime_scope(db,'revoke_mission').mid:raise SecurityDenied('research_scope_denied')
             self._policy(db, allow_stopped=True)
             cle_budget.revoke(db,mission_id)
             db.execute("UPDATE grants SET revoked=1 WHERE mission=?", (mission_id,))
@@ -1823,6 +1856,10 @@ class SecurityControl:
             if _software_db_pin(db) is not None:
                 run=_software_runtime_scope(db,'bind_autonomous_action')
                 if mission_id!=run.mid or action_id!=run.action or action!='software_publish_v1':raise SecurityDenied('software_scope_denied')
+            from security_state import _research_db_pin,_research_runtime_scope
+            if _research_db_pin(db) is not None:
+                run=_research_runtime_scope(db,'bind_autonomous_action')
+                if execution_id!=run.eid or mission_id!=run.mid or action_id!=run.action or action!='research_publish_v1':raise SecurityDenied('research_scope_denied')
             if _continuation_enabled(db):_continuation_private_required(db)
             self._result_host_transaction(db)
             self._policy(db)
@@ -1849,6 +1886,10 @@ class SecurityControl:
             if _software_db_pin(db) is not None:
                 run=_software_runtime_scope(db,'seal_autonomous_result')
                 if (mission_id!=run.mid or action_id!=run.action or kind!='software_publish_v1' or state!='succeeded' or role!='evidence' or run.report_pin is None or entries!=run.report_pin[2]):raise SecurityDenied('software_scope_denied')
+            from security_state import _research_db_pin,_research_runtime_scope
+            if _research_db_pin(db) is not None:
+                run=_research_runtime_scope(db,'seal_autonomous_result')
+                if (execution_id!=run.eid or mission_id!=run.mid or action_id!=run.action or kind!='research_publish_v1' or state!='succeeded' or role!='evidence' or run.report_pin is None or entries!=run.report_pin[2]):raise SecurityDenied('research_scope_denied')
             if _continuation_enabled(db):_continuation_private_required(db)
             self._result_host_transaction(db)
             self._policy(db,allow_stopped=True)
@@ -1879,6 +1920,10 @@ class SecurityControl:
                 if type(run) is _HistoricalSoftware:
                     historical=run.permit
                     if execution_id!=historical.execution_id:raise SecurityDenied('software_scope_denied')
+            from security_state import _research_db_pin,_research_runtime_scope
+            if _research_db_pin(db) is not None:
+                run=_research_runtime_scope(db,'result_receipt')
+                if execution_id!=run.eid or mission_id!=run.mid or action_id!=run.action or role!='evidence':raise SecurityDenied('research_scope_denied')
             if self._connection is not None:
                 self._result_host_transaction(db)
             elif not self.anchored:

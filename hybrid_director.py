@@ -63,7 +63,7 @@ def _common(snapshot):
     return replace(snapshot, director_route="local", approved_next=None)
 
 
-def _candidate(proof, approval, now):
+def _candidate(proof, approval, now, public=None):
     s, p = proof.snapshot, proof.proposal
     route = s.director_route
     budget.need(proof.source_sha256 == approval.source_sha256
@@ -92,7 +92,7 @@ def _candidate(proof, approval, now):
         # scope and conservative consumption; these are extra admission filters.
         budget.need(bool(budget._window_set(account.shared, now))
                     and bool(budget._window_set(row.model, now)))
-    d = budget.evaluate(s, p)
+    d = budget.evaluate_selected_public(s,p,public) if public is not None else budget.evaluate(s, p)
     budget.need(d.status == "ADVISORY_CONTINUE" and d.route == route
                 and d.estimated_calls == 1 and d.hard_remaining is not None)
     return Choice("SYNTHETIC_CHOSEN", route, proof.model, d.estimated_calls,
@@ -100,6 +100,16 @@ def _candidate(proof, approval, now):
 
 
 def select(approval=None, proofs=(), *, enabled=False, now=None):
+    return _select(approval,proofs,enabled=enabled,now=now,public=None)
+
+def select_selected_public(approval,proofs,public,*,enabled=False,now=None):
+    if (type(public) is not budget.SelectedPublicAdvisory or type(approval) is not Approval
+            or approval.data_class!='PUBLIC' or approval.offline is not False or type(proofs) is not tuple or len(proofs)!=1
+            or public.goal_sha256!=approval.goal_sha256 or public.source_sha256!=approval.source_sha256):
+        return Choice('HOLD')
+    return _select(approval,proofs,enabled=enabled,now=now,public=public)
+
+def _select(approval=None, proofs=(), *, enabled=False, now=None, public=None):
     """Choose once before dispatch; no invocation or fallback after an effect.
 
     Caller-supplied proofs are not self-approval: the exact ordered digests
@@ -129,7 +139,7 @@ def select(approval=None, proofs=(), *, enabled=False, now=None):
             -p.approved_score, p.snapshot.director_route))
         for proof in order:
             try:
-                return _candidate(proof, approval, now)
+                return _candidate(proof, approval, now,public)
             except (ValueError, StopIteration, KeyError, TypeError):
                 continue
         return held

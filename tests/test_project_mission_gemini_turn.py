@@ -92,8 +92,16 @@ class GeminiClaimTests(unittest.TestCase):
         g=stubs['export_guard'];g.checked_bytes=checked;g.checked_text=checked
         g.permitted=lambda raw,extra=(): checked(raw) is raw and not any(x and x.encode() in (raw if type(raw) is bytes else raw.encode()) for x in extra)
         g.diagnostic=lambda _: "synthetic diagnostic"
+        if getattr(self,'REAL_QUOTA_MODULES',False):
+            stubs.pop('quotas')
+            stubs['model_registry']=ModuleType('model_registry')
+            stubs['model_registry'].load=lambda:{'catalog':{}}
         stack.enter_context(patch.dict(sys.modules,stubs))
         import autonomous_engine as ae
+        if getattr(self,'REAL_QUOTA_MODULES',False):
+            stubs['model_registry'].load=forbidden
+            for key in ('reserve','reserve_external_mission','settle'):
+                stack.enter_context(patch.object(ae.tools.quotas,key,side_effect=forbidden))
         import app
         self.ae=ae;self.app=app;self.app._session_token='synthetic-stop-token';self.app._closing=False
         self.server=app.LocalServer.__new__(app.LocalServer)
@@ -136,7 +144,7 @@ class GeminiClaimTests(unittest.TestCase):
             rows=tuple(tuple(db.execute('SELECT * FROM '+t+' ORDER BY 1')) for t in
                        ('projects','conversations','conversation_messages'))
             return db._before,rows,local_schema.state(db,self.f.pin)
-    def prepared(self):
+    def prepared(self,*,bind=True):
         r=hand.prepare_ready(self.b,self.o.a)
         self.assertEqual((r.status,r.mode,r.execution,r.operational_authority),('READY','live','HOLD_NOT_STARTED',False))
         pair,_,state=self.snap()
@@ -158,7 +166,8 @@ class GeminiClaimTests(unittest.TestCase):
         self.a=execution.GeminiTurnApproval(self.b,c,a,permit,uuid.uuid4().hex,self.o.observe_session(),
             time.monotonic_ns()+60_000_000_000,proof,export,ready_pair=pair,
             anchor_sha256=hashlib.sha256(self.f.marker.read_bytes()).hexdigest())
-        self.x=GeminiOwner(self.a);self.eb=execution.bind_gemini_turn(self.x,self.a)
+        self.x=GeminiOwner(self.a)
+        if bind:self.eb=execution.bind_gemini_turn(self.x,self.a)
         return r
 
     def no_quota(self):

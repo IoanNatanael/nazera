@@ -382,8 +382,11 @@ def _action_binding(action):
 
 def _admit(mid,phase,actual,route='',refs=(),kind=None,*,_run=None):
     if _run is not None:
-        from project_mission_execution import _check_action,LocalRun,_run_current
-        if type(_run) is LocalRun and phase=='decision':
+        from project_mission_execution import _check_action,LocalRun,GeminiRun,_run_current
+        if type(_run) is GeminiRun:
+            _run_current(_run,mid)
+            if phase!='decision' or _run.phase!='decision' or actual!={'prompt':_run.prompt,'structured':True} or route!='gemini:gemini-4-hydrogen' or refs or kind!='director':raise SecurityDenied('selected_recipe')
+        elif type(_run) is LocalRun and phase=='decision':
             _run_current(_run,mid)
             if _run.phase!='decision' or actual!={'prompt':_run.prompt,'structured':True} or route!='local' or refs or kind!='director':raise SecurityDenied('selected_recipe')
         else:
@@ -418,8 +421,8 @@ def _admit(mid,phase,actual,route='',refs=(),kind=None,*,_run=None):
         f['security_seconds']=req.seconds
     with LAUNCH_GATE:
         if _run is None:return change(mid,op)
-        from project_mission_execution import LocalRun
-        lane=('local_director_dispatch' if phase=='decision' else 'local_tool_dispatch') if type(_run) is LocalRun else 'demo_dispatch'
+        from project_mission_execution import LocalRun,GeminiRun
+        lane='gemini_dispatch' if type(_run) is GeminiRun else ('local_director_dispatch' if phase=='decision' else 'local_tool_dispatch') if type(_run) is LocalRun else 'demo_dispatch'
         with _selected_phase(mid,_run,lane) as (c,m):op(c,m)
         return m
 
@@ -445,12 +448,15 @@ def begin_decision(mid,*,_run=None):
         started=event(c,m,'decision_started',{**decision,'route':journal.public_route(decision['route']),'context':snapshot})
         m['inflight']={**decision,'started_event_seq':started}
     if _run is None:return change(mid,op)
-    from project_mission_execution import LocalRun
-    with _selected_phase(mid,_run,'local_decision' if type(_run) is LocalRun else 'demo_decision') as (c,m):op(c,m)
+    from project_mission_execution import LocalRun,GeminiRun
+    with _selected_phase(mid,_run,'gemini_decision' if type(_run) is GeminiRun else 'local_decision' if type(_run) is LocalRun else 'demo_decision') as (c,m):op(c,m)
     return m
 
 def decision_state(m,*,control=None,_run=None):
-    from project_mission_execution import LocalRun,_run_current
+    from project_mission_execution import LocalRun,GeminiRun,_run_current
+    if type(_run) is GeminiRun:
+        from project_mission_gemini_turn_schema import view
+        _run_current(_run,m['id']);return view(m)
     if type(_run) is LocalRun:
         from project_mission_local_turn_schema import view
         _run_current(_run,m['id']);return view(m)
@@ -477,7 +483,10 @@ def decision_state(m,*,control=None,_run=None):
     return state
 
 def decision_prompt(m,*,control=None,_run=None):
-    from project_mission_execution import LocalRun,_run_current
+    from project_mission_execution import LocalRun,GeminiRun,_run_current
+    if type(_run) is GeminiRun:
+        from project_mission_gemini_turn_schema import prompt
+        _run_current(_run,m['id']);return prompt(m)
     if type(_run) is LocalRun:
         from project_mission_local_turn_schema import prompt
         _run_current(_run,m['id']);return prompt(m)

@@ -245,7 +245,7 @@ def _caps(rows,intents,now):
                 need(w.used+charges<=w.limit)
 
 
-def reserve(binding=None,execution_id=None,*,enabled=False):
+def reserve(binding=None,execution_id=None,*,enabled=False,expected_anchor_sha256=None):
     """One exact synthetic reservation; no transport/settle or replay.
 
     No legacy calls receipt is created: scoped links are deliberately tagged,
@@ -267,6 +267,10 @@ def reserve(binding=None,execution_id=None,*,enabled=False):
         try:
             db.execute("BEGIN IMMEDIATE")
             path2,now=_current(binding);need(path2==path and type(db._before) is str)
+            if expected_anchor_sha256 is not None:
+                raw_anchor=host._anchor_bytes(path)
+                need(budget.pin(expected_anchor_sha256) and hashlib.sha256(raw_anchor).hexdigest()==expected_anchor_sha256
+                     and host._decode_anchor(raw_anchor)==db._before)
             need(_catalogue(a,now)==intents)
             rows=_rows(db,a,policy,intents)
             need(len(rows)<MAX_ROWS and all(x[2].execution_id!=execution_id for x in rows))
@@ -296,3 +300,50 @@ def reserve(binding=None,execution_id=None,*,enabled=False):
     except (ValueError,TypeError,AttributeError,KeyError,OverflowError,RecursionError,
             OSError,sqlite3.Error,SecurityDenied):
         return Receipt("HOLD_UNCERTAIN" if possible else "HOLD")
+
+@dataclass(frozen=True,slots=True)
+class VerifiedReservation:
+    execution_id: str
+    row_id: int
+    policy_sha256: str
+    anchor_sha256: str
+    ledger_sha256: str
+    record_sha256: str
+    reference: str
+    operational_authority: bool=False
+
+def verify_reservation(binding,execution_id,row_id):
+    """Read-only exact anchored tagged reservation, never a legacy receipt.
+
+    The selected host separately joins this witness to its current generated
+    EID, owner and context; this function confers no transport authorization.
+    """
+    try:
+        need(type(row_id) is int and row_id>0 and budget.ident(execution_id))
+        path,now=_current(binding);a=binding.approval
+        intents=_catalogue(a,now);i=intents[execution_id]
+        policy=hashlib.sha256(_canonical(asdict(a)).encode('ascii')).hexdigest()
+        with host.read_transaction(path,timeout=.25) as db:
+            rows=_rows(db,a,policy,intents);_caps(rows,intents,now)
+            found=[r for r in rows if r[0]==row_id and r[2]==i]
+            need(len(found)==1 and type(db._before) is str)
+            raw=host._anchor_bytes(path)
+            need(host._decode_anchor(raw)==db._before)
+            ledger=db._before
+            record=hashlib.sha256(_canonical([row_id,found[0][1],_scope(a,policy,i)]).encode('ascii')).hexdigest()
+        need(_current(binding)[0]==path and host._anchor_bytes(path)==raw)
+        anchor=hashlib.sha256(raw).hexdigest()
+        ref='selected_scope_v1:'+hashlib.sha256(_canonical([execution_id,row_id,policy,anchor,ledger,record]).encode('ascii')).hexdigest()
+        return VerifiedReservation(execution_id,row_id,policy,anchor,ledger,record,ref)
+    except (ValueError,TypeError,AttributeError,KeyError,OverflowError,RecursionError,OSError,sqlite3.Error,SecurityDenied):
+        return None
+
+
+def reference_matches(w):
+    if (type(w) is not VerifiedReservation or w.operational_authority is not False
+            or not budget.ident(w.execution_id) or type(w.row_id) is not int or w.row_id<1
+            or not all(budget.pin(x) for x in (w.policy_sha256,w.anchor_sha256,w.ledger_sha256,w.record_sha256))):
+        return False
+    expected='selected_scope_v1:'+hashlib.sha256(_canonical([w.execution_id,w.row_id,w.policy_sha256,
+                         w.anchor_sha256,w.ledger_sha256,w.record_sha256]).encode('ascii')).hexdigest()
+    return type(w.reference) is str and w.reference==expected

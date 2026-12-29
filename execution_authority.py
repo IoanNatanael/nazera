@@ -89,10 +89,14 @@ def request(m, kind, args, *, route="", refs=(),_run=None):
     _deny_scanner(m.get("id"),kind)
     # Mission and provider quotas are ceilings on the same invocation, not
     # additive usage counters. The execution ledger stores one reservation.
+    data_class='LOCAL'
     if _run is not None:
-        from project_mission_execution import _run_current,_check_action,LocalRun
+        from project_mission_execution import _run_current,_check_action,LocalRun,GeminiRun
         _run_current(_run,m['id'])
-        if type(_run) is LocalRun and kind=='director':
+        if type(_run) is GeminiRun:
+            if _run.phase!='decision' or kind!='director' or route!='gemini:gemini-4-hydrogen' or refs or args!={'prompt':_run.prompt,'structured':True}:raise SecurityDenied('selected_recipe')
+            data_class='PUBLIC'
+        elif type(_run) is LocalRun and kind=='director':
             if _run.phase!='decision' or route!='local' or refs or args!={'prompt':_run.prompt,'structured':True}:raise SecurityDenied('selected_recipe')
         else:
             _check_action(_run,args)
@@ -110,7 +114,7 @@ def request(m, kind, args, *, route="", refs=(),_run=None):
         raise SecurityDenied("deadline")
     model=kind in ("director","delegate","review","local_model","memory")
     return ExecutionRequest.create(m["id"],kind,args,destination=route,
-          references=tuple(refs), data_class="LOCAL",
+          references=tuple(refs), data_class=data_class,
           calls=int(model),tokens=MAX_OPERATION_TOKENS if model else 0,
           seconds=min(remaining,caps.get(kind,5)))
 
@@ -157,8 +161,9 @@ def current():
 def recheck(active=None,*,_run=None):
     active=active or current()
     if active is not None and active._selected_run is not None:
-        from project_mission_execution import LocalRun,_reader,_run_current,_check_action
+        from project_mission_execution import LocalRun,GeminiRun,_reader,_run_current,_check_action
         scope_run=active._selected_run
+        if type(scope_run) is GeminiRun:raise SecurityDenied('selected_gemini_no_transport')
         if type(scope_run) is LocalRun:
             if active is not current() or (_run is not None and _run is not scope_run):raise SecurityDenied('selected_scope')
             _run_current(scope_run,active.mission_id)
@@ -1221,3 +1226,37 @@ def _scanner_fixture_process(run,request,fixture_name,*,port=None):
     except Exception:reason="READBACK"
     if reason=="COMPLETE" and owner.cancel.is_set():reason="CANCELLED"
     return owner.result(reason,cleanup)
+
+def bind_gemini_prewire(run,eid):
+    """Joined actual effect binding for selected PUBLIC fixture, no model/sink/transport."""
+    from project_mission_execution import GeminiRun,_run_current,_reader,_phase_writer
+    from project_mission_gemini_turn_schema import GEMINI_TURN_ROUTE,settings
+    import autonomous_engine as ae
+    import export_guard
+    if type(run) is not GeminiRun or run.phase!='director' or eid!=run.eid:raise SecurityDenied('selected_gemini_prewire')
+    _run_current(run)
+    with _reader(run) as db:
+        m=ae.load(db,run.mid);f=m['inflight']
+        if f['security_execution']!=eid or not export_guard.permitted(run.prompt.encode()):raise SecurityDenied('selected_gemini_prewire')
+        req=ExecutionRequest.create(run.mid,'director',{'prompt':run.prompt,'structured':True},
+            destination=GEMINI_TURN_ROUTE,data_class='PUBLIC',calls=1,tokens=32768,seconds=f['security_seconds'])
+        ledger=SecurityControl.in_transaction(db);ledger.check_running(eid,run.mid,binding=req.binding)
+        if ledger.activity()!=(run.mid,'autonomous'):raise SecurityDenied('selected_scope')
+    digest=hashlib.sha256(run.prompt.encode()).hexdigest()
+    payload={'prompt_sha256':digest,'settings':settings(f['security_seconds'])}
+    with _phase_writer(run,'gemini_effect') as db:
+        SecurityControl.in_transaction(db).bind_effect(eid,run.mid,GEMINI_TURN_ROUTE,payload,identity={'prompt_sha256':digest})
+
+def record_gemini_prewire_quota(run,eid):
+    """Only the verified selected opaque reference is bound; no legacy receipt conversion."""
+    from project_mission_execution import GeminiRun,_phase_writer,_quota_anchor_fence,_check_quota_scope
+    from scoped_cloud_budget import VerifiedReservation,verify_reservation,reference_matches
+    if (type(run) is not GeminiRun or run.phase!='effect' or eid!=run.eid or
+            type(run.witness) is not VerifiedReservation or run.witness.execution_id!=eid):
+        raise SecurityDenied('selected_gemini_prewire')
+    if not reference_matches(run.witness):raise SecurityDenied('selected_quota_reference')
+    binding,_=_check_quota_scope(run)
+    if verify_reservation(binding,eid,run.witness.row_id)!=run.witness:raise SecurityDenied('selected_quota_reference')
+    _quota_anchor_fence(run)
+    with _phase_writer(run,'gemini_quota') as db:
+        SecurityControl.in_transaction(db).record_quota(eid,run.mid,run.witness.reference)

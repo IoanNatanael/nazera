@@ -574,7 +574,7 @@ def _inc(metric,tokens,neurons):
     return 1
 
 
-def _route_cost(s,p,r,proof,accounts,hard,rows):
+def _route_cost(s,p,r,proof,accounts,hard,rows,public=None):
     need(ident(r.family_id) and pin(r.config_sha256) and route_name(r.route_id),"BINDING")
     need(r.eligible is True and r.tier=="FREE" and r.zero_price is True and r.no_fallback is True,"FREE_UNKNOWN")
     _fresh(r.as_of,s.now,r.expires)
@@ -583,7 +583,7 @@ def _route_cost(s,p,r,proof,accounts,hard,rows):
     need(r.route_id in s.grant.routes,"GRANT")
     if p.role!="director":need(r.family_id not in s.excluded_families,"ROUTE_INELIGIBLE")
     local=r.route_id=="local"
-    if not local:need("LOCAL" in s.grant.cloud_data,"GRANT")
+    if not local:need(s.grant.cloud_data==("PUBLIC",) if public is not None else "LOCAL" in s.grant.cloud_data,"GRANT")
     need(r.context_window is not None and r.input_limit is not None and
         integer(r.context_window,1,2**31-1) and integer(r.input_limit,1,r.context_window)
         and proof.context_verified is True and pin(proof.context_proof_sha256)
@@ -599,6 +599,9 @@ def _route_cost(s,p,r,proof,accounts,hard,rows):
         "CONTEXT_LIMIT")
     # Retain authority.request's original deadline subtraction/cap, never
     # shorten to a smaller grant/project ceiling and call it accepted.
+    if public is not None:
+        need(not local and estimated_input+p.overhead_tokens<=public.input_upper and proof.context_tokens<=public.input_upper
+             and public.total_upper>=public.input_upper+r.max_output and public.total_upper<=MAX_TOKEN_RESERVATION,"CONTEXT_LIMIT")
     seconds=min(s.deadline-s.now-1,240 if local else 180)
     need(seconds>=1 and seconds<=s.grant.seconds and seconds<=s.project_limit.seconds
          and seconds<=hard.deadline_seconds,"DEADLINE")
@@ -663,8 +666,51 @@ def _route_cost(s,p,r,proof,accounts,hard,rows):
     return estimate,seconds,tuple(windows)
 
 
+@dataclass(frozen=True,slots=True)
+class SelectedPublicAdvisory:
+    scope:str
+    project_id:str
+    mission_id:str
+    checkpoint_sha256:str
+    grant_sha256:str
+    inventory_sha256:str
+    payload_sha256:str
+    goal_sha256:str
+    export_sha256:str
+    source_sha256:str
+    account_id:str
+    config_sha256:str
+    input_upper:int
+    total_upper:int
+    expires:int
+
+def _selected_public(s,p,a):
+    _shape(a,SelectedPublicAdvisory)
+    need(a.scope=='SELECTED_SYNTHETIC_GEMINI_PUBLIC_V1'
+         and (a.project_id,a.mission_id,a.checkpoint_sha256,a.grant_sha256,a.inventory_sha256,a.payload_sha256)==
+             (s.project_id,s.mission_id,s.checkpoint_sha256,s.grant.grant_sha256,s.inventory_sha256,p.payload_sha256)
+         and all(pin(v) for v in (a.goal_sha256,a.export_sha256,a.source_sha256,a.config_sha256))
+         and ident(a.account_id) and s.now<a.expires and s.status=='running'
+         and s.used==Counters(0,0,0,0) and not s.executions and len(s.missions)==1
+         and p.role=='director' and p.step==p.ordinal==1 and not p.continuation and not p.resume_ack
+         and s.director_route==p.requested_route=='gemini:gemini-4-hydrogen'
+         and s.approved_routes==(s.director_route,) and s.grant.routes==(s.director_route,)
+         and s.grant.cloud_data==('PUBLIC',) and s.grant.calls==1 and s.grant.tokens==32768
+         and s.limits==MissionLimits(4,0,1,1,600) and len(s.routes)==len(s.accounts)==1
+         and s.accounts[0].account_id==s.routes[0].account_id==a.account_id
+         and s.accounts[0].config_sha256==s.routes[0].config_sha256==a.config_sha256
+         and integer(a.input_upper,1,16000) and integer(a.total_upper,a.input_upper+s.routes[0].max_output,32768),"BINDING")
+
 def evaluate(snapshot,proposal):
-    """Return immutable ADVISORY_CONTINUE/PARTIAL_HOLD/HOLD only."""
+    """Original generic LOCAL-admission advisory, unchanged."""
+    return _evaluate(snapshot,proposal,None)
+
+def evaluate_selected_public(snapshot,proposal,approval):
+    """Exact synthetic PUBLIC-only selected advisory; never an execution grant."""
+    if type(approval) is not SelectedPublicAdvisory:return Decision("HOLD","BINDING",None,None,None,None,None,None,())
+    return _evaluate(snapshot,proposal,approval)
+
+def _evaluate(snapshot,proposal,public):
     refs=();hard=None;soft=None
     def hold(reason):
         return Decision("PARTIAL_HOLD" if refs else "HOLD",reason,None,None,None,None,soft,hard,refs)
@@ -675,6 +721,7 @@ def evaluate(snapshot,proposal):
         need(len(_canonical(snapshot))+len(_canonical(proposal))<=MAX_METADATA,"LIMIT")
         s=snapshot;p=proposal
         _proposal(p);_proposal(s.approved_next);_snapshot(s,p)
+        if public is not None:_selected_public(s,p,public)
         missions,rows,per=_inventory(s)
         work,refs=_evidence(s,rows)
         soft=max(0,s.soft_target-len(refs))
@@ -734,7 +781,7 @@ def evaluate(snapshot,proposal):
             if requested!="auto" and r.route_id!=requested:continue
             if p.role=="director" and r.route_id!=s.director_route:continue
             try:
-                estimate,seconds,windows=_route_cost(s,p,r,selected[r.route_id],accounts,hard,rows)
+                estimate,seconds,windows=_route_cost(s,p,r,selected[r.route_id],accounts,hard,rows,public)
             except _Hold as exc:
                 failures.append(exc.reason)
                 # Explicit route never substituted. Auto may filter only

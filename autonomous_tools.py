@@ -402,7 +402,7 @@ def execute(m,action,root,folder,*,_run=None):
         from safe_artifacts import bind_result_execution
         bind_result_execution(fresh['id'],f['security_execution'],f['id'])
         if _run is not None:authority.recheck(_run=_run)
-        from project_mission_execution import SoftwareRun,ResearchRun
+        from project_mission_execution import SoftwareRun,ResearchRun,PumpRun
         if type(_run) is SoftwareRun:
             import software_delivery_fixture as recipe
             import safe_artifacts as safe
@@ -423,6 +423,19 @@ def execute(m,action,root,folder,*,_run=None):
             _run.bundle=recipe.verify_pure(_run.approval.pins,_run.approval.provenance,_run=_run)
             cap=safe._RESULT_WRITES.get()
             if type(cap) is not safe.ResultCapture or cap._selected_run is not _run or cap.execution!=f['security_execution']:raise SecurityDenied('research_capture_denied')
+            for name,raw in _run.bundle:
+                authority.recheck(_run=_run)
+                safe.write_snapshot(root,cap.prefix+'/'+name,raw,exclusive=True,limit=16384)
+                authority.recheck(_run=_run)
+            files=[{'path':name,'bytes':entry['size'],'sha256':entry['sha256']} for name,entry in sorted(cap.entries.items())]
+            return {'summary':recipe.SUMMARY,'files':files,'usage':{}}
+        if type(_run) is PumpRun:
+            import pump_delivery_fixture as recipe
+            import safe_artifacts as safe
+            if _run.bundle is not None:raise SecurityDenied('pump_replay')
+            _run.bundle=recipe.verify_pure(_run.approval.pins,_run=_run)
+            cap=safe._RESULT_WRITES.get()
+            if type(cap) is not safe.ResultCapture or cap._selected_run is not _run or cap.execution!=f['security_execution']:raise SecurityDenied('pump_capture_denied')
             for name,raw in _run.bundle:
                 authority.recheck(_run=_run)
                 safe.write_snapshot(root,cap.prefix+'/'+name,raw,exclusive=True,limit=16384)

@@ -363,8 +363,10 @@ class PumpReadyTests(unittest.TestCase):
         print('READY',self.diameter,r.project_id,r.conversation_id,r.mission_id,expected,pair)
     def test_02_foreign_and_raw(self):
         before=self.snap()
-        with patch.object(self.store,'_scope',side_effect=AssertionError('root touched')):
+        with patch.object(self.store,'_scope',side_effect=AssertionError('root touched')) as root:
             self.assertEqual(hand.prepare_ready(self.b,replace(self.o.a,mission_id='0'*32)),hand.HOLD)
+        root.assert_not_called()
+        self.assertFalse(self.f.pin._failed)
         with host.read_transaction(self.f.path,fixture=self.f.pin) as db:
             control=sc.SecurityControl.in_transaction(db)
             with self.assertRaises(sc.SecurityDenied):control.register_grant(sc.MissionGrant('x',frozenset({'calculate'}),frozenset(),1,0,0,1,time.time()+1))
@@ -425,6 +427,47 @@ class PumpReadyTests(unittest.TestCase):
         for phase in ('ledger','selected_claim','research_claim','pump_claim','pump_dispatch','pump_close'):
             with self.assertRaises(sc.SecurityDenied):host.connect(self.f.path,must_exist=True,fixture=self.f.pin,component=phase)
         self.assertEqual(before,self.snap());self.assertEqual(self.o.calls,0)
+
+    def _consumption_loss(self,exception):
+        before=self.f.marker.read_bytes()
+        bytes_before=self.f.path.read_bytes()
+        def lose(a):
+            self.o.calls+=1
+            self.assertIsNone(getattr(self.f.pin,'_pump_active',None))
+            if exception:raise OSError('independent response loss')
+            return None
+        with patch.object(self.o,'consume_handoff',lose):
+            self.assertEqual(hand.prepare_ready(self.b,self.o.a),hand.HOLD)
+        self.assertTrue(self.o._spent);self.assertEqual(self.o.calls,1)
+        self.assertTrue(self.f.pin._failed);self.assertIsNone(getattr(self.f.pin,'_pump_active',None))
+        self.assertFalse(self.folder.exists())
+        self.assertEqual(self.f.marker.read_bytes(),before)
+        self.assertEqual(self.f.path.read_bytes(),bytes_before)
+        with closing(sqlite3.connect(self.f.path.as_uri()+'?mode=ro',uri=True)) as db:
+            for tab in ('project_agent_claims','project_agent_ready','agent_missions','grants','execution_activity','executions'):
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM '+tab).fetchone(),(0,))
+        self.assertEqual(hand.prepare_ready(self.b,self.o.a),hand.HOLD)
+        self.assertEqual(self.o.calls,1)
+    def test_08_consumption_loss_poison(self):self._consumption_loss(False)
+    def test_09_consumption_exception_poison(self):self._consumption_loss(True)
+
+    def test_10_consumption_stop_poison(self):
+        before=self.f.marker.read_bytes()
+        original=self.o.consume_handoff
+        def stop(a):
+            self.assertIsNone(getattr(self.f.pin,'_pump_active',None))
+            result=original(a)
+            authority._STOP.set()
+            return result
+        with patch.object(self.o,'consume_handoff',stop):
+            self.assertEqual(hand.prepare_ready(self.b,self.o.a),hand.HOLD)
+        self.assertTrue(self.f.pin._failed);self.assertEqual(self.o.calls,1)
+        self.assertTrue(self.o._spent);self.assertFalse(self.folder.exists())
+        self.assertIsNone(getattr(self.f.pin,'_pump_active',None))
+        self.assertEqual(self.f.marker.read_bytes(),before)
+        with closing(sqlite3.connect(self.f.path.as_uri()+'?mode=ro',uri=True)) as db:
+            for tab in ('project_agent_claims','project_agent_ready','agent_missions','grants','execution_activity','executions'):
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM '+tab).fetchone(),(0,))
 
 class PumpReadyBTests(PumpReadyTests):
     diameter=32000

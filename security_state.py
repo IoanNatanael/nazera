@@ -488,6 +488,7 @@ from software_execution_policy import POLICY_NAME as PROJECT_MISSION_SOFTWARE_DE
 from research_execution_policy import POLICY_NAME as PROJECT_MISSION_RESEARCH_DELIVERY_V1
 from pump_execution_policy import POLICY_NAME as PROJECT_MISSION_PUMP_DEMAND_V1
 _RESEARCH_PHASES=('research_decision','research_action','research_dispatch','research_close')
+_PUMP_PHASES=('pump_decision','pump_action','pump_dispatch','pump_close')
 _SOFTWARE_PHASES=('software_decision','software_action','software_dispatch','software_close')
 _LOCAL_PHASES=('local_decision','local_director_dispatch','local_effect','local_transport','local_action','local_tool_dispatch','local_close')
 _GEMINI_PHASES=('gemini_decision','gemini_dispatch','gemini_effect','gemini_quota','gemini_transport','gemini_action','gemini_tool_dispatch','gemini_close')
@@ -1288,10 +1289,40 @@ def _pump_join_scope(db):
     if (pin is None or type(db) is not HostConnection or db._fixture is not pin
             or pin.mode!=2 or pin._pump_stage!='enabled' or not db._checked
             or not db.in_transaction or type(db._before) is not SnapshotPair
-            or db._component not in ('read','metadata','handoff_claim','handoff_publish')):raise deny()
+            or db._component not in ('read','metadata','handoff_claim','handoff_publish','pump_claim',*_PUMP_PHASES)):raise deny()
     pin.check(db.host_path)
     return pin
 
+
+def _pump_claim_scope(db):
+    pin=_pump_join_scope(db)
+    from project_mission_execution import _release_fence,PumpPublicationClaimBinding,_Admission
+    a=db._selected_admission
+    if (db._component!='pump_claim' or not db._handoff_sql or type(a) is not _Admission
+            or type(a.binding) not in (PumpPublicationClaimBinding,)):raise deny()
+    _release_fence(db,a)
+    return pin,a.binding.approval.claim.mission_id
+
+
+def _pump_runtime_scope(db,op):
+    pin=_pump_join_scope(db)
+    from project_mission_execution import _RUNS,PumpRun,_run_current,_phase_fence,_run_root
+    run=_RUNS.get(pin)
+    if type(run) is not PumpRun:raise deny()
+    st=_run_current(run)
+    if st._conn is not db or db._before!=run.expected or _anchor_bytes(st._lease.db)!=run.anchor:raise deny()
+    c=db._component
+    allowed={'pump_dispatch':('activity','reserve','dispatch','bind_autonomous_action'),
+             'pump_close':('finalize','seal_autonomous_result','activity','revoke_mission','release_activity'),
+             'read':('activity','check_running','result_receipt')}
+    if op not in allowed.get(c,()):raise deny()
+    if c=='read':
+        if op=='result_receipt' and run.phase!='closed' or op=='check_running' and run.phase!='tool':raise deny()
+        _run_root(run)
+    else:
+        if not db._handoff_sql or db._selected_run is not run:raise deny()
+        _phase_fence(db,run)
+    return run
 
 def _pump_catalog(db,*,initial=False):
     from project_native_transaction_owner import _CLASSIC
@@ -1838,6 +1869,7 @@ class HostConnection(sqlite3.Connection):
         local_turn=handoff and self._fixture.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1
         gemini_turn=handoff and self._fixture.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1
         research_claim=handoff and self._fixture.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1
+        pump_claim=handoff and self._fixture.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1
         software=handoff and self._fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1
         if software and self._component in _SOFTWARE_PHASES:
             if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
@@ -1865,6 +1897,21 @@ class HostConnection(sqlite3.Connection):
                     cols={'research_dispatch':('state','operation_deadline','result_binding'),'research_close':('state','cleanup','observed_calls','observed_tokens','result_binding')}
                     if action==sqlite3.SQLITE_UPDATE and arg2 in cols.get(c,()):return ok
                 if c=='research_close':
+                    if action==sqlite3.SQLITE_UPDATE and arg1=='grants' and arg2=='revoked':return ok
+                    if action==sqlite3.SQLITE_DELETE and arg1=='execution_activity':return ok
+                return no
+            if action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions' and self._selected_run is not None and self._handoff_sql and self._checked:return ok
+        if pump_claim and self._component in _PUMP_PHASES:
+            if action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
+                if self._selected_run is None or not self._handoff_sql or not self._checked or database!='main' or trigger is not None:return no
+                c=self._component
+                if action==sqlite3.SQLITE_UPDATE and arg1=='agent_missions' and arg2=='payload':return ok
+                if action==sqlite3.SQLITE_INSERT and arg1=='agent_events' and c!='pump_dispatch':return ok
+                if arg1=='executions':
+                    if c=='pump_dispatch' and action==sqlite3.SQLITE_INSERT:return ok
+                    cols={'pump_dispatch':('state','operation_deadline','result_binding'),'pump_close':('state','cleanup','observed_calls','observed_tokens','result_binding')}
+                    if action==sqlite3.SQLITE_UPDATE and arg2 in cols.get(c,()):return ok
+                if c=='pump_close':
                     if action==sqlite3.SQLITE_UPDATE and arg1=='grants' and arg2=='revoked':return ok
                     if action==sqlite3.SQLITE_DELETE and arg1=='execution_activity':return ok
                 return no
@@ -1925,12 +1972,12 @@ class HostConnection(sqlite3.Connection):
                 return no
             if (action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions'
                     and self._selected_run is not None and self._handoff_sql and self._checked):return ok
-        if ((demo and self._component=='selected_claim') or (local_turn and self._component=='local_claim') or (gemini_turn and self._component=='gemini_claim') or (software and self._component=='software_claim') or (research_claim and self._component=='research_claim')) and action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
-            if not self._handoff_sql or not self._checked or database!='main' or trigger is not None or ((local_turn or gemini_turn or software or research_claim) and self._selected_admission is None):return no
+        if ((demo and self._component=='selected_claim') or (local_turn and self._component=='local_claim') or (gemini_turn and self._component=='gemini_claim') or (software and self._component=='software_claim') or (research_claim and self._component=='research_claim') or (pump_claim and self._component=='pump_claim')) and action in (sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE):
+            if not self._handoff_sql or not self._checked or database!='main' or trigger is not None or ((local_turn or gemini_turn or software or research_claim or pump_claim) and self._selected_admission is None):return no
             if action==sqlite3.SQLITE_INSERT:return ok if arg1 in ('grants','execution_activity','agent_events','project_agent_execution_claim') else no
             if action==sqlite3.SQLITE_UPDATE:return ok if arg1=='agent_missions' and arg2=='payload' else no
             return no
-        if (demo or local_turn or gemini_turn or software or research_claim) and self._component=='read' and action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions' and self._checked:return ok
+        if (demo or local_turn or gemini_turn or software or research_claim or pump_claim) and self._component=='read' and action==sqlite3.SQLITE_PRAGMA and arg1=='table_info' and arg2=='executions' and self._checked:return ok
         if handoff and action==sqlite3.SQLITE_REINDEX:
             # SQLite emits REINDEX while building this one fixed new index.
             return ok if (self._component=='enable' and self._handoff_sql and self._checked
@@ -2181,9 +2228,10 @@ class HostConnection(sqlite3.Connection):
             local_turn=handoff and pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1
             gemini_turn=handoff and pin.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1
             research_claim=handoff and pin.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1
+            pump_claim=handoff and pin.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1
             software=handoff and pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1
-            claim_only=(demo and self._component=='selected_claim' or local_turn and self._component=='local_claim' or gemini_turn and self._component=='gemini_claim' or software and self._component=='software_claim' or research_claim and self._component=='research_claim')
-            scoped=(demo and self._component in ('demo_decision','demo_action','demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES or gemini_turn and self._component in _GEMINI_PHASES or software and self._component in _SOFTWARE_PHASES or research_claim and self._component in _RESEARCH_PHASES)
+            claim_only=(demo and self._component=='selected_claim' or local_turn and self._component=='local_claim' or gemini_turn and self._component=='gemini_claim' or software and self._component=='software_claim' or research_claim and self._component=='research_claim' or pump_claim and self._component=='pump_claim')
+            scoped=(demo and self._component in ('demo_decision','demo_action','demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES or gemini_turn and self._component in _GEMINI_PHASES or software and self._component in _SOFTWARE_PHASES or research_claim and self._component in _RESEARCH_PHASES or pump_claim and self._component in _PUMP_PHASES)
             if handoff:meta,project,state=_metadata_parts(self)
             else:meta=metadata_digest(self)
             after=SnapshotPair(ledger_v1(self),meta)
@@ -2193,8 +2241,8 @@ class HostConnection(sqlite3.Connection):
                 if self._component!='enable':
                     old_meta,old_project,old_state=self._handoff_before
                     if old_meta!=before.metadata_sha256:raise deny()
-                    if not (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES and self._component!='local_decision' or gemini_turn and self._component in _GEMINI_PHASES and self._component!='gemini_decision' or software and self._component in ('software_dispatch','software_close') or research_claim and self._component in ('research_dispatch','research_close')) and after.ledger_sha256!=before.ledger_sha256:raise deny()
-                    if (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES and self._component!='local_decision' or gemini_turn and self._component in _GEMINI_PHASES and self._component!='gemini_decision' or software and self._component in ('software_dispatch','software_close') or research_claim and self._component in ('research_dispatch','research_close')) and after.ledger_sha256==before.ledger_sha256:raise deny()
+                    if not (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES and self._component!='local_decision' or gemini_turn and self._component in _GEMINI_PHASES and self._component!='gemini_decision' or software and self._component in ('software_dispatch','software_close') or research_claim and self._component in ('research_dispatch','research_close') or pump_claim and self._component in ('pump_dispatch','pump_close')) and after.ledger_sha256!=before.ledger_sha256:raise deny()
+                    if (claim_only or demo and self._component in ('demo_dispatch','demo_failed','demo_close') or local_turn and self._component in _LOCAL_PHASES and self._component!='local_decision' or gemini_turn and self._component in _GEMINI_PHASES and self._component!='gemini_decision' or software and self._component in ('software_dispatch','software_close') or research_claim and self._component in ('research_dispatch','research_close') or pump_claim and self._component in ('pump_dispatch','pump_close')) and after.ledger_sha256==before.ledger_sha256:raise deny()
                     if self._component!='metadata' and project!=old_project:raise deny()
                     if pin.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1:
                         from project_mission_pump_schema import transition
@@ -2365,9 +2413,9 @@ def selected_claim(db,admission):
     from project_mission_execution_schema import ExecutionClaim
     import project_mission_handoff_schema as mh
     pin=getattr(db,'_fixture',None)
-    if type(pin) is not FixturePin or pin.metadata_policy not in _EXECUTION_POLICIES or pin.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1:raise deny()
+    if type(pin) is not FixturePin or pin.metadata_policy not in _EXECUTION_POLICIES :raise deny()
     component={PROJECT_MISSION_LOCAL_TURN_V1:'local_claim',PROJECT_MISSION_GEMINI_TURN_V1:'gemini_claim',
-               PROJECT_MISSION_DEMO_EXECUTION_V1:'selected_claim',PROJECT_MISSION_SOFTWARE_DELIVERY_V1:'software_claim',PROJECT_MISSION_RESEARCH_DELIVERY_V1:'research_claim'}[pin.metadata_policy]
+               PROJECT_MISSION_DEMO_EXECUTION_V1:'selected_claim',PROJECT_MISSION_SOFTWARE_DELIVERY_V1:'software_claim',PROJECT_MISSION_RESEARCH_DELIVERY_V1:'research_claim',PROJECT_MISSION_PUMP_DEMAND_V1:'pump_claim'}[pin.metadata_policy]
     pin=_handoff_writer(db,component)
     claim,association,consent_id,consent_digest=_writer_admission(db,admission)
     db._selected_admission=admission
@@ -2397,10 +2445,11 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_opera
     path=Path(path).absolute()
     marker=anchor_path(path)
     _require_policy_owner(path,fixture)
-    phase=component in ('demo_decision','demo_action','demo_dispatch','demo_failed','demo_close',*_LOCAL_PHASES,*_GEMINI_PHASES,*_SOFTWARE_PHASES,*_RESEARCH_PHASES)
+    phase=component in ('demo_decision','demo_action','demo_dispatch','demo_failed','demo_close',*_LOCAL_PHASES,*_GEMINI_PHASES,*_SOFTWARE_PHASES,*_RESEARCH_PHASES,*_PUMP_PHASES)
     if phase:
-        if fixture is None or fixture.metadata_policy!=(PROJECT_MISSION_RESEARCH_DELIVERY_V1 if component in _RESEARCH_PHASES else PROJECT_MISSION_SOFTWARE_DELIVERY_V1 if component in _SOFTWARE_PHASES else PROJECT_MISSION_GEMINI_TURN_V1 if component in _GEMINI_PHASES else PROJECT_MISSION_LOCAL_TURN_V1 if component in _LOCAL_PHASES else PROJECT_MISSION_DEMO_EXECUTION_V1):raise deny()
-        from project_mission_execution import _run_connect
+        if fixture is None or fixture.metadata_policy!=(PROJECT_MISSION_PUMP_DEMAND_V1 if component in _PUMP_PHASES else PROJECT_MISSION_RESEARCH_DELIVERY_V1 if component in _RESEARCH_PHASES else PROJECT_MISSION_SOFTWARE_DELIVERY_V1 if component in _SOFTWARE_PHASES else PROJECT_MISSION_GEMINI_TURN_V1 if component in _GEMINI_PHASES else PROJECT_MISSION_LOCAL_TURN_V1 if component in _LOCAL_PHASES else PROJECT_MISSION_DEMO_EXECUTION_V1):raise deny()
+        from project_mission_execution import _run_connect,PumpRun
+        if component in _PUMP_PHASES and type(_run) is not PumpRun:raise deny()
         _run_connect(_run,path,component,fixture)
     elif _run is not None:raise deny()
     if fixture is not None and fixture.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
@@ -2424,8 +2473,12 @@ def connect(path,*,timeout=20,isolation_level='DEFERRED',must_exist=False,_opera
                 or not (fixture.mode==1 and ((component=='pump_bootstrap' and fixture._pump_stage=='active')
                                      or (component=='enable' and fixture._pump_stage=='ready' and getattr(fixture,'_pump_enable',None) is not None))
                         or fixture.mode==2 and fixture._pump_stage=='enabled'
-                        and component in ('metadata','handoff_claim','handoff_publish'))):raise deny()
+                        and component in ('metadata','handoff_claim','handoff_publish','pump_claim',*_PUMP_PHASES))):raise deny()
         if component=='enable':_pump_enable_current(fixture)
+        if component=='pump_claim':
+            from project_mission_execution import _PUMP_PENDING,_pump_approval,_Admission
+            pending=_PUMP_PENDING.get(fixture)
+            if pending is None or type(pending[1].binding.owner._active) is not _Admission or _pump_approval(*pending)._lease.integrity is not fixture:raise deny()
         fixture.check(path)
     elif fixture is not None:
         if (type(fixture) is not FixturePin or not must_exist or _operator_existing is not None

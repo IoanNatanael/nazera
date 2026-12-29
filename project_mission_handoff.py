@@ -297,7 +297,11 @@ def _common(b,*,bound=True):
                 or mh.digest(canonical_goal(pa.parameters))!=a.selection.draft_sha256
                 or b.owner is b.goal.owner or b.owner is a.read.pin._pump_owner
                 or bound and (getattr(a.read.pin,'_pump_binding',None) is not b or getattr(a.read.pin,'_pump_mid',None)!=pa.mission_id)
-                or any(hasattr(a.server,k) for k in ('_project_mission_execution_fixture','_project_mission_software_http_fixture','_project_mission_research_http_fixture','_project_mission_research_http_read_permit','_project_mission_software_http_read_permit'))):_deny()
+                or any(hasattr(a.server,k) for k in ('_project_mission_software_http_fixture','_project_mission_research_http_fixture','_project_mission_research_http_read_permit','_project_mission_software_http_read_permit'))):_deny()
+        if hasattr(a.server,'_project_mission_execution_fixture'):
+            from project_mission_execution import PumpPublicationClaimBinding
+            eb=a.server._project_mission_execution_fixture
+            if type(eb) is not PumpPublicationClaimBinding or eb is not getattr(a.read.pin,'_pump_execution_binding',None) or eb.approval.binding is not b:_deny()
     store=goal._current(b.goal,a.selection,'P')
     if type(b) is _ResearchBinding:
         from project_mission_research_schema import check_inputs
@@ -481,6 +485,7 @@ def prepare_ready(binding,approval):
     """Claim -> one exclusive actual file -> atomic trio. Never start or replay."""
     b,a=binding,approval
     active_pin=None
+    attempted_pin=None
     try:
         store=_approval(b,a)
         c=_claim(b,a,store)
@@ -490,10 +495,12 @@ def prepare_ready(binding,approval):
             if b.owner._spent:_deny()
             b.owner._spent=True
             if _approval(b,a) is not store:_deny()
+            if type(b) is _PumpBinding:attempted_pin=store._lease.integrity
             spent=b.owner.consume_handoff(a)
             if type(spent) is not Spent or spent.approval is not a or spent.disposition!='SPENT':_deny()
         if type(b) is _PumpBinding:
-            active_pin=store._lease.integrity;active_pin._pump_active=b
+            if _approval(b,a) is not store:_deny()
+            active_pin=attempted_pin;active_pin._pump_active=b
         with _writer(store,'handoff_claim') as db:
             if _approval(b,a) is not store or any(mh.state(db,store._lease.integrity)[1:]):_deny()
             _selected(store,b.goal.approval.selection,c.root_identity,c.root_binding_sha256,current=True)
@@ -534,7 +541,7 @@ def prepare_ready(binding,approval):
         if _approval(b,a) is not store:_deny()
         return _receipt(c,store._lease.integrity)
     except Exception:
-        if active_pin is not None:active_pin.poison()
+        if attempted_pin is not None:attempted_pin.poison()
         return HOLD
     finally:
         if active_pin is not None:active_pin._pump_active=None

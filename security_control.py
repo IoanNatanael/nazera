@@ -1924,6 +1924,8 @@ class SecurityControl:
             if _research_db_pin(db) is not None:
                 run=_research_runtime_scope(db,'result_receipt')
                 if execution_id!=run.eid or mission_id!=run.mid or action_id!=run.action or role!='evidence':raise SecurityDenied('research_scope_denied')
+                from project_mission_execution import _HistoricalResearch
+                if type(run) is _HistoricalResearch:historical=run.permit
             if self._connection is not None:
                 self._result_host_transaction(db)
             elif not self.anchored:
@@ -1938,7 +1940,7 @@ class SecurityControl:
                 receipt=json.loads(row["result_binding"])
                 _validate_result_receipt(receipt)
                 if historical is not None and (receipt['record_sha256']!=historical.record_sha256 or receipt['terminal_state']!='succeeded'):
-                    raise ValueError('software historical receipt mismatch')
+                    raise ValueError('software historical receipt mismatch' if _software_db_pin(db) is not None else 'research historical receipt mismatch')
                 if (row["result_binding"]!=_json(receipt) or row["mission"]!=mission_id
                         or receipt["mission_id"]!=mission_id or receipt["execution_id"]!=execution_id
                         or receipt["action_id"]!=action_id or receipt["role"]!=role

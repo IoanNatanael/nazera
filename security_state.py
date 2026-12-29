@@ -1050,7 +1050,9 @@ def _research_claim_scope(db):
 
 def _research_runtime_scope(db,op):
     pin=_research_join_scope(db)
-    from project_mission_execution import _RUNS,ResearchRun,_run_current,_phase_fence,_run_root
+    from project_mission_execution import _RUNS,ResearchRun,_run_current,_phase_fence,_run_root,_historical_research_scope
+    if db._component=='read' and op=='result_receipt' and pin not in _RUNS:
+        return _historical_research_scope(db,pin)
     run=_RUNS.get(pin)
     if type(run) is not ResearchRun:raise deny()
     st=_run_current(run)

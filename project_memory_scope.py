@@ -220,9 +220,18 @@ def _validate_permit(permit, query, query_vector, k):
               permit.memory_file_sha256,permit.inventory_sha256,permit.query_sha256))
           and type(permit.inventory) is tuple and len(permit.inventory)<=MAX_ROWS
           and type(k) is int and 1<=k<=8)
+    _validate_inventory(permit.project_id,permit.inventory,permit.inventory_sha256)
+    _text(query,MAX_QUERY)
+    q=_normal(query_vector)
+    _need(query_digest(permit,query,q)==permit.query_sha256,"HOLD_APPROVAL")
+    return q
+
+
+
+def _validate_inventory(project_id,inventory,expected_sha256):
     seen=set();total=0
-    for e in permit.inventory:
-        _need(type(e) is ApprovedChunk and e.project_id==permit.project_id
+    for e in inventory:
+        _need(type(e) is ApprovedChunk and e.project_id==project_id
               and _hex(e.id,64) and _hex(e.source_id,32) and _hex(e.content_sha256,64)
               and _hex(e.vector_sha256,64) and type(e.ordinal) is int and 0<=e.ordinal<MAX_ROWS
               and type(e.content_bytes) is int and 1<=e.content_bytes<=MAX_TEXT
@@ -231,14 +240,9 @@ def _validate_permit(permit, query, query_vector, k):
         _need(e.id==chunk_identity(e.project_id,e.source_id,e.ordinal,e.content_sha256)
               and (e.source_id,e.ordinal) not in seen)
         seen.add((e.source_id,e.ordinal));total+=e.content_bytes
-    ids=tuple(e.id for e in permit.inventory)
+    ids=tuple(e.id for e in inventory)
     _need(ids==tuple(sorted(set(ids))) and total<=MAX_PROJECT_TEXT,"HOLD_INVENTORY")
-    _need(inventory_digest(permit.inventory)==permit.inventory_sha256,"HOLD_INVENTORY")
-    _text(query,MAX_QUERY)
-    q=_normal(query_vector)
-    _need(query_digest(permit,query,q)==permit.query_sha256,"HOLD_APPROVAL")
-    return q
-
+    _need(inventory_digest(inventory)==expected_sha256,"HOLD_INVENTORY")
 
 def _file_id(path, directory=False):
     st=path.lstat()
@@ -327,7 +331,7 @@ def _project_check(store, permit):
     return ids
 
 
-def _memory_path(profile, ident):
+def _memory_identity(profile, ident):
     directory=profile/"semantic"
     path=directory/"memory.sqlite"
     _need(_file_id(directory,True)==ident.semantic_identity
@@ -341,6 +345,11 @@ def _memory_path(profile, ident):
         _need(profile_guard._HANDLES.get(str(directory))==fd
               and (st.st_dev,st.st_ino,st.st_uid)==lock[1:]
               and _file_id(directory/".nazera-process.lock")==lock[1:],"HOLD_OWNER")
+    return path
+
+
+def _memory_path(profile, ident):
+    path=_memory_identity(profile,ident)
     _need(not any(os.path.lexists(str(path)+suffix) for suffix in ("-wal","-shm","-journal")),
           "HOLD_IDENTITY")
     return path
@@ -373,6 +382,10 @@ def _schema(db,path):
     _need(db.execute("PRAGMA query_only").fetchone()==(1,)
           and db.execute("PRAGMA journal_mode").fetchone()==("delete",)
           and db.execute("PRAGMA encoding").fetchone()==("UTF-8",),"HOLD_SCHEMA")
+    _schema_catalog(db,path)
+
+
+def _schema_catalog(db,path):
     databases=db.execute("PRAGMA database_list").fetchall()
     _need(databases==[(0,"main",str(path))] or
           (databases==[(0,"main",str(path)),(1,"temp","")]
@@ -383,7 +396,7 @@ def _schema(db,path):
                      ("index","sqlite_autoindex_chunks_1","chunks",None)},"HOLD_SCHEMA")
 
 
-def _metadata(db,project_ids,permit):
+def _metadata_rows(db,project_ids,project_id):
     # Global *bounded metadata only*, not text/vector columns. Exact selected
     # scope and space checked before materializing any selected content.
     names=("id","space","source","scope")
@@ -404,15 +417,25 @@ def _metadata(db,project_ids,permit):
                   "HOLD_INVENTORY")
             count,size=scopes.get(p,(0,0));scopes[p]=(count+1,size+cb)
             _need(count+1<=MAX_ROWS and size+cb<=MAX_PROJECT_TEXT,"HOLD_LIMIT")
-            if p==permit.project_id:selected.append((cid,source,cb,vb,ts))
+            if p==project_id:selected.append((cid,source,cb,vb,ts))
         else:
             # Treat bounded legacy rows as ineligible distractors only.
             _need(scope=="global" or _hex(scope,12),"HOLD_INVENTORY")
+    return tuple(rows),selected
+
+
+def _verified_metadata(db,project_ids,permit):
+    rows,selected=_metadata_rows(db,project_ids,permit.project_id)
     expected=[(e.id,e.source_id,e.content_bytes,e.vector_bytes,e.timestamp) for e in permit.inventory]
     _need(selected==expected,"HOLD_INVENTORY")
+    return rows
 
 
-def _selected(db,permit,q,k,boundary):
+def _metadata(db,project_ids,permit):
+    _verified_metadata(db,project_ids,permit)
+
+
+def _verified_selected(db,permit,boundary):
     scope=memory.PROJECT_SCOPE_PREFIX+permit.project_id
     rows=db.execute("SELECT id,source,content,vector,ts FROM chunks WHERE scope=? AND space=? ORDER BY id COLLATE BINARY LIMIT 129",(scope,SPACE)).fetchall()
     _need(len(rows)==len(permit.inventory)<=MAX_ROWS,"HOLD_INVENTORY")
@@ -438,6 +461,11 @@ def _selected(db,permit,q,k,boundary):
     # Approved source text is checked locally, before scoring, never sent to
     # a model or outside the selected scope.
     _guard_record({"approved_sources":[{"source":source,"text":content} for _,source,content,_ in verified]},boundary)
+    return verified
+
+
+def _selected(db,permit,q,k,boundary):
+    verified=_verified_selected(db,permit,boundary)
     # Only after the *entire* exact selected inventory passed all checks.
     hits=[]
     for cid,source,content,normalized in verified:

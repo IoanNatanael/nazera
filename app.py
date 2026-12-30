@@ -373,6 +373,22 @@ def render_index(server=None):
                 page=page.replace('<html ', '<html data-project-mission-handoff-fixture="1" ')
         except Exception:
             pass
+    # NZ558: metadata-only independent file-tree marker, not a read or grant.
+    # Observe a formerly registered server even if its marker was removed.
+    if hasattr(server,'_project_file_tree_fixture') or 'project_file_tree_http' in sys.modules:
+        try:
+            from project_file_tree_http import presentation as file_tree_present
+            captured_token=_session_token
+            def file_tree_current():
+                return (not OFFLINE_DEMO and not _closing and captured_token
+                        and _valid_token(captured_token) and _session_token==captured_token
+                        and not authority._STOP.is_set()
+                        and not hasattr(server,'_adaptive_budget_preview_fixture'))
+            if file_tree_present(server,captured_token,file_tree_current) and page.count('<html ')==1:
+                marked=page.replace('<html ', '<html data-project-file-tree-fixture="1" ')
+                if file_tree_present(server,captured_token,file_tree_current):page=marked
+        except Exception:
+            pass
     # NZ463: non-sensitive C presentation marker only. Never read a ledger,
     # evaluate a preview, discover an owner or co-enable a P fixture here.
     p_attrs=('_project_read_only_fixture','_project_create_conversation_fixture',

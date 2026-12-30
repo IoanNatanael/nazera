@@ -7,7 +7,7 @@ const pumpInputRoot=document.documentElement;
 const pumpInputInitial=pumpInputKeys.map(k=>identity[k]);
 const pumpInputOwn=ds=>Object.keys(ds||{}).filter(k=>k.startsWith('selectedPumpInput'));
 const pumpInputPresented=pumpInputOwn(identity).length>0;
-const pumpInputConflicts=[...selectedOfflineKeys,'selectedPumpFixture','selectedPumpProject','selectedPumpConversation','selectedPumpMid','selectedResearchFixture','selectedResearchProject','selectedResearchConversation','selectedResearchMid','selectedSoftwareFixture','selectedSoftwareProject','selectedSoftwareConversation','selectedSoftwareMid','offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
+const pumpInputConflicts=[...selectedOfflineKeys,'selectedPumpFixture','selectedPumpProject','selectedPumpConversation','selectedPumpMid','selectedResearchFixture','selectedResearchProject','selectedResearchConversation','selectedResearchMid','selectedSoftwareFixture','selectedSoftwareProject','selectedSoftwareConversation','selectedSoftwareMid','offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture','projectFileTreeFixture'];
 const pumpInputInitialValid=pumpInputPresented&&pumpInputOwn(identity).length===pumpInputKeys.length&&pumpInputInitial[0]==='1'&&pumpInputInitial.slice(1,3).every(x=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x))&&['OLD','NEW'].includes(pumpInputInitial[3])&&!pumpInputConflicts.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
 let pumpInputSeen=pumpInputPresented;
 function pumpInputRestricted(){
@@ -34,7 +34,7 @@ const pumpResultKeys=['selectedPumpFixture','selectedPumpProject','selectedPumpC
 const pumpResultRoot=document.documentElement;
 const pumpResultInitial=pumpResultKeys.map(k=>identity[k]);
 const pumpResultPresented=pumpResultKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
-const pumpResultConflictKeys=[...pumpInputKeys,...selectedOfflineKeys,'selectedResearchFixture','selectedResearchProject','selectedResearchConversation','selectedResearchMid','selectedSoftwareFixture','selectedSoftwareProject','selectedSoftwareConversation','selectedSoftwareMid','offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
+const pumpResultConflictKeys=[...pumpInputKeys,...selectedOfflineKeys,'selectedResearchFixture','selectedResearchProject','selectedResearchConversation','selectedResearchMid','selectedSoftwareFixture','selectedSoftwareProject','selectedSoftwareConversation','selectedSoftwareMid','offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture','projectFileTreeFixture'];
 const pumpResultInitialValid=pumpResultPresented&&pumpResultInitial[0]==='1'&&pumpResultInitial.slice(1).every(x=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x))&&!pumpResultConflictKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
 let pumpResultSeen=pumpResultPresented;
 function pumpResultRestricted(){
@@ -69,7 +69,7 @@ const researchResultKeys=['selectedResearchFixture','selectedResearchProject','s
 const researchResultRoot=document.documentElement;
 const researchResultInitial=researchResultKeys.map(k=>identity[k]);
 const researchResultPresented=researchResultKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
-const researchResultConflictKeys=[...pumpInputKeys,...selectedOfflineKeys,...pumpResultKeys,'selectedSoftwareFixture','selectedSoftwareProject','selectedSoftwareConversation','selectedSoftwareMid','offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
+const researchResultConflictKeys=[...pumpInputKeys,...selectedOfflineKeys,...pumpResultKeys,'selectedSoftwareFixture','selectedSoftwareProject','selectedSoftwareConversation','selectedSoftwareMid','offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture','projectFileTreeFixture'];
 const researchResultInitialValid=researchResultPresented&&researchResultInitial[0]==='1'&&researchResultInitial.slice(1).every(x=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x))&&!researchResultConflictKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
 let researchResultSeen=researchResultPresented;
 function researchResultRestricted(){
@@ -103,7 +103,7 @@ const softwareResultKeys=['selectedSoftwareFixture','selectedSoftwareProject','s
 const softwareResultRoot=document.documentElement;
 const softwareResultInitial=softwareResultKeys.map(k=>identity[k]);
 const softwareResultPresented=softwareResultKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
-const softwareResultConflictKeys=[...pumpInputKeys,...selectedOfflineKeys,...pumpResultKeys,...researchResultKeys,'offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture'];
+const softwareResultConflictKeys=[...pumpInputKeys,...selectedOfflineKeys,...pumpResultKeys,...researchResultKeys,'offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture','projectFileTreeFixture'];
 const softwareResultInitialValid=softwareResultPresented&&softwareResultInitial[0]==='1'&&softwareResultInitial.slice(1).every(x=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x))&&!softwareResultConflictKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
 let softwareResultSeen=softwareResultPresented;
 function softwareResultRestricted(){
@@ -400,7 +400,7 @@ const budgetLabels={
 const budgetReasons=new Set('STOP INVALID LIMIT BINDING STALE PROJECT_UNKNOWN ACCOUNT_UNKNOWN FREE_UNKNOWN ROUTE_INELIGIBLE PRO_DISABLED INFLIGHT DEADLINE CHECKPOINT GRANT USAGE_UNKNOWN INVENTORY DUPLICATE IDENTITY_DRIFT UNCERTAIN RECEIPT CONTINUATION SOFT_LIMIT HARD_CAP QUOTA_UNKNOWN QUOTA_EXHAUSTED COOLDOWN CONTEXT_UNKNOWN CONTEXT_LIMIT DIRECTOR_REQUIRED ADVISORY'.split(' '));
 const budgetProofReasons=new Set('STALE FIXTURE_IDENTITY ANCHOR SCHEMA CHECKPOINT JOURNAL GRANT STOP INFLIGHT UNCERTAIN USAGE_UNKNOWN INVENTORY RECEIPT ARTIFACT BINDING PROJECT_ACCOUNT_UNVERIFIED READBACK PREVIEW_SCOPE CONTINUATION NATIVE_IDENTITY_GAP HARD_CAP DEADLINE AUTHORITY'.split(' '));
 function budgetEligible(){
-  return budgetMarkerCurrent()&&!Object.prototype.hasOwnProperty.call(identity,'projectMissionHandoffFixture')&&!Object.prototype.hasOwnProperty.call(identity,'projectGoalPreflightFixture')&&!Object.prototype.hasOwnProperty.call(identity,'projectRegisterFixture')&&!Object.prototype.hasOwnProperty.call(identity,'projectContextFixture')&&identity.projectCreateFixture!=='1'&&
+  return budgetMarkerCurrent()&&!Object.prototype.hasOwnProperty.call(identity,'projectMissionHandoffFixture')&&!Object.prototype.hasOwnProperty.call(identity,'projectGoalPreflightFixture')&&!Object.prototype.hasOwnProperty.call(identity,'projectRegisterFixture')&&!Object.prototype.hasOwnProperty.call(identity,'projectContextFixture')&&!Object.prototype.hasOwnProperty.call(identity,'projectFileTreeFixture')&&identity.projectCreateFixture!=='1'&&
     identity.projectAppendFixture!=='1'&&identity.projectDraftFixture!=='1'&&!offlineDemoActive()&&!projectMode&&!!token&&!pairingInvalid&&
     !budgetStopBlocked&&projectCreateStopReady&&!stopPending&&$('emergency-stop')&&!$('emergency-stop').disabled&&
     document.querySelector('body > main')&&!document.querySelector('body > main').hidden&&!document.querySelector('body > main').inert&&
@@ -1016,6 +1016,183 @@ async function projectContextClick(){
   }
 }
 if($('project-context-check'))$('project-context-check').onclick=projectContextClick;
+// NZ558: independently presented, explicit one-level file metadata only.
+const projectFileRoot=document.documentElement;
+const projectFilePresented=identity.projectFileTreeFixture==='1';
+const projectFileConflicts=['offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture',...selectedOfflineKeys,...pumpInputKeys,...pumpResultKeys,...researchResultKeys,...softwareResultKeys];
+let projectFileInvalid=!projectFilePresented||projectFileConflicts.some(k=>Object.prototype.hasOwnProperty.call(identity,k))||typeof MutationObserver!=='function';
+const projectFileIds=['panel','title','root','back','breadcrumb','status','rows'];
+let projectFileFlight=null,projectFileShown=null;
+function projectFileNodes(){
+  const nodes=projectFileIds.map(k=>$('project-file-tree-'+k));
+  const sidebar=$('project-sidebar'),workspace=$('project-workspace'),aside=document.querySelector('body > aside'),main=document.querySelector('body > main'),stop=$('emergency-stop');
+  if(!nodes.every(Boolean)||!sidebar||!workspace||!aside||!main||!stop)return null;
+  const n=Object.fromEntries(projectFileIds.map((k,i)=>[k,nodes[i]]));
+  return n.panel.parentNode===sidebar&&sidebar.parentNode===aside&&workspace.parentNode===main&&
+    [n.title,n.root,n.back,n.breadcrumb,n.status,n.rows].every(x=>x.parentNode===n.panel)?{...n,sidebar,workspace,aside,main,stop}:null
+}
+const projectFileInitialNodes=projectFileNodes();
+function projectFileSameNodes(n){
+  return !!n&&!!projectFileInitialNodes&&Object.keys(projectFileInitialNodes).every(k=>n[k]===projectFileInitialNodes[k])
+}
+function projectFileMarker(){
+  const ds=document.documentElement?.dataset;
+  if(!projectFilePresented||document.documentElement!==projectFileRoot||ds!==identity||ds.projectFileTreeFixture!=='1'||
+      projectFileConflicts.some(k=>Object.prototype.hasOwnProperty.call(ds,k))||selectedOfflineRestricted()||!projectFileSameNodes(projectFileNodes()))projectFileInvalid=true;
+  return !projectFileInvalid
+}
+function projectFileSelection(){
+  if(!projectFileMarker()||document.hidden||offlineDemoActive()||!projectMode||!token||pairingInvalid||
+    !projectDraftStop()||projectMutationBusy()||projectMutationUncertain()||projectDraftBlocksOther()||
+    projectAppendConflict||projectCreateLockWarning||projectDraftUnavailable)return null;
+  const n=projectFileNodes(),h=projectHistory,row=projectChats.get(projectConversation);
+  if(!n||[n.sidebar,n.aside,n.workspace,n.main].some(x=>x.hidden||x.inert)||
+    !projectId(projectSelected)||projectInventory.get(projectSelected)?.root_status!=='VERIFIED'||
+    !h||!row||!projectId(projectConversation)||row.project_id!==projectSelected||row.id!==projectConversation||
+    h.project!==projectSelected||h.cid!==projectConversation||h.session!==token||h.generation!==projectGeneration||
+    h.name!==row.name||h.revision!==row.revision||!Number.isSafeInteger(h.revision)||h.revision<0)return null;
+  return h
+}
+function projectFileMatch(op){
+  const n=projectFileNodes();
+  return projectFileSelection()===op.history&&n&&!n.panel.hidden&&!n.panel.inert&&
+    Object.keys(n).every(k=>n[k]===op.nodes[k])&&op.session===token&&op.generation===projectGeneration&&
+    op.project===projectSelected&&op.cid===projectConversation&&op.revision===projectHistory?.revision
+}
+function projectFileCurrent(op){return projectFileFlight===op&&!op.controller.signal.aborted&&projectFileMatch(op)}
+function projectFileClear(){
+  if(!projectFilePresented)return;
+  const flight=projectFileFlight,shown=projectFileShown;projectFileFlight=null;projectFileShown=null;
+  if(flight){clearTimeout(flight.timer);flight.controller.abort()}
+  for(const n of [flight?.nodes,shown?.nodes,projectFileInitialNodes,projectFileNodes()]){
+    if(!n)continue;
+    if(!n.panel.hidden)n.panel.hidden=true;if(!n.panel.inert)n.panel.inert=true;
+    if(!n.root.disabled)n.root.disabled=true;if(!n.back.disabled)n.back.disabled=true;if(n.breadcrumb.textContent)n.breadcrumb.textContent='';if(n.status.textContent)n.status.textContent='';if(n.rows.firstChild)n.rows.replaceChildren()
+  }
+  const panel=$('project-file-tree-panel'),root=$('project-file-tree-root'),back=$('project-file-tree-back');
+  if(panel){if(!panel.hidden)panel.hidden=true;if(!panel.inert)panel.inert=true}
+  if(root&&!root.disabled)root.disabled=true;if(back&&!back.disabled)back.disabled=true;
+  for(const id of ['breadcrumb','status']){const node=$('project-file-tree-'+id);if(node?.textContent)node.textContent=''}
+  const rows=$('project-file-tree-rows');if(rows?.firstChild)rows.replaceChildren()
+}
+function projectFileControls(){
+  if(!projectFilePresented)return;
+  const h=projectFileSelection(),n=projectFileNodes();
+  if(!h||!n){if(projectFileFlight||projectFileShown||n&&!n.panel.hidden)projectFileClear();return}
+  if(projectFileFlight&&!projectFileMatch(projectFileFlight)||projectFileShown&&!projectFileMatch(projectFileShown))projectFileClear();
+  if(n.panel.hidden)n.panel.hidden=false;if(n.panel.inert)n.panel.inert=false;
+  const busy=!!projectFileFlight,back=busy||!projectFileShown?.path.length;
+  if(n.root.disabled!==busy)n.root.disabled=busy;if(n.back.disabled!==back)n.back.disabled=back
+}
+const projectFileDOS=new Set(['CON','PRN','AUX','NUL','CONIN$','CONOUT$',...Array.from({length:10},(_,i)=>'COM'+i),...Array.from({length:10},(_,i)=>'LPT'+i)]);
+function projectFileToken(name){
+  return typeof name==='string'&&name.length<=100&&name.match(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/)?.[0]===name&&
+    !name.endsWith('.')&&!projectFileDOS.has(name.split('.')[0].toUpperCase())
+}
+function projectFilePath(path){
+  return Array.isArray(path)&&path.length<=5&&path.every(projectFileToken)&&path.join('/').length<=512
+}
+function projectFileParse(raw){
+  const j=JSON.parse(raw);
+  if(!j||typeof j!=='object'||Array.isArray(j)||j.status!=='SYNTHETIC_FILE_METADATA_ONLY'||j.operational_authority!==false||
+     !Array.isArray(j.entries)||j.entries.length>128)throw Error('HOLD');
+  const rows=[],names=new Set();let last=null;
+  for(const row of j.entries){
+    if(!row||!projectFileToken(row.name)||!['DIRECTORY','FILE'].includes(row.kind)||typeof row.kind!=='string'||
+       !Number.isSafeInteger(row.size)||row.size<0||row.kind==='DIRECTORY'&&row.size!==0||
+       names.has(row.name.toLowerCase())||last!==null&&row.name<=last)throw Error('HOLD');
+    names.add(row.name.toLowerCase());last=row.name;rows.push({name:row.name,kind:row.kind,size:row.size})
+  }
+  // Exact compact wire shape/order also rejects duplicate or escaped keys,
+  // floats/exponents, -0, whitespace, extra fields and noncanonical strings.
+  if(raw!==JSON.stringify({status:'SYNTHETIC_FILE_METADATA_ONLY',operational_authority:false,entries:rows}))throw Error('HOLD');
+  return rows
+}
+async function projectFileWire(r,op){
+  if(r.status!==200||!r.ok||r.redirected===true)throw Error('HOLD');
+  const length=r.headers?.get('Content-Length');
+  if(r.headers?.get('Content-Type')!=='application/json; charset=utf-8'||typeof length!=='string'||
+      length.match(/^[1-9][0-9]{0,4}$/)?.[0]!==length||Number(length)>32768||
+      r.headers?.get('Content-Disposition')||r.headers?.get('Content-Encoding')||
+      !r.body||typeof r.body.getReader!=='function')throw Error('HOLD');
+  const reader=r.body.getReader(),dec=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+  let raw='',size=0,done=false;
+  try{
+    while(!done){
+      const p=await reader.read();if(!projectFileCurrent(op))throw Error('HOLD');
+      done=p.done===true;if(done)break;
+      if(!(p.value instanceof Uint8Array)||!p.value.length||size+p.value.byteLength>32768)throw Error('HOLD');
+      size+=p.value.byteLength;raw+=dec.decode(p.value,{stream:true})
+    }
+    raw+=dec.decode();if(size!==Number(length))throw Error('HOLD');
+    return projectFileParse(raw)
+  }finally{if(!done){try{Promise.resolve(reader.cancel()).catch(()=>{})}catch(_){}}reader.releaseLock()}
+}
+function projectFileRender(op,rows){
+  const n=op.nodes;
+  n.breadcrumb.textContent=op.path.length?'Rădăcină / '+op.path.join(' / '):'Rădăcină';
+  for(const row of rows){
+    const li=el('li');
+    if(row.kind==='DIRECTORY'){
+      const button=el('button',row.name,'quiet');button.type='button';
+      button.setAttribute('aria-label','Deschide directorul '+row.name);
+      const next=[...op.path,row.name];button.disabled=!projectFilePath(next);
+      button.onclick=()=>{if(projectFileShown===op&&projectFileMatch(op)&&!button.disabled&&button.parentNode===li&&li.parentNode===n.rows&&!projectFileFlight)return projectFileLoad(next)};
+      li.append(button,el('small','Director'))
+    }else li.append(el('span',row.name),el('small','Fișier · '+row.size+' B'));
+    n.rows.append(li)
+  }
+  n.status.textContent=rows.length?'Metadate sintetice · fără acces la conținut.':'Director gol.';
+  projectFileShown=op
+}
+async function projectFileLoad(path){
+  const h=projectFileSelection(),n=projectFileNodes();
+  if(!h||!n||n.panel.hidden||n.panel.inert){projectFileClear();return}
+  if(projectFileFlight||!projectFilePath(path))return;
+  projectFileShown=null;n.rows.replaceChildren();n.breadcrumb.textContent='';n.status.textContent='Se încarcă metadatele…';
+  const op={history:h,nodes:n,path:[...path],project:h.project,cid:h.cid,revision:h.revision,session:token,
+    generation:projectGeneration,controller:new AbortController()};
+  projectFileFlight=op;n.root.disabled=true;n.back.disabled=true;
+  const neutral=()=>{n.rows.replaceChildren();n.breadcrumb.textContent='';n.status.textContent='HOLD · director indisponibil sau neconfirmat.'};
+  op.timer=setTimeout(()=>{
+    if(projectFileCurrent(op)){neutral();projectFileFlight=null;op.controller.abort();projectFileControls()}
+    else if(projectFileFlight===op)projectFileClear()
+  },10000);
+  try{
+    const url='/api/projects/'+op.project+'/conversations/'+op.cid+'/file-tree/'+op.revision+(op.path.length?'/'+op.path.join('/'):'');
+    const r=await fetch(url,{method:'GET',signal:op.controller.signal,cache:'no-store',redirect:'error',credentials:'omit',
+      headers:{'X-Studio-Token':op.session}});
+    if(!projectFileCurrent(op))return;
+    const rows=await projectFileWire(r,op);if(!projectFileCurrent(op))return;
+    projectFileRender(op,rows)
+  }catch(_){if(projectFileCurrent(op))neutral()}
+  finally{
+    if(projectFileFlight===op){
+      if(!projectFileCurrent(op))projectFileClear();
+      else{clearTimeout(op.timer);projectFileFlight=null;projectFileControls()}
+    }
+  }
+}
+if(projectFileInitialNodes){
+  const n=projectFileInitialNodes;
+  n.root.onclick=()=>{if(projectFileSameNodes(projectFileNodes())&&!n.root.disabled)return projectFileLoad([])};
+  n.back.onclick=()=>{const shown=projectFileShown;if(shown&&projectFileMatch(shown)&&!n.back.disabled)return projectFileLoad(shown.path.slice(0,-1))}
+}
+if(projectFilePresented&&typeof MutationObserver==='function'){
+  const attrs=['data-project-file-tree-fixture',...projectFileConflicts.map(k=>'data-'+k.replace(/[A-Z]/g,m=>'-'+m.toLowerCase()))];
+  new MutationObserver(records=>{
+    const fixed=projectFileInitialNodes?Object.values(projectFileInitialNodes):[];
+    if(records.some(r=>r.target===projectFileRoot&&attrs.includes(r.attributeName)||
+      Array.from(r.removedNodes||[]).some(n=>fixed.some(w=>{for(let p=w;p;p=p.parentNode)if(p===n)return true;return false}))))projectFileInvalid=true;
+    const op=projectFileFlight||projectFileShown,n=projectFileInitialNodes;
+    const visibilityDrift=op&&n&&records.some(r=>
+      (['hidden','inert'].includes(r.attributeName)&&[n.panel,n.sidebar,n.aside,n.workspace,n.main].includes(r.target))||
+      (r.attributeName==='disabled'&&r.target===n.stop));
+    if(!projectFileMarker()||visibilityDrift||op&&!projectFileMatch(op))projectFileClear()
+  }).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:[...attrs,'hidden','inert','disabled']})
+}
+if(projectFilePresented)document.addEventListener?.('visibilitychange',()=>{if(document.hidden)projectFileClear();else projectFileControls()});
+
 
 // NZ488: fixed DATA_ONLY checklist, explicit loaded saved draft; not admission.
 const projectGoalPresented=identity.projectGoalPreflightFixture==='1';
@@ -1625,7 +1802,7 @@ function projectCreateContext(){
     projectId(projectSelected)&&projectInventory.get(projectSelected)?.root_status==='VERIFIED'
 }
 function projectCreateControls(){
-  projectDraftControls();projectAppendControls();projectContextControls();projectRegisterControls();projectGoalControls();projectHandoffControls();
+  projectDraftControls();projectAppendControls();projectContextControls();projectRegisterControls();projectGoalControls();projectHandoffControls();projectFileControls();
   const form=$('project-create-form'),input=$('project-create-name'),submit=$('project-create-submit'),
     status=$('project-create-status'),reconcile=$('project-create-reconcile');
   if(!form||!input||!submit||!status||!reconcile)return;
@@ -2222,7 +2399,7 @@ function projectClearAll(){
   projectInventory=new Map();projectEmpty('project-list');projectClearSelection();projectStatus('')
 }
 function projectInvalidate(){
-  projectContextClear();projectRegisterReady=false;projectGeneration++;projectCreateInvalidate();
+  projectContextClear();projectFileClear();projectRegisterReady=false;projectGeneration++;projectCreateInvalidate();
   if(projectRun)projectRun.controller.abort();
   projectRun=null
 }
@@ -2314,7 +2491,7 @@ function projectValidateHistory(j,p,id,old){
   }
 }
 function projectRenderHistory(j,id){
-  projectContextClear();projectDraftForget();projectRegisterReady=true;
+  projectContextClear();projectFileClear();projectDraftForget();projectRegisterReady=true;
   // Only fully validated, current GETs reach this literal-text renderer.
   projectConversation=id;projectChats.set(id,j.conversation);
   projectHistory={project:j.conversation.project_id,cid:id,name:j.conversation.name,revision:j.conversation.revision,
@@ -2568,7 +2745,7 @@ function selectedOfflineMarker(){
     selectedOfflineInitial[0]==='1'&&selectedOfflineInitial.slice(1).every(projectId)&&
     selectedOfflineKeys.every((k,i)=>ds[k]===selectedOfflineInitial[i])&&
     !['offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture','projectCreateFixture',
-      'projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture']
+      'projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture','projectRegisterFixture','projectFileTreeFixture']
       .some(k=>Object.prototype.hasOwnProperty.call(ds,k))
 }
 function selectedOfflineNodes(){

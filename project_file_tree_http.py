@@ -202,3 +202,43 @@ def execute(c,server_current):
             except Exception:return False
         try:yield 200,raw,fence
         finally:active=False
+
+
+def presentation(server,token,current):
+    """Metadata-only marker decision. No directory/selected DB read or authority."""
+    try:
+        # Observe missing/replaced markers even when pairing is unavailable.
+        b,status=_registered(server)
+        if b is None or status!=200:return False
+        _shape(b)
+        if (type(token) is not str or token!=b.token or current() is not True
+                or _mixed(server) or getattr(server,"_closing",False)
+                or not any(s.approval.relative_dir=="" for s in b.slots)):
+            return False
+        # The same independently observed P binding. _checked_store only
+        # validates the registered lease/pin/locks; no selected transaction.
+        slots=b.slots
+        observations=[]
+        for s in slots:
+            a=s.approval
+            tree._ordinary(a)
+            if s.owner.approved_tree() is not a:return False
+            obs=s.owner.observe_tree()
+            if (type(obs) is not tree.FileTreeApproval or obs is a
+                    or any(obs is old for old in observations) or obs!=a
+                    or any(getattr(obs,k) is not getattr(a,k) for k in
+                           ("server","read","lease","verifier","exclusions","stop_latch"))):
+                return False
+            observations.append(obs)
+            tree._shape(obs,a.project_id,a.conversation_id,a.revision,a.relative_dir,"P")
+            if tree._checked_store(a.read) is not a.read.store:return False
+            tree._ordinary(a);tree._anchor(a)
+            if s.owner.approved_tree() is not a or current() is not True:return False
+        for s in slots:
+            if s.owner.approved_tree() is not s.approval:return False
+            tree._ordinary(s.approval);tree._anchor(s.approval)
+        actual,status=_registered(server)
+        return (status==200 and actual is b and b.slots is slots and b.token==token
+                and not _mixed(server) and not getattr(server,"_closing",False)
+                and current() is True)
+    except Exception:return False

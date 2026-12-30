@@ -39,6 +39,14 @@
       </form>
       <p id="project-create-status" class="project-read-status" role="status" aria-live="polite" hidden></p>
       <button id="project-create-reconcile" type="button" class="quiet" hidden>Verifică manual lista</button>
+      <section id="project-file-tree-panel" class="project-file-tree-panel" hidden inert aria-labelledby="project-file-tree-title">
+        <h2 id="project-file-tree-title">Fișiere · fixture sintetic</h2>
+        <button id="project-file-tree-root" type="button" class="quiet" disabled aria-label="Arată fișierele din rădăcină">Arată fișierele</button>
+        <button id="project-file-tree-back" type="button" class="quiet" disabled aria-label="Înapoi la directorul părinte">Înapoi</button>
+        <p id="project-file-tree-breadcrumb" class="muted" aria-label="Director selectat" aria-current="location"></p>
+        <p id="project-file-tree-status" class="project-read-status" role="status" aria-live="polite"></p>
+        <ul id="project-file-tree-rows" aria-label="Metadatele fișierelor și directoarelor"></ul>
+      </section>
     </div>
     <section id="selected-offline-rail" hidden inert aria-label="Selecție fixture">
       <div class="eyebrow">PROIECT SELECTAT</div>
@@ -283,7 +291,7 @@
       </form>
       <p id="project-append-status" class="project-read-status" role="status" aria-live="polite" hidden></p>
       <button id="project-append-reconcile" type="button" class="quiet" hidden>Verifică manual conversația</button>
-      <p class="muted project-read-note">Vizualizare demonstrativă de tip fixture. Crearea conversațiilor, draftul local și adăugarea notelor sunt disponibile numai cu bindingurile fixture explicite. Sumarul metadatelor de context necesită binding explicit. Fără editarea mesajelor existente, fișiere, ingestie de memorie sau execuție AI. Misiunile rămân separat în Legacy.</p>
+      <p class="muted project-read-note">Vizualizare demonstrativă de tip fixture. Crearea conversațiilor, draftul local și adăugarea notelor sunt disponibile numai cu bindingurile fixture explicite. Sumarul metadatelor de context necesită binding explicit. Metadatele fișierelor necesită binding explicit. Fără conținut de fișiere, import, editarea mesajelor existente, ingestie de memorie sau execuție AI. Misiunile rămân separat în Legacy.</p>
     </section>
     <div id="legacy-workspace">
     <details id="crossref-consent">

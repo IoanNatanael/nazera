@@ -1,0 +1,240 @@
+# NZ558 — Files rail, selected P metadata fixture
+
+**GO_SYNTHETIC_SELECTED_FILE_TREE_UI / HOLD_CONTENT_IMPORT_BROWSER_NATIVE.**
+NZ366 §§2–6 planned a Files / Import rail. The scoped NZ557 HTTP GET
+already qualifies the metadata fixture path, not real filesystem access.
+The incremental design keeps the existing Graphite/Mint sidebar, central
+conversation and activity, pairing and STOP; no new workspace. The original
+note now states metadata requires an independent binding; no content/import.
+The layout remains compact, list rows wrap long names, native buttons
+and aria-live status/breadcrumb provide keyboard/focus/status semantics.
+No physical browser, pixel or accessibility certification.
+
+## Exact scope and flow
+
+- New presentation helper in existing bridge uses the existing registered
+  Binding; exact current server/read/token/slot owners/approvals, includes
+  a root slot, exact pin/lease/latch/STOP, anchor and separate current
+  observations. Only metadata owner/lease identity checks; no selected
+  Store transaction or root verifier/scan/content/effects. No new
+  approval or authority, and no change anywhere in NZ557 admission,
+  route, descriptor or release fence. Orphan/replaced/removed marker
+  observed through existing registration (including render after removal)
+  denies; mixed, C/D, STOP, closing/unpaired and late observation deny.
+  The renderer emits only data-project-file-tree-fixture="1" after
+  positive checks before/after substitution; no selected IDs/paths or
+  root/entry data in HTML. Other marker logic remains, with new marker
+  excluded from conflicting selected execution and C UI modes.
+- Rail is a child after conversations in #project-sidebar. Hidden/inert
+  until independently marked and current verified projectHistory selection,
+  exact p/c/revision (safe nonnegative integer), generation, paired token,
+  current project root VERIFIED, draft/mutation readiness and STOP clear.
+  Original DOM nodes/parents, root and marker captured. Only explicit
+  root GET, directory native button, Back or explicit root reload.
+  Names/sizes/types inserted via literal textContent; FILE is inert, no
+  link or content request. Breadcrumb is validated relative tokens only.
+  No import/move/delete/download/absolute path/editor/drag-drop.
+- Exactly one current operation with AbortController, 10s deadline, same
+  selection and nodes after every await; no cache, polling, prefetch or
+  retry. Fixed canonical NZ557 GET, root no suffix, <=5 tokens and <=512
+  ASCII bytes, exact portable DOS/ASCII grammar; no encode or URI fallback.
+  Strict MIME/length, <=32768 streamed UTF-8 bytes with fatal decoding,
+  redirect:error/cache:no-store/credentials:omit. Exact canonical JSON
+  projection/status/false authority/ordered name kind size fields,
+  <=128 entries, safe integer size and directory0, exact lexical sorted
+  unique lowercase names. Reconstructed exact JSON equality rejects
+  duplicate fields, extra/escaped/float/noncanonical data. No reflection
+  of raw errors, no storage or innerHTML.
+- Clear rows and breadcrumb immediately on direction or selection/revision
+  drift, legacy/hide/inert/STOP/lock/pagehide, detached nodes and marker
+  changes; abort current body, stale success/error cannot publish, lock
+  another selection or issue request via old detached button. Mutation
+  observer records transient visibility/marker changes even restored;
+  marker/root or original fixed DOM replacement invalidates presentation;
+  no new global poll. Manual unauthorized child returns neutral HOLD,
+  no client inference of further directory permits. Existing STOP stays
+  available. No authority claim beyond the server GET and its actual fence.
+
+## Actual fresh captures and VM
+
+Alpha independently approved root/sub/empty actual rendered whole index
+with marker + actual socketless Handler GET200 root4/sub1/empty0.
+Beta separately approved root actual page + GET200 root1.
+Only metadata marker observations during renderer (spies on selected tx,
+root recheck, scan, checked_tree); page contains no token/selected IDs/path.
+Actual ordinary project/conversation/history Handler bodies also captured
+for both scopes to feed the whole HTML-derived Node VM; synthetic STOP
+fixture status and adversarial wire cases modeled, no real socket/browser.
+Before/after DB/rows/anchor/file bytes/inode parity. Both pages exact same
+SHA, confirming marker carries no per-project content. VM reads actual
+static/ui.js and whole actual rendered HTML, actual captures for valid file
+responses, no snippet replacement. Tests exercise manual root, folder,
+Back/reload/empty, separate Beta, synthetic malformed/canonical/128/129,
+DOS/duplicates, timeout one-flight, stale directory/project/revision,
+old detached button, node/marker loss and restoration, hidden/inert,
+visibility/legacy/lock/pagehide and STOP known/unknown. No file-content
+request. Native browser focus/layout rendering and physical OS safety
+remain HOLD, as do import/download/content and live client roots.
+
+|Actual capture|SHA256|
+|---|---|
+|p1/page.html (52919B)|5a8997f41f6351f6bb61adee8a1008fbe0c9f3fc6b2442423a5aca6b1c125d42|
+|p1/root.json (254B)|2a250fd49ec93f266c322c4a6e467fb3531e35f839db29c9902cfc75ab168b2d|
+|p1/sub.json (126B)|8ad2153d43f8071b59250d19cea9a26f6cf3328310ca9de2b42396317d9af914|
+|p1/empty.json (84B)|449ccfd9a0515fd0bf2ab616894f38b29cfaa933fc61a522117e12751b2a332e|
+|p2/page.html (52919B)|5a8997f41f6351f6bb61adee8a1008fbe0c9f3fc6b2442423a5aca6b1c125d42|
+|p2/root.json (132B)|48d4a3306f84fbd4bd0daff8d81cd8f1692b9a5bb76248e019f678c57acd8836|
+
+
+## Final execution
+
+77/77 actual Python selectors: 6 new presentation, all14 NZ557 HTTP,
+all17 NZ556 direct,20 project read,8 draft,7 context HTTP,2 STOP,3
+bounded owner. Zero FAIL/ERROR/SKIP/audit denials. UID1000 Linux
+CPython3.12.16 SQLite3.55.0, env-i, UMask0077, -I -S -B, read-only
+source, fresh separate synthetic fixtures, 90s/selector, audit before
+product import; no real sockets/process/model/provider/credential/native.
+Existing socketless unrelated-service stubs and synthetic known-secrets
+seam only. Guard SHA256
+e6b6789e86bfeaf740b50f57872a2d756344aa62fbcb97c413199b7c80242dfb.
+Earlier dev Alpha/Beta and 8/8 VM passed before final transient visibility
+oracle; only final source logs counted.
+
+Full HTML Node VM: 9 new +159 original CJS =168/168 PASS; original
+standalone D PASS separately. Four conditional NZ552 VM tests that
+require fresh actual same-pin pump presentation/HTTP captured bodies
+are **NOT_RUN** in this file-tree mission: no fake capture or disposed
+pump adoption/replay. All 17 applicable old full-HTML CJS files run.
+Node permission restricts fs reads to staged readonly source and actual
+synthetic capture directories; fake fetch/DOM, no actual browser.
+Exact original source stage 195 blobs pre, 190 unchanged original post;
+parent c859d747f2d30e43b6c3f436ae5b8b2773f70a8f. 5M +3A only.
+No old tests, router, NZ556 tree core, or HTTP fence edits.
+
+|Path|Parent Git blob|
+|---|---|
+|app.py|c6578caeab8c178e16d2b6207af16279ec51330c|
+|project_file_tree_http.py|da49face0327fcc2f3799152ff01a7354db08f63|
+|project_file_tree_fixture.py|6ee62ab4f114cf0c3bae865b2defb79ff50e2d8f|
+|http_routes.py|e6c4cf6d0e216deebf31c7eb5b2dbab49d8cdbad|
+|static/index.html|fd704e22b50447f9a322a02b00c6b6c923b23051|
+|static/style.css|1682f2ea2966ddbdb8d26217191391d9e6cc1c6b|
+|static/ui.js|3907f26fe3d66fae5774f3af8ab9c7634f2e4b35|
+|tests/test_project_file_tree_http.py|2876be3903c5e1c4a693b6c466a3a35baa946034|
+|docs/architecture/NZ557-SELECTED-FILE-TREE-HTTP.md|ae405f0d4d75f492008f052ad9e2965ddcd96a67|
+|docs/design/NZ366-PROJECT-CONVERSATION-UX.md|8f46828579a74b74c49bb05ce1b144beea84ad29|
+|docs/architecture/NZ367-PROJECT-SCOPE-CONTRACT.md|d88588198b55e6abd4843d94d0d8076f80424949|
+
+|Changed/new source|Candidate Git blob|
+|---|---|
+|app.py|372ac2b82feed516c9af893f6d7d6912976f4086|
+|project_file_tree_http.py|31e7cc860e0d88075fdd05115682ec1a63233ae6|
+|static/index.html|f1f14290f1ffe22e246bdb1dd29087e21bd8ffef|
+|static/style.css|54e32e412a9c781089cc1f07b146b7ce1059d02d|
+|static/ui.js|518409fb815adfed6c113c82dd9f5feb5d5192aa|
+|tests/test_project_file_tree_presentation.py|06a7ae34f91fd38b19ca369b3d3b15c2f4b15551|
+|tests/test_project_file_tree_ui.cjs|054197405c8dd9130de85c460a2bad82bbf38df0|
+
+|Log|Exact selector|PASS|SHA256 raw|
+|---|---|---|---|
+|p1|test_project_file_tree_presentation.FileTreePresentationTests.test_p01_actual_page_and_three_http_bodies|PASS|21855587f02bc0d2c94ce58417cc16e4ba5c0f7ef05c2d8992efd88cc2453374|
+|p2|test_project_file_tree_presentation.FileTreePresentationTests.test_p02_actual_beta_page_and_body|PASS|710091f4ee06b7d0c439ec8f00dd0112a5f238c76814ed77c6d61c3afcf57d06|
+|p3|test_project_file_tree_presentation.FileTreePresentationTests.test_p03_absent_orphan_no_root_slot|PASS|015784c6cef1615ea51cba5056ab1ae907d1d941290f8fb552916a8de9843ceb|
+|p4|test_project_file_tree_presentation.FileTreePresentationTests.test_p04_removed_and_replaced_sticky|PASS|8c210d6c5b3e7aedcb7b84a6f285653a59095c1f1694f73db97f11449abd0dd3|
+|p5|test_project_file_tree_presentation.FileTreePresentationTests.test_p05_owner_token_stop_and_mixed|PASS|cc6f0093ddddbc8239669ea38540733209d77b68e95d0cf7bcdf4c529adfd8b1|
+|p6|test_project_file_tree_presentation.FileTreePresentationTests.test_p06_late_owner_observation_drift|PASS|3688df03b2f307fcc38c31ec9cec71f0bada1b0932d54b0f08da65a996f3506f|
+|h1|test_project_file_tree_http.FileTreeHTTPTests.test_h01_actual_get_root_child_empty_same_descriptors|PASS|e704a2894c321b81ceae19685018d5555101aaf6fe6e2042a7452e1a96422439|
+|h2|test_project_file_tree_http.FileTreeHTTPTests.test_h02_peer_scope_before_owner_and_fresh_peer|PASS|36e1947054a3fcf6c666b79c0694eb1b297e0f8d94c72f10c115753b10388d71|
+|h3|test_project_file_tree_http.FileTreeHTTPTests.test_h03_auth_route_and_framing_before_io|PASS|e4d6b57f1c37ed470e072a1542a9ccef97c3ae49948920f6a1970bf8d7a021bb|
+|h4|test_project_file_tree_http.FileTreeHTTPTests.test_h04_binding_replacement_orphan_and_mixed|PASS|6c79fb18cc7119b77d9d95aa9668af1a20c9d9d38294cd59f7b8c489a1553735|
+|h5|test_project_file_tree_http.FileTreeHTTPTests.test_h05_128_and_129|PASS|ba306495c4300a58fb5250d1457df4a3f9e29715e8c824f80519b9dd88fed4ec|
+|h6|test_project_file_tree_http.FileTreeHTTPTests.test_h06_actual_export_late_inode_root_child_drift|PASS|dd1cc399d40adcb018320851247bf577db46541f0f7174d16427f6fb4e30a68b|
+|h7|test_project_file_tree_http.FileTreeHTTPTests.test_h07_actual_export_session_owner_stop_marker_drift|PASS|23c364d03b4e00e24a6d4dec0f97461a41c28b3472f06ae4fded8d0859322f24|
+|h8|test_project_file_tree_http.FileTreeHTTPTests.test_h08_actual_export_denial_and_final_reader_exit|PASS|b616c9ff9ef0c6e57de08a06ec7dd1e79e51eb3e94262bb54edab547969eefb5|
+|h9|test_project_file_tree_http.FileTreeHTTPTests.test_h09_forged_entry_candidate_cannot_release|PASS|4a37ebd59097dc26edb10b906efca26468785bb4864633e6992659fa22962bc4|
+|h10|test_project_file_tree_http.FileTreeHTTPTests.test_h10_wire_and_cleanup_loss_no_second_response|PASS|e3d77d984c4466049fe9c6a30b81c5da061a830d570671b823faa9ff50cdb018|
+|h11|test_project_file_tree_http.FileTreeHTTPTests.test_h11_release_once_and_after_exit_denied|PASS|322f37755021d036005af397e726e162f1b67fdeb7220bbeffd2931fd917f842|
+|h12|test_project_file_tree_http.FileTreeHTTPTests.test_h12_stop_before_io_and_orphan_c_exclusion|PASS|68b044413cd31068e46abb69f3a3f1270eba98504350aaebe2fc363419a47b3c|
+|h13|test_project_file_tree_http.FileTreeHTTPTests.test_h13_invalid_independent_binding_before_owner|PASS|1531721f2c4c142e293475651b9932b34737d4ce3d3cb26410c6a9c5c074ca76|
+|h14|test_project_file_tree_http.FileTreeHTTPTests.test_h14_entry_drift_after_final_scan_before_wire|PASS|2c4c38960e74d16961d3be04c761f07142c9d01807838acf4e7b2d2cdcea4dd2|
+|direct1|test_project_file_tree_fixture.FileTreeTests.test_01_actual_two_projects_root_child_empty_no_content|PASS|f1efce4e759e229c5f9cf9e3d9267fc41874bfca0780b99f9966ed6a41b018d5|
+|direct2|test_project_file_tree_fixture.FileTreeTests.test_02_foreign_and_unapproved_before_owner_root_io|PASS|fcdd9ddd3a8c5177fca746854756113a286b392a5753d56ed89eb2258b103f63|
+|direct3|test_project_file_tree_fixture.FileTreeTests.test_03_path_tokens|PASS|4576e02fff32b212d76d4debd20d8ff5136076f31bb056101268024707566b59|
+|direct4|test_project_file_tree_fixture.FileTreeTests.test_04_bad_names_case_and_hidden|PASS|1a6e2ac361f7f21bb51f422968b37380aba82d93651292fdf81eb10a45a00b44|
+|direct5|test_project_file_tree_fixture.FileTreeTests.test_05_symlink_hardlink_fifo_no_content_open|PASS|4560537c2e4d4acebff27aceb36943e21b287bd6de65131ddce783b115e5e229|
+|direct6|test_project_file_tree_fixture.FileTreeTests.test_06_exact_128|PASS|6c7caaa07d8958038049a11565c28e14d6c0b32807e50ef99540aaac42312782|
+|direct7|test_project_file_tree_fixture.FileTreeTests.test_07_129_hold|PASS|7f2ea603c5c1bedd5c3c2925ff71a5bf48903f0dfd5d881edb9f96a9a5184d4a|
+|direct8|test_project_file_tree_fixture.FileTreeTests.test_08_root_and_subdir_replacement|PASS|03b2e2845a63e18aec655af1fb676f5c58d106bcf0bc2da76807495647cd77fb|
+|direct9|test_project_file_tree_fixture.FileTreeTests.test_09_late_drift_during_enum|PASS|fb17b27e2322acb600164e99adb4da64279b7f7e58297959de119c5ab5da3109|
+|direct10|test_project_file_tree_fixture.FileTreeTests.test_10_owner_stop_and_mixed|PASS|d6b7c1c6a469d5636a60bc8d41617fe1442679818c463c291afeae3b7d04063e|
+|direct11|test_project_file_tree_fixture.FileTreeTests.test_11_late_owner_stop_export|PASS|44227e22d9f85e995bb8334f323b1028f86eaa154268550ca0d7c24149fb995a|
+|direct12|test_project_file_tree_fixture.FileTreeTests.test_12_checked_exit_loss_before_and_after_enumeration|PASS|5cd65baa6a7bfe2a78919f1f8475ca9e295b376b984dc457d7cb3aef7cc9218d|
+|direct13|test_project_file_tree_fixture.FileTreeTests.test_13_stale_revision_pair_and_root_proof|PASS|be229a296ff5b7ecc492b365bc8cb29c6f7bf09fa90f7a46ff267f2c3b98c079|
+|direct14|test_project_file_tree_fixture.FileTreeTests.test_14_late_same_bytes_inode_and_stop_marker|PASS|234ae4bf82e62655748721b583068570ffd2e261fc2fee0b778dae237fb391b8|
+|direct15|test_project_file_tree_fixture.FileTreeTests.test_15_owner_observation_anchor_and_unbound_guard|PASS|b87f22ca9d114c1c44b5dac29fb3d7381fd9f36a4d47406084bb5740974ac33d|
+|direct16|test_project_file_tree_fixture.FileTreeTests.test_16_root_and_child_symlink_and_wrong_identity|PASS|bf42e6a9157d702ac4efce588235bfa505df7150d4c1bb835f8d6fe7fbce1538|
+|direct17|test_project_file_tree_fixture.FileTreeTests.test_17_orphan_isolation_and_forged_profile_no_marker_io|PASS|c8b07cbcbcf31fe2637f9cdfd77d25857b3b246e5951e54ef4395307df7539e4|
+|read1|test_project_read_only_http.ProjectReadOnlyTests.test_exact_project_inventory_and_detail_no_root_metadata|PASS|a2814eeb600ad715ec2bcfc015adfad183d79da5a3cf18abd1be9f5c25485eed|
+|read2|test_project_read_only_http.ProjectReadOnlyTests.test_exact_conversation_inventory_scoped_duplicate_names_and_empty|PASS|486b72ff71d0137df32812f59c89da2b4d9a788d3159de2f284ee9dc23c990da|
+|read3|test_project_read_only_http.ProjectReadOnlyTests.test_exact_selected_messages_no_draft_read_or_foreign_data|PASS|db801df936d7c621c7b4b8b93c33de07636e32ced67fb0d592b9d5daac08a2ee|
+|read4|test_project_read_only_http.ProjectReadOnlyTests.test_not_found_same_fixed_body_for_wrong_project_unknown_conversation_and_project|PASS|feecd99f04b7c9af67575760150aeb0e31a5a4537134443298b0e194c31e8c39|
+|read5|test_project_read_only_http.ProjectReadOnlyTests.test_missing_root_status_and_scoped_hold_no_content_or_foreign_root_oracle|PASS|86c84d0200b7f7b94dc01174c403b26b0db947a4969f4ed6afb74a2b54583619|
+|read6|test_project_read_only_http.ProjectReadOnlyTests.test_root_verifier_exception_sanitized_no_echo|PASS|de22378dd2375f49055b0e6869b22d7004d433e2ba462126c8c69df847b6972a|
+|read7|test_project_read_only_http.ProjectReadOnlyTests.test_default_off_and_untrusted_injection_no_database_access|PASS|c37d9a8f8b6dbc5b9edc2dbba4485a10cf9815c930362fd6c3bb4fdb88ee6c96|
+|read8|test_project_read_only_http.ProjectReadOnlyTests.test_unbounded_mode2_and_mode1_rejected_before_projection|PASS|4ed83159a6a26ca1375132b1760c24523ccb4de89dc62528cf67908e83fe729d|
+|read9|test_project_read_only_http.ProjectReadOnlyTests.test_poisoned_binding_denies|PASS|1a64f88424430f8025d1dd1f156ba03b87e70830aa9ae5e3be64ecde1d092e4a|
+|read10|test_project_read_only_http.ProjectReadOnlyTests.test_invalid_missing_duplicate_tokens_refused_before_any_fixture_call|PASS|21af4ff3d408ceabd3a51820d53a938a15082fed96b90fa1986777cdc367f576|
+|read11|test_project_read_only_http.ProjectReadOnlyTests.test_host_origin_fetch_site_and_ambiguous_headers_rejected|PASS|8479fd01af5340b72356af52c4d1528fd0d99551061ace6e222a1691dbb9e8ef|
+|read12|test_project_read_only_http.ProjectReadOnlyTests.test_exact_route_allowlist_no_encoding_queries_or_extra_routes|PASS|b19f0eedbaf19bc147ade1ce0fdea1af40b8b4ca99f7821f5c6ccb2807029ff5|
+|read13|test_project_read_only_http.ProjectReadOnlyTests.test_get_body_transfer_encoding_and_post_denied_without_mutation|PASS|d41b8836a325e3b28bec08356226bb78ce16500bbcc54497ebc29e4cec478b8e|
+|read14|test_project_read_only_http.ProjectReadOnlyTests.test_exact_encoded_256k_cap_and_overflow_no_partial_response|PASS|bdce326219a51e1de3eed6efac5dd46187ac4ad4fee0417fb6250e6204fd05ee|
+|read15|test_project_read_only_http.ProjectReadOnlyTests.test_actual_export_boundary_called_with_exact_bytes_and_token_refusal|PASS|0fa46f7e012e8c1676c641c506a9ac4aed20e981fdf6246e1617ad70933525e5|
+|read16|test_project_read_only_http.ProjectReadOnlyTests.test_reads_keep_anchor_exact_db_rows_and_ledger_no_mutation|PASS|e2a27fd72175943b7eacfad4c1dbd8dac471a0d40f6c05e78bf8f10a5c05e9a7|
+|read17|test_project_read_only_http.ProjectReadOnlyTests.test_anchor_tamper_fixed_hold_no_data_and_no_repair|PASS|47bbe93f13c0d2385a1ac22290d80085fba6b1ee19c11e74552468ff3ca290e9|
+|read18|test_project_read_only_http.ProjectReadOnlyTests.test_pairing_stop_latch_and_globals_unchanged|PASS|41e6a423547c90d9ac14bfcdec8ec68074a9a207df432bdc8dd93a1dddb0f8f7|
+|read19|test_project_read_only_http.ProjectReadOnlyTests.test_owner_lock_loss_checked_before_read_and_no_other_store|PASS|3748518ff1a33c46c2fe59d06e6f40b75196b17f2698f1cf0815c1c38170faa7|
+|read20|test_project_read_only_http.ProjectReadOnlyTests.test_protected_read_exit_failure_no_success_bytes_or_repair|PASS|96263afc3059f843e92cf02c09d08f015893908b26b218efcbf01c7ca31eb292|
+|draft1|test_project_fixture_draft_http.DraftTests.test_selected_save_reopen_empty_and_unchanged_old_projection|PASS|bd4d46227f1f3ed47e8de1f7ebf11c3502269d2306615a09f38b2053474cae9f|
+|draft2|test_project_fixture_draft_http.DraftTests.test_wrong_pair_and_stale_before_content_or_root|PASS|c2e9a2ab11ac96473dc0669048bd7eff0f7be8c0f1910bf943000dc0130b7c89|
+|draft3|test_project_fixture_draft_http.DraftTests.test_strict_json_bounded_maximum_and_empty|PASS|7011fae23fdb69827895312a215ec212f1c11c2ad80279c2343142fca8f6bdeb|
+|draft4|test_project_fixture_draft_http.DraftTests.test_framing_offline_auth_and_canonical_route|PASS|f86e9ccbb78139b22416e2a03669264a76b2895480b433a1232fe82ef6ceb520|
+|draft5|test_project_fixture_draft_http.DraftTests.test_independent_binding_stop_and_c_exclusion|PASS|df1ea704a9d88d5b5700b90368d0187341764aeaa4c1910666f33db43fff0801|
+|draft6|test_project_fixture_draft_http.DraftTests.test_stop_before_commit|PASS|059641a758864b01437b50a4cb35fc1793b2b349be141e501cbe509fe2ccca9d|
+|draft7|test_project_fixture_draft_http.DraftTests.test_get_export_stop_fence|PASS|989c98f1dba3200370180fea6cbbf41306de2e868af1fddc6ac3939310b320e9|
+|draft8|test_project_fixture_draft_http.DraftTests.test_postcommit_uncertainty_no_retry_and_previous_contracts|PASS|8531ced4cd47972a150bc42bcb10c552b8686d335c70577a50c043c1f1a81719|
+|context1|test_project_context_preview_http.ContextHTTPTests.test_exact_positive_only_public_metadata_and_no_effects|PASS|1c6ffe9f84b3619cf7c28c45bdbb58aace12d04dd139ceb0ecf886019faaf417|
+|context2|test_project_context_preview_http.ContextHTTPTests.test_wrong_route_target_before_owner_and_actual_wrong_composite_before_content|PASS|d68ad96428a2d6a46ea319d6052ba6a421db0ef2307ae7cde8832c8175d4c4fd|
+|context3|test_project_context_preview_http.ContextHTTPTests.test_default_mismatched_read_owner_stop_offline_and_c_orphans|PASS|b19930512f163c96b92ce694752766c129bef9b7759211d300bc7bb7caea92c3|
+|context4|test_project_context_preview_http.ContextHTTPTests.test_wire_auth_and_framing_before_compose|PASS|78411d89be6af417b0a766be7c7ec4c74fdefc3f1cb54d1544050ef6aee6159b|
+|context5|test_project_context_preview_http.ContextHTTPTests.test_malformed_overbound_result_and_no_fallback|PASS|4842e070cdff95d21554459ea6f2c7819d21936962d23198a4cf1df739d73fed|
+|context6|test_project_context_preview_http.ContextHTTPTests.test_post_compose_session_owner_pin_stop_drift|PASS|d455cd470839a115d74386c509e6cdc32de50da93a117c10638610c03a806292|
+|context7|test_project_context_preview_http.ContextHTTPTests.test_after_http_export_final_fence_and_existing_denial|PASS|4b3a51433dc17767b653ea81462f45c9135284ee46d9c2f428a270d76d9c0e04|
+|stop1|test_stop_admission.StopAdmission.test_h02_01_saturated_ordinary_authenticated_stop|PASS|b0d0e1be22dcc395b61c815087ac13d1d6e930f06b8e26b9c84fea0660da3c31|
+|stop2|test_stop_admission.StopAdmission.test_h02_14_ordinary_route_and_ordinary_stop_parser|PASS|b7e12b52d718147cd98953baa63aa180e74db5ec1caf84c41229f1d9c8d85573|
+|bounds1|test_project_metadata_bounds.BoundsTests.test_policy_pin_lifetime_and_no_unselected_or_conflicting_owner|PASS|425aa834e801740ff1f4da06888957dee9a0a9c2ad490f58462c9d2ba4fc4dc7|
+|bounds2|test_project_metadata_bounds.BoundsTests.test_draft_replacement_subtract_old_and_append_clears|PASS|e9dd7e8176cd1f95b94f8a282893f77b0e89bdc1e5283ffd28c01bc936c8cac8|
+|bounds3|test_project_metadata_bounds.BoundsTests.test_already_observed_latch_aborts_valid_edit_without_publication|PASS|d4486ab9367679ce2a6890b08dfeccceaa813d8f5d8a1eb61541f7785f9be47a|
+
+|Full HTML VM / standalone D|PASS count|SHA256 raw|
+|---|---:|---|
+|test_adaptive_budget_preview_ui.cjs|7|51b466b46b2b36e8dbf6c1c7352b3a401fcf5747df9428400e9ea05f3010874e|
+|test_initial_director_budget_ui.cjs|7|3d598c589cdf59df388e547846e854dadb392e6a375e50c8c5a72850c48d2fdb|
+|test_integrated_i5_ui.cjs|5|2054cb1d90867461abd166e56677b52ebe74361d459ed9d664bc377c9cfb1dd3|
+|test_nz262_revision_ui.js|PASS|23bfecbf3a590223f1000c4c97e00249ddae983b4e78258bd0bc9a313a8aadc8|
+|test_offline_isa_export.cjs|7|fea87e7ffaece39dbe853dfef654ccbf942033df8d2dcfb52cc370a4b347e755|
+|test_project_append_note_ui.cjs|7|9e24409a594a256134aabf0cb9ee5df05f86d19a118a671eaa18fed33221ea61|
+|test_project_context_preview_ui.cjs|7|daadf4c05aabede779b4a202329cb1e48ab2c154512a5d5b70e7ce793955ba10|
+|test_project_create_conversation_ui.cjs|7|3656ec5f79e81b348c65dd4bb01b4f10151a8f2a4a2420f5779d7469bb9dcdc1|
+|test_project_file_tree_ui.cjs|9|dad06e8bfb0bef01521d5fc0f5941c8a6bf01c8d0b2f5d21e5a069922d0a7f85|
+|test_project_fixture_draft_ui.cjs|7|9c418d7317c87ec053ed19e5be116a2fa29b91d975a8f0a7b062791045cb99c3|
+|test_project_goal_preflight_ui.cjs|8|afd3c2ac18edcdb4862f7a1fcd9081b44a95c34c847491b46dfb2e362766ddde|
+|test_project_mission_execution_ui.cjs|8|306b527d6025977a6a0b5ce4a3608dc3fa1645d34d5c59c0f3b9ce41caa86bb0|
+|test_project_mission_handoff_ui.cjs|13|a785e2932ebda0cfca56cdd30f67975984d5a8e8380491fbb00cb6c64accae33|
+|test_project_mission_pump_ui.cjs|15|083534d470eacb63b6f2b858f8a611944e40a68235eaf382913837e970ceb011|
+|test_project_mission_research_ui.cjs|12|c990c2c3af1470c5c2ae040cab724d8fc3d891c7319302bd47b016b1e52fefd9|
+|test_project_mission_software_ui.cjs|10|1b3c58ded27d7e26a66aeebbf6328ce1c00db32fab31482eb437e0ee6942f3ee|
+|test_project_pump_input_ui.cjs|12|31fe97be777ded497ff670cb9c9d44c3074f544cd26756be2be479c8d9ee3a64|
+|test_project_read_only_ui.cjs|20|0852223cec92155a3232c652b0ced55eb5fd04812016e907d872338a2ae04224|
+|test_project_registration_ui.cjs|7|a5f041b14df109771aefe6848b9bdbc604ba700222b2f35139cd5011b79750c0|
+
+Learning OFF; Restricted; Free-only; Decision2 OFF; Capture OFF. B467 HOLD, I6 UNKNOWN/HOLD NO_REPLAY. No launch, native, main, CI, merge, repin or activation.

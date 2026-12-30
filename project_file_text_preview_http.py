@@ -225,3 +225,54 @@ def execute(c,server_current):
         if server is not None and scope is not None:
             with _LOCK:
                 if _ACTIVE.get(server) is scope:del _ACTIVE[server]
+
+
+def presentation(server,token,current):
+    """Metadata-only conjunction of the exact text and tree presentations.
+
+    No selected transaction, root verifier, content access or spend. The
+    marker does not disclose approved names and is not read authority.
+    """
+    try:
+        b,status=_registered(server)
+        if b is None or status!=200:return False
+        _shape(b);tb=b.tree_binding;slots=b.slots
+        if (type(token) is not str or token!=tb.token or current() is not True
+                or not tree_http.presentation(server,token,current)):
+            return False
+        file_observations=[];directory_observations=[]
+        def same():
+            actual,code=_registered(server)
+            return (code==200 and actual is b and b.slots is slots
+                    and b.tree_binding is tb and tb.token==token
+                    and not tree_http._mixed(server) and not getattr(server,"_closing",False)
+                    and not authority._STOP.is_set() and current() is True)
+        for s in slots:
+            a=s.approval;d=a.directory_approval
+            preview.tree._ordinary(d)
+            if not same() or _directory(b,s) is None:return False
+            if s.owner.approved_file() is not a or a.directory_owner.approved_tree() is not d:return False
+            fo=s.owner.observe_file();do=a.directory_owner.observe_tree()
+            if (type(fo) is not preview.FileTextApproval or fo is a or fo!=a
+                    or any(fo is old for old in file_observations)
+                    or fo.directory_owner is not a.directory_owner or fo.directory_approval is not d
+                    or fo.leaf is not a.leaf or type(do) is not preview.tree.FileTreeApproval
+                    or do is d or do!=d or any(do is old for old in directory_observations)
+                    or any(getattr(do,k) is not getattr(d,k) for k in
+                           ("server","read","lease","verifier","exclusions","stop_latch"))):
+                return False
+            file_observations.append(fo);directory_observations.append(do)
+            preview._shape(s.owner,fo,d.project_id,d.conversation_id,d.revision,d.relative_dir,a.name,"P")
+            preview.tree._shape(do,d.project_id,d.conversation_id,d.revision,d.relative_dir,"P")
+            if preview.tree._checked_store(d.read) is not d.read.store:return False
+            if s.owner.approved_file() is not a or a.directory_owner.approved_tree() is not d:return False
+            preview.tree._ordinary(d);preview.tree._anchor(d)
+            if not same():return False
+        if not tree_http.presentation(server,token,current):return False
+        for s in slots:
+            a=s.approval;d=a.directory_approval
+            if s.owner.approved_file() is not a or a.directory_owner.approved_tree() is not d:return False
+            if preview.tree._checked_store(d.read) is not d.read.store:return False
+            preview.tree._ordinary(d);preview.tree._anchor(d)
+        return same()
+    except Exception:return False

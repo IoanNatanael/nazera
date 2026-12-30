@@ -46,6 +46,13 @@
         <p id="project-file-tree-breadcrumb" class="muted" aria-label="Director selectat" aria-current="location"></p>
         <p id="project-file-tree-status" class="project-read-status" role="status" aria-live="polite"></p>
         <ul id="project-file-tree-rows" aria-label="Metadatele fișierelor și directoarelor"></ul>
+        <section id="project-file-text-panel" class="project-file-text-panel" hidden inert aria-labelledby="project-file-text-title">
+          <h3 id="project-file-text-title">Previzualizare · doar citire</h3>
+          <p id="project-file-text-name" class="muted"></p>
+          <button id="project-file-text-close" type="button" class="quiet" disabled aria-label="Închide previzualizarea">Închide</button>
+          <p id="project-file-text-status" class="project-read-status" role="status" aria-live="polite"></p>
+          <pre id="project-file-text-body" tabindex="0" aria-label="Conținut text literal"></pre>
+        </section>
       </section>
     </div>
     <section id="selected-offline-rail" hidden inert aria-label="Selecție fixture">

@@ -401,6 +401,24 @@ def render_index(server=None):
                 if file_tree_present(server,captured_token,file_tree_current):page=marked
         except Exception:
             pass
+    # NZ561: independent literal text presentation, never a content grant.
+    # Observe orphan/removal even without the tree marker, but advertise
+    # only when the actual NZ558 marker and both registrations are current.
+    if _file_text_fixture_observed(server):
+        try:
+            from project_file_text_preview_http import presentation as text_present
+            text_token=_session_token
+            def text_current():
+                return (not OFFLINE_DEMO and not _closing and text_token
+                        and _valid_token(text_token) and _session_token==text_token
+                        and not authority._STOP.is_set()
+                        and not hasattr(server,'_adaptive_budget_preview_fixture'))
+            if ('data-project-file-tree-fixture="1"' in page and page.count('<html ')==1
+                    and text_present(server,text_token,text_current)):
+                marked=page.replace('<html ', '<html data-project-file-text-preview-fixture="1" ')
+                if text_present(server,text_token,text_current):page=marked
+        except Exception:
+            pass
     # NZ463: non-sensitive C presentation marker only. Never read a ledger,
     # evaluate a preview, discover an owner or co-enable a P fixture here.
     p_attrs=('_project_read_only_fixture','_project_create_conversation_fixture',

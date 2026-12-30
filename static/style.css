@@ -347,3 +347,10 @@ body.project-workspace .active-agent{max-width:100%;flex-wrap:wrap;flex-shrink:1
 #project-file-tree-rows li{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
 #project-file-tree-rows small{color:var(--muted);font-size:11px}
 @media(max-width:700px){.project-file-tree-panel{max-height:120px}}
+
+/* NZ561: explicit read-only literal preview within the existing file rail. */
+#project-file-text-panel[hidden]{display:none!important}
+.project-file-text-panel{display:grid;gap:6px;min-width:0;border-top:1px solid var(--line);padding:8px 0}
+.project-file-text-panel h3{font-size:12px;margin:0;color:var(--text);overflow-wrap:anywhere}
+#project-file-text-name,#project-file-text-status{margin:0;font-size:12px;overflow-wrap:anywhere}
+#project-file-text-body{margin:0;max-height:160px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-width:0;padding:6px;border:1px solid var(--line);border-radius:6px;color:var(--text);font-size:11px;line-height:1.45}

@@ -120,6 +120,11 @@ class _Slot:
     spent: bool=False
     bad: bool=False
 
+@dataclass(frozen=True,slots=True)
+class _LessonEvidence:
+    action: bytes=field(repr=False)
+    result: bytes=field(repr=False)
+
 @dataclass(eq=False)
 class _HistoricalLocal:
     slot: _Slot
@@ -128,6 +133,8 @@ class _HistoricalLocal:
     thread: int
     db: object=None
     observing: bool=False
+    lesson: object=None
+    projection: _LessonEvidence|None=None
     @property
     def mid(self):return self.permit.original.claim.mission_id
 
@@ -429,6 +436,37 @@ def _verified(op):
 
 def read_history(owner,permit,project,conversation,mid,revision):
     """One exact private H attempt; None is HOLD, never partial raw bytes."""
+    return _read_history(owner,permit,project,conversation,mid,revision)
+
+def _lesson_hooks(lesson,slot,owner,permit):
+    # The explicitly loaded detached tool is the only extension. No import
+    # of that tool or Core by this root module, and no caller callable.
+    mod=sys.modules.get('tools.operator_rehearsal.preview_selected_lesson')
+    need(type(mod) is ModuleType
+         and Path(mod.__file__).resolve()==Path(__file__).resolve().parent/'tools/operator_rehearsal/preview_selected_lesson.py'
+         and type(lesson) is mod._Attempt and lesson.slot is slot
+         and lesson.approval.history is permit and lesson.approval.history_owner is owner
+         and mod._ACTIVE.get(slot.pin) is lesson and mod._SPENT.get(slot.pin) is lesson
+         and lesson.thread==threading.get_ident() and _expiry(lesson.approval.expires_ns)
+         and lesson.hooks is mod._HOOKS
+         and lesson.hooks==(mod._observe,mod._project,mod._finish))
+    for fn in lesson.hooks:
+        need(getattr(fn,'__globals__',None) is mod.__dict__
+             and getattr(getattr(fn,'__code__',None),'co_filename',None)==mod.__file__)
+    return lesson.hooks
+
+def _lesson_call(op,index,*data):
+    hooks=_lesson_hooks(op.lesson,op.slot,op.owner,op.permit)
+    need(_ACTIVE.get(op.slot.pin) is op and op.thread==threading.get_ident()
+         and not op.observing and op.db is None)
+    _envelope(op.slot,terminal=op.permit.terminal)
+    op.observing=True
+    try:result=hooks[index](op.lesson,*data)
+    finally:op.observing=False
+    _envelope(op.slot,terminal=op.permit.terminal)
+    return result
+
+def _read_history(owner,permit,project,conversation,mid,revision,*,lesson=None):
     op=None;slot=None
     try:
         p=permit
@@ -449,21 +487,47 @@ def read_history(owner,permit,project,conversation,mid,revision):
                  slot.approval.run.binding.approval.consent_id,slot.pin._handoff_source))
         need(isinstance(owner,LocalHistoryOwner) and not isinstance(owner,(EnrollmentOwner,execution.Owner,execution.RunOwner,hand.Owner,hand.goal.GoalFixtureOwner)))
         _distinct(owner,slot)
-        op=_HistoricalLocal(slot,owner,p,threading.get_ident())
+        if lesson is not None:_lesson_hooks(lesson,slot,owner,p)
+        op=_HistoricalLocal(slot,owner,p,threading.get_ident(),lesson=lesson)
         with _LOCK:
             need(not slot.bad and not slot.spent and slot.pin not in _ACTIVE and p.read_id not in _IDS)
             slot.spent=True;_IDS.add(p.read_id);_ACTIVE[slot.pin]=op
+        if lesson is not None:_lesson_call(op,0)
         _current(op)
         first,root=_verified(op)
         guard=_guard(slot)
         for raw in first.values():need(guard.checked_bytes(raw)==raw)
         # Exact byte scans above; also original structured scan on parsed data.
         guard.checked_record([json.loads(raw) for raw in first.values()])
+        candidate=None
+        if lesson is not None:
+            _lesson_call(op,0)
+            _current(op)
+            # Exact bounded bytes from this operation, never from caller or
+            # terminal cache. Register only for this one synchronous call.
+            evidence=_LessonEvidence(first[t.entries[0][0]],first[t.entries[1][0]])
+            op.projection=evidence
+            try:candidate=_lesson_call(op,1,evidence)
+            finally:op.projection=None
+            need(type(candidate) is bytes and len(candidate)==792
+                 and _sha(candidate)=='2f8be1641890fd4d457a61fe09d1b27007548a477a36b6aafda30030e2eb61b6')
+            guard=_guard(slot)
+            need(guard.checked_bytes(candidate)==candidate)
+            guard.checked_record(json.loads(candidate))
+            _lesson_call(op,0)
         _current(op)
         second,root2=_verified(op)
         need(second==first and root2==root)
+        if lesson is not None:
+            _current(op)
+            _lesson_call(op,0)
+            _lesson_call(op,2)
+            _lesson_hooks(lesson,slot,owner,p)
         _physical(slot,t,root);_envelope(slot,terminal=t)
         need(_ACTIVE.get(slot.pin) is op and _expiry(p.expires_ns))
+        if lesson is not None:
+            _lesson_hooks(lesson,slot,owner,p)
+            return candidate
         return SourceFacts(project,conversation,mid,revision,slot.pin._handoff_source,t.eid,t.action,t.record,p.read_id,
                            _sha(t.raw),_ACTION[1],_RESULT[1])
     except Exception:

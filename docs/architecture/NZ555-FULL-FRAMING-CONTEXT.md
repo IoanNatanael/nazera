@@ -1,0 +1,219 @@
+# NZ555 — proiecție conservatoare pentru framing complet
+
+**GO_SYNTHETIC_SELECTED_MULTI_SKILL_LOCAL_PREVIEW / HOLD_RUNTIME_ADMISSION.**
+F01 închis numai pe noua interfață V2, în fixture-uri P sintetice; V1
+rămâne deliberat delimitat de capul original și refuză aceleași cadre.
+Nu există admitere la model, autorizare de execuție, indexare nouă sau
+schimbare de licență. Toate cele zece carduri rămân REVIEW_REQUIRED;
+review-urile folosite sunt strict sintetice.
+
+## Contract și verificarea matematică
+
+- `PreviewApprovalV2`, `PreviewAuthorityV2`, `FramingProjection` și
+  `preview_v2` sunt distincte; V1 nu acceptă tipul V2, iar V2 nu acceptă
+  vechiul emitent sau o aprobare V1. Nu există fallback. Se păstrează
+  obiectele independente de goal, memorie și NZ553, aceeași selecție și
+  aceleași pin-uri, digestul canonicului buget și review-urile originale.
+- W (1..8192) și F (513..2048) sunt întregi stricți; f=512, E=F−512,
+  W'=W−E (1..8192). Ocuparea O=base+objective+memory și rezerva G
+  sunt aceleași în ambele contracte. Martorul legacy și digestul SHA256
+  trebuie să corespundă exact bugetului canonical aprobat independent.
+  `reg._budget` este apelat asupra acelui buget original, fără modificare.
+- Verificăm exact A=W'−O−G−512 = W−O−G−F, SUM=totalul limitelor
+  per card aprobate ≤ A, și O+G+F+SUM≤W. Nicio creștere a capului
+  per-card512. Excesul se scade numai din fereastra proiectată,
+  nu se ascunde în O, G sau SUM. Întregul overhead JSON este verificat
+  înainte de achiziții și din octeții actuali după compunere.
+- Receipt V2 frozen: `bounds` complet, `projection` W/F/E/W'/f,
+  martor/digest legacy, `registry_occupied`, `registry_generation_reserve`,
+  `available`, versiunea distinctă și promptul exact aprobat. Valorile
+  sunt limite furnizate, nu tokenizare măsurată. UNKNOWN, NOT_VERIFIED,
+  NOT_AUTHORIZED, operational HOLD; LOCAL, cloud_export false.
+- Implementarea de scope/owner/lease/pin/checked read/STOP și export se
+  partajează în `_preview`. Validăm toate datele înainte de porturi,
+  reobservăm independent înainte/după fiecare etapă, folosim exact un
+  select_bundle original și N select originale, o căutare reală scoped
+  din memoria fixture și două citiri draft (una plus recitirea).
+  Rezultatele sunt verificate integral ca tip, ordine, conținut și pin-uri.
+  Same memory/project/anchor, same peer/draft, same export boundary.
+  Receipt V2 întreg este verificat cu guard-ul existent. Nicio scriere.
+- Promptul păstrează schema originală compactă JSON ASCII escaped:
+  objective literal, memory [source_ref,text], skills
+  [id,manifest_sha256,content_sha256,text], toate DATA UNTRUSTED.
+  Nu expune identificatori de proiect/conversație, chunk ID-uri, query,
+  vector, path sau secret. Nu trunchiază și nu interpretează instrucțiuni
+  din text. REFUZ fix fără conținut la orice nepotrivire sau pierdere.
+
+## Dovezi actuale, fixture-uri fresh și independente
+
+O=1024 (base256+objective256+memory512), G=128.
+Fiecare card are upper512. Hash-urile sunt ale cadrelor efectiv returnate
+în profilele noi, comparate cu JSON/rang/digest independent din
+fixture-ul literal; ordinea celor două scoruri egale depinde de ID-urile
+nou create, deci nu promitem SHA constant între profile.
+
+|Categorie|N|Hits|Bytes|W|F|E|W'|f|A|SUM|
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+|ENGINEERING|2|3|1533|2839|663|151|2688|512|1024|1024|
+|SOFTWARE|3|3|1959|3498|810|298|3200|512|1536|1536|
+|RESEARCH|3|3|1965|3501|813|301|3200|512|1536|1536|
+|ENGINEERING limită F|2|3|1533|8192|2048|1536|6656|512|4992|1024|
+
+Primele trei sunt egalitate dură; W−1 separat refuză înainte de
+draft/bundle/search/select chiar dacă fiecare card încape individual.
+La W8192/F2048, A4992 este exact reziduul complet, dar SUM aprobat
+rămâne1024; sloturile nefolosite nu sunt permisiune.
+Pentru fiecare pozitiv: 2 citiri, 1 bundle, N select, 1 search, 3 hits;
+writer 0, paritate bytes/rows DB+memory+anchor+draft+peer.
+Textul ostil din memorie rămâne literal/escaped; controlul nu se modifică.
+
+- `final_v21`: ACTUAL V2 ENGINEERING 2 skills 3 hits bytes 1533 sha 6df72d653b820cec86fe68ecf527669e5fbbd2adfca1f5e4cd9e71f8be864b48 floor 663 W/F/E/W'/f 2839 663 151 2688 512 available 1024 SUM 1024 parity True
+- `final_v22`: ACTUAL V2 SOFTWARE 3 skills 3 hits bytes 1959 sha 567c7298e16730055848d4edc2aa022c6fbc698016695faf868edfba2f27b3a1 floor 810 W/F/E/W'/f 3498 810 298 3200 512 available 1536 SUM 1536 parity True
+- `final_v23`: ACTUAL V2 RESEARCH 3 skills 3 hits bytes 1965 sha fab3a520eed0ebf0b31cb2ee54e413e1d72477919d69da58ab7dedbb244473bb floor 813 W/F/E/W'/f 3501 813 301 3200 512 available 1536 SUM 1536 parity True
+- `final_v24`: ACTUAL V2 ENGINEERING 2 skills 3 hits bytes 1533 sha 05fac4472730f76f7f66c5c9ad3fc29b05015d26a40780ac9b0ec53f31132cb1 floor 663 W/F/E/W'/f 8192 2048 1536 6656 512 available 4992 SUM 1024 parity True
+
+
+## Cazuri negative și regresii
+
+V2: F≤512/F>2048/bool, W' underflow, f sau martor/digest modificat,
+O/G/SUM/full W nepotrivite; buget legacy mai mare chiar dacă review-urile
+au fost reemise independent pe noile octeți; foreign/mode/permit/STOP,
+observație reutilizată sau projection neidentic; byte pins/versiune
+greșită, lipsă/reordonare card, review nevalid chiar cu byte pins
+actualizate; selectorul original este efectiv apelat și returnează HOLD
+la al doilea/al treilea selector injectat cu review invalid (precedentele
+au returnat SELECTED_SYNTHETIC_DATA_ONLY), fără căutare ulterioară.
+Rezultat bundle/memorie manipulat, owner drift după bundle/search, draft
+stale, digest greșit, secret și STOP după export: HOLD fără date.
+V1 b04/05 actual: 663/810/813 overhead, cap512, zero achiziții.
+Toate testele V1/NZ553/registru/NZ464/NZ513 din tabel rămân neatinse.
+
+## Execuție și integritate
+
+82/82 selectori expliciți efectivi: 16 V2, 14 V1, 17 bundle,
+20 registry, 7 context packet, 8 local context. 0 FAIL/ERROR/SKIP,
+0 audit denials. Linux UID1000, CPython3.12.16, SQLite3.55.0,
+env-i, UMask0077, -I -S -B, sursă read-only și audit Python înainte
+de importul produsului; 90s/selector, procese și profile separate.
+Doar fișiere sintetice proprii și SQLite fixture; nicio rețea,
+proces extern din produs, credential/provider/native/model. Control
+sintetic, nu certificare OS/nativă. O campanie de dezvoltare 82/82 și
+un pozitiv anterior au precedat finalizarea receipt-ului; tabelul
+de mai jos conține NUMAI campania finală pe sursa exactă.
+Nu s-au reluat profile vechi HOLD. Nicio rulare B467/I6/HTTP B istoric.
+Nu se afirmă eligibilitate model, separare fizică sau runtime READY.
+
+Guard SHA256 `d0e9c44fe3d093e50fcfae3fadf80c31e8d934af027e96b2dec4976aa2409343`.
+Input product commit `cbd4cc4db40d0b64c92be094834de0e8f79ca6ea`.
+Sursă staged: 146 blobs verificate înainte; 145 originale nemodificate
+verificate după, singura modificare autorizată modulul de preview.
+Pinned source:
+|Path|Git blob|
+|---|---|
+|project_local_bundle_prompt.py|a4850ab3dfd2749a2feeb5b1a1903628dfec9d3e|
+|project_skill_bundle.py|dfc01231c4873b001164d75de4ebf69a19948bb8|
+|skill_registry.py|4d22ee19018242a54528788886a0673fcab784ba|
+|skills_catalog.json|6a7592d4259111f3178b975abefb423f5600cab9|
+|project_goal_preflight.py|e69febb9da7f3f3776400b3ccff9e971231ba241|
+|project_memory_scope.py|0a8697bf378198825194a9c6abd324508912ac3d|
+|project_context_packet.py|6c9d0b0b49edcb27641dbd60b9870188dd03387c|
+|project_local_context_prompt.py|84fe33c656bed2107923362ae38688a985c857fd|
+|tests/test_project_local_bundle_prompt.py|54549ded1c12e096e1717296c7cfdc15bf383026|
+|tests/test_project_skill_bundle.py|954266f3d4ef1c286100631c060e4b76e2f0a2af|
+|tests/test_skill_registry.py|61c868d56a63df0b1b2e31c8e2884ca817cc521e|
+|tests/test_project_context_packet.py|86bb9026d66892508d32095d935c719ce303d65a|
+|tests/test_project_local_context_prompt.py|916a85e86ce1d2ca8720fde234891259cd134369|
+|docs/architecture/NZ554-SELECTED-BUNDLE-LOCAL-PREVIEW.md|d82a36fa7b5ee1532ff31fde2ce580472fd56488|
+
+
+Candidate module `46ddaa550854f7a0fa05e93af4629cb0926c106b`, SHA256
+`126d8f75593213ad8742f456a49d3b5973c0dab0b20056beefc65c3d6ac0bdc7`.
+New test `86db15bb35e38509317d98704de57b178978bf73`, SHA256
+`3005805592a6ee73ef8b44884c480817ed70a24e2860d7ee85561779883d146d`.
+
+|Log|Exact selector|PASS|SHA256 raw|
+|---|---|---|---|
+|final_v21|test_project_local_bundle_prompt_v2.FullFramingTests.test_v01_engineering_two_equality|PASS|73d1d80c334064b5a6c50eef3a9aea23b8568d05cc2cd3d285a1ba6ef995b9f6|
+|final_v22|test_project_local_bundle_prompt_v2.FullFramingTests.test_v02_software_three_equality|PASS|6c77ef55d46bdfcbea2bf7657d698c0a8a17ec9d68b9ed1463ca3f774815b9e4|
+|final_v23|test_project_local_bundle_prompt_v2.FullFramingTests.test_v03_research_three_equality|PASS|246ae34c5b1c445678442ab9360cb863485b28738605209dfc57b37af912fe34|
+|final_v24|test_project_local_bundle_prompt_v2.FullFramingTests.test_v04_max_framing_unused_slots|PASS|edd875152b9bf68209f0fdcdb0c39d6cbb8b941958cf0bb82c5beb7be19ca8de|
+|final_v25|test_project_local_bundle_prompt_v2.FullFramingTests.test_v05_plus_one_all_categories|PASS|c3a03aeec17137268474200cd145cca7cfba9438a9b8b6a0d07e2beaceb7d9a8|
+|final_v26|test_project_local_bundle_prompt_v2.FullFramingTests.test_v06_bounds_and_projection|PASS|f5eea07b9b600b7d79ee43672e19c0bc9dee3a3abe2e8ffcbdb6dee91b35f5f9|
+|final_v27|test_project_local_bundle_prompt_v2.FullFramingTests.test_v07_independently_rehashed_wrong_projected_window|PASS|925678848be89fb3dbf025366fed17571c8f161b27f39322e94c683c985f46f1|
+|final_v28|test_project_local_bundle_prompt_v2.FullFramingTests.test_v08_foreign_wrong_owner_permit_mode_stop|PASS|5c160315fb675bdc67fc1200011e1fcedb6fd794f077061bf1b1fb3e47930e6b|
+|final_v29|test_project_local_bundle_prompt_v2.FullFramingTests.test_v09_wrong_pins_and_version_no_fallback|PASS|cff90274776994851ba1690162d5a297a51bb11a3908f7ade4560d36774bc22c|
+|final_v210|test_project_local_bundle_prompt_v2.FullFramingTests.test_v10_actual_second_and_third_registry_denial|PASS|1bf4b7d804ca73f80c7a861d95d5dd9c5988571462e2703f88a19e6b5eb1daf2|
+|final_v211|test_project_local_bundle_prompt_v2.FullFramingTests.test_v11_forged_and_reordered_bundle|PASS|5657e2180cdcdc18c3cc9a85baab6a912d1d7d4ef5e57a77b230ef22e15a1554|
+|final_v212|test_project_local_bundle_prompt_v2.FullFramingTests.test_v12_owner_drift_during_actual_bundle_and_search|PASS|cd4441c8930247bd925300931dcd4a3047b20a817e44e625f514d740affd7867|
+|final_v213|test_project_local_bundle_prompt_v2.FullFramingTests.test_v13_digest_secret_stale_and_export_loss|PASS|7e1d71eaedd6b56c66581af8f8c85bdbd83fd7e7747eb0c1170a2b7abc09bb1e|
+|final_v214|test_project_local_bundle_prompt_v2.FullFramingTests.test_v14_altered_memory|PASS|6c52030fc8e5453e31b0fa9437774c52a4ce435a3bfdbade94779fb6a09ac19a|
+|final_v215|test_project_local_bundle_prompt_v2.FullFramingTests.test_v15_forged_review_even_with_new_byte_pins|PASS|f0fc3405615487ddd188716868fb200a50f13c0ceebe8048629f6f5d6d62b993|
+|final_v216|test_project_local_bundle_prompt_v2.FullFramingTests.test_v16_early_projection_before_owner_or_root|PASS|5b4ce660ea982ed47c5399c2c673f49f1da20f5a45243733e5467fd9a6b4c468|
+|final_v11|test_project_local_bundle_prompt.BundlePromptTests.test_b01_actual_engineering_one_three_hits|PASS|c11a10a2e4b24f6a32202d774b80d525a42627c440c75e1b0eb82a1fcf952c32|
+|final_v12|test_project_local_bundle_prompt.BundlePromptTests.test_b02_actual_software_one_three_hits|PASS|abed32f5801b9824530fb5cf40a3b03bb329801980e94b2faaf4e51a3dfac0a2|
+|final_v13|test_project_local_bundle_prompt.BundlePromptTests.test_b03_actual_research_one_three_hits|PASS|5db1f0db7526dad10c1e9b78becfd880ef26a1147d0f0a72bbe258dfdc2916ee|
+|final_v14|test_project_local_bundle_prompt.BundlePromptTests.test_b04_exact_framing_blocker_two_three|PASS|d3d666c8dcef0ac987712a2305735c9b59fe8f4681732f0489a50e5cc5122e90|
+|final_v15|test_project_local_bundle_prompt.BundlePromptTests.test_b05_cannot_raise_original_framing_cap|PASS|7b19e5ec73affae74422ff6abd7f2547e7aead5c2d012b891301ade3778260d5|
+|final_v16|test_project_local_bundle_prompt.BundlePromptTests.test_b06_shared_budget_plus_one_and_occupied_mismatch|PASS|16840ce2e4f7cc9d4f192b441771d14da73966258b070c8305e294dcd5e39212|
+|final_v17|test_project_local_bundle_prompt.BundlePromptTests.test_b07_foreign_selection_permit_and_category|PASS|377163bf27566f47e79310078f74c1e3defcdafffddb14772b8ede80063f1f2e|
+|final_v18|test_project_local_bundle_prompt.BundlePromptTests.test_b08_stale_draft_and_wrong_hash|PASS|5d6a29074d697131a9f6e6520fd77a9aa6946172c026e95675238f6f27b4dd89|
+|final_v19|test_project_local_bundle_prompt.BundlePromptTests.test_b09_stopped_modes_and_orphans|PASS|a755a74ab9ec5092da07ad5ad363fe1e699b2b62128acb7a7776807f0cb145dc|
+|final_v110|test_project_local_bundle_prompt.BundlePromptTests.test_b10_forged_skill_result_and_denial|PASS|24ab1fc6fd746a1d506cfca6cbc8ec14516538d1f8a82b5941f573895c182604|
+|final_v111|test_project_local_bundle_prompt.BundlePromptTests.test_b11_forged_memory|PASS|49214a2496246656fde0f3264294c05f7e9eebfcec03586a486cbc9cdfdda056|
+|final_v112|test_project_local_bundle_prompt.BundlePromptTests.test_b12_owner_drift_during_actual_bundle_and_search|PASS|9ff8fde37aa16aab5d421b38f2d25bac3b2fc2d3fc42c19283f25743f4d02d05|
+|final_v113|test_project_local_bundle_prompt.BundlePromptTests.test_b13_real_export_and_drift|PASS|c5a5e5e2e84eb75910b772f9249587d4550e22939c0be797a8fc76c88052e2b5|
+|final_v114|test_project_local_bundle_prompt.BundlePromptTests.test_b14_pin_and_observation_loss|PASS|e00c77235c1250f8f91845706c819659e06d595a7d9fd826670e12adcb417551|
+|final_bundle1|test_project_skill_bundle.BundleTests.test_01_security_one|PASS|1d7255b452e6ee306eb7e6a399a3524f598909ee5f01ad3869dbec58b53cedfc|
+|final_bundle2|test_project_skill_bundle.BundleTests.test_02_engineering_two|PASS|01d81be68b0f4ae20cbedc1dd4c86ba466013d5e4806379d884656e09756e668|
+|final_bundle3|test_project_skill_bundle.BundleTests.test_03_software_three_at_equality|PASS|e6fe15330068323502609a49d6509934c98a1e52d725744fdf5892f4d2708280|
+|final_bundle4|test_project_skill_bundle.BundleTests.test_04_research_three|PASS|4975bf15a75877a47ab5475950a8efaf3f7eea11d592832ba62a7f2c591e1d44|
+|final_bundle5|test_project_skill_bundle.BundleTests.test_05_aggregate_plus_one_even_if_each_fits|PASS|b779d724a0993a5cd6c778f4622d21970f21d47e22637ee7c0c240d7c9ecbba2|
+|final_bundle6|test_project_skill_bundle.BundleTests.test_06_duplicate_card_and_witnesses|PASS|e8fc170a7ba74178ae75cf81bc88c8ef3d7eff7c5f6b0dd06968ab55f7110092|
+|final_bundle7|test_project_skill_bundle.BundleTests.test_07_foreign_pair_category_and_scope|PASS|14236e1240e38184589424e73f94d4c3c0c5c7526111281ea0e2ad54a94fdfcf|
+|final_bundle8|test_project_skill_bundle.BundleTests.test_08_host_and_policy_modes|PASS|b8e54472a9bae3e7b2530be15e2bb139373186699b45c547c7eeff9c96b85503|
+|final_bundle9|test_project_skill_bundle.BundleTests.test_09_review_and_explicit_nomination|PASS|ec21fbe7f538795d870904f51293d47d2ede64286c74299f3bd8f7d9d8e40ea3|
+|final_bundle10|test_project_skill_bundle.BundleTests.test_10_catalog_rehashed_tamper|PASS|c43297cbf52d1eb6888a35d49253761b880a2f2a6a25b069d7681a65fb813fd9|
+|final_bundle11|test_project_skill_bundle.BundleTests.test_11_malformed_type_canonical_and_budget|PASS|d378c5f9315bb7636ebb45d7a6b6d9610bbc1c08153f34503aaca6bc845f1a3e|
+|final_bundle12|test_project_skill_bundle.BundleTests.test_12_forged_result_and_kth_denial|PASS|cc3b4da8da77465a1fddb4397711ee668725a6702fb742a50d63db523585fb2f|
+|final_bundle13|test_project_skill_bundle.BundleTests.test_13_mid_select_and_final_authority_loss|PASS|07015fb6d17e8f8a65b533832633c7fa52b1ffba9bbd8bf26ecb29e14989b9d5|
+|final_bundle14|test_project_skill_bundle.BundleTests.test_14_missing_or_reused_observation_and_pin_identity|PASS|8d33336049e96fe106448cf91c7b3d064c775c758a1d1f6567971cd3a7934ce0|
+|final_bundle15|test_project_skill_bundle.BundleTests.test_15_per_card_pin_and_approved_aggregate|PASS|3c3bf6b7f151e1c6873e50a7d7aff6a748a393098565660726d69d0ee64d7202|
+|final_bundle16|test_project_skill_bundle.BundleTests.test_16_selector_mutates_its_copies_no_effect_on_next|PASS|dbb45dc2e31a7bf3ca0e9ca27b645b4519c12201dd307c2d934f8475097d70cb|
+|final_bundle17|test_project_skill_bundle.BundleTests.test_17_detached_no_io_and_unbounded_result_refused|PASS|1cfb5ac3c0a234b1a4bb07fa0b2fb594bf67b6d40fd97b2ef86f080cc89df6ca|
+|final_registry1|test_skill_registry.BuiltinSkillsTests.test_exact_inventory_and_independent_digest_pins|PASS|33568f84621923d3ca07d70115a7c21ae4bf17fae808fdf1fd3366a39bea762b|
+|final_registry2|test_skill_registry.BuiltinSkillsTests.test_positive_single_exact_synthetic_selection|PASS|51aeea7b07744ab39f498c0a78ac70bdf1d70484133661db6f7af9c93824b6aa|
+|final_registry3|test_skill_registry.BuiltinSkillsTests.test_other_exact_card_with_separate_pin|PASS|54401bfd9f49a6c1bd345b11bee7c671bd4da15608657457f9c9eede10e6e7df|
+|final_registry4|test_skill_registry.BuiltinSkillsTests.test_default_and_unknown_review_license_eligibility|PASS|575af5571ee8bc489c5bde3444f459eb8311790e128f2843615c8147a13ded3f|
+|final_registry5|test_skill_registry.BuiltinSkillsTests.test_tamper_content_and_recomputed_hash|PASS|6ed0645d832eb0fa47edf446decab35203918c73b30d090c9fbd370c1ff0171e|
+|final_registry6|test_skill_registry.BuiltinSkillsTests.test_changed_version_and_unrelated_manifest_change_hold|PASS|4923a04a69232a15017acd30fb7f5e02e68a80da2106b1adb129cd1fc865917e|
+|final_registry7|test_skill_registry.BuiltinSkillsTests.test_changed_catalog_pin_or_card_pin_or_self_approval|PASS|4ffa0f8cfc4b7f0182178f1c72712cbf5d4cbde575ec89332e9c55d6ff150d94|
+|final_registry8|test_skill_registry.BuiltinSkillsTests.test_scope_topic_and_exact_unknown_no_fallback|PASS|2b5f4e44d450e2966e515a0c570504cbafff418d3bb9911a5b85738d5f375e3f|
+|final_registry9|test_skill_registry.BuiltinSkillsTests.test_model_cannot_expand_current_task|PASS|07df9c36b663d4df48e717c58640855b6c74180319ee1ccb34511a168431f874|
+|final_registry10|test_skill_registry.BuiltinSkillsTests.test_independent_current_host_and_budget_binding|PASS|c1e157c76ddb0866ddf9921e628db38ec674fa92d705f1f0ded62a8dc43ca2bf|
+|final_registry11|test_skill_registry.BuiltinSkillsTests.test_policy_and_grant_intersection_even_with_matching_review|PASS|289072e05d468b03ade00786a78706189e4d2b771b1b5e1c07de25594285217c|
+|final_registry12|test_skill_registry.BuiltinSkillsTests.test_stop_unknown_route_cost_learning_decision2|PASS|a3e1e000fd00d8f2f013c9fd6a31b9e289b1a1a5bb865952e97f416de203fc45|
+|final_registry13|test_skill_registry.BuiltinSkillsTests.test_budget_limit_no_fallback_and_exact_alternate|PASS|889d3a493f74c87f008615e4daf296793cbe34fb581b77db3766056f825f4860|
+|final_registry14|test_skill_registry.BuiltinSkillsTests.test_unknown_invalid_budget_and_bool|PASS|9d9b1d9bd628ea9090f1829f51f11e6b803a3bbd9047962364da3f24688a44ee|
+|final_registry15|test_skill_registry.BuiltinSkillsTests.test_duplicate_keys_ids_malformed_utf8_and_depth|PASS|473a7c3bc1225c906521703dab3ea3726627bdcd89bdc7d82e73c94df70405fe|
+|final_registry16|test_skill_registry.BuiltinSkillsTests.test_unsafe_metadata_and_unknown_license_manifest|PASS|9b6d0e75e5da059c749a304fa42ae1137c86a03e569549af4ea8f46bf9da7e35|
+|final_registry17|test_skill_registry.BuiltinSkillsTests.test_content_control_unicode_url_and_byte_limit|PASS|363adaa88157359bf07fe25db14152990fb937a9f31a4779934e85c3f5f6358d|
+|final_registry18|test_skill_registry.BuiltinSkillsTests.test_deterministic_order_and_immutable_inputs|PASS|ba437dd9b4be6bd79a74953dc4ec2710bb6b8a43be254d90afcc10ca26b5073f|
+|final_registry19|test_skill_registry.BuiltinSkillsTests.test_exact_max_context_and_unknown_actual_token_count|PASS|15ce56620b132213fe3b6dc05b64189e38f6d496810cabcca47e43c2946acd84|
+|final_registry20|test_skill_registry.BuiltinSkillsTests.test_no_catalog_self_approval_or_partial_listing_on_corrupt_item|PASS|bdab5402c36ccf83965468531f5a5b8121e82d69960ea2044e81394d782df851|
+|final_packet1|test_project_context_packet.PacketTests.test_exact_project_hits_one_reviewed_skill_and_budget|PASS|fa27a0e86996f0a9d85dc20d17e1f865f9b6ccaf5eb517a4b23fc7fc91a9386f|
+|final_packet2|test_project_context_packet.PacketTests.test_wrong_owned_pair_before_root_or_content_and_foreign_owner|PASS|6cb8b2de3d4f6ab121ea47b2360808c2576a0370cdb6561de17112ed48afb38c|
+|final_packet3|test_project_context_packet.PacketTests.test_unapproved_or_malformed_inputs_stop_before_calls|PASS|99266339f00703d02e0f43cb9aec8fbac4eba3e0aac1077dea08e320f6406203|
+|final_packet4|test_project_context_packet.PacketTests.test_combined_cap_and_exact_boundary|PASS|63e8ab2a2a98f20a7f555da66b5df29f8a1ad03fd8f581b04c5a45fd3c5d24cc|
+|final_packet5|test_project_context_packet.PacketTests.test_no_match_denied_and_tampered_skill_or_memory_no_fallback|PASS|dcac51a64047495ce5cfc5feaa3d9831e75eab341892f97adca29e6b0a0e1c2e|
+|final_packet6|test_project_context_packet.PacketTests.test_final_export_owner_pin_and_stop_readback|PASS|7481fab636de49c97f0137f54440afd688a76c968088fe587832450e13b9ea33|
+|final_packet7|test_project_context_packet.PacketTests.test_exact_limits_no_truncation_or_cross_scope|PASS|cf305f4185fe0b33203d26ac05cafa302949f9fc001e6219a10e6a53af94941f|
+|final_local1|test_project_local_context_prompt.LocalPromptTests.test_01_actual_same_store_and_literal_prompt|PASS|82f0571b8977746e9c9cc39549c87f14c2a367172b17df7b62fe6e24a1fedd2b|
+|final_local2|test_project_local_context_prompt.LocalPromptTests.test_02_wrong_pair_before_root_and_content|PASS|244c6ccc92ba64e9b29580736f30a98f5c9db93e16dc88d83008fccb989b6734|
+|final_local3|test_project_local_context_prompt.LocalPromptTests.test_03_stale_draft_and_wrong_digest|PASS|30588f77f6d11c3449b568131a38ca4940e455ebe791773f3932d7fbcb0d4387|
+|final_local4|test_project_local_context_prompt.LocalPromptTests.test_04_combined_budget_and_whole_bytes|PASS|0598b1d878b8b5dc47ad8b2e1467599e229e1cb7f594b618d0aa96c9d4bd8842|
+|final_local5|test_project_local_context_prompt.LocalPromptTests.test_05_tampered_packet_no_fallback|PASS|a099ed42fed855db9428847ca3683921226dd662839a8af4120e9dd19f93dae2|
+|final_local6|test_project_local_context_prompt.LocalPromptTests.test_06_owner_and_memory_drift_after_actual_compose|PASS|e5729b1599dbcfcc2ba00d1780e254a52d6cacda14a5bda2626c6880906657ad|
+|final_local7|test_project_local_context_prompt.LocalPromptTests.test_07_stop_and_modes|PASS|91f05176097410a2c00a6627670b3a20e407290cee462d970e4666a0238f501f|
+|final_local8|test_project_local_context_prompt.LocalPromptTests.test_08_secret_boundary|PASS|0a00bca4a2ff74426c901cf1cf2adfb4f794ea4ceae8238013fe34aa4cefe75d|
+
+Learning OFF; Restricted; Free-only; Decision2 OFF; Capture OFF. Runtime, HTTP/UI, real inference, credential/provider, native/START, activation remain HOLD. Verification and integration are separate.

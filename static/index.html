@@ -53,6 +53,22 @@
           <p id="project-file-text-status" class="project-read-status" role="status" aria-live="polite"></p>
           <pre id="project-file-text-body" tabindex="0" aria-label="Conținut text literal"></pre>
         </section>
+        <section id="project-file-import-panel" class="project-file-import-panel" hidden inert aria-labelledby="project-file-import-title">
+          <h3 id="project-file-import-title">Importă un fișier</h3>
+          <p class="muted">O sursă și o destinație aprobate independent. Nu selectezi o cale și nu încarci fișiere aici.</p>
+          <button id="project-file-import-preview" type="button" class="quiet" disabled>Previzualizează importul</button>
+          <dl id="project-file-import-details" hidden>
+            <dt>Nume</dt><dd id="project-file-import-name"></dd>
+            <dt>Dimensiune</dt><dd id="project-file-import-size"></dd>
+            <dt>Destinație relativă</dt><dd id="project-file-import-destination"></dd>
+            <dt>Coliziune</dt><dd id="project-file-import-collision"></dd>
+          </dl>
+          <button id="project-file-import-confirm" type="button" class="primary" disabled>Confirmă importul o singură dată</button>
+          <button id="project-file-import-cancel" type="button" class="quiet" disabled>Anulează</button>
+          <p id="project-file-import-status" class="project-read-status" role="status" aria-live="polite"></p>
+          <button id="project-file-import-reconcile" type="button" class="quiet" disabled>Reconciliază manual</button>
+          <p id="project-file-import-observation" class="project-read-status" role="status" aria-live="polite"></p>
+        </section>
       </section>
     </div>
     <section id="selected-offline-rail" hidden inert aria-label="Selecție fixture">
@@ -100,6 +116,13 @@
       <span>Spațiu de lucru</span>
       <span class="active-agent"><span class="dot" aria-hidden="true"></span> <span id="security-state" role="status">Verificare autoritate</span> <button id="emergency-stop" type="button" class="quiet">Oprire de urgență</button></span>
     </header>
+    <section id="project-file-import-guide" hidden inert aria-labelledby="project-file-import-guide-title">
+      <div class="eyebrow">PROIECT SELECTAT · FIXTURE SINTETIC</div>
+      <h1 id="project-file-import-guide-title">Import explicit</h1>
+      <p class="muted">Previzualizare din panoul Fișiere, apoi confirmare separată. Gazda trebuie să emită consimțământul independent după previzualizare. Nu suprascrie și nu indexează.</p>
+      <p class="muted">Dacă răspunsul importului se pierde, efectul poate exista. Nu relua. Reconciliază manual numai cu permis separat; observația nu schimbă rezultatul original.</p>
+      <p class="muted">Panou pregătit de gazdă. Fără server public, browser calificat, fișiere client, AI sau autoritate operațională.</p>
+    </section>
     <section id="selected-offline-panel" hidden inert aria-labelledby="selected-offline-title">
       <div class="eyebrow">ACTIVITATE · FIXTURE OFFLINE</div>
       <h1 id="selected-offline-title">Demo ingineresc selectat</h1>

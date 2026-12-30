@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import sqlite3
+import sys
 import tempfile
 import threading
 from contextlib import closing
@@ -122,6 +123,9 @@ def _select_windows_profile(base):
 def session_paths(*, verify_fresh=None):
     global _session_paths
     with LOCK:
+        rehearsal=sys.modules.get("project_file_import_rehearsal_fixture")
+        if _session_paths is None and rehearsal is not None and rehearsal._ATTEMPTED:
+            raise ProfileError('Rehearsal HOLD')
         if verify_fresh is not None:
             if _session_paths is not None or not os.environ.get('RSA_DATA'):
                 raise OSError('Fresh override required')
@@ -186,3 +190,16 @@ def migrate_workspace(target,legacy):
         finally:
             shutil.rmtree(tmp,ignore_errors=True)
         return target
+
+
+def _install_operator_rehearsal(plan, owned):
+    """One exact private bootstrap; no normal resolver/migration/fallback."""
+    global _session_paths
+    import project_file_import_rehearsal_fixture as fixture
+    with LOCK:
+        if (_session_paths is not None or os.environ.get("RSA_DATA")
+                or not fixture.bootstrap_current(plan,owned)
+                or owned.workspace!=owned.profile/"workspace"):
+            raise ProfileError("Rehearsal HOLD")
+        _session_paths=StoragePaths(owned.profile,owned.workspace)
+        return _session_paths

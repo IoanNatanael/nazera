@@ -9,6 +9,12 @@ from http_routes import parse as parse_route
 import storage_paths
 from restricted_policy import OFFLINE_DEMO
 
+# Only an independently initialized in-process R1 host may skip ordinary services.
+_rehearsal_fixture=sys.modules.get("project_file_import_rehearsal_fixture")
+_REHEARSAL=(_rehearsal_fixture.app_intent() if _rehearsal_fixture is not None else False)
+if _REHEARSAL and __name__=="__main__":
+    raise SystemExit("HOLD: R2 not authorized")
+
 # Resolve the session before engine/quotas imports can read the registry or
 # credentials. An ambiguous Windows profile must fail without a traceback
 # or initialization of a second workspace.
@@ -18,16 +24,17 @@ if __name__ == '__main__':
     except (storage_paths.ProfileError, OSError) as exc:
         raise SystemExit(f'Pornirea NAZERA a fost oprită. {exc}') from None
 
-import engine as e
-import autonomous_engine as ae
-import engineering_execution as engineering
-import intelligence_lab as il
-import external_providers as xp
-import capacity
-import tool_ecosystem as te
-import specialist_tools as st
-import semantic_memory as sm
-import data_engine as de
+if not _REHEARSAL:
+    import engine as e
+    import autonomous_engine as ae
+    import engineering_execution as engineering
+    import intelligence_lab as il
+    import external_providers as xp
+    import capacity
+    import tool_ecosystem as te
+    import specialist_tools as st
+    import semantic_memory as sm
+    import data_engine as de
 import execution_authority as authority
 import export_guard
 from identity import (
@@ -46,7 +53,13 @@ PAIR_ATTEMPTS=5
 
 
 def _valid_token(value):
-    # Snapshot admission: rotation cannot undo already admitted ordinary work.
+    if _REHEARSAL:
+        from project_file_import_rehearsal import token_current
+        if not token_current(value):return False
+    return _lexical_token(value)
+
+def _lexical_token(value):
+    # STOP remains independent of all rehearsal owner/registry checks.
     token=_session_token
     return (token is not None and type(value) is str and value.isascii()
             and len(value)<=128 and secrets.compare_digest(value,token))
@@ -254,6 +267,7 @@ def _file_import_fixture_observed(server):
 
 
 def render_index(server=None):
+    if _REHEARSAL:raise RuntimeError('Rehearsal HOLD')
     if _file_import_fixture_observed(server):raise RuntimeError('Private import fixture')
     from project_mission_software_http import isolated as software_isolated
     from project_mission_execution_http import isolated
@@ -692,7 +706,11 @@ def _stop_exchange(reader,prefix):
             if key in seen:raise ValueError('Duplicate STOP header')
             seen.add(key);headers[key]=value.decode('ascii').strip(' \t')
         _guard_headers(headers)
-        if not _valid_token(_header_token(headers)):
+        if _REHEARSAL and (headers.get('Host')!='127.0.0.1:8773'
+                or headers.get('Origin') not in (None,'http://127.0.0.1:8773')
+                or headers.get('Sec-Fetch-Site') not in (None,'same-origin','none')):
+            raise ValueError('Rehearsal STOP origin')
+        if not _lexical_token(_header_token(headers)):
             status=403;body={'error':'Token invalid'}
         else:
             lengths=headers.get_all('Content-Length',[])
@@ -717,7 +735,7 @@ def _stop_exchange(reader,prefix):
                 if _closing:
                     status,body=503,{'error':'Server closing'}
                 else:
-                    if not _valid_token(_header_token(headers)):
+                    if not _lexical_token(_header_token(headers)):
                         status,body=403,{'error':'Token invalid'}
                     else:
                         body=authority.request_emergency_stop()
@@ -787,6 +805,7 @@ class LocalServer(ThreadingHTTPServer):
     allow_reuse_port = False
 
     def __init__(self,*args,**kwargs):
+        if _REHEARSAL:raise RuntimeError('R2 HOLD')
         self._request_slots=threading.BoundedSemaphore(MAX_HTTP_WORKERS)
         self._stop_slot=threading.BoundedSemaphore(1)
         super().__init__(*args,**kwargs)
@@ -852,6 +871,9 @@ class Handler(BaseHTTPRequestHandler):
         self.request.settimeout(5)
         super().setup()
     def handle_one_request(self):
+        if _REHEARSAL:
+            from project_file_import_rehearsal import handle
+            return handle(self)
         # The canonical prefix gets the same bounded parser on an ordinary
         # slot. Once the prefix diverges, retain the standard HTTP dispatch.
         reader=_StopReader(self.request,self.rfile.read,time.monotonic()+STOP_SECONDS)
@@ -1365,6 +1387,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _file_import_request(self,route,*,write):
         self.close_connection=True
+        if _REHEARSAL:
+            from project_file_import_rehearsal import c_request_current
+            if not c_request_current(self,route,write):return
         try:
             from project_file_import_http import capture,execute,HOLD,INVALID,CONFIRM
             try:self.guard()
@@ -1920,6 +1945,7 @@ def run_offline_demo(paths):
 
 
 def _serve(server, paths):
+    if _REHEARSAL:raise RuntimeError('R2 HOLD')
     try:
         from security_state import deny_software_workspace
         deny_software_workspace(paths.workspace)

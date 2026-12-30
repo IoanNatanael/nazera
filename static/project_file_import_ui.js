@@ -3,7 +3,7 @@
 // The trusted already-paired test/host seam assigns the lexical token once
 // and explicitly activates the panel. No pairing, polling or ambient fetch.
 let token=null;
-const projectImport=(()=>{
+function createImportController(){
   const root=document.documentElement,body=document.body;
   const get=id=>document.getElementById(id);
   const names=['project-sidebar','project-file-tree-panel','project-file-tree-title',
@@ -297,5 +297,119 @@ const projectImport=(()=>{
   }else invalidate();
   controls();
   return Object.freeze({activate,invalidate});
-})();
-function projectImportActivatePaired(){return projectImport.activate();}
+}
+let projectImport=null;
+function projectImportActivatePaired(){return projectImport?.activate()===true;}
+// Existing NZ567 host presentation starts the same controller. Locked R1
+// starts only this pairing port, with no scope or startup fetch.
+if(document.documentElement?.dataset?.projectFileImportFixture==='1'){
+  projectImport=createImportController();
+}else if(document.currentScript?.getAttribute('src')==='/rehearsal/import/controller.js'){
+  rehearsalPairing();
+}
+
+function rehearsalPairing(){
+  const root=document.documentElement,body=document.body,get=id=>document.getElementById(id);
+  const panel=get('pairing-panel'),form=get('pairing-form'),code=get('pairing-code'),
+    submit=get('pairing-submit'),status=get('pairing-status');
+  const aside=document.querySelector('body > aside'),main=document.querySelector('body > main');
+  const css=document.querySelector('link[href="/rehearsal/import/style.css"]'),
+    script=document.currentScript;
+  const nodes=[root,body,panel,form,code,submit,status,aside,main,css,script];
+  const parents=nodes.map(n=>n?.parentNode);
+  const cssSRI=css?.getAttribute('integrity'),scriptSRI=script?.getAttribute('integrity');
+  const sri=v=>typeof v==='string'&&/^sha256-[A-Za-z0-9+/]{43}=$/.test(v);
+  let attempted=false,invalid=false,flight=null;
+  const shape=()=>nodes.every((n,i)=>n&&n.parentNode===parents[i])
+    &&document.documentElement===root&&document.body===body&&get('pairing-panel')===panel
+    &&get('pairing-form')===form&&get('pairing-code')===code&&get('pairing-submit')===submit
+    &&get('pairing-status')===status&&document.querySelector('body > aside')===aside
+    &&document.querySelector('body > main')===main&&aside.hidden&&aside.inert&&main.hidden&&main.inert
+    &&!panel.hidden&&!panel.inert&&root.dataset.projectFileImportFixture===undefined
+    &&root.dataset.projectFileImportRoute===undefined&&Object.keys(root.dataset).length===2
+    &&sri(cssSRI)&&sri(scriptSRI)&&css.getAttribute('integrity')===cssSRI
+    &&script.getAttribute('integrity')===scriptSRI&&!document.hidden&&document.visibilityState!=='hidden';
+  const fail=()=>{
+    invalid=true;token=null;if(code)code.value='';if(submit)submit.disabled=true;
+    if(status)status.textContent='HOLD · asociere pierdută sau refuzată. Nu relua.';
+    if(flight)flight.abort();
+  };
+  if(!shape()){fail();return;}
+  const observer=new MutationObserver(records=>{
+    for(const r of records){
+      if(r.type==='attributes'&&nodes.includes(r.target)&&
+         ['hidden','inert','integrity','src','href','data-project-file-import-fixture','data-project-file-import-route'].includes(r.attributeName)){
+        fail();return;
+      }
+      if(r.type==='childList'&&[...r.removedNodes].some(n=>nodes.some(x=>x===n||n.contains?.(x)))){
+        fail();return;
+      }
+    }
+    if(!shape())fail();
+  });
+  observer.observe(document,{subtree:true,childList:true,attributes:true});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)fail();});
+  window.addEventListener('pagehide',fail);
+  window.addEventListener('pageshow',e=>{if(e.persisted)fail();});
+  async function exact(response,mime,max,current){
+    if(!current()||response.status!==200||response.ok!==true||response.redirected!==false
+       ||response.headers.get('Content-Type')!==mime||response.headers.get('Content-Encoding')!==null
+       ||response.headers.get('Content-Disposition')!==null)throw Error('HOLD');
+    const l=response.headers.get('Content-Length');
+    if(!/^[1-9][0-9]{0,5}$/.test(l??'')||Number(l)>max)throw Error('HOLD');
+    const size=Number(l),reader=response.body.getReader(),out=new Uint8Array(size);
+    let offset=0;
+    try{
+      while(true){
+        const part=await reader.read();
+        if(!current()||typeof part.done!=='boolean')throw Error('HOLD');
+        if(part.done){if(part.value!==undefined||offset!==size)throw Error('HOLD');break;}
+        if(!(part.value instanceof Uint8Array)||!part.value.length||offset+part.value.length>size)throw Error('HOLD');
+        out.set(part.value,offset);offset+=part.value.length;
+      }
+      return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(out);
+    }finally{reader.releaseLock();}
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(e.isTrusted!==true||attempted||invalid||!shape())return;
+    attempted=true;submit.disabled=true;
+    const value=code.value;code.value='';
+    if(!/^[A-Za-z0-9_-]{22}$/.test(value)){fail();return;}
+    const controller=new AbortController();flight=controller;
+    const timer=setTimeout(()=>{fail();},10000);
+    const current=()=>!invalid&&shape()&&!controller.signal.aborted&&flight===controller;
+    const opt={cache:'no-store',redirect:'error',credentials:'omit',signal:controller.signal};
+    try{
+      const answer=await fetch('/rehearsal/import/pair',{...opt,method:'POST',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({code:value})});
+      const raw=await exact(answer,'application/json; charset=utf-8',128,current);
+      const parsed=JSON.parse(raw);
+      if(!current()||typeof parsed.token!=='string'||! /^[A-Za-z0-9_-]{43}$/.test(parsed.token)
+         ||raw!==JSON.stringify({token:parsed.token}))throw Error('HOLD');
+      token=parsed.token;
+      const response=await fetch('/rehearsal/import',{...opt,method:'GET',headers:{'X-Studio-Token':token}});
+      const page=await exact(response,'text/html; charset=utf-8',131072,current);
+      const marker=/<html data-project-file-import-fixture="1" data-project-file-import-route="(\/api\/projects\/[a-f0-9]{32}\/conversations\/[a-f0-9]{32}\/file-import\/(?:0|[1-9][0-9]{0,18})\/[a-f0-9]{32})" /;
+      const matched=marker.exec(page);
+      if(!current()||!matched||!page.includes('href="/rehearsal/import/style.css" integrity="'+cssSRI+'"')
+        ||!page.includes('src="/rehearsal/import/controller.js" integrity="'+scriptSRI+'"'))throw Error('HOLD');
+      const normalized=page.replace(marker,'<html data-project-file-import-fixture="1" data-project-file-import-route="SCOPE" ')
+        .replace('href="/rehearsal/import/style.css" integrity="'+cssSRI+'"','href="/rehearsal/import/style.css" integrity="SRI"')
+        .replace('src="/rehearsal/import/controller.js" integrity="'+scriptSRI+'"','src="/rehearsal/import/controller.js" integrity="SRI"');
+      const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(normalized)))].map(x=>x.toString(16).padStart(2,'0')).join('');
+      if(!current()||digest!=='c2832697423a4b375568fbaac31da80d9967537b55e37701f02e7eb459457498')throw Error('HOLD');
+      // Never mount response markup. Only the exact approved shell's known
+      // inert/visibility and scope attributes transition in this document.
+      observer.disconnect();
+      document.removeEventListener('visibilitychange',fail);
+      window.removeEventListener('pagehide',fail);
+      panel.hidden=true;panel.inert=true;panel.setAttribute('data-import-isolated-hidden','1');
+      root.setAttribute('data-project-file-import-fixture','1');
+      root.setAttribute('data-project-file-import-route',matched[1]);
+      aside.hidden=false;aside.inert=false;main.hidden=false;main.inert=false;
+      projectImport=createImportController();
+      if(!projectImportActivatePaired())throw Error('HOLD');
+    }catch(_){fail();}finally{clearTimeout(timer);flight=null;}
+  };
+}

@@ -10,12 +10,22 @@ from restricted_policy import OFFLINE_DEMO
 from urllib.parse import quote
 
 _SESSION_SECRETS=set()
+_REHEARSAL=None
 
 def register_secret(value):
     if not isinstance(value,str) or not value:raise ValueError('Invalid secret')
     _SESSION_SECRETS.add(value)
 
 def known_secrets():
+    import sys
+    fixture=sys.modules.get("project_file_import_rehearsal_fixture")
+    if _REHEARSAL is not None or (fixture is not None and fixture._ATTEMPTED):
+        if _REHEARSAL is None:raise PermissionError("Rehearsal HOLD")
+        plan,owned,boundary=_REHEARSAL
+        if (not fixture.bootstrap_current(plan,owned) or getattr(checked_text,'__self__',None) is not boundary
+                or getattr(checked_text,'__func__',None) is not type(boundary).checked_text):
+            raise PermissionError("Rehearsal HOLD")
+        return set(_SESSION_SECRETS)|{"SENSITIVE_FIXTURE_SENTINEL","SYNTHETIC_KNOWN_SECRET"}
     import gemini_api as g
     import external_providers as xp
     values=[g.KEY,*xp.SESSION.values(),*_SESSION_SECRETS]
@@ -112,3 +122,14 @@ def software_fixture_downloadable(capture,name,raw,*,current):
             return permitted(raw,extra=extra) and permitted(name.encode('utf-8'),extra=extra)
         return name in ('README.md','verification.json') and downloadable(name,raw,extra=extra)
     except (UnicodeError,AttributeError,TypeError,ValueError):return False
+
+
+def _arm_operator_rehearsal(plan,owned,boundary):
+    global _REHEARSAL,checked_text
+    import project_file_import_rehearsal_fixture as fixture
+    from project_memory_scope import FixtureExportBoundary
+    if (_REHEARSAL is not None or type(boundary) is not FixtureExportBoundary
+            or not fixture.bootstrap_current(plan,owned) or boundary is not owned.boundary):
+        raise PermissionError("Rehearsal HOLD")
+    _REHEARSAL=(plan,owned,boundary)
+    checked_text=boundary.checked_text

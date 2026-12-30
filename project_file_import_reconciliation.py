@@ -210,9 +210,9 @@ def _reserve(owner,p):
 
 
 class _Current:
-    def __init__(self,owner,p,entry,token):
+    def __init__(self,owner,p,entry,token,transport=None):
         self.owner=owner;self.p=p;self.entry=entry;self.token=token
-        self.boundary=None;self.seen=[];self.slots=[];self.trees=[]
+        self.boundary=None;self.seen=[];self.slots=[];self.trees=[];self.transport=transport
 
     def registered(self):
         p=self.p;pin=p.slot.directory_approval.read.pin
@@ -220,6 +220,7 @@ class _Current:
             _need(_BOUND.get(pin) is self.entry and self.entry.owner is self.owner
                   and self.entry.permit is p and self.entry.active is self.token and self.entry.spent is True)
         _original(p)
+        imp._transport_check(p.slot,self.transport,"reconcile",self.owner,approval=p)
 
     def metadata_current(self):
         # Callback-free final metadata fence. Original last owner/lease
@@ -301,12 +302,15 @@ def _physical(p,pins,plan,fd=None):
     pins.check()
 
 
-def reconcile(owner,permit,project_id,conversation_id,revision,relative_dir,name):
+def reconcile(owner,permit,project_id,conversation_id,revision,relative_dir,name,*,_transport=None):
     """Fixed status only. A single spent A2 attempt, never an import receipt."""
     entry=None;token=None
     try:
         p=permit;plan=_shape(owner,p,(project_id,conversation_id,revision,relative_dir,name))
-        entry,token=_reserve(owner,p);current=_Current(owner,p,entry,token)
+        imp._transport_check(p.slot,_transport,"reconcile",owner,approval=p)
+        if _transport is not None:
+            _need(imp.sys.modules["project_file_import_http"]._enter_core(p.slot,_transport,"reconcile",owner,approval=p))
+        entry,token=_reserve(owner,p);current=_Current(owner,p,entry,token,_transport)
         s=p.slot;result=ReconciliationObservation(plan[0])
         current.checked()
         pm._guard_record({"name":name},current.boundary);current.fresh()
@@ -317,11 +321,13 @@ def reconcile(owner,permit,project_id,conversation_id,revision,relative_dir,name
                 if p.leaf_kind!="NONE":
                     parent,leaf=(pins.stage,s.stage.token) if p.leaf_kind=="STAGE" else (pins.dest,name)
                     current.fresh();_physical(p,pins,plan)
+                    if _transport is not None:current.registered()
                     fd=os.open(leaf,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent.fd)
                     leafs.callback(imp._close_checked,fd)
                     _need(text._fingerprint(os.fstat(fd))==p.leaf)
                     def fence():
                         current.fresh();_physical(p,pins,plan,fd)
+                        if _transport is not None:current.registered()
                     fence()
                     raw=imp._read(fd,p.leaf.size,fence)
                     fence();_need(hashlib.sha256(raw).hexdigest()==p.expected_sha256)

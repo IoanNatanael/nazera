@@ -245,7 +245,16 @@ def _file_text_fixture_observed(server):
         return hasattr(server,'_project_file_text_preview_fixture')
 
 
+def _file_import_fixture_observed(server):
+    if server is None:return False
+    if not hasattr(server,'_project_file_import_fixture') and 'project_file_import_http' not in sys.modules:
+        return False
+    from project_file_import_http import observed
+    return observed(server)
+
+
 def render_index(server=None):
+    if _file_import_fixture_observed(server):raise RuntimeError('Private import fixture')
     from project_mission_software_http import isolated as software_isolated
     from project_mission_execution_http import isolated
     if software_isolated(server) or isolated(server):raise RuntimeError('Private selected execution fixture')
@@ -851,7 +860,7 @@ class Handler(BaseHTTPRequestHandler):
             if prefix==PAIR_PREFIX:
                 self.close_connection=True
                 from project_mission_handoff import research_isolated,pump_isolated
-                if pump_isolated(getattr(self,'server',None)) or research_isolated(getattr(self,'server',None)):
+                if (_file_import_fixture_observed(getattr(self,'server',None)) or pump_isolated(getattr(self,'server',None)) or research_isolated(getattr(self,'server',None))):
                     _stop_reply(reader.request,reader.deadline,403,{'error':'Pairing rejected'})
                     return
                 _pair_exchange(reader,prefix)
@@ -861,7 +870,7 @@ class Handler(BaseHTTPRequestHandler):
                 _stop_exchange(reader,prefix)
                 return
             from project_mission_handoff import research_isolated,pump_isolated
-            research_scope=pump_isolated(getattr(self,'server',None)) or research_isolated(getattr(self,'server',None))
+            research_scope=(_file_import_fixture_observed(getattr(self,'server',None)) or pump_isolated(getattr(self,'server',None)) or research_isolated(getattr(self,'server',None)))
             self.request.settimeout(5)
             self.raw_requestline=prefix if prefix.endswith(b'\n') else prefix+self.rfile.readline(65537-len(prefix))
             if len(self.raw_requestline)>65536:
@@ -1354,11 +1363,53 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection=True
             return
 
+    def _file_import_request(self,route,*,write):
+        self.close_connection=True
+        try:
+            from project_file_import_http import capture,execute,HOLD,INVALID,CONFIRM
+            try:self.guard()
+            except (TypeError,ValueError):return self.respond(400,INVALID,handoff_wire=True)
+            lengths=self.headers.get_all('Content-Length',[])
+            types=self.headers.get_all('Content-Type',[])
+            if (len(self.headers.get_all('Host',[]))!=1
+                    or len(list(self.headers.keys()))!=len({k.lower() for k in self.headers.keys()})
+                    or any(self.headers.get_all(k,[]) for k in ('Transfer-Encoding','Content-Encoding','Expect'))
+                    or self.headers.get('Origin') not in (None,'http://'+self.headers['Host'])
+                    or self.headers.get('Sec-Fetch-Site') not in (None,'same-origin','none')
+                    or (not write and (lengths not in ([],['0']) or types))
+                    or (write and (len(lengths)!=1 or not re.fullmatch(r'[1-9][0-9]{0,3}',lengths[0])
+                                  or int(lengths[0])>1024
+                                  or types not in (['application/json'],['application/json; charset=utf-8'])))):
+                return self.respond(400,INVALID,handoff_wire=True)
+            token=_header_token(self.headers)
+            if not _valid_token(token):return self.respond(403,HOLD,handoff_wire=True)
+            if OFFLINE_DEMO:return self.respond(403,HOLD,handoff_wire=True)
+            if write:
+                raw=self.rfile.read(int(lengths[0]))
+                if len(raw)!=int(lengths[0]) or raw!=CONFIRM:return self.respond(400,INVALID,handoff_wire=True)
+            status,data,ticket=capture(route,self,token,write)
+            if ticket is None:return self.respond(status,data,handoff_wire=True)
+            with execute(ticket) as (status,data,fence,effect):
+                return self.respond(status,data,draft_fence=fence,handoff_wire=True,
+                                    mutation_effect_possible=effect)
+        except Exception:
+            # At most one wire response, never repeat a possible publication.
+            self.close_connection=True
+            return
+
     def do_GET(self):
         research_scope=False
         try:
             server=getattr(self,'server',None)
             _file_text_fixture_observed(server)  # metadata-only sticky observation
+            import_scope=_file_import_fixture_observed(server)
+            if import_scope or '/file-import/' in self.path:
+                from project_file_import_http import is_route as import_route,HOLD,INVALID
+                try:route=self.validated_route()
+                except ValueError:return self.respond(400,INVALID,handoff_wire=True)
+                if import_route(route,False):return self._file_import_request(route,write=False)
+                return self.respond(403,HOLD,handoff_wire=True)
+
 
             from project_mission_software_http import isolated as software_isolated,is_route as software_route
             from project_mission_handoff import research_isolated,pump_isolated
@@ -1614,6 +1665,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             server=getattr(self,'server',None)
             _file_text_fixture_observed(server)  # metadata-only sticky observation
+            import_scope=_file_import_fixture_observed(server)
+            if import_scope or '/file-import/' in self.path:
+                from project_file_import_http import is_route as import_route,HOLD,INVALID
+                try:route=self.validated_route()
+                except ValueError:return self.respond(400,INVALID,handoff_wire=True)
+                if import_route(route,True):return self._file_import_request(route,write=True)
+                return self.respond(403,HOLD,handoff_wire=True)
+
 
             from project_mission_software_http import isolated as software_isolated
             from project_mission_handoff import research_isolated,pump_isolated

@@ -29,6 +29,7 @@ _POST={
     '/api/autonomous','/api/missions','/api/projects',
 }
 _DYNAMIC_GET=(
+    r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/file-import/(0|[1-9][0-9]{0,18})/[a-f0-9]{32}/(preview|reconcile)',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/file-tree/(0|[1-9][0-9]{0,18})(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}){0,5}',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/file-text/(0|[1-9][0-9]{0,18})(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}){1,5}',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/pump-input',
@@ -55,6 +56,7 @@ _DYNAMIC_GET=(
     r'/api/missions/[a-f0-9]{12}/prompt/[a-z0-9_-]{1,24}',
 )
 _DYNAMIC_POST=(
+    r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/file-import/(0|[1-9][0-9]{0,18})/[a-f0-9]{32}/confirm',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/pump-input',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/missions/[a-f0-9]{32}/offline-demo',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/mission-preparation',
@@ -134,4 +136,5 @@ def parse(method,target):
         tokens=file_tree_tokens("/".join(parts[7:]))
         if parts[5]=="file-text" and (not tokens or not tokens[-1].endswith((".txt",".md"))):
             raise ValueError("Invalid text preview filename")
+    if len(parts)==9 and parts[5]=="file-import":file_tree_revision(parts[6])
     return Route(path,parts,path.startswith('/api/') and path not in ('/api/health','/api/security/pair'),artifact,reserve)

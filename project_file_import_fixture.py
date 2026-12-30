@@ -238,8 +238,19 @@ def _approval_shape(issuer,a,lane):
           and w.observed_at<=a.issued_at<=time.monotonic()<a.expires_at<=a.issued_at+120)
 
 
-def _start(owner,s,args):
+def _transport_check(slot,transport,stage,owner,issuer=None,approval=None):
+    bridge=sys.modules.get("project_file_import_http")
+    if bridge is None:
+        _need(transport is None and not hasattr(slot.directory_approval.server,"_project_file_import_fixture"))
+    else:
+        _need(bridge._transport_current(slot,transport,stage,owner,issuer,approval))
+
+
+def _start(owner,s,args,transport=None,stage="preview",issuer=None,approval=None):
     _shape(owner,s,*args)
+    _transport_check(s,transport,stage,owner,issuer,approval)
+    if transport is not None:
+        _need(sys.modules["project_file_import_http"]._enter_core(s,transport,stage,owner,issuer,approval))
     pin=s.directory_approval.read.pin
     with _LOCK:
         lane=_BOUND.get(pin)
@@ -255,16 +266,28 @@ def _end(lane,token):
 
 
 class _Current:
-    def __init__(self,lane,token,issuer=None,approval=None):
+    def __init__(self,lane,token,issuer=None,approval=None,transport=None):
         self.lane=lane;self.token=token;self.issuer=issuer;self.approval=approval
         self.seen=[];self.dirs=[];self.consents=[];self.boundary=None
-        self.slot=lane.slot;self.owner=lane.owner;self.lost=False
+        self.slot=lane.slot;self.owner=lane.owner;self.lost=False;self.transport=transport
 
     def registered(self):
         l=self.lane;s=self.slot
         with _LOCK:
             _need(_BOUND.get(s.directory_approval.read.pin) is l and l.active is self.token
                   and l.slot is s and l.owner is self.owner and not l.taint and not self.lost)
+        _transport_check(s,self.transport,"preview" if self.issuer is None else "confirm",
+                         self.owner,self.issuer,self.approval)
+
+    def transport_fence(self):
+        # Last callback-free transport check at effect boundary. Detached
+        # operation keeps its original physical/currentness checks unchanged.
+        if self.transport is not None:
+            try:_transport_check(self.slot,self.transport,"preview" if self.issuer is None else "confirm",
+                                 self.owner,self.issuer,self.approval)
+            except BaseException:
+                self.lose()
+                raise
 
     def lose(self):
         # A failed currentness observation after consume is permanent evidence.
@@ -531,12 +554,12 @@ def _digest_record(value):
     return hashlib.sha256(json.dumps(value,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()).hexdigest()
 
 
-def preview_import(owner,slot,p,c,revision,relative_dir,name):
+def preview_import(owner,slot,p,c,revision,relative_dir,name,*,_transport=None):
     lane=None;token=None
     try:
-        lane,token=_start(owner,slot,(p,c,revision,relative_dir,name))
+        lane,token=_start(owner,slot,(p,c,revision,relative_dir,name),_transport)
         with _LOCK:lane.preview=None
-        current=_Current(lane,token);current.checked();current.guard({"name":name})
+        current=_Current(lane,token,transport=_transport);current.checked();current.guard({"name":name})
         with _pins(slot) as pins:
             inv=pins.initial();sig=pins.signature()
             result=ImportPreview(name,slot.intake.leaf.size,relative_dir)
@@ -596,9 +619,9 @@ def _read(fd,size,fence):
 
 
 class _Commit:
-    def __init__(self,lane,token,issuer,approval):
+    def __init__(self,lane,token,issuer,approval,transport=None):
         self.lane=lane;self.token=token;self.slot=lane.slot;self.approval=approval
-        self.cur=_Current(lane,token,issuer,approval)
+        self.cur=_Current(lane,token,issuer,approval,transport)
         self.srcfd=None;self.fd=None;self.stage_id=None;self.stage_attempted=False
         self.attempted=False;self.cleanup_attempted=False;self.uncertain=False
         self.collision=False;self.consumed=False;self.final=None;self.overrides={}
@@ -646,7 +669,7 @@ class _Commit:
 
     def read_source(self,pins,stack):
         self.cur.fresh();self.check_inventory(pins,(),self.dest_rows)
-        self.consume()
+        self.cur.transport_fence();self.consume();self.cur.transport_fence()
         try:self.srcfd=os.open(self.slot.intake.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=pins.source.fd)
         except BaseException:
             self.uncertain=True;self.mark('SOURCE_OPEN_UNKNOWN');raise
@@ -654,7 +677,7 @@ class _Commit:
         self.mark("SOURCE_OPEN")
         self.source(pins);pins.check()
         def fence():
-            self.cur.fresh();self.check_inventory(pins,(),self.dest_rows)
+            self.cur.fresh();self.check_inventory(pins,(),self.dest_rows);self.cur.transport_fence()
         raw=_read(self.srcfd,self.slot.intake.leaf.size,fence)
         fence();_need(hashlib.sha256(raw).hexdigest()==self.slot.intake.content_sha256)
         decoded=text._decode(raw);self.cur.content_guard(decoded);fence()
@@ -662,7 +685,7 @@ class _Commit:
 
     def create_stage(self,pins,stack,raw):
         self.cur.fresh();self.check_inventory(pins,(),self.dest_rows)
-        self.stage_attempted=True;self.mark("STAGE_OPEN_ATTEMPT")
+        self.cur.transport_fence();self.stage_attempted=True;self.mark("STAGE_OPEN_ATTEMPT")
         self.fd=os.open(self.slot.stage.token,os.O_RDWR|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=pins.stage.fd)
         stack.callback(_close_checked,self.fd)
         st=os.fstat(self.fd);self.stage_id=(st.st_dev,st.st_ino,st.st_uid)
@@ -675,7 +698,7 @@ class _Commit:
             self.cur.fresh()
             st=self.stage_stat(pins,1,offset);self.stage_rows=(_entry(self.slot.stage.token,st),)
             self.check_inventory(pins,self.stage_rows,self.dest_rows)
-            n=os.write(self.fd,raw[offset:])
+            self.cur.transport_fence();n=os.write(self.fd,raw[offset:])
             _need(type(n) is int and 0<n<=len(raw)-offset)
             offset+=n
         self.cur.fresh();st=self.stage_stat(pins,1,len(raw));self.stage_rows=(_entry(self.slot.stage.token,st),)
@@ -691,6 +714,7 @@ class _Commit:
         def fence():
             self.cur.fresh();self.check_inventory(pins,stage_rows,dest_rows,stage_exception,dest_exception)
             _need(text._fingerprint(self.stage_stat(pins,links,len(raw),missing))==expected)
+            self.cur.transport_fence()
         verified=_read(self.fd,len(raw),fence)
         fence();_need(verified==raw and hashlib.sha256(verified).hexdigest()==self.slot.intake.content_sha256)
 
@@ -705,7 +729,7 @@ class _Commit:
         self.check_inventory(pins,self.stage_rows,self.dest_rows)
         self.same_stage_content(self.stage_stat(pins,1,len(raw)),1)
         _missing(pins.dest.fd,name);pins.check()
-        self.attempted=True;self.mark("LINK_ATTEMPTED")
+        self.cur.transport_fence();self.attempted=True;self.mark("LINK_ATTEMPTED")
         try:os.link(stage,name,src_dir_fd=pins.stage.fd,dst_dir_fd=pins.dest.fd,follow_symlinks=False)
         except OSError as exc:
             if exc.errno==errno.EEXIST:
@@ -731,7 +755,7 @@ class _Commit:
         os.fsync(pins.dest.fd)
         self.cur.fresh();self.check_inventory(pins,stage_rows,rows,(stage,fp),(name,fp))
         _need(tree._fingerprint(self.stage_stat(pins,2,len(raw)))==fp)
-        self.cleanup_attempted=True;self.mark("OWN_STAGE_UNLINK_ATTEMPTED")
+        self.cur.transport_fence();self.cleanup_attempted=True;self.mark("OWN_STAGE_UNLINK_ATTEMPTED")
         os.unlink(stage,dir_fd=pins.stage.fd);self.cleaned=True
         st=self.stage_stat(pins,1,len(raw),True);self.same_stage_content(st,1)
         finalfp=tree._fingerprint(st)
@@ -767,7 +791,7 @@ class _Commit:
             _need(self.stage_rows and pins.stage.snap==tree._fingerprint(os.fstat(pins.stage.fd)))
             self.check_inventory(pins,rows,self.dest_rows)
             _need(text._fingerprint(self.stage_stat(pins,1))==text._fingerprint(st))
-            self.cleanup_attempted=True;self.mark("PRELINK_CLEANUP_ATTEMPTED")
+            self.cur.transport_fence();self.cleanup_attempted=True;self.mark("PRELINK_CLEANUP_ATTEMPTED")
             os.unlink(self.slot.stage.token,dir_fd=pins.stage.fd)
             st=self.stage_stat(pins,0,missing=True)
             pins.transition(pins.stage,(),overrides=self.overrides);os.fsync(pins.stage.fd)
@@ -820,12 +844,12 @@ class _Commit:
         return result
 
 
-def commit_import(owner,slot,consent_authority,approval,p,c,revision,relative_dir,name):
+def commit_import(owner,slot,consent_authority,approval,p,c,revision,relative_dir,name,*,_transport=None):
     lane=None;token=None;op=None
     try:
-        lane,token=_start(owner,slot,(p,c,revision,relative_dir,name))
+        lane,token=_start(owner,slot,(p,c,revision,relative_dir,name),_transport,"confirm",consent_authority,approval)
         _approval_shape(consent_authority,approval,lane)
-        op=_Commit(lane,token,consent_authority,approval)
+        op=_Commit(lane,token,consent_authority,approval,_transport)
         result=op.run()
         if type(result) is ImportUncertain:
             op.mark("UNCERTAIN");lane.taint=True

@@ -1,4 +1,20 @@
 import sys
+
+# Current direct entry is CHECK/READY_ONLY, never operational startup.
+# No argv or environment value constitutes independent startup evidence.
+# Historical in-process imports remain separate and unchanged.
+if __name__ == '__main__':
+    print('HOLD_CURRENT_START')
+    if sys.argv[1:] != ['--check-ready-only']:
+        print('Intrare directa refuzata. Folositi START.bat pentru verificare.')
+    else:
+        print('CHECK/READY_ONLY: dovada independenta necalificata.')
+    print('Neverificate: sursa, prerechizite, proprietar, profil nou, lock.')
+    print('Neverificate: izolare, port, politica, STOP, expirare, consimtamant.')
+    print('Niciun profil accesat. Niciun serviciu pornit.')
+    raise SystemExit(3)
+
+
 import json, os, re, secrets, socket, string, time, webbrowser, threading, traceback
 from email.message import Message
 from html import escape

@@ -7,6 +7,8 @@ set "PYTHONIOENCODING=utf-8"
 set "appPython=python"
 where py >nul 2>nul
 if not errorlevel 1 set "appPython=py -3"
-for /f "delims=" %%A in ('%appPython% -B -X utf8 -c "from identity import STARTUP_TITLE; print(STARTUP_TITLE)"') do title %%A
-%appPython% -B -X utf8 app.py
+title NAZERA - Current startup check
+%appPython% -I -S -B -X utf8 app.py --check-ready-only
+set "checkExit=%errorlevel%"
 pause
+exit /b %checkExit%

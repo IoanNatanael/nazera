@@ -258,12 +258,28 @@ class _Current:
     def __init__(self,lane,token,issuer=None,approval=None):
         self.lane=lane;self.token=token;self.issuer=issuer;self.approval=approval
         self.seen=[];self.dirs=[];self.consents=[];self.boundary=None
+        self.slot=lane.slot;self.owner=lane.owner;self.lost=False
 
     def registered(self):
-        l=self.lane;s=l.slot
-        with _LOCK:_need(_BOUND.get(s.directory_approval.read.pin) is l and l.active is self.token and not l.taint)
+        l=self.lane;s=self.slot
+        with _LOCK:
+            _need(_BOUND.get(s.directory_approval.read.pin) is l and l.active is self.token
+                  and l.slot is s and l.owner is self.owner and not l.taint and not self.lost)
+
+    def lose(self):
+        # A failed currentness observation after consume is permanent evidence.
+        # A later healthy observation cannot authorize cleanup or a known HOLD.
+        with _LOCK:
+            if self.lane.spent:
+                self.lost=True;self.lane.taint=True
 
     def fresh(self):
+        try:return self._fresh()
+        except BaseException:
+            self.lose()
+            raise
+
+    def _fresh(self):
         l=self.lane;s=l.slot;d=s.directory_approval;o=l.owner;do=s.directory_owner
         self.registered();_ordinary(s)
         _need(o.approved_slot() is s and do.approved_tree() is d)
@@ -289,15 +305,39 @@ class _Current:
         _need(boundary is self.boundary and o.approved_slot() is s and do.approved_tree() is d)
         if self.issuer is not None:
             _need(self.issuer.approved_import() is self.approval);_approval_shape(self.issuer,self.approval,l)
-        _ordinary(s);self.registered()
+        _ordinary(s)
+        _need(str(d.lease.db)==d.pin_identity.database and pm._boundary_bound(self.boundary))
+        self.registered()
         return store
 
     def guard(self,value):
-        self.fresh();pm._guard_record(value,self.boundary);self.fresh()
+        self.fresh()
+        try:pm._guard_record(value,self.boundary)
+        except BaseException:
+            self.lose()
+            raise
+        self.fresh()
 
     def content_guard(self,value):
         self.fresh()
-        _need(pm._boundary_bound(self.boundary) and self.boundary.checked_text(value)==value)
+        try:_need(pm._boundary_bound(self.boundary))
+        except BaseException:
+            self.lose()
+            raise
+        try:
+            checked=self.boundary.checked_text(value)
+        except PermissionError:
+            # The exact synthetic boundary's ordinary dummy-secret refusal
+            # is not loss of authority. Still require positive currentness.
+            self.fresh()
+            raise
+        except BaseException:
+            self.lose()
+            raise
+        try:_need(checked==value)
+        except BaseException:
+            self.lose()
+            raise
         self.fresh()
 
     def checked(self):
@@ -502,7 +542,7 @@ def preview_import(owner,slot,p,c,revision,relative_dir,name):
             result=ImportPreview(name,slot.intake.leaf.size,relative_dir)
             current.guard(asdict(result));current.checked()
             _need(pins.initial()==inv and pins.signature()==sig)
-        _finish(lane,token)
+        _finish(current)
         with _LOCK:
             _need(lane.active is token and not lane.taint)
             lane.sequence+=1
@@ -516,19 +556,23 @@ def preview_import(owner,slot,p,c,revision,relative_dir,name):
         if lane is not None:_end(lane,token)
 
 
-def _finish(lane,token):
-    # No owner callback after last physical checks/positive close.
-    s=lane.slot;d=s.directory_approval;pin=d.read.pin;server=d.server
-    with _LOCK:_need(lane.active is token and not lane.taint and _BOUND.get(pin) is lane)
-    _need(getattr(server,"_project_read_only_fixture",None) is d.read and not getattr(server,"_closing",False)
-          and not any(hasattr(server,k) for k in tree._MARKERS)
-          and not pin._failed and pin.mode==2 and pin.identity==d.pin_identity
-          and d.read.store._lease is d.lease and d.lease.integrity is pin
-          and tree.authority._STOP is d.stop_latch and not d.stop_latch.is_set()
-          and not pin.metadata_stop_observed() and not tree.stop_signal.requested(Path(pin.identity.workspace))
-          and tree.restricted_policy.RESTRICTED_SESSION is True and tree.restricted_policy.OFFLINE_DEMO is False
-          and tree.authority.RESTRICTED_SESSION is True)
-    _detached(d);tree._anchor(d)
+def _finish(current):
+    # No owner, lease-observer or verifier callback after the last physical
+    # checks/positive close. Last independent observation was before those
+    # checks; do not infer renewed authority from a merely healthy pin.
+    s=current.slot;d=s.directory_approval;pin=d.read.pin
+    current.registered()
+    _shape(current.owner,s,*_scope_args(s))
+    _detached(d);tree._ordinary(d)
+    tree.host._require_policy_owner(d.lease.db,pin)
+    _need(str(d.lease.db)==d.pin_identity.database
+          and pm._boundary_bound(current.boundary))
+    raw=tree.host._anchor_bytes(d.lease.db)
+    _need(hashlib.sha256(raw).hexdigest()==d.anchor_sha256
+          and tree.host._decode_anchor(raw)==d.pair)
+    if current.issuer is not None:
+        _approval_shape(current.issuer,current.approval,current.lane)
+    current.registered()
 
 
 def _platform():
@@ -706,26 +750,31 @@ class _Commit:
 
     def cleanup_before_link(self,pins):
         # Never try to clean uncertain stage open or a possible publication.
-        if self.attempted and not self.collision:return False
-        if not self.stage_attempted:return True
-        if self.fd is None or self.stage_id is None or self.cleanup_attempted:return False
+        if self.uncertain or self.cur.lost or self.attempted and not self.collision:return False
         try:
             self.cur.fresh()
+            if not self.stage_attempted:
+                # A spent source-only failure needs positive independent
+                # currentness AND exact no-publication/no-stage evidence.
+                self.check_inventory(pins,(),self.dest_rows)
+                _missing(pins.dest.fd,self.slot.intake.name)
+                return True
+            if self.fd is None or self.stage_id is None or self.cleanup_attempted:return False
             st=self.stage_stat(pins,1)
             rows=(_entry(self.slot.stage.token,st),)
             # If stage creation never verified its initial exact delta, do not
             # adopt arbitrary custody to make cleanup appear safe.
             _need(self.stage_rows and pins.stage.snap==tree._fingerprint(os.fstat(pins.stage.fd)))
-            _need(_inventory(pins.stage.fd)==rows and _inventory(pins.dest.fd)==self.dest_rows)
-            pins.check(self.overrides)
+            self.check_inventory(pins,rows,self.dest_rows)
             _need(text._fingerprint(self.stage_stat(pins,1))==text._fingerprint(st))
             self.cleanup_attempted=True;self.mark("PRELINK_CLEANUP_ATTEMPTED")
             os.unlink(self.slot.stage.token,dir_fd=pins.stage.fd)
             st=self.stage_stat(pins,0,missing=True)
             pins.transition(pins.stage,(),overrides=self.overrides);os.fsync(pins.stage.fd)
             self.cleaned=True;self.stage_rows=()
-            self.cur.fresh();_need(_inventory(pins.stage.fd)==() and _inventory(pins.dest.fd)==self.dest_rows)
-            pins.check(self.overrides);self.mark("OWN_STAGE_CLEANED")
+            self.cur.fresh();self.check_inventory(pins,(),self.dest_rows)
+            if not self.collision:_missing(pins.dest.fd,self.slot.intake.name)
+            self.mark("OWN_STAGE_CLEANED")
             return True
         except BaseException:return False
 
@@ -749,7 +798,7 @@ class _Commit:
                     _need(text._fingerprint(os.stat(s.intake.name,dir_fd=pins.dest.fd,follow_symlinks=False))==self.final)
                 except BaseException:
                     error=True
-                    if self.uncertain or not self.cleanup_before_link(pins):self.uncertain=True
+                    if self.uncertain or self.cur.lost or not self.cleanup_before_link(pins):self.uncertain=True
             # Positive file close; never reopen a leaf. Inspect retained links.
             if not error:
                 _need(text._fingerprint(os.stat(s.intake.name,dir_fd=pins.source.fd,follow_symlinks=False))==s.intake.leaf
@@ -757,10 +806,12 @@ class _Commit:
                 _need(_inventory(pins.stage.fd)==() and _inventory(pins.dest.fd)==self.dest_rows)
                 pins.check()
             elif not self.uncertain:
-                _need(_inventory(pins.stage.fd)==() and _inventory(pins.dest.fd)==self.dest_rows)
+                _need(text._fingerprint(os.stat(s.intake.name,dir_fd=pins.source.fd,follow_symlinks=False))==s.intake.leaf
+                      and _inventory(pins.source.fd)==self.src_rows
+                      and _inventory(pins.stage.fd)==() and _inventory(pins.dest.fd)==self.dest_rows)
+                if not self.collision:_missing(pins.dest.fd,s.intake.name)
                 pins.check(self.overrides)
-        _finish(self.lane,self.token)
-        _approval_shape(self.cur.issuer,self.approval,self.lane)
+        _finish(self.cur)
         if error:
             if self.uncertain or self.attempted and not self.collision:return ImportUncertain()
             self.mark("HOLD_CONFIRMED")

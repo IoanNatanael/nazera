@@ -542,3 +542,173 @@ class ImportTests(prior.FileTreeTests):
             with self.assertRaises(Exception):imp._bind_import_fixture(o,s)
             self.assertIs(type(imp.preview_import(o,s,*args)),imp.ImportHold)
             self.assertFalse(f.destination.exists());self.assertEqual(list(f.stage.iterdir()),[])
+
+    def assert_uncertain_no_publication(self,f,o,s,args,issuer,a,before,phase,staged=False):
+        lane=imp._BOUND[f.read.pin];w=lane.witness
+        self.assertTrue(lane.spent);self.assertTrue(lane.taint);self.assertIsNone(lane.active)
+        self.assertEqual(w.phase,"UNCERTAIN");self.assertEqual(w.last_phase,phase)
+        self.assertFalse(w.publication_attempted);self.assertFalse(w.cleanup_attempted)
+        self.assertIs(w.slot,s);self.assertIs(w.approval,a)
+        self.assertFalse(f.destination.exists());self.assertEqual(f.parity(),before)
+        if staged:
+            self.assertEqual(list(f.stage.iterdir()),[f.stage/s.stage.token])
+            stage=f.stage/s.stage.token
+            self.assertEqual(stage.read_bytes(),f.raw);self.assertEqual(stage.stat().st_nlink,1)
+            self.assertEqual(w.stage_fingerprint,independent_leaf(stage))
+        else:
+            self.assertEqual(list(f.stage.iterdir()),[]);self.assertIsNone(w.stage_identity)
+        # Even with restored owner/consent, there is no second acquisition,
+        # preview, binding, or copy on the spent/tainted pin.
+        with patch.object(o,"approved_slot",side_effect=AssertionError("owner")) as owner,patch.object(
+                os,"open",side_effect=AssertionError("open")) as opened,patch.object(
+                os,"read",side_effect=AssertionError("read")) as read,patch.object(
+                os,"link",side_effect=AssertionError("link")) as link,patch.object(
+                os,"unlink",side_effect=AssertionError("unlink")) as unlink:
+            self.assertIs(type(self.commit(o,s,issuer,a,args)),imp.ImportHold)
+            self.assertIs(type(imp.preview_import(o,s,*args)),imp.ImportHold)
+            with self.assertRaises(ValueError):imp._bind_import_fixture(o,s)
+            for spy in (owner,opened,read,link,unlink):spy.assert_not_called()
+        self.assertIs(lane.witness,w)
+
+    def test_i26_actual_source_read_owner_loss_f01(self):
+        with self.prepared() as (f,o,s,args):
+            self.preview(o,s,args);issuer,a=self.approval(o,s);real=os.read;observed=[];before=f.parity()
+            def lost(fd,n):
+                value=real(fd,n)
+                if os.readlink(f"/proc/self/fd/{fd}")==str(f.source) and value:
+                    observed.append(len(value));o.slot=replace(s)
+                return value
+            with patch.object(os,"read",side_effect=lost),patch.object(
+                    os,"link",side_effect=AssertionError("publication")) as link,patch.object(
+                    os,"write",side_effect=AssertionError("stage write")) as write,patch.object(
+                    os,"unlink",side_effect=AssertionError("cleanup")) as unlink:
+                result=self.commit(o,s,issuer,a,args)
+                for spy in (link,write,unlink):spy.assert_not_called()
+            self.assertEqual(observed,[36]);self.assertEqual(result,imp.ImportUncertain())
+            o.slot=s
+            self.assert_uncertain_no_publication(f,o,s,args,issuer,a,before,"SOURCE_OPEN")
+            print("F01 ACTUAL source read36; owner pointer loss; spent/taint UNCERTAIN; zero stage/link/unlink; parity")
+
+    def test_i27_transient_owner_loss_sticky(self):
+        for kind in ("slot","directory","consent","observe","boundary"):
+            with self.subTest(kind=kind),self.prepared() as (f,o,s,args):
+                self.preview(o,s,args);issuer,a=self.approval(o,s);before=f.parity()
+                real=os.read;seen=[];failures=[];armed=False
+                # One observed bad value; all subsequent callbacks return the
+                # original approved object. No permanent external drift.
+                target,method,bad={
+                    "slot":(o,"approved_slot",replace(s)),
+                    "directory":(s.directory_owner,"approved_tree",replace(s.directory_approval)),
+                    "consent":(issuer,"approved_import",replace(a)),
+                    "observe":(o,"observe_slot",s),
+                    "boundary":(o,"export_boundary",imp.pm.FixtureExportBoundary()),
+                }[kind]
+                original=getattr(target,method)
+                def once():
+                    if armed and not failures:
+                        failures.append(kind);return bad
+                    return original()
+                def read(fd,n):
+                    nonlocal armed
+                    out=real(fd,n)
+                    if os.readlink(f"/proc/self/fd/{fd}")==str(f.source) and out:
+                        seen.append(len(out));armed=True
+                    return out
+                with patch.object(target,method,side_effect=once),patch.object(os,"read",side_effect=read),patch.object(
+                        os,"link",side_effect=AssertionError("publication")) as link,patch.object(
+                        os,"write",side_effect=AssertionError("stage write")) as write,patch.object(
+                        os,"unlink",side_effect=AssertionError("cleanup")) as unlink:
+                    result=self.commit(o,s,issuer,a,args)
+                    self.assertEqual(result,imp.ImportUncertain())
+                    self.assertEqual(seen,[36]);self.assertEqual(failures,[kind])
+                    for spy in (link,write,unlink):spy.assert_not_called()
+                    # Prove independently that the next observation is healthy
+                    # without rerunning the import or touching source bytes.
+                    recovered=getattr(target,method)()
+                    if kind=="observe":self.assertEqual(recovered,s);self.assertIsNot(recovered,s)
+                    else:self.assertIs(recovered,original())
+                self.assert_uncertain_no_publication(f,o,s,args,issuer,a,before,"SOURCE_OPEN")
+                print("ACTUAL transient",kind,"loss then healthy observation; sticky UNCERTAIN")
+
+    def test_i28_verified_stage_owner_or_consent_loss_retains(self):
+        for kind in ("owner","consent"):
+            with self.subTest(kind=kind),self.prepared() as (f,o,s,args):
+                self.preview(o,s,args);issuer,a=self.approval(o,s);before=f.parity();real=os.fsync;seen=[]
+                def lost(fd):
+                    real(fd)
+                    if os.readlink(f"/proc/self/fd/{fd}")==str(f.stage):
+                        seen.append(1)
+                        if kind=="owner":o.slot=replace(s)
+                        else:issuer.approval=replace(a)
+                with patch.object(os,"fsync",side_effect=lost),patch.object(
+                        os,"link",side_effect=AssertionError("publication")) as link,patch.object(
+                        os,"unlink",side_effect=AssertionError("cleanup")) as unlink:
+                    result=self.commit(o,s,issuer,a,args)
+                    link.assert_not_called();unlink.assert_not_called()
+                self.assertEqual(result,imp.ImportUncertain());self.assertEqual(seen,[1])
+                o.slot=s;issuer.approval=a
+                self.assert_uncertain_no_publication(f,o,s,args,issuer,a,before,"STAGED_VERIFIED",staged=True)
+                print("ACTUAL staged verified",kind,"loss; original stage nlink1 retained; zero link/unlink")
+
+    def test_i29_known_refusal_and_verified_cleanup_still_hold(self):
+        for raw,expected in ((b"\xff",None),(A,b"wrong"),(b"SENSITIVE_FIXTURE_SENTINEL",None)):
+            with self.subTest(raw=raw),self.prepared(raw,expected=expected) as (f,o,s,args):
+                self.preview(o,s,args);issuer,a=self.approval(o,s);before=f.parity()
+                with patch.object(os,"link",side_effect=AssertionError("publication")) as link:
+                    result=self.commit(o,s,issuer,a,args);link.assert_not_called()
+                self.assertEqual(result,imp.ImportHold("HOLD_PREPUBLICATION"))
+                lane=imp._BOUND[f.read.pin];self.assertTrue(lane.spent);self.assertFalse(lane.taint)
+                self.assertEqual(lane.witness.phase,"HOLD_CONFIRMED")
+                self.assertEqual(lane.witness.last_phase,"SOURCE_OPEN")
+                self.assertFalse(f.destination.exists());self.assertEqual(list(f.stage.iterdir()),[])
+                self.assertEqual(f.parity(),before)
+        with self.prepared() as (f,o,s,args):
+            self.preview(o,s,args);issuer,a=self.approval(o,s);before=f.parity();real=os.unlink;owned=[]
+            def remove(name,*a,dir_fd=None,**kw):
+                self.assertEqual(name,s.stage.token)
+                self.assertEqual(os.readlink(f"/proc/self/fd/{dir_fd}"),str(f.stage))
+                owned.append(os.stat(name,dir_fd=dir_fd,follow_symlinks=False).st_ino)
+                return real(name,*a,dir_fd=dir_fd,**kw)
+            with patch.object(os,"write",return_value=0),patch.object(os,"unlink",side_effect=remove),patch.object(
+                    os,"link",side_effect=AssertionError("publication")) as link:
+                result=self.commit(o,s,issuer,a,args);link.assert_not_called()
+            self.assertEqual(result,imp.ImportHold("HOLD_PREPUBLICATION"))
+            lane=imp._BOUND[f.read.pin];self.assertFalse(lane.taint);self.assertTrue(lane.spent)
+            self.assertEqual(lane.witness.phase,"HOLD_CONFIRMED")
+            self.assertEqual(lane.witness.last_phase,"OWN_STAGE_CLEANED")
+            self.assertEqual(owned,[lane.witness.stage_identity[1]])
+            self.assertEqual(list(f.stage.iterdir()),[]);self.assertFalse(f.destination.exists())
+            self.assertEqual(f.parity(),before)
+            print("ACTUAL bad UTF8/digest/dummy refusal and verified own cleanup remain HOLD_CONFIRMED")
+
+    def test_i30_callback_free_finish_rejects_late_metadata_drift(self):
+        for kind in ("verifier","exclusions","guard","latch","anchor"):
+            with self.subTest(kind=kind),self.prepared(b"\xff") as (f,o,s,args):
+                self.preview(o,s,args);issuer,a=self.approval(o,s);before=f.parity();real=os.close;changed=[]
+                d=s.directory_approval;anchor=f.f.marker.read_bytes()
+                old_guard=export_guard.checked_text
+                def close(fd):
+                    path=os.readlink(f"/proc/self/fd/{fd}");real(fd)
+                    if path==str(f.source) and not changed:
+                        changed.append(kind)
+                        if kind=="verifier":f.store._verifier=object()
+                        elif kind=="exclusions":f.store._exclusions=tuple(list(d.exclusions))
+                        elif kind=="guard":export_guard.checked_text=lambda _:None
+                        elif kind=="latch":f.f.latch.set()
+                        else:f.f.marker.write_bytes(b"{}")
+                try:
+                    with patch.object(os,"close",side_effect=close),patch.object(
+                            os,"link",side_effect=AssertionError("publication")) as link:
+                        result=self.commit(o,s,issuer,a,args);link.assert_not_called()
+                    self.assertEqual(result,imp.ImportUncertain());self.assertEqual(changed,[kind])
+                finally:
+                    f.store._verifier=d.verifier;f.store._exclusions=d.exclusions;export_guard.checked_text=old_guard
+                    # STOP and anchor drift are intentionally not reset or repaired.
+                lane=imp._BOUND[f.read.pin]
+                self.assertTrue(lane.spent and lane.taint)
+                self.assertEqual(lane.witness.phase,"UNCERTAIN")
+                self.assertFalse(f.destination.exists());self.assertEqual(list(f.stage.iterdir()),[])
+                self.assertEqual(f.source.read_bytes(),b"\xff")
+                if kind not in ("latch","anchor"):self.assertEqual(f.parity(),before)
+                elif kind=="anchor":self.assertNotEqual(f.f.marker.read_bytes(),anchor)
+                print("ACTUAL final after-close",kind,"drift; no HOLD_CONFIRMED")

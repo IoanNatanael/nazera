@@ -1,0 +1,183 @@
+# NZ565 — selected-file import reconciliation (A2)
+
+**GO_SYNTHETIC_SELECTED_FILE_IMPORT_RECONCILIATION / HOLD_HTTP_UI_CLIENT_INDEX_AI_NATIVE.**
+Operational authority false. A2 of NZ562 §5, parent a4c06cfc8c5821b70582b8762e838706b2be6311. This is a separate manual, read-only observation of a retained exact A1 witness, not a new import, repair, recovery or promotion of the original receipt.
+
+## Exact admission and currentness
+
+New module only: project_file_import_reconciliation.py. No changes whatsoever to the original A1 import, its F01 fix, Store, host, tree/text readers, HTTP/UI, runtime, schemas or old tests.
+
+- Frozen ReconciliationPermit binds exact retained _Lane / original ImportFixtureOwner / ImportSlot / _PreviewWitness / terminal _Witness objects and original taint, distinct independently supplied read ID, original approved SHA, current separately observed fingerprints of stage/destination parents, exactly one leaf kind and known fingerprint (or NONE), bounded finite monotonic lifetime <=120 s. Original slot supplies exact p/c/revision/path/name, synthetic session/generation/PID, selected ordinary P read/Store/lease/pin, original exclusions/roots/latch and raw anchor/SnapshotPair. No caller path, hash or grant minted. Original approval is historical data; A2 does not invoke or depend on the original ImportConsentAuthority or its expiry.
+- Trusted host-only _bind_fixture injection, one reservation per exact pin, max32 volatile entries with distinct read IDs. Original registry identity, owner, slot, preview/sequence, terminal witness, spent=True, exact taint, inactive lane mandatory. Pure shape and scope match before independently owned callbacks or FS/DB. Separate ReconciliationOwner (not any original owner/consent type) approved_read exact registered pointer plus fresh distinct exact typed observations. Original import and directory owners independently positively observe the exact original scope, original Store/lease checked using tree._checked_store. No callbacks/IO under registry locks; no A1 _start/_Current workaround. A2 spends before any callbacks/IO on a valid reserved permit; nested/reentrant, duplicate, stale and unregistered requests refuse. Disposal only after actual original pin retired/failed, original _BOUND absent, DB absent, A2 inactive; no eviction/reset/rebind during life.
+- Two actual protected query-only checked selection exits (#R1 prior to directory acquisition and #R2 after content and result guard, before release). Original composite selected owner/revision, root/exclusions, pair/raw anchor, P mode, shared STOP, original verifier/lease and pin ownership. Rechecks every bounded read, before/after independent callback groups, final actual directory/leaf identity and positive close. Callback-free metadata_current after final physical closure verifies the same original lane and new reservation, permit validity, same pin/lease/Store/roots/exclusions/verifier/session/generation/STOP and bound synthetic method, exact raw anchor SHA and decoded SnapshotPair. No callbacks after final physical checks. No extra DB or metadata writes.
+- Lost original owner/pin/session, STOP, missing or retired original registry/witness, forged tuple, mixed old lane, expired/unregistered permit, observed drift or unknown close/checked exit => fixed UNKNOWN_HOLD. No source or peer bytes/paths returned. A2 only sees current evidence in a still-owned cooperating namespace. An independently observed current original owner after a transient A1 loss may support A2; the original loss, spent bit and taint are retained. Never restore an actually lost original context, or infer a new one from a file/hash.
+
+## Phase-specific observation (no completion claim from matching hash)
+
+Only these **exact** existing immutable _Witness phases and fields are eligible; no synthesized witness or generic fallback.
+
+|Original phase / last phase and flags|Current evidence required|Observation only|
+|---|---|---|
+|IMPORTED_VERIFIED / PUBLISHED_VERIFIED_PENDING_EXIT, untainted; or UNCERTAIN / PUBLISHED_VERIFIED_PENDING_EXIT, tainted; both publication_attempted and cleanup_attempted|Exact original final destination fingerprint equals independent permitted leaf. Original known staged identity and prelink size/mode/mtime; final nlink1, stage absent/empty, actual bytes/digest exactly approved.|OBSERVED_VERIFIED_PUBLICATION. For original UNCERTAIN, it remains UNCERTAIN. No requalification of original delivery, checked exit or close.|
+|UNCERTAIN, tainted; last LINK_ATTEMPTED, LINK_RETURNED or LINK_TWO_ALIASES_VERIFIED; publication_attempted true, cleanup_attempted false|Exact original verified staged identity and prelink fingerprint (nlink1); independently observed exact two aliases to same own inode, actual current nlink2 with exact mode/size/mtime and full permitted fingerprint, original destination fingerprint if present. One stage read only and actual digest.|OBSERVED_PARTIAL_PUBLICATION, never completion; retain both aliases.|
+|UNCERTAIN, tainted; last STAGED_VERIFIED; no publication/cleanup attempted|Exact original stage fingerprint nlink1, actual same bytes/digest, unchanged destination inventory and absent selected name.|OBSERVED_NO_OWN_PUBLICATION; retain stage, never retry.|
+|UNCERTAIN tainted or HOLD_CONFIRMED untainted; last SOURCE_OPEN, no stage identity/fingerprint, no link/cleanup attempted|Exact original source **metadata only**, stage empty and destination absent, unchanged original chain/inventories.|OBSERVED_NO_OWN_PUBLICATION, zero leaf opens.|
+|HOLD_CONFIRMED untainted, last OWN_STAGE_CLEANED, known stage identity, cleanup attempted, publication not attempted|Original exact source metadata; independently current stage empty, unchanged original destination inventory and absent selected name; exact phase evidence for own cleanup.|OBSERVED_NO_OWN_PUBLICATION, zero leaf opens.|
+|All others, including EEXIST attempted collision with no immutable competitor witness, missing attempted link, lost/ambiguous cleanup, uncertain unverified stage, changed inode/alias, unavailable original scope|Insufficient immutable proof even if a matching filename/hash exists.|UNKNOWN_HOLD. No read if pure plan disallows; no positive result from partial evidence.|
+
+Reuses original imp._pins/_inventory/_entry/_plus/_missing and imp._read as mechanical bounds, not authority. All root/ancestor/selected directory descriptors are held continuously; nofollow descriptor-relative open with current independent scope and exact original preview chain. Only stage/destination parent timestamp/size deltas permitted when those specific phase fields establish a stage/destination transition; exact stable identity/mode/nlink plus independently preapproved full **current** parent fingerprint and exact original inventory delta. Every other member/chain fingerprint unchanged; original source leaf stat and intake singleton inventory only. All aliases/inventories bounded <=128, case aliases rejected, whole stage and destination inventory checked. For nlink2 permit, sole exact known pair exception via original private import scanner, not generic text/tree hardlink permission. No peer enumeration/content.
+
+At most one exact selected stage or destination leaf opened O_RDONLY|O_NOFOLLOW|O_NONBLOCK on held dirfd; immediate fstat exact permitted original identity before reading. Verify exact link/chain and all inventories during single bounded size+1 EOF read (1..65536 bytes, <=1024 short calls), exact original preapproved SHA256, strict UTF8 controls, exact bound synthetic FixtureExportBoundary method and checked_record (no live known_secrets). Final recheck before/after checked release, positive actual close on leaf and directories. No opening source content, no second acquisition, no write, link, unlink, rename/replace, mkdir, fsync, cleanup, DML, reanchor or grant. Return immutable fixed status plus operational_authority=False, no name/path/text/hash/token/IDs. The original lane/preview/witness/taint/spent/owner remains untouched, and original A1 remains denied.
+
+A2 is point-in-time cooperating POSIX synthetic observation. A matching inode/key is not hostile same-UID namespace custody, physical durability, crash/restart antirollback or proof of effect ordering; no DB+FS transaction claim. A1 has no persistent journal. Original lost read-exit/close acknowledgment does not become a positive original receipt even when the new A2 observes a valid currently retained final inode. If the actual original pin was poisoned or owner was lost, HOLD. No old profile adoption, recovery action or automatic reconciliation.
+
+## Actual fresh qualification
+
+Nonroot UID1000 CPython3.12.16 SQLite3.55.0, UMask077, environment cleared except explicit synthetic variables, -I -S -B, read-only exact staged source, each exact selector in independent process with disposable fixtures, timeout90s. Audit barrier before product imports denies actual socket/network, subprocess, native/ctypes, provider/model/credential and out-of-scope filesystem/SQLite. Guard SHA256 d408cf6d7df17c8cac9ae6f9eb4b7151b878424d634d24f8c79a470c6cfb4de2; runner 61783b00c07dd4bafc4ba51a6afcff3ac292326ed249fc63b65f70f25aa759c0. No positive mocked publication. Each new A2 fixture actual fresh A1 once; earlier developmental checks used distinct fixtures, not counted. No source or client data.
+
+**110/110 final PASS:** 20 new A2, 30 old import, 17 old tree direct, 18 old text direct, 20 selected read, 2 STOP, 3 bounds. Zero failure/error/skip/audit denial. Original A1 positive and all F01/uncertainty regressions unchanged.
+
+|New actual group|Observed|
+|---|---|
+|r01 / r02|Fresh Alpha36B, distinct Beta58B, 65536B and 1B complete A1; then A2 one destination fd + EOF exact bytes, nlink1, stage empty, two checked exits, verified publication observation. No original witness change.|
+|r03|Actual short original separate consent expired after A1; new independent read permit succeeds with one destination fd, no call to old consent.|
+|r04|Fresh F01 source read36 + owner loss remains UNCERTAIN+spent+taint. New independent permit after current original owner restoration observes no-own-publication, zero content opens/reads. No replay.|
+|r05|Two separate fresh A1 verified stage owner/consent loss, stage nlink1 retained; A2 one stage leaf exact36 B, no dest, observed no-own-publication. Original witness unchanged.|
+|r06|Actual A1 link then lost acknowledgement, nlink2 aliases; A2 reads exact own stage36 B only, observed partial, both aliases retained and same inode, no completion.|
+|r07|Actual original C3 positive checked exit then injected acknowledgement loss and separate actual source close then injected acknowledgement loss, both prior UNCERTAIN with final exact known fingerprint and still-valid live pin. New A2 verifies current destination36 B, original phase remains UNCERTAIN. This does not claim a poisoned host or unverified final phase can be admitted.|
+|r08|Actual invalid UTF8 and own verified zero-write cleanup: no-own-publication, zero leafs and source metadata only.|
+|r09/r17|Real EEXIST competitor untouched (no immutable competitor witness), attempted absent link and actual partial alias disappearance after permit: UNKNOWN_HOLD. No completion or no-effect inference.|
+|r10/r11/r18|Foreign p/c/rev/name, forged witness/permit/digest, actual scoped reentry/one spend, actual registered expired permit; refusal before owner/open/SQL on pure invalid scope or expiry, no retry.|
+|r12/r13|Lost original/read/directory owner, STOP, anchor corruption, mixed marker, poisoned pin, same-byte replacement on new inode, extra alias/member, replaced root/stage: no positive projection.|
+|r14/r15/r19|Actual leaf read then independent owner/guard/bytes fault, actual final checked exit and actual close acknowledgement loss, actual export then owner loss, final after-close exclusion drift; no data/success, original witness unchanged, no repeat. Fault mutation only by synthetic test harness, not A2.|
+|r16/r20|Disposed original registry witness cannot be adopted. 32 independent A1 profiles registered, retirement while alive refused, retained entries not evicted, 33rd separate A1 profile refused A2 binding before owner; retirement only after actual original disposal.|
+
+Positive A2 spies actual O_RDONLY leaf flags, actual EOF read bytes, no second descriptor and exactly two checked exits; forbid original A1 entry points, OS mutators (including fsync), host.connect, Store._view/_messages. Same original source/peer/draft/database raw bytes/anchor/rows/inode, stage/dest bytes/metadata and parent identities before/after A2; original exact owner/slot/preview/witness pointers, spent/taint/sequence preserved. No additional import, no new file writes. Known partial nlink2 and retained nlink1 stage do not change; original A1 repeated entry denied before owner/open. All observations status-only. Actual alpha36 SHA cb16757a81849979f43220d9a56a37669f83daa1aeaeb595281acd4dc1581c03, Beta58 SHA 38d16e223bf3ba6b2b23744f0130974b1a84736112c7484c077d095b908761d8, one-byte SHA 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881 and 65536 SHA d809b75df5a9b674736feaf68ee9939e1712b59b52228623eb61233f22707265 from independently approved literal bytes; no application content disclosed by receipt.
+
+## Exact product scope
+
+NZ562 contract f653147c4343c647f5cd373ab0871dd045e5d3dc, all 22/22 original cited source pins verified in parent. NZ563 evidence 5f59979f1575a271d6fd3733f4880a65ba20177e; NZ564 module cfbac9184c4c33f111b5bcfcfcccc38b0a2af8c2, tests a936e52bb4601fc82f4f7499deec1cfe2c767c4b, evidence bc27b2b71e535721308192560d8de28369642e19. 175/175 staged parent blobs matched pre and post; only 3 additions, expected product 662/662 originals unchanged, 665 total.
+
+|Added source|Git blob|SHA256|
+|---|---|---|
+|project_file_import_reconciliation.py|e511b596a1ec109dbc3c465894f081136fb5f543|83028adec35cb8bb2cfffd05d5ffcb75b0e4cd96a5b7f007097dbc9a7579be93|
+|tests/test_project_file_import_reconciliation.py|a6d3a17ab3fce6f08d1104c010325c48e6a06170|eaf4c7bbd7f56b29b15264afa55916a5a40aa63d9ae376dbdf3fd392e51606a0|
+
+### Final exact selectors and raw log digests
+
+|Case|Selector|Exit|Raw SHA256|
+|---|---|---:|---|
+|final_reconcile1|test_project_file_import_reconciliation.ReconciliationTests.test_r01_alpha_complete_observed|0|3597fa190edbe4cdc3e537004d108af18fb2c4b4182cf78987a3606b0e1fc16a|
+|final_reconcile2|test_project_file_import_reconciliation.ReconciliationTests.test_r02_beta_and_max_bound|0|7a0476fc73fb9834eb63d6331c545ac28cace1a23879c132a7bae42a9547966d|
+|final_reconcile3|test_project_file_import_reconciliation.ReconciliationTests.test_r03_expired_original_consent_not_read_authority|0|e31c6d22d0edc485f6c56263c9a0e0f3ff50d064ee0215fbad5cce11dbe21672|
+|final_reconcile4|test_project_file_import_reconciliation.ReconciliationTests.test_r04_source_only_f01_observation|0|0e90c4365db5dfe43ac205a57acd1c9c4989bf0367f6bc9993a3945a9c758613|
+|final_reconcile5|test_project_file_import_reconciliation.ReconciliationTests.test_r05_stage_retained_on_owner_or_consent_loss|0|f4752119e97f9282b54f291ace9b668ce66b7154edabc4597759b50ba126c203|
+|final_reconcile6|test_project_file_import_reconciliation.ReconciliationTests.test_r06_actual_link_then_raise_partial|0|8917afbd9d35d9c10a7984e1b0e8fdd33b60fa98894d7f7e0a91e24d76e3dc40|
+|final_reconcile7|test_project_file_import_reconciliation.ReconciliationTests.test_r07_final_checked_exit_or_close_loss_is_observation_only|0|d17f583f965213cedc31e0fcc7515fc75990b3ced54ec3bb4b51787a18cdac99|
+|final_reconcile8|test_project_file_import_reconciliation.ReconciliationTests.test_r08_definite_prepublication_cleanup_and_refusal|0|38aa48949de9b720a823ebd22ebb8d3dd7ff8791401a43692acdb7e2abba8be3|
+|final_reconcile9|test_project_file_import_reconciliation.ReconciliationTests.test_r09_eexist_or_missing_attempt_is_unknown|0|957d7727e47066cc486d0566e7661cb245dcdf7fe9cf49529b31926a4be610ac|
+|final_reconcile10|test_project_file_import_reconciliation.ReconciliationTests.test_r10_scope_forged_and_expired_before_callbacks|0|603e2a752a9ac89c527b96bf075164a345cbac83869fa3fad50a56a2c95bd5c2|
+|final_reconcile11|test_project_file_import_reconciliation.ReconciliationTests.test_r11_reentry_and_one_use|0|ed9c6c7d0f173e9bddaa0d01557c1b2d7e7e1d2c2429e0d5b581eed440bf3985|
+|final_reconcile12|test_project_file_import_reconciliation.ReconciliationTests.test_r12_owner_stop_anchor_or_pin_loss_denied|0|6b5c70cb0683ae7f6e95f95f5614e4f41632ddceb98b99e46c4ebaff524e85a1|
+|final_reconcile13|test_project_file_import_reconciliation.ReconciliationTests.test_r13_same_hash_replacement_extra_alias_and_root_drift|0|8ef96c9cb624a3f627088bd474f989b4fec5ecf22af279c8a62dd4daf1c00cae|
+|final_reconcile14|test_project_file_import_reconciliation.ReconciliationTests.test_r14_late_actual_read_owner_guard_or_bytes_loss|0|918c801dded66fd4dbe84e298efabdd0da7b657b09520ae5c580baa0f18b1be6|
+|final_reconcile15|test_project_file_import_reconciliation.ReconciliationTests.test_r15_checked_exit_and_actual_close_loss_no_success|0|ced5e1b7c54a286ae625084d330e4b2368ccc5fc3c7bd2fe1049a433afaa1ce4|
+|final_reconcile16|test_project_file_import_reconciliation.ReconciliationTests.test_r16_disposed_witness_no_adoption|0|6be65b9a3b12821060d681f3e25538624d13730a9d10d0d8894bf37d23312d01|
+|final_reconcile17|test_project_file_import_reconciliation.ReconciliationTests.test_r17_actual_partial_alias_disappears_after_permit|0|b82ae687a5d1aee935b0abc58c042e251b64f8a07634e9bbbbc7bc664ba11651|
+|final_reconcile18|test_project_file_import_reconciliation.ReconciliationTests.test_r18_registered_expired_read_permit_no_callbacks|0|89dc22a8c92b4377ce4001451363a6020ff96666fb555a0eda002294cc05d8c6|
+|final_reconcile19|test_project_file_import_reconciliation.ReconciliationTests.test_r19_guard_export_and_final_metadata_loss|0|a8f5e08e47f9a2c747c26d5b1a72b096f34404354cdd6e16e05ee56cd7ebaf8c|
+|final_reconcile20|test_project_file_import_reconciliation.ReconciliationTests.test_r20_registry_bound_no_eviction_and_disposal_only|0|e901c6d4fc9e57c4e6c30f188b5bf1deac6a140e0ab2889374dd6b39d8ae0bb4|
+|final_import1|test_project_file_import_fixture.ImportTests.test_i01_alpha_root|0|d90bbdb918bf91c83e9e35a6cfe7bdec1ec231237eb00f74318cbdfdff994e03|
+|final_import2|test_project_file_import_fixture.ImportTests.test_i02_beta_subdirectory|0|f1d147c3e015be79d8d94f8e015d501ab009a3e199ffc99c6cb7510da807bd1b|
+|final_import3|test_project_file_import_fixture.ImportTests.test_i03_exact_size_one_and_64k|0|9b2b811d0bd832763b7e63448f2068047f3e1e4c8ca45634b6e05324f2b0c8d4|
+|final_import4|test_project_file_import_fixture.ImportTests.test_i04_exact_capacity_127_to_128|0|6b46630a4bc04be81482c0dd10a1ab2daf5ff8d4e03e8cf52efe5b28445eb8df|
+|final_import5|test_project_file_import_fixture.ImportTests.test_i05_bounds_before_owner_or_content|0|8d2d122d4932910bbedfaed3cb3c0faee863b34d1aaf4bccd4fb10bf75f6b924|
+|final_import6|test_project_file_import_fixture.ImportTests.test_i06_invalid_content_digest_and_dummy_guard_no_publication|0|d2b0e33171cb4af9d79e1d1cac389d1367b9da9b3436d47015287ab3b98184bf|
+|final_import7|test_project_file_import_fixture.ImportTests.test_i07_scope_and_confirmation_before_owner_io|0|e41282926b1c85db7050224155e0867550563bcbec4807fabc03b63021b3ea7b|
+|final_import8|test_project_file_import_fixture.ImportTests.test_i08_collision_case_alias_symlink_fifo_hardlink|0|9ebe19e2f6ce00caaa96107c61253644cb63f17756b868de76270b35c885e657|
+|final_import9|test_project_file_import_fixture.ImportTests.test_i09_stage_and_root_late_replacement|0|0ca32dc525407148fa1cc9464d4248a24a64f697817b177e5ce816a56233e73c|
+|final_import10|test_project_file_import_fixture.ImportTests.test_i10_unbound_guard_stop_expiry_and_reentry|0|0c609a303236e1b84bc265c4ae22da1aff3d81574344ddeb67333946e762fa45|
+|final_import11|test_project_file_import_fixture.ImportTests.test_i11_short_io_and_zero_write_cleanup|0|a5dd1af285d254818c3ec17605d8fc1335914e3173181bb02e5a456921391073|
+|final_import12|test_project_file_import_fixture.ImportTests.test_i12_actual_link_then_raise_and_no_replay|0|ab9128c46427d35be662dc1480149f9ab78b2a95d5bb3e8a4061efc53f59c36d|
+|final_import13|test_project_file_import_fixture.ImportTests.test_i13_actual_eexist_competitor_untouched|0|848d2d385abd9ddb8b1b1f1049e12aa2b22d07b5efc306baa7c3b924b207d475|
+|final_import14|test_project_file_import_fixture.ImportTests.test_i14_late_stop_owner_alias_and_c3_loss|0|997de581a31f8fe681cad371ac52ae3999938411a2ffebaee3471ed64dd29824|
+|final_import15|test_project_file_import_fixture.ImportTests.test_i15_actual_unlink_loss_and_close_loss|0|bc15b323918636d74249161b94d6813b0eec1e1ed6ddf60b8dc2fd6ae04ee678|
+|final_import16|test_project_file_import_fixture.ImportTests.test_i16_actual_prelink_sync_and_checked_exit_fault|0|529da546a7d7e4975d630597b777120061d73cc5818194c60a2653974b1d465c|
+|final_import17|test_project_file_import_fixture.ImportTests.test_i17_invalid_intake_names_and_permissions_before_content|0|18dab5e058d8c6254a8372d784481739c3d66d1f8b663117806cfb22e5d22c92|
+|final_import18|test_project_file_import_fixture.ImportTests.test_i18_independent_proof_and_mixed_registry_denial|0|686aefeadff7a609fdf97734db5876d2aa86525c36ad87f3eaf4c5cca9cb488c|
+|final_import19|test_project_file_import_fixture.ImportTests.test_i19_actual_stat_open_replacement_before_any_byte|0|a977a2ed7c52c08ef9fd91b4726b65cba954c3583da13934cedb7f2b657544b9|
+|final_import20|test_project_file_import_fixture.ImportTests.test_i20_actual_stage_substitution_never_unlink_foreign|0|c2b1849ddbef606123905f81f05074d8e091f2e546be0ae077660ea1ed2fcd45|
+|final_import21|test_project_file_import_fixture.ImportTests.test_i21_stop_prelink_and_preview_close_loss|0|256286a781ad0d44fa2c6a76cd50214e0428eb47d383cefc69efc0744f991b5c|
+|final_import22|test_project_file_import_fixture.ImportTests.test_i22_unsupported_primitive_and_ambiguous_link_failure|0|b53d3028cc3f5b2033fd7f29d05bed5c2ca7ae957476e4f52188fd510de8416b|
+|final_import23|test_project_file_import_fixture.ImportTests.test_i23_registry_32_fresh_pins_no_eviction|0|f54853193d2df65b1169751b50b60370c912e85f95f4c5427be672ef4184e333|
+|final_import24|test_project_file_import_fixture.ImportTests.test_i24_final_receipt_tamper_no_positive|0|84871159bdc59576efbb793dade54d9ce6e22558a947cbd30ef53e826775f667|
+|final_import25|test_project_file_import_fixture.ImportTests.test_i25_previously_used_detached_text_pin_cannot_adopt|0|596fc12c134704a7ffe3d1460667ce39cb3c5c43a0837a6ec0a5fc893289379a|
+|final_import26|test_project_file_import_fixture.ImportTests.test_i26_actual_source_read_owner_loss_f01|0|37746c8b6e5703aad210f66d4f4dd3fb2d527f1b59cdbeb76dc906262b939aca|
+|final_import27|test_project_file_import_fixture.ImportTests.test_i27_transient_owner_loss_sticky|0|e419d2b9f3c90c01f899f0deb85d84cdb45d9d4e5a15ebacaa5ff42dfff1ddad|
+|final_import28|test_project_file_import_fixture.ImportTests.test_i28_verified_stage_owner_or_consent_loss_retains|0|bdb0a281e0ade53be27bbe0433091baa648fc0878b0ee72f393b2e9dcad6e342|
+|final_import29|test_project_file_import_fixture.ImportTests.test_i29_known_refusal_and_verified_cleanup_still_hold|0|d7621ff11820176b3fd5fd72a42353262cad276ec6489c512811add38f0ed1c2|
+|final_import30|test_project_file_import_fixture.ImportTests.test_i30_callback_free_finish_rejects_late_metadata_drift|0|660f8bf84ab7d968df7ceb729dc5dd9c233bbf6b3591f11e1c241cd580820f14|
+|final_text1|test_project_file_text_preview_fixture.TextPreviewTests.test_t01_actual_alpha_root_and_subdir_literal_text|0|a5322c233d3e574813bf387a0d5749c708defb011c29381d60b475a476b8ec56|
+|final_text2|test_project_file_text_preview_fixture.TextPreviewTests.test_t02_actual_independent_beta|0|61d84e6e5b8f1127c8a87b5d5f2a38b41f56f5f2d7fd88a0b2677cc1ad4c4175|
+|final_text3|test_project_file_text_preview_fixture.TextPreviewTests.test_t03_foreign_and_directory_permission_alone_before_owner_io|0|eab7b511de8b6d8ebdce3cd43284131455d1584b4f52445ca70072ddaaf6105c|
+|final_text4|test_project_file_text_preview_fixture.TextPreviewTests.test_t04_exact_64k_and_plus_one_empty|0|8560149f56f0e07e8f986fd8eb14e0c233d329b2032b22b59675e8751e10ff85|
+|final_text5|test_project_file_text_preview_fixture.TextPreviewTests.test_t05_invalid_utf8_bom_nul_and_control_actual_read|0|54a1df2292dcdf668abc15a0c210b71d3967b731366389af18aefd2fafff5af4|
+|final_text6|test_project_file_text_preview_fixture.TextPreviewTests.test_t06_unsupported_names_paths_extensions_before_io|0|b68ca09b4a886a78546a481206e94948f46817052562342ad0484c49497e7a95|
+|final_text7|test_project_file_text_preview_fixture.TextPreviewTests.test_t07_symlink_hardlink_fifo_and_alias_preopen|0|f460641d965c585210023c21571ea0655493ab0f315b30cf6df480bb6ed92725|
+|final_text8|test_project_file_text_preview_fixture.TextPreviewTests.test_t08_replaced_same_bytes_mode_size_and_digest|0|c52e9825b5aa6ede5956d65607a7d8c99619c2fd1cf0436d81a28957ee9f6e2d|
+|final_text9|test_project_file_text_preview_fixture.TextPreviewTests.test_t09_root_parent_replacement_before_open|0|79a41861d80d38abc04ab300d2d648504349a9b47f073e90f66b210ccdd83bf2|
+|final_text10|test_project_file_text_preview_fixture.TextPreviewTests.test_t10_late_drift_during_actual_read|0|c890b589bf0b83e88e6f3039cdc45543446a4152708a0f57184723f9c725d879|
+|final_text11|test_project_file_text_preview_fixture.TextPreviewTests.test_t11_late_actual_export_drift_owner_stop_session|0|e837f1b97f5f5c801599bc9aaffa22526c2bc6bf55b538300f34d498ca36602d|
+|final_text12|test_project_file_text_preview_fixture.TextPreviewTests.test_t12_actual_checked_exit_loss_before_after_read|0|a9e57efac8720a58785c697bcddec5e44b6cbde81968da48cc1541cfac602108|
+|final_text13|test_project_file_text_preview_fixture.TextPreviewTests.test_t13_leaf_and_parent_close_loss|0|ce04a742d5b6b89be6f710ee83b3185d967c4637d9054377ec9d20b70b1973f3|
+|final_text14|test_project_file_text_preview_fixture.TextPreviewTests.test_t14_dummy_secret_guard_unbound_and_stop|0|d5e5afdc999174d4aaa8fa4c35a6c5aa6dcb3512ab85f6f49ec5f95030a3b770|
+|final_text15|test_project_file_text_preview_fixture.TextPreviewTests.test_t15_wrong_observations_and_marker_modes|0|ef36f17beec2808efdd6db961806fe6a2361c4f6f395e117bf3f25cdee377a57|
+|final_text16|test_project_file_text_preview_fixture.TextPreviewTests.test_t16_actual_poststat_replacement_before_fstat_no_content|0|263564c05662ad1b6d49ca405dd351703e44e148ea5902d6b1d2277cb359beb7|
+|final_text17|test_project_file_text_preview_fixture.TextPreviewTests.test_t17_alias_count_cap_and_short_syscalls|0|1c683ba30fb56da83e0930fbf0df6b217add2bb9c2236e65533e6c47a6e396d0|
+|final_text18|test_project_file_text_preview_fixture.TextPreviewTests.test_t18_name_guard_drift_before_root_and_close_content_drift|0|ee03062348bd67d417b5ee0c77bb041d8d558e901b299981df099e643448a310|
+|final_direct1|test_project_file_tree_fixture.FileTreeTests.test_01_actual_two_projects_root_child_empty_no_content|0|9e6bcb532fe6d03b999ecb1ba3fec9db7271bbe58364694061196bcdd1c03309|
+|final_direct2|test_project_file_tree_fixture.FileTreeTests.test_02_foreign_and_unapproved_before_owner_root_io|0|461a6d2313a1513b19fdf11b48918f0d9318905fb748eb86d54566f7b9738e8e|
+|final_direct3|test_project_file_tree_fixture.FileTreeTests.test_03_path_tokens|0|2c9534890e004108ba388b1ef1e198d033a4be615cf53f8c14eacf79e6aff03a|
+|final_direct4|test_project_file_tree_fixture.FileTreeTests.test_04_bad_names_case_and_hidden|0|d7311106f016d571ef416eb38759f9d4e97e2df801c5fc6a3140788d55ff8fa4|
+|final_direct5|test_project_file_tree_fixture.FileTreeTests.test_05_symlink_hardlink_fifo_no_content_open|0|d771c09e4b510c1484778c8d68c7a7c41e34cc698b29a9c1b0e1e72fa4977990|
+|final_direct6|test_project_file_tree_fixture.FileTreeTests.test_06_exact_128|0|2b1d130afe29fdfb377ace888ab49972e834d684633e0b5a6713ba7308f3d53d|
+|final_direct7|test_project_file_tree_fixture.FileTreeTests.test_07_129_hold|0|0739c4f65476b6c3bbe07f3d2ebb503a5b189dc91691279b4c2a74a8d81a0dad|
+|final_direct8|test_project_file_tree_fixture.FileTreeTests.test_08_root_and_subdir_replacement|0|03b2e2845a63e18aec655af1fb676f5c58d106bcf0bc2da76807495647cd77fb|
+|final_direct9|test_project_file_tree_fixture.FileTreeTests.test_09_late_drift_during_enum|0|0025225cf9491047fe633d30510f4ae725055d7e1e407cb8364d9341c6cd2a61|
+|final_direct10|test_project_file_tree_fixture.FileTreeTests.test_10_owner_stop_and_mixed|0|eb13e15e24fc89f177e08421ead5533cf44943e6e0166d36018696c901bd66b0|
+|final_direct11|test_project_file_tree_fixture.FileTreeTests.test_11_late_owner_stop_export|0|e4e834ec18586a428b76412cf26a2ac56e3bdd8dd570b004e55497cca9d26e89|
+|final_direct12|test_project_file_tree_fixture.FileTreeTests.test_12_checked_exit_loss_before_and_after_enumeration|0|67048c1e15403b9c76a25d2b1eda8ba2655aa258f6c56a3612a96987b6a42942|
+|final_direct13|test_project_file_tree_fixture.FileTreeTests.test_13_stale_revision_pair_and_root_proof|0|d71972030390ad5fcd59e418252c6fd68093e5508fd1c964a4e75fc4a69c5d76|
+|final_direct14|test_project_file_tree_fixture.FileTreeTests.test_14_late_same_bytes_inode_and_stop_marker|0|1c7eae3eec4e67ed253976cbc5f7a1566bc8f7930a43e6cbc417e91020ed6e71|
+|final_direct15|test_project_file_tree_fixture.FileTreeTests.test_15_owner_observation_anchor_and_unbound_guard|0|eee65e3ec6398af28e3edd64c0132142bd0636260479cbdfdce1d00e3c38f04a|
+|final_direct16|test_project_file_tree_fixture.FileTreeTests.test_16_root_and_child_symlink_and_wrong_identity|0|750d8ab60f32eb891da269b0686e8456cd50e011510a8be69d3b501c617f31a6|
+|final_direct17|test_project_file_tree_fixture.FileTreeTests.test_17_orphan_isolation_and_forged_profile_no_marker_io|0|1f2237ba9dfb285c71c585043585bd63d8212b6cfe3b44aaf8401e0b1bcceb3c|
+|final_read1|test_project_read_only_http.ProjectReadOnlyTests.test_exact_project_inventory_and_detail_no_root_metadata|0|07330997c4f47d71d0146507df40c66ea89929577cadd4186e3842f14f29e31d|
+|final_read2|test_project_read_only_http.ProjectReadOnlyTests.test_exact_conversation_inventory_scoped_duplicate_names_and_empty|0|6f0181eedc4e92afc041aa844009f8d87333e04d01d11f9fb220995b330a0a32|
+|final_read3|test_project_read_only_http.ProjectReadOnlyTests.test_exact_selected_messages_no_draft_read_or_foreign_data|0|cb367f69af8a03ad2dcab32211dd2d65b851777ffc61e2bac9871069fb3e2e76|
+|final_read4|test_project_read_only_http.ProjectReadOnlyTests.test_not_found_same_fixed_body_for_wrong_project_unknown_conversation_and_project|0|cfdad3d1f00829bb7c08d206642391e9d0e03bd2366abe1c82ab557b2eb1c2f1|
+|final_read5|test_project_read_only_http.ProjectReadOnlyTests.test_missing_root_status_and_scoped_hold_no_content_or_foreign_root_oracle|0|821a379d5ace879ac80fb4fc32ca689a32655709e9444d0300bef842acc5b420|
+|final_read6|test_project_read_only_http.ProjectReadOnlyTests.test_root_verifier_exception_sanitized_no_echo|0|899aed4285e1dd44df4471b0cd87f026e9b35dc6ca45a20b8fb76a22becc6c9e|
+|final_read7|test_project_read_only_http.ProjectReadOnlyTests.test_default_off_and_untrusted_injection_no_database_access|0|890704dc9f6b2f7565ddc9d68b6f83143317f353317d576509d270e1907057f9|
+|final_read8|test_project_read_only_http.ProjectReadOnlyTests.test_unbounded_mode2_and_mode1_rejected_before_projection|0|305635f1e88333b219663edcbe984795a741d5010b79340d597a3c61cfacbc0c|
+|final_read9|test_project_read_only_http.ProjectReadOnlyTests.test_poisoned_binding_denies|0|07eb6868fd83d283a067d198ca2e1adb754e0636f4d3e58c2978725588c07858|
+|final_read10|test_project_read_only_http.ProjectReadOnlyTests.test_invalid_missing_duplicate_tokens_refused_before_any_fixture_call|0|a3f0f363381406fd91b3b2b8be88d31db0723c7d02c66f3cae872c2a11470d45|
+|final_read11|test_project_read_only_http.ProjectReadOnlyTests.test_host_origin_fetch_site_and_ambiguous_headers_rejected|0|db6fdd3243e1324e80a9de03dcd845618016afaff94dacb0c55a9fadef44634c|
+|final_read12|test_project_read_only_http.ProjectReadOnlyTests.test_exact_route_allowlist_no_encoding_queries_or_extra_routes|0|0b6b9f9650f6b3ed0be117d41072b9003d7c9eb9c5b0585812a09a8b47f42f45|
+|final_read13|test_project_read_only_http.ProjectReadOnlyTests.test_get_body_transfer_encoding_and_post_denied_without_mutation|0|d38107027b0061c434d274db5f0e648f7eef2faa707d66117f4b98009bd9ed09|
+|final_read14|test_project_read_only_http.ProjectReadOnlyTests.test_exact_encoded_256k_cap_and_overflow_no_partial_response|0|9b74a2fc3555420a67e51765828361ab7e1956f9be1438219e7b2fbe359d3765|
+|final_read15|test_project_read_only_http.ProjectReadOnlyTests.test_actual_export_boundary_called_with_exact_bytes_and_token_refusal|0|73a570a487b9a4d7482ab373d61483b223ce0fce58c816c971d324b7785d88e6|
+|final_read16|test_project_read_only_http.ProjectReadOnlyTests.test_reads_keep_anchor_exact_db_rows_and_ledger_no_mutation|0|3f224806cef5cea6389067cc7c166bf49d5eaaaefea25e2c399739aedc31b354|
+|final_read17|test_project_read_only_http.ProjectReadOnlyTests.test_anchor_tamper_fixed_hold_no_data_and_no_repair|0|ac2e532e1c9cc566067432c59fb78f25507f68e6f03c477cef770825d2db0846|
+|final_read18|test_project_read_only_http.ProjectReadOnlyTests.test_pairing_stop_latch_and_globals_unchanged|0|fd46a232676476a66d9ea10ba4998611eb0817d85fb4f7a9bc4d6dd6941fb0d6|
+|final_read19|test_project_read_only_http.ProjectReadOnlyTests.test_owner_lock_loss_checked_before_read_and_no_other_store|0|054d91ec8af67f21d9bf371ab28ed5c6e4196361077d3e94e4b6eccfacd68cca|
+|final_read20|test_project_read_only_http.ProjectReadOnlyTests.test_protected_read_exit_failure_no_success_bytes_or_repair|0|abc87223fa9403360fc8d66e3cb0bebaef10434648e706e9772dad877b36eaa0|
+|final_stop1|test_stop_admission.StopAdmission.test_h02_01_saturated_ordinary_authenticated_stop|0|d24bf0df4cdd088edc13a16ecd86bd1e0dccc4bbc818236db4423ab12e666799|
+|final_stop2|test_stop_admission.StopAdmission.test_h02_14_ordinary_route_and_ordinary_stop_parser|0|d82938eef8f849dd095bfe0c8a05bbd2f018ffb080282bd571cd657d38525b0c|
+|final_bounds1|test_project_metadata_bounds.BoundsTests.test_policy_pin_lifetime_and_no_unselected_or_conflicting_owner|0|612a704215e294a8e2eb5035d5bb38c4384c1f60a7730197a53f60f3b4d86658|
+|final_bounds2|test_project_metadata_bounds.BoundsTests.test_draft_replacement_subtract_old_and_append_clears|0|d699911b7c3d9b390070c91db05404fc2fc5b310e175d27a5976b8b09fd6365a|
+|final_bounds3|test_project_metadata_bounds.BoundsTests.test_already_observed_latch_aborts_valid_edit_without_publication|0|3526b0898f57f70e794fea92f903de77b1ded930f9906c0b1668686f64952287|
+
+## Remaining HOLD
+
+Separate C private scoped authenticated HTTP and then explicit UI are next after acceptance. No HTTP/UI, browser, client files, index/AI, actual model, credentials, provider/network, native/Windows or START qualification. No repair, migration, crash/restart adoption or replay. No main/merge/CI/repin/activation/payments. Learning OFF · Restricted · Free-only · Decision2 OFF · Capture OFF. B467 HOLD; I6 UNKNOWN/HOLD NO_REPLAY.

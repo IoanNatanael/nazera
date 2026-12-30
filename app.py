@@ -233,6 +233,18 @@ def _handoff_project_allowed(server):
     from project_mission_handoff import project_allowed
     return project_allowed(server,_session_token)
 
+def _file_text_fixture_observed(server):
+    if server is None:return False
+    if not hasattr(server,'_project_file_text_preview_fixture') and 'project_file_text_preview_http' not in sys.modules:
+        return False
+    from project_file_text_preview_http import _registered,_known
+    try:
+        _registered(server)
+        return _known(server) or hasattr(server,'_project_file_text_preview_fixture')
+    except Exception:
+        return hasattr(server,'_project_file_text_preview_fixture')
+
+
 def render_index(server=None):
     from project_mission_software_http import isolated as software_isolated
     from project_mission_execution_http import isolated
@@ -392,8 +404,8 @@ def render_index(server=None):
     # NZ463: non-sensitive C presentation marker only. Never read a ledger,
     # evaluate a preview, discover an owner or co-enable a P fixture here.
     p_attrs=('_project_read_only_fixture','_project_create_conversation_fixture',
-             '_project_append_note_fixture','_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture','_project_mission_handoff_fixture','_project_file_tree_fixture')
-    if not OFFLINE_DEMO and not _handoff_session(server) and not any(hasattr(server,key) for key in p_attrs):
+             '_project_append_note_fixture','_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture','_project_mission_handoff_fixture','_project_file_tree_fixture','_project_file_text_preview_fixture')
+    if not OFFLINE_DEMO and not _handoff_session(server) and not _file_text_fixture_observed(server) and not any(hasattr(server,key) for key in p_attrs):
         binding=getattr(server,'_adaptive_budget_preview_fixture',None)
         if binding is not None:
             try:
@@ -1290,7 +1302,10 @@ class Handler(BaseHTTPRequestHandler):
         # the context alive through the original 200-only post-export fence.
         self.close_connection=True
         try:
-            from project_file_tree_http import capture,execute,HOLD,INVALID
+            if route.parts[5]=='file-text':
+                from project_file_text_preview_http import capture,execute,HOLD,INVALID
+            else:
+                from project_file_tree_http import capture,execute,HOLD,INVALID
             try:self.guard()
             except (TypeError,ValueError):return self.respond(400,INVALID,handoff_wire=True)
             if (len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1
@@ -1325,6 +1340,8 @@ class Handler(BaseHTTPRequestHandler):
         research_scope=False
         try:
             server=getattr(self,'server',None)
+            _file_text_fixture_observed(server)  # metadata-only sticky observation
+
             from project_mission_software_http import isolated as software_isolated,is_route as software_route
             from project_mission_handoff import research_isolated,pump_isolated
             from project_mission_research_http import is_route as research_route
@@ -1334,7 +1351,7 @@ class Handler(BaseHTTPRequestHandler):
             software_scope=software_isolated(server)  # classification only, even before auth
             route=self.validated_route()
             if (7<=len(route.parts)<=12 and route.parts[:2]==('api','projects')
-                    and route.parts[3]=='conversations' and route.parts[5]=='file-tree'):
+                    and route.parts[3]=='conversations' and route.parts[5] in ('file-tree','file-text')):
                 return self._file_tree_request(route)
             from project_pump_input_http import is_route as pump_input_route
             if pump_input_route(route):return self._pump_input_request(route,write=False)
@@ -1401,9 +1418,9 @@ class Handler(BaseHTTPRequestHandler):
                         or self.headers.get_all('Content-Length',[]) not in ([],['0'])):
                     return self.respond(400,{'error':'INVALID'})
                 server=getattr(self,'server',None)
-                if any(hasattr(server,key) for key in ('_project_read_only_fixture',
+                if _file_text_fixture_observed(server) or any(hasattr(server,key) for key in ('_project_read_only_fixture',
                         '_project_create_conversation_fixture','_project_append_note_fixture',
-                        '_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture','_project_mission_handoff_fixture','_project_file_tree_fixture')):
+                        '_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture','_project_mission_handoff_fixture','_project_file_tree_fixture','_project_file_text_preview_fixture')):
                     return self.respond(403,{'error':'HOLD_DENIED'})
                 binding=getattr(server,'_adaptive_budget_preview_fixture',None)
                 if binding is None:return self.respond(403,{'error':'HOLD_DENIED'})
@@ -1422,9 +1439,9 @@ class Handler(BaseHTTPRequestHandler):
                                 and _valid_token(token) and _header_token(self.headers)==token
                                 and getattr(self,'server',None) is server
                                 and getattr(server,'_adaptive_budget_preview_fixture',None) is binding
-                                and not _handoff_session(server) and not any(hasattr(server,key) for key in ('_project_read_only_fixture',
+                                and not _handoff_session(server) and not _file_text_fixture_observed(server) and not any(hasattr(server,key) for key in ('_project_read_only_fixture',
                                    '_project_create_conversation_fixture','_project_append_note_fixture',
-                                   '_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture','_project_mission_handoff_fixture','_project_file_tree_fixture')))
+                                   '_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture','_project_mission_handoff_fixture','_project_file_tree_fixture','_project_file_text_preview_fixture')))
                     def fence():
                         return current() and current_binding(binding,pinned) and current()
                     status,data=initial_preview(route,binding,pinned,current)
@@ -1578,6 +1595,8 @@ class Handler(BaseHTTPRequestHandler):
         research_scope=False
         try:
             server=getattr(self,'server',None)
+            _file_text_fixture_observed(server)  # metadata-only sticky observation
+
             from project_mission_software_http import isolated as software_isolated
             from project_mission_handoff import research_isolated,pump_isolated
             pump_scope=pump_isolated(server)

@@ -30,6 +30,7 @@ _POST={
 }
 _DYNAMIC_GET=(
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/file-tree/(0|[1-9][0-9]{0,18})(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}){0,5}',
+    r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/file-text/(0|[1-9][0-9]{0,18})(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}){1,5}',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/pump-input',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/missions/[a-f0-9]{32}/pump-result',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/missions/[a-f0-9]{32}/pump-result/artifacts/(curve\.csv|curve\.svg|report\.md|verification\.json)',
@@ -128,7 +129,9 @@ def parse(method,target):
             re.fullmatch(pattern,path) for pattern in (_DYNAMIC_GET if method=='GET' else _DYNAMIC_POST)):
         raise ValueError('Unsupported route')
     parts=tuple(path[1:].split('/'))
-    if len(parts)>=7 and parts[:2]==("api","projects") and parts[3]=="conversations" and parts[5]=="file-tree":
+    if len(parts)>=7 and parts[:2]==("api","projects") and parts[3]=="conversations" and parts[5] in ("file-tree","file-text"):
         file_tree_revision(parts[6])
-        file_tree_tokens("/".join(parts[7:]))
+        tokens=file_tree_tokens("/".join(parts[7:]))
+        if parts[5]=="file-text" and (not tokens or not tokens[-1].endswith((".txt",".md"))):
+            raise ValueError("Invalid text preview filename")
     return Route(path,parts,path.startswith('/api/') and path not in ('/api/health','/api/security/pair'),artifact,reserve)

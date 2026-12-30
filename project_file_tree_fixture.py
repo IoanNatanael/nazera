@@ -19,13 +19,11 @@ import project_memory_scope as pm
 from project_scope import RootProof, _proof, _id, _revision
 from project_read_only_http import _FixtureReadBinding, _checked_store
 from project_native_transaction_owner import ProtectedFixtureStore, _ProtectedLease
+from http_routes import file_tree_token, file_tree_tokens
 
 MAX_ENTRIES = 128
 MAX_BYTES = 32768
 MAX_SIZE = 2**53-1
-_TOKEN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\Z", re.ASCII)
-_DOS = frozenset(("CON","PRN","AUX","NUL","CONIN$","CONOUT$",
-                 *(f"COM{i}" for i in range(10)),*(f"LPT{i}" for i in range(10))))
 _MARKERS = (
     "_adaptive_budget_preview_fixture","_project_mission_handoff_fixture",
     "_project_mission_handoff_read_permit","_project_mission_execution_fixture",
@@ -105,18 +103,11 @@ def _hex(value,n):
 
 
 def _token(value):
-    _need(type(value) is str and len(value)<=100 and _TOKEN.fullmatch(value) is not None
-          and not value.endswith(".") and value.split(".")[0].upper() not in _DOS)
-    return value
+    return file_tree_token(value)
 
 
 def _tokens(relative):
-    _need(type(relative) is str and len(relative)<=512 and relative.isascii()
-          and len(relative.encode("utf-8"))<=512)
-    if relative=="":return ()
-    parts=relative.split("/")
-    _need(1<=len(parts)<=5)
-    return tuple(_token(p) for p in parts)
+    return file_tree_tokens(relative)
 
 
 def _identity(st):
@@ -301,55 +292,86 @@ def _pinned(a,tokens,path,base):
         yield fds[-1],recheck
 
 
+@contextmanager
+def _checked_tree(owner,approval,project_id,conversation_id,revision,relative_dir="",*,mode="P",_server_current=None):
+    """Temporary checked candidate, one release while original descriptors live.
+    The private caller may not send positive bytes unless release returns True.
+    """
+    a=approval
+    tokens,path,base=_shape(a,project_id,conversation_id,revision,relative_dir,mode)
+    _need(isinstance(owner,FileTreeOwner))
+    observations=[]
+    def external():
+        if _server_current is not None:_need(_server_current() is True)
+    def current():
+        external()
+        _ordinary(a)
+        _need(owner.approved_tree() is a)
+        obs=owner.observe_tree()
+        _need(type(obs) is FileTreeApproval and obs is not a
+              and all(obs is not x for x in observations)
+              and all(getattr(obs,k) is getattr(a,k) for k in
+                      ("server","read","lease","verifier","exclusions","stop_latch"))
+              and obs==a and _shape(obs,project_id,conversation_id,revision,relative_dir,mode)==(tokens,path,base))
+        observations.append(obs)
+        _need(owner.approved_tree() is a)
+        store=_checked_store(a.read)
+        _need(store is a.read.store and owner.approved_tree() is a)
+        _ordinary(a);_anchor(a);external()
+        return store
+    store=current()
+    _checked_selection(a,store)
+    _need(current() is store)
+    boundary=owner.export_boundary()
+    _need(pm._boundary_bound(boundary) and current() is store)
+    with _pinned(a,tokens,path,base) as (fd,recheck):
+        first=_entries(fd);recheck()
+        _need(current() is store)
+        _checked_selection(a,store)
+        _need(current() is store and owner.export_boundary() is boundary)
+        result=FileTree(tuple(row for row,_ in first))
+        value=asdict(result)
+        _need(len(json.dumps(value,ensure_ascii=True,separators=(",",":"),allow_nan=False).encode("ascii"))<=MAX_BYTES)
+        for row in result.entries:pm._guard_record({"name":row.name},boundary)
+        pm._guard_record(value,boundary)
+        active=True;used=False;released=False
+        def release(candidate):
+            nonlocal used,released
+            if not active or used:return False
+            used=True
+            try:
+                _need(candidate is result and candidate==FileTree(tuple(row for row,_ in first)))
+                _need(current() is store and owner.export_boundary() is boundary and pm._boundary_bound(boundary))
+                _checked_selection(a,store)
+                _need(current() is store)
+                recheck(aliases=True)
+                _need(_entries(fd)==first)
+                _need(current() is store)
+                if _server_current is not None:
+                    _need(owner.export_boundary() is boundary and pm._boundary_bound(boundary))
+                    external()
+                # Final exact entry/link check after the last owner callback;
+                # no reopening the target or rendering a second listing.
+                for row,identity in first:
+                    _need(_fingerprint(os.stat(row.name,dir_fd=fd,follow_symlinks=False))==identity)
+                recheck()
+                _ordinary(a);_anchor(a);external()
+                released=True
+                return True
+            except Exception:
+                return False
+        try:
+            yield result,release
+        finally:
+            active=False
+    if released:_ordinary(a)
+
+
 def list_directory(owner,approval,project_id,conversation_id,revision,relative_dir="",*,mode="P"):
     """Read one independently approved selected directory, or no-content HOLD."""
     try:
-        a=approval
-        tokens,path,base=_shape(a,project_id,conversation_id,revision,relative_dir,mode)
-        _need(isinstance(owner,FileTreeOwner))
-        observations=[]
-        def current():
-            _ordinary(a)
-            _need(owner.approved_tree() is a)
-            obs=owner.observe_tree()
-            _need(type(obs) is FileTreeApproval and obs is not a
-                  and all(obs is not x for x in observations)
-                  and all(getattr(obs,k) is getattr(a,k) for k in
-                          ("server","read","lease","verifier","exclusions","stop_latch"))
-                  and obs==a and _shape(obs,project_id,conversation_id,revision,relative_dir,mode)==(tokens,path,base))
-            observations.append(obs)
-            _need(owner.approved_tree() is a)
-            store=_checked_store(a.read)
-            _need(store is a.read.store and owner.approved_tree() is a)
-            _ordinary(a);_anchor(a)
-            return store
-        store=current()
-        _checked_selection(a,store)
-        _need(current() is store)
-        boundary=owner.export_boundary()
-        _need(pm._boundary_bound(boundary) and current() is store)
-        with _pinned(a,tokens,path,base) as (fd,recheck):
-            first=_entries(fd);recheck()
-            _need(current() is store)
-            _checked_selection(a,store)
-            _need(current() is store and owner.export_boundary() is boundary)
-            result=FileTree(tuple(row for row,_ in first))
-            value=asdict(result)
-            _need(len(json.dumps(value,ensure_ascii=True,separators=(",",":"),allow_nan=False).encode("ascii"))<=MAX_BYTES)
-            for row in result.entries:pm._guard_record({"name":row.name},boundary)
-            pm._guard_record(value,boundary)
-            _need(current() is store and owner.export_boundary() is boundary and pm._boundary_bound(boundary))
-            _checked_selection(a,store)
-            _need(current() is store)
-            recheck(aliases=True)
-            _need(_entries(fd)==first)
-            _need(current() is store)
-            # Last metadata-only entry/link check after owner callbacks.
-            for row,identity in first:
-                _need(_fingerprint(os.stat(row.name,dir_fd=fd,follow_symlinks=False))==identity)
-            recheck()
-            _ordinary(a);_anchor(a)
-        _ordinary(a)
+        with _checked_tree(owner,approval,project_id,conversation_id,revision,relative_dir,mode=mode) as (result,release):
+            _need(release(result) is True)
         return result
     except Exception:
         return FileTreeHold()

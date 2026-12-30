@@ -376,7 +376,7 @@ def render_index(server=None):
     # NZ463: non-sensitive C presentation marker only. Never read a ledger,
     # evaluate a preview, discover an owner or co-enable a P fixture here.
     p_attrs=('_project_read_only_fixture','_project_create_conversation_fixture',
-             '_project_append_note_fixture','_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture','_project_mission_handoff_fixture')
+             '_project_append_note_fixture','_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture','_project_mission_handoff_fixture','_project_file_tree_fixture')
     if not OFFLINE_DEMO and not _handoff_session(server) and not any(hasattr(server,key) for key in p_attrs):
         binding=getattr(server,'_adaptive_budget_preview_fixture',None)
         if binding is not None:
@@ -1269,6 +1269,42 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection=True
             return
 
+    def _file_tree_request(self,route):
+        # NZ557: strict private GET, one typed descriptor-backed read. Keep
+        # the context alive through the original 200-only post-export fence.
+        self.close_connection=True
+        try:
+            from project_file_tree_http import capture,execute,HOLD,INVALID
+            try:self.guard()
+            except (TypeError,ValueError):return self.respond(400,INVALID,handoff_wire=True)
+            if (len(self.headers.get_all('Host',[]))!=1 or len(self.headers.get_all('Origin',[]))>1
+                    or len(self.headers.get_all('Sec-Fetch-Site',[]))>1
+                    or self.headers.get_all('Content-Length',[]) not in ([],['0'])
+                    or any(self.headers.get_all(k,[]) for k in ('Content-Type','Transfer-Encoding','Content-Encoding','Expect'))
+                    or len(list(self.headers.keys()))!=len({k.lower() for k in self.headers.keys()})
+                    or self.headers.get('Origin') not in (None,'http://'+self.headers['Host'])
+                    or self.headers.get('Sec-Fetch-Site') not in (None,'same-origin','none')):
+                return self.respond(400,INVALID,handoff_wire=True)
+            token=_header_token(self.headers)
+            if not _valid_token(token):return self.respond(403,HOLD,handoff_wire=True)
+            server=getattr(self,'server',None)
+            if OFFLINE_DEMO:return self.respond(403,HOLD,handoff_wire=True)
+            def current():
+                return (not OFFLINE_DEMO and not _closing and not authority._STOP.is_set()
+                        and _valid_token(token) and _header_token(self.headers)==token
+                        and getattr(self,'server',None) is server
+                        and not hasattr(server,'_adaptive_budget_preview_fixture'))
+            status,data,pinned=capture(route,server,token)
+            if pinned is None:return self.respond(status,data,handoff_wire=True)
+            if not current():return self.respond(503,HOLD,handoff_wire=True)
+            with execute(pinned,current) as (status,data,fence):
+                return self.respond(status,data,draft_fence=fence,handoff_wire=True)
+        except Exception:
+            # Wire or checked context cleanup loss: only close; no replay or
+            # second response, including after a possibly delivered payload.
+            self.close_connection=True
+            return
+
     def do_GET(self):
         research_scope=False
         try:
@@ -1281,6 +1317,9 @@ class Handler(BaseHTTPRequestHandler):
             research_scope=pump_scope or research_isolated(server)
             software_scope=software_isolated(server)  # classification only, even before auth
             route=self.validated_route()
+            if (7<=len(route.parts)<=12 and route.parts[:2]==('api','projects')
+                    and route.parts[3]=='conversations' and route.parts[5]=='file-tree'):
+                return self._file_tree_request(route)
             from project_pump_input_http import is_route as pump_input_route
             if pump_input_route(route):return self._pump_input_request(route,write=False)
             if pump_route(route):
@@ -1348,7 +1387,7 @@ class Handler(BaseHTTPRequestHandler):
                 server=getattr(self,'server',None)
                 if any(hasattr(server,key) for key in ('_project_read_only_fixture',
                         '_project_create_conversation_fixture','_project_append_note_fixture',
-                        '_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture','_project_mission_handoff_fixture')):
+                        '_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture','_project_mission_handoff_fixture','_project_file_tree_fixture')):
                     return self.respond(403,{'error':'HOLD_DENIED'})
                 binding=getattr(server,'_adaptive_budget_preview_fixture',None)
                 if binding is None:return self.respond(403,{'error':'HOLD_DENIED'})
@@ -1369,7 +1408,7 @@ class Handler(BaseHTTPRequestHandler):
                                 and getattr(server,'_adaptive_budget_preview_fixture',None) is binding
                                 and not _handoff_session(server) and not any(hasattr(server,key) for key in ('_project_read_only_fixture',
                                    '_project_create_conversation_fixture','_project_append_note_fixture',
-                                   '_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture','_project_mission_handoff_fixture')))
+                                   '_project_draft_fixture','_project_context_preview_fixture','_project_register_fixture','_project_goal_preflight_fixture','_project_mission_handoff_fixture','_project_file_tree_fixture')))
                     def fence():
                         return current() and current_binding(binding,pinned) and current()
                     status,data=initial_preview(route,binding,pinned,current)

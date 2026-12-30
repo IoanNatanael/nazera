@@ -29,6 +29,7 @@ _POST={
     '/api/autonomous','/api/missions','/api/projects',
 }
 _DYNAMIC_GET=(
+    r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/file-tree/(0|[1-9][0-9]{0,18})(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}){0,5}',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/pump-input',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/missions/[a-f0-9]{32}/pump-result',
     r'/api/projects/[a-f0-9]{32}/conversations/[a-f0-9]{32}/missions/[a-f0-9]{32}/pump-result/artifacts/(curve\.csv|curve\.svg|report\.md|verification\.json)',
@@ -73,6 +74,33 @@ class Route:
     artifact: str|None=None
     reserve: int=10
 
+# Shared exact NZ556 portable token grammar. No URI decoding or case folding
+# of a selected path. Keep this pure so parsing never imports a store/owner.
+_FILE_TREE_TOKEN=re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\Z",re.ASCII)
+_FILE_TREE_DOS=frozenset(("CON","PRN","AUX","NUL","CONIN$","CONOUT$",
+                         *(f"COM{i}" for i in range(10)),*(f"LPT{i}" for i in range(10))))
+
+def file_tree_token(value):
+    if (type(value) is not str or len(value)>100 or _FILE_TREE_TOKEN.fullmatch(value) is None
+            or value.endswith(".") or value.split(".")[0].upper() in _FILE_TREE_DOS):
+        raise ValueError("Invalid file tree token")
+    return value
+
+def file_tree_tokens(relative):
+    if type(relative) is not str or len(relative)>512 or not relative.isascii():
+        raise ValueError("Invalid file tree directory")
+    if relative=="":return ()
+    parts=relative.split("/")
+    if not 1<=len(parts)<=5:raise ValueError("Invalid file tree directory")
+    return tuple(file_tree_token(v) for v in parts)
+
+def file_tree_revision(value):
+    if type(value) is not str or re.fullmatch(r"0|[1-9][0-9]{0,18}",value) is None:
+        raise ValueError("Invalid file tree revision")
+    revision=int(value)
+    if revision>2**63-1:raise ValueError("Invalid file tree revision")
+    return revision
+
 def parse(method,target):
     if (method not in ('GET','POST') or not isinstance(target,str) or len(target)>4096
             or not target.startswith('/') or '//' in target or '\\' in target
@@ -99,4 +127,8 @@ def parse(method,target):
     elif path not in (_GET if method=='GET' else _POST) and not any(
             re.fullmatch(pattern,path) for pattern in (_DYNAMIC_GET if method=='GET' else _DYNAMIC_POST)):
         raise ValueError('Unsupported route')
-    return Route(path,tuple(path[1:].split('/')),path.startswith('/api/') and path not in ('/api/health','/api/security/pair'),artifact,reserve)
+    parts=tuple(path[1:].split('/'))
+    if len(parts)>=7 and parts[:2]==("api","projects") and parts[3]=="conversations" and parts[5]=="file-tree":
+        file_tree_revision(parts[6])
+        file_tree_tokens("/".join(parts[7:]))
+    return Route(path,parts,path.startswith('/api/') and path not in ('/api/health','/api/security/pair'),artifact,reserve)

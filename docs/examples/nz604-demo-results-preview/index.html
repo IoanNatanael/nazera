@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>NAZERA · Consultare demonstrații offline</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #111518; --sidebar: #181d21; --text: #edf2f2;
+  --muted: #a6b0b2; --accent: #b7efd8; --accent-ink: #122820;
+  --surface: #22292e; --line: #ffffff19;
+  --hold: #f3cf92;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 1rem/1.6 "Segoe UI", system-ui, sans-serif; }
+header { background: var(--sidebar); border-bottom: 1px solid var(--line); }
+.wrap { max-width: 1180px; margin: auto; padding: 1.25rem; }
+header .wrap { display: flex; flex-wrap: wrap; gap: .5rem 1rem;
+  align-items: center; justify-content: space-between; }
+h1, h2, h3, p { margin: 0 0 .75rem; }
+h1 { font-size: clamp(1.65rem, 4vw, 2.4rem); line-height: 1.2; }
+h2 { font-size: 1.3rem; line-height: 1.3; }
+h3 { font-size: 1.15rem; }
+.brand { font-weight: 700; letter-spacing: .12em; color: var(--accent); }
+.muted { color: var(--muted); }
+.panel, details { background: var(--sidebar); border: 1px solid var(--line);
+  border-radius: 12px; padding: 1rem; margin: 1.25rem 0; }
+.current { border-left: 4px solid var(--hold); }
+.status { color: var(--hold); font-weight: 700; }
+summary { cursor: pointer; font-weight: 650; color: var(--accent);
+  min-height: 44px; padding: .5rem 0; }
+summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+article { background: var(--surface); border: 1px solid var(--line);
+  border-radius: 10px; padding: 1rem; min-width: 0; overflow-wrap: anywhere; }
+.tag { display: inline-block; font-size: .8rem; font-weight: 700;
+  color: var(--accent-ink); background: var(--accent); padding: .15rem .5rem;
+  border-radius: 4px; margin-bottom: .75rem; }
+dl { margin: 0 0 1rem; }
+dt { color: var(--muted); font-size: .9rem; }
+dd { margin: 0 0 .6rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.note { border-top: 1px solid var(--line); padding-top: .75rem; color: var(--muted); }
+footer { border-top: 1px solid var(--line); color: var(--muted); }
+@media (max-width: 800px) { .cards { grid-template-columns: 1fr; } }
+@media (max-width: 400px) { .wrap { padding: .875rem; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <span class="brand">NAZERA</span>
+    <span class="muted">NZ604 · Previzualizare detașată</span>
+  </div>
+</header>
+<main class="wrap">
+  <h1>Rezultatele demonstrațiilor offline</h1>
+  <p>Prototip vizual de consultare, nu aplicație</p>
+  <section class="panel current" aria-labelledby="current-title">
+    <h2 id="current-title">Rezultat curent</h2>
+    <p class="status">HOLD — rezultat indisponibil</p>
+    <p>Nu există date curente în acest prototip. Nu se execută verificări,
+      nu se acordă autorizare și nu se confirmă proprietatea unei sesiuni.</p>
+    <p class="muted">Nicio comandă operațională sau funcție STOP disponibilă aici.</p>
+  </section>
+  <details>
+    <summary>Dovezi istorice fixe NZ600 — consultare opțională</summary>
+    <h2>Exemplu sintetic anterior, nu rezultat curent</h2>
+    <p class="muted">FIXED HISTORICAL NZ600 · EXPECTED_OFFLINE_DEMO_OBSERVATIONS.
+      Text fix, fără încărcare de date și fără calificare pentru client sau release.</p>
+    <div class="cards">
+      <article aria-labelledby="software-title">
+        <span class="tag">ISTORIC · SOFTWARE</span>
+        <h3 id="software-title">Validare CSV</h3>
+        <dl>
+          <dt>Exemplu valid</dt><dd>VALID · 2 rânduri</dd>
+          <dt>Exemplu invalid</dt><dd>INVALID · QUANTITY</dd>
+        </dl>
+        <p class="note">Date sintetice fixe; nu validează fișierele operatorului.</p>
+      </article>
+      <article aria-labelledby="engineering-title">
+        <span class="tag">ISTORIC · INGINERIE</span>
+        <h3 id="engineering-title">Necesar hidraulic</h3>
+        <dl>
+          <dt>Debit Q</dt><dd>2 m³/h</dd>
+          <dt>Înălțime totală H</dt><dd>10.2849896312 m</dd>
+          <dt>Putere hidraulică Ph</dt><dd>55.9410871032 W</dd>
+          <dt>Putere la arbore Pshaft</dt><dd>86.063210928 W</dd>
+          <dt>CSV, SVG și raport</dt><dd>3/3 identice la nivel de octet</dd>
+        </dl>
+        <p class="note">Model ipotetic, nemăsurat. Nu este selecția unei pompe reale.</p>
+      </article>
+      <article aria-labelledby="research-title">
+        <span class="tag">ISTORIC · RESEARCH</span>
+        <h3 id="research-title">Integritatea referințelor</h3>
+        <dl>
+          <dt>Exemplu original</dt><dd class="status">INCOMPLETE · 17/18</dd>
+          <dt>Referință lipsă</dt><dd>E18</dd>
+          <dt>Corecție numai în memorie</dt><dd>PASS · integritate lexicală</dd>
+          <dt>Experiment</dt><dd>NOT_RUN</dd>
+        </dl>
+        <p class="note">Sursele și faptele nu sunt confirmate. Exemplul original
+          rămâne incomplet; corecția nu este o validare a cercetării.</p>
+      </article>
+    </div>
+    <p class="note">Aceste observații istorice nu schimbă starea curentă HOLD.</p>
+  </details>
+</main>
+<footer><div class="wrap">Consultare statică offline · Fără API, sesiune sau autoritate operațională.</div></footer>
+</body>
+</html>

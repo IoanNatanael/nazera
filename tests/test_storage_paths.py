@@ -115,35 +115,63 @@ class ProfileTest(unittest.TestCase):
         self.assertFalse((self.legacy / 'providers').exists())
 
     def test_profile_error_is_handled_before_application_imports(self):
-        # A fresh subprocess reproduces the quota registry's import-time access.
-        code = (
-            "import runpy, storage_paths as sp\n"
-            "from unittest.mock import patch\n"
-            "with patch.object(sp, 'session_paths', side_effect=sp.ProfileError('Profil ambiguu')):\n"
-            "    runpy.run_path('app.py', run_name='__main__')\n"
-        )
+        app = Path(sp.__file__).resolve().parent / 'app.py'
+        import hashlib
+        prefix = b'\n'.join(app.read_bytes().replace(b'\r\n', b'\n').split(b'\n')[:17])
+        # Refuse to execute a changed/unreviewed entry prefix.
+        self.assertEqual(hashlib.sha256(prefix).hexdigest(),
+                         '6710da20e582feb30c54c77a833da2c8a81bcb9d4a65f0e9f60d191d5971a221')
+        sentinel = self.base / 'cold-profile-sentinel'
+        env = {'LOCALAPPDATA': str(sentinel), 'RSA_DATA': str(sentinel)}
+        if os.name == 'nt':
+            env['SystemRoot'] = os.environ['SystemRoot']
         result = subprocess.run(
-            [sys.executable, '-B', '-X', 'utf8', '-c', code],
-            cwd=Path(sp.__file__).parent, capture_output=True, encoding='utf-8', timeout=10,
+            [sys.executable, '-I', '-S', '-B', '-X', 'utf8', '-X', 'importtime', str(app)],
+            cwd=self.base, env=env, capture_output=True, encoding='utf-8', timeout=10,
         )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Pornirea NAZERA a fost oprită', result.stderr)
-        self.assertIn('Recuperarea profilului', result.stderr)
+        self.assertEqual(result.returncode, 3)
+        self.assertIn('HOLD_CURRENT_START', result.stdout.splitlines())
+        self.assertIn('Intrare directa refuzata. Folositi START.bat pentru verificare.', result.stdout.splitlines())
+        self.assertIn('Niciun profil accesat. Niciun serviciu pornit.', result.stdout.splitlines())
+        self.assertNotIn('Recuperarea profilului', result.stdout + result.stderr)
         self.assertNotIn('Traceback', result.stderr)
+        imports = [line.rsplit('|', 1)[-1].strip() for line in result.stderr.splitlines()
+                   if line.startswith('import time:')]
+        self.assertIn('encodings', imports)
+        self.assertTrue(set(imports) <= set(sys.builtin_module_names) | {'_frozen_importlib_external', '_frozen_importlib', 'zipimport', 'codecs', 'encodings', 'encodings.aliases', 'encodings.utf_8', 'encodings.cp1252', 'io', 'abc', 'time', 'marshal', 'posix', 'nt', '_io', '_codecs', '_abc', '_signal', '_thread', '_warnings', '_weakref', 'winreg', 'imported package'})
+        self.assertFalse(sentinel.exists())
 
     @unittest.skipUnless(os.name == 'nt', 'Windows profile selection')
     def test_startup_stops_before_writing_with_two_profiles(self):
         source = self.database(self.legacy, 'workspace/studio.sqlite')
         destination = self.database(self.profile, 'providers/providers.sqlite')
         before = (source.read_bytes(), destination.read_bytes())
+        with self.assertRaisesRegex(sp.ProfileError, 'NAZERA și ResearchStudioAI.*Recuperarea profilului'):
+            self.select()
+        self.assertEqual((source.read_bytes(), destination.read_bytes()), before)
+        app = Path(sp.__file__).resolve().parent / 'app.py'
+        import hashlib
+        prefix = b'\n'.join(app.read_bytes().replace(b'\r\n', b'\n').split(b'\n')[:17])
+        # Refuse to execute a changed/unreviewed entry prefix.
+        self.assertEqual(hashlib.sha256(prefix).hexdigest(),
+                         '6710da20e582feb30c54c77a833da2c8a81bcb9d4a65f0e9f60d191d5971a221')
+        env = {'LOCALAPPDATA': str(self.base), 'RSA_DATA': ''}
+        if os.name == 'nt':
+            env['SystemRoot'] = os.environ['SystemRoot']
         result = subprocess.run(
-            [sys.executable, '-B', '-X', 'utf8', 'app.py'],
-            cwd=Path(sp.__file__).parent, capture_output=True, encoding='utf-8', timeout=10,
+            [sys.executable, '-I', '-S', '-B', '-X', 'utf8', '-X', 'importtime', str(app)],
+            cwd=self.base, env=env, capture_output=True, encoding='utf-8', timeout=10,
         )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Pornirea NAZERA a fost oprită', result.stderr)
-        self.assertIn('Recuperarea profilului', result.stderr)
+        self.assertEqual(result.returncode, 3)
+        self.assertIn('HOLD_CURRENT_START', result.stdout.splitlines())
+        self.assertIn('Intrare directa refuzata. Folositi START.bat pentru verificare.', result.stdout.splitlines())
+        self.assertIn('Niciun profil accesat. Niciun serviciu pornit.', result.stdout.splitlines())
+        self.assertNotIn('Recuperarea profilului', result.stdout + result.stderr)
         self.assertNotIn('Traceback', result.stderr)
+        imports = [line.rsplit('|', 1)[-1].strip() for line in result.stderr.splitlines()
+                   if line.startswith('import time:')]
+        self.assertIn('encodings', imports)
+        self.assertTrue(set(imports) <= set(sys.builtin_module_names) | {'_frozen_importlib_external', '_frozen_importlib', 'zipimport', 'codecs', 'encodings', 'encodings.aliases', 'encodings.utf_8', 'encodings.cp1252', 'io', 'abc', 'time', 'marshal', 'posix', 'nt', '_io', '_codecs', '_abc', '_signal', '_thread', '_warnings', '_weakref', 'winreg', 'imported package'})
         self.assertEqual((source.read_bytes(), destination.read_bytes()), before)
         self.assertFalse((self.profile / 'workspace').exists())
         self.assertFalse((self.legacy / 'providers').exists())

@@ -34,7 +34,7 @@ class CapacityTests(unittest.TestCase):
         rows=[row('cohere',f'm{i}',shared={'monthly':1000},shared_usage={'monthly':997}) for i in range(2)]
         f=c.forecast(rows,headroom=0,completed=set());self.assertEqual(f['planned'],3);self.assertEqual([r['planned'] for r in f['rows']],[2,1])
     def test_tpm_and_tpd(self):
-        a=row('groq','openai/gpt-oss-120b',limits={'rpm':30,'tpm':8000,'rpd':1000,'tpd':200000})
+        a=row('groq','openai/gpt-oss-120b',limits={'rpm':10,'tpm':8000,'rpd':100,'tpd':200000})
         f=c.forecast([a],headroom=0,completed=set());self.assertEqual(f['planned'],12);self.assertEqual(f['rows'][0]['max_calls_per_minute'],1);self.assertLess(f['rows'][0]['max_calls_budget'],50)
         a['limits']['tpm']=3000;self.assertEqual(c.forecast([a],completed=set())['planned'],0)
     def test_cloudflare_token_dependent_shared(self):
@@ -55,7 +55,7 @@ class CapacityTests(unittest.TestCase):
                 db.execute('INSERT INTO usage VALUES (?,?,?,?,?)',('groq','m',time.time(),10,0));self.assertEqual(xp.live_limits(db,'groq','m',time.time())['rpd']['remaining'],1)
     def test_groq_defaults_do_not_raise_user_caps(self):
         self.assertEqual(xp.model_limits('groq','openai/gpt-oss-120b',{'rpd':12})['rpd'],12)
-        self.assertEqual(xp.model_limits('groq','openai/gpt-oss-120b',{'rpd':3000})['rpd'],1000)
+        self.assertEqual(xp.model_limits('groq','openai/gpt-oss-120b',{'rpd':3000})['rpd'],100)
     def test_cloudflare_settles_reported_usage(self):
         p='cloudflare';m='@cf/openai/gpt-oss-120b'
         with tempfile.TemporaryDirectory() as d,isolated_storage(d):

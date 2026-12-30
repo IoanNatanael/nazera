@@ -4,6 +4,7 @@ are conservative rolling windows, not provider billing/account telemetry.
 """
 import base64, json, os, re, sqlite3, time
 from contextlib import contextmanager
+from types import MappingProxyType
 from urllib.request import Request, HTTPRedirectHandler
 from secure_http import build_opener
 from urllib.parse import urlencode
@@ -22,6 +23,19 @@ PROVIDERS={
 FIELDS=('rpm','tpm','rpd','tpd','monthly','neurons')
 DEFAULT_SHARED={'openrouter':{'rpm':20,'rpd':50},'cohere':{'monthly':1000},'cloudflare':{'neurons':10000}}
 GROQ_DEFAULT={'openai/gpt-oss-120b','openai/gpt-oss-20b','qwen/qwen3.8-27b'}
+# Public Free-plan model ceilings, checked 2026-12-30. Not account entitlement,
+# organization/project limits or live remaining quota. Exact model IDs only.
+# Values are RPM, RPD, TPM, TPD; no additional candidate or route.
+GROQ_PUBLIC_LIMITS=MappingProxyType({
+ 'openai/gpt-oss-20b':(10,100,8000,200000),
+ 'openai/gpt-oss-120b':(10,100,8000,200000),
+ 'qwen/qwen3.8-27b':(10,100,8000,200000),
+ 'openai/gpt-oss-safeguard-20b':(3,100,2000,200000),
+ 'meta-llama/llama-prompt-guard-2-22m':(10,100,15000,500000),
+ 'meta-llama/llama-prompt-guard-2-86m':(10,100,15000,500000),
+ 'canopylabs/orpheus-arabic-saudi':(10,100,1200,3600),
+ 'canopylabs/orpheus-v1-english':(10,100,1200,3600),
+})
 MAX_RESPONSE_BYTES=8*1024*1024
 NVIDIA_CHAT=('moonshotai/kimi-k3.1-pro','minimaxai/minimax-m3.1-flash','z-ai/glm-5.3-flash')
 NVIDIA_SPECIAL={'nvidia/nemotron-3.5-embed-1b':'embedding','nvidia/nemotron-3.5-embed-8b':'embedding','nvidia/nemotron-3.5-rerank-1b':'rerank','nvidia/nemotron-3.5-rerank-8b':'rerank','nvidia/nemotron-3.5-parse':'parse','nvidia/cosmos3-nano-reasoner':'vision','nvidia/kumo-tabular':'prediction','nvidia/kumo-relational':'prediction'}
@@ -275,10 +289,9 @@ def classify(p,row):
     free=(zero_priced(row) and mid.endswith(':free')) if p=='openrouter' else None
     if p=='cloudflare' and (row.get('requires_paid_plan') is True or row.get('paid') is True):candidate=False;free=False
     preset={}
-    if p=='groq' and mid in GROQ_DEFAULT:preset={'rpm':30,'tpm':8000,'rpd':1000,'tpd':200000}
-    if p=='groq' and mid=='openai/gpt-oss-safeguard-20b':preset={'rpm':3,'tpm':2000,'rpd':1000,'tpd':200000};candidate=False
-    if p=='groq' and mid in ('meta-llama/llama-prompt-guard-2-22m','meta-llama/llama-prompt-guard-2-86m'):preset={'rpm':30,'tpm':15000,'rpd':14400,'tpd':500000}
-    if p=='groq' and mid in ('canopylabs/orpheus-arabic-saudi','canopylabs/orpheus-v1-english'):preset={'rpm':10,'tpm':1200,'rpd':100,'tpd':3600};candidate=False
+    if p=='groq' and mid in GROQ_PUBLIC_LIMITS:
+        preset=model_limits(p,mid,{})
+        if mid not in GROQ_DEFAULT:candidate=False
     if p=='cohere' and candidate:preset={'rpm':20}
     return mid,{'candidate':bool(candidate),'zero_price':free,'present':True,'enabled':False,'limits':preset,'neuron_reserve':0,'context':row.get('context_length') or row.get('context_window'),'label':str(row.get('name') or mid)[:160]}
 
@@ -359,11 +372,15 @@ def authorize_special(model,enabled):
     return status('nvidia')
 
 def model_limits(p,model,raw):
-    out=dict(raw)
-    if p=='groq' and model in GROQ_DEFAULT:
-        for k,v in {'rpm':30,'tpm':8000,'rpd':1000,'tpd':200000}.items():
-            out[k]=min(out[k],v) if out.get(k) else v
-    return out
+    if p=='groq' and model in GROQ_PUBLIC_LIMITS:
+        if type(raw) is not dict:raise ValueError('Limite invalide')
+        out=dict(raw)
+        for k,ceiling in zip(('rpm','rpd','tpm','tpd'),GROQ_PUBLIC_LIMITS[model]):
+            v=out.get(k,0)
+            if type(v) is not int or v<0:raise ValueError('Limită invalidă: '+k)
+            out[k]=min(v,ceiling) if v else ceiling
+        return out
+    return dict(raw)
 
 def usage(c,p,model=None,now=None):
     now=time.time() if now is None else now

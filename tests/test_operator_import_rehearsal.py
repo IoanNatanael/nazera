@@ -525,3 +525,362 @@ class RehearsalTests(unittest.TestCase):
         status,_=self.request(s,r.PAIR,"POST",body=json.dumps({"code":port.code},separators=(",",":")).encode())
         self.assertEqual(status,403);self.assertIsNone(s.binding)
         self.assertEqual(s.phase,"HOLD");self.assertFalse(o.dest.exists())
+
+
+class ReleaseFenceTests(unittest.TestCase):
+    """Fresh R1 cases only, real original Handler and source/owner guards."""
+    GOLD={"css":"a75e9a2c238cb5dd96cc744732d8d1755f88be3399416ae4d042c9662fbaaa2b",
+          "js":"1ca8b0a543a499e69ea86a00b1bf8cd3cae28200ae185151165d3136a7525534"}
+    PAGE_SHA="5fa9077b2317703d0356178117f905a6f337a471a5e535def542f64a70a21782"
+
+    def setup_locked(self,serve_page=True):
+        o=fixture.bootstrap(plan("A"))
+        import app
+        import project_file_import_rehearsal as r
+        s=r.register(o)
+        self.baseline=self.parity(o)
+        if serve_page:
+            self.check_body("page",self.request(s,"page"))
+        return o,s,r
+
+    def request(self,s,which,**kw):
+        import project_file_import_rehearsal as r
+        h=RehearsalTests()
+        route={"page":r.PAGE,"css":r.CSS,"js":r.JS}[which]
+        defaults={"page":{"dest":"document","mode":"navigate","site":"none"},
+                  "css":{"dest":"style","mode":"no-cors"},
+                  "js":{"dest":"script","mode":"no-cors"}}[which]
+        defaults.update(kw)
+        return h.request(s,route,**defaults)
+
+    def check_body(self,which,result):
+        code,raw=result
+        self.assertEqual(code,200)
+        digest=hashlib.sha256(raw).hexdigest()
+        self.assertEqual(digest,self.PAGE_SHA if which=="page" else self.GOLD[which])
+        return digest
+
+    def parity(self,o):
+        import security_state as host
+        peer=o.roots.paths["beta"]/"peer-only.txt"
+        return (o.path.read_bytes(),o.path.stat().st_ino,host.anchor_path(o.path).read_bytes(),
+                o.source.read_bytes(),o.source.stat().st_ino,peer.read_bytes(),peer.stat().st_ino)
+
+    def assert_no_effect(self,o,s):
+        import app
+        if hasattr(self,"baseline"):self.assertEqual(self.baseline,self.parity(o))
+        self.assertFalse(o.dest.exists())
+        self.assertEqual(list(o.roots.paths["stage"].iterdir()),[])
+        if s.binding is not None:
+            self.assertFalse(s.binding.lane.spent)
+            self.assertIsNone(s.binding.lane.witness)
+        else:self.assertIsNone(app._session_token)
+
+    def parallel_assets(self,first):
+        import threading
+        from unittest.mock import patch
+        o,s,r=self.setup_locked()
+        import app
+        entered=threading.Event();release=threading.Event();results={}
+        selected="style.css" if first=="css" else "project_file_import_ui.js"
+        other="js" if first=="css" else "css"
+        real=r._asset
+        def pause(state,name):
+            raw=real(state,name)
+            if name==selected and not entered.is_set():
+                entered.set()
+                if not release.wait(.7):raise TimeoutError("controlled asset wait")
+            return raw
+        def request():results[first]=self.request(s,first)
+        with patch.object(r,"_asset",side_effect=pause):
+            t=threading.Thread(target=request);t.start()
+            self.assertTrue(entered.wait(.4))
+            try:
+                # The actual independent second resource must return before
+                # releasing the first, and a duplicate must not call owner.
+                with patch.object(o,"current",wraps=o.current) as checks:
+                    self.assertEqual(self.request(s,first)[0],403)
+                    self.assertEqual(checks.call_count,0)
+                results[other]=self.request(s,other)
+                self.check_body(other,results[other])
+                self.assertFalse(release.is_set())
+            finally:release.set();t.join(1)
+        self.assertFalse(t.is_alive())
+        self.check_body(first,results[first])
+        self.assertEqual(s.phase,"LOCKED")
+        self.assertTrue(s.page_sent and s.css_sent and s.js_sent)
+        self.assertFalse(s.locked_active);self.assertFalse(s.busy)
+        self.assert_no_effect(o,s)
+        # Now the exact once challenge can enroll, but cannot before the three
+        # wire releases. No preview or mutation here.
+        port=Port();r.issue_challenge(s,port)
+        status,_=RehearsalTests().request(s,r.PAIR,"POST",
+            body=json.dumps({"code":port.code},separators=(",",":")).encode())
+        self.assertEqual(status,200);self.assertTrue(s.pair_released)
+        self.assert_no_effect(o,s)
+        print("PARALLEL",first,other,"200/200",self.GOLD[first],self.GOLD[other],"duplicate403")
+
+    def test_f01_css_first_js_overlaps(self):self.parallel_assets("css")
+    def test_f01_js_first_css_overlaps(self):self.parallel_assets("js")
+
+    def early_assets(self,fail=False,stop=False,timeout=False):
+        import threading
+        from unittest.mock import patch
+        o,s,r=self.setup_locked(False)
+        import app
+        # Hold the already real page response just before its return to the
+        # lifecycle. Assets are legal at this point, but may not read owner or
+        # source until positive page release.
+        page_wire=threading.Event();release=threading.Event()
+        claimed={k:threading.Event() for k in ("css","js")}
+        results={};actual_respond=app.Handler.respond;actual_claim=r._locked_claim
+        def respond(h,*a,**kw):
+            out=actual_respond(h,*a,**kw)
+            if h.path==r.PAGE:
+                page_wire.set()
+                if not release.wait(2):raise TimeoutError("controlled page wait")
+                if fail:raise OSError("synthetic page return loss")
+            return out
+        def admit(state,target,h,deadline):
+            t=actual_claim(state,target,h,deadline)
+            if target in (r.CSS,r.JS):claimed["css" if target==r.CSS else "js"].set()
+            return t
+        def req(name):results[name]=self.request(s,name)
+        with patch.object(app.Handler,"respond",respond),patch.object(r,"_locked_claim",side_effect=admit):
+            p=threading.Thread(target=req,args=("page",));p.start()
+            self.assertTrue(page_wire.wait(.5))
+            with patch.object(o,"current",wraps=o.current) as checks,                 patch.object(r,"_asset",wraps=r._asset) as assets:
+                threads=[threading.Thread(target=req,args=(k,)) for k in claimed]
+                for t in threads:t.start()
+                try:
+                    self.assertTrue(all(ev.wait(.3) for ev in claimed.values()))
+                    self.assertEqual(checks.call_count,0);self.assertEqual(assets.call_count,0)
+                    self.assertFalse(s.page_sent or s.css_sent or s.js_sent)
+                    self.assertEqual(self.request(s,"css")[0],403)
+                    self.assertEqual(checks.call_count,0)
+                    if timeout:
+                        for t in threads:t.join(1.3)
+                        self.assertTrue(all(not t.is_alive() for t in threads))
+                    if stop:app.authority.request_emergency_stop()
+                finally:
+                    release.set();p.join(1.5)
+                    for t in threads:t.join(1.5)
+        self.assertFalse(p.is_alive() or any(t.is_alive() for t in threads))
+        # Page bytes may already have been delivered; unknown return never
+        # grants positive dependent release. No new response to that page.
+        self.check_body("page",results["page"])
+        if fail or stop or timeout:
+            self.assertNotEqual(results["css"][0],200);self.assertNotEqual(results["js"][0],200)
+            self.assertFalse(s.page_sent or s.css_sent or s.js_sent)
+            self.assertEqual(s.phase,"HOLD")
+            self.assertFalse(s.locked_active)
+            self.assertEqual(self.request(s,"page")[0],403)
+            self.assertEqual(self.request(s,"js")[0],403)
+        else:
+            self.check_body("css",results["css"]);self.check_body("js",results["js"])
+            self.assertTrue(s.page_sent and s.css_sent and s.js_sent)
+            self.assertFalse(s.locked_active)
+        self.assert_no_effect(o,s)
+        print("EARLY_ASSETS",{"page":results["page"][0],"css":results["css"][0],
+              "js":results["js"][0]},"fail/stop/timeout",fail,stop,timeout)
+
+    def test_f01_early_assets_wait_actual_page_return(self):self.early_assets()
+    def test_f01_early_assets_page_wire_loss(self):self.early_assets(fail=True)
+    def test_f01_early_assets_stop(self):self.early_assets(stop=True)
+    def test_f01_early_assets_timeout(self):self.early_assets(timeout=True)
+
+    def test_f01_pair_not_before_both_assets(self):
+        from unittest.mock import patch
+        o,s,r=self.setup_locked()
+        import app
+        port=Port();r.issue_challenge(s,port)
+        first=app._pair_pending
+        self.check_body("js",self.request(s,"js"))
+        with patch.object(o,"current",wraps=o.current) as checks:
+            code,_=RehearsalTests().request(s,r.PAIR,"POST",
+              body=json.dumps({"code":port.code},separators=(",",":")).encode())
+            self.assertEqual(code,403);self.assertEqual(checks.call_count,0)
+        self.assertIs(app._pair_pending,first)
+        self.assert_no_effect(o,s)
+        self.assertEqual(s.phase,"LOCKED")
+
+    def test_f01_active_asset_marker_loss_sticky(self):
+        from unittest.mock import patch
+        o,s,r=self.setup_locked()
+        actual=r._asset;observed=[]
+        def drift(state,name):
+            raw=actual(state,name)
+            if name=="style.css" and not observed:
+                observed.append(True);delattr(s.server,r.ATTR)
+            return raw
+        with patch.object(r,"_asset",side_effect=drift):
+            status,_=self.request(s,"css")
+        self.assertNotEqual(status,200);self.assertEqual(observed,[True])
+        setattr(s.server,r.ATTR,s)
+        self.assertEqual(self.request(s,"css")[0],403);self.assertEqual(self.request(s,"js")[0],403)
+        self.assertEqual(s.phase,"HOLD");self.assert_no_effect(o,s)
+
+    def late_pair(self,kind):
+        from unittest.mock import patch
+        h=RehearsalTests();o,s,port=h.locked()
+        import app
+        import project_file_import_rehearsal as r
+        self.baseline=self.parity(o)
+        old_source=fixture._SOURCE;shadow=None
+        if kind=="asset":
+            shadow=o.base/"shadow";shadow.mkdir();(shadow/"static").mkdir()
+            for name in ("index.html","style.css","project_file_import_ui.js"):
+                (shadow/"static"/name).write_bytes((old_source/"static"/name).read_bytes())
+        observed=[];actual=Wire.settimeout
+        # Actual first positive full fence must return before the injected
+        # fault at the real settimeout seam, just before last prewrite check.
+        real_prewrite=r._pair_prewrite
+        successful=[]
+        def fence(*args,**kw):
+            result=real_prewrite(*args,**kw);successful.append(True);return result
+        def late(w,n):
+            actual(w,n)
+            if s.phase=="ENROLLED_FRESH" and s.pair_reply_attempted and not observed:
+                self.assertEqual(successful,[True])
+                observed.append(kind)
+                if kind=="stop":app.authority.request_emergency_stop()
+                elif kind=="marker":delattr(s.server,r.ATTR)
+                elif kind=="token":app._session_token="X"*43
+                elif kind=="closing":app._closing=True
+                elif kind=="owner":s.binding.owner.approved_slot=lambda:None
+                elif kind=="asset":fixture._SOURCE=shadow
+                elif kind=="expiry":
+                    # Actual deadline is checked by the real last fence.
+                    object.__setattr__(s.owned.plan,"expires_at",time.monotonic()-1.)
+        try:
+            with patch.object(r,"_pair_prewrite",side_effect=fence),patch.object(Wire,"settimeout",late):
+                code,raw=h.request(s,r.PAIR,"POST",body=json.dumps({"code":port.code},separators=(",",":")).encode())
+        finally:fixture._SOURCE=old_source
+        self.assertEqual(observed,[kind]);self.assertEqual(successful,[True])
+        self.assertEqual(code,0);self.assertEqual(raw,b"");self.assertEqual(h.last_wire,b"")
+        self.assertTrue(s.pair_reply_attempted);self.assertFalse(s.pair_released)
+        self.assertEqual(s.phase,"HOLD");self.assertIsNotNone(s.binding)
+        if kind=="marker":setattr(s.server,r.ATTR,s)
+        token=s.token
+        d=s.slot.directory_approval
+        prefix=f"/api/projects/{d.project_id}/conversations/{d.conversation_id}/file-import/{d.revision}/{s.slot.slot_id}"
+        for target,method,data in ((r.PAGE,"GET",b""),(prefix+"/preview","GET",b""),
+                                  (prefix+"/confirm","POST",b'{"confirm":true}')):
+            self.assertEqual(h.request(s,target,method,token=token,body=data)[0],403)
+        self.assert_no_effect(o,s)
+        print("LATE_PAIR",kind,"positive_checks",len(successful),"wire_bytes",0,"HOLD_NO_EFFECT")
+
+    def test_f02_stop_at_final_wire_seam(self):self.late_pair("stop")
+    def test_f02_marker_restore_at_final_wire_seam(self):self.late_pair("marker")
+    def test_f02_token_rotation_at_final_wire_seam(self):self.late_pair("token")
+    def test_f02_close_at_final_wire_seam(self):self.late_pair("closing")
+    def test_f02_owner_loss_at_final_wire_seam(self):self.late_pair("owner")
+    def test_f02_expiry_at_final_wire_seam(self):self.late_pair("expiry")
+    def test_f02_asset_loss_at_final_wire_seam(self):self.late_pair("asset")
+
+    def test_f02_exact_lexical_constant_time(self):
+        from unittest.mock import patch
+        h=RehearsalTests();o,s,token,prefix=h.paired("A",serve=False)
+        import project_file_import_rehearsal as r
+        import app
+        class Subclass(str):
+            def __eq__(self,other):raise AssertionError("external equality")
+        actual=r.secrets.compare_digest
+        with patch.object(r.secrets,"compare_digest",wraps=actual) as compare:
+            for x in (None,True,b"x"*43,"x"*42,"é"*43,Subclass(token)):
+                self.assertFalse(r.token_current(x))
+            self.assertEqual(compare.call_count,0)
+            wrong="A"*43 if token!="A"*43 else "B"*43
+            self.assertFalse(r.token_current(wrong));self.assertTrue(r.token_current(token))
+            self.assertEqual(compare.call_count,2)
+        self.assertEqual(h.request(s,r.PAGE,token=wrong)[0],403)
+        self.assertEqual(h.request(s,r.PAGE,token=token)[0],200)
+        self.assert_no_effect(o,s)
+
+
+    def test_f01_asset_wire_loss_blocks_pair(self):
+        from unittest.mock import patch
+        o,s,r=self.setup_locked()
+        import app
+        actual=app.Handler.respond
+        observed=[]
+        def lose(h,*a,**kw):
+            out=actual(h,*a,**kw)
+            if h.path==r.CSS:observed.append(True);raise OSError("synthetic CSS return loss")
+            return out
+        with patch.object(app.Handler,"respond",lose):
+            result=self.request(s,"css")
+        self.check_body("css",result)
+        self.assertEqual(observed,[True])
+        self.assertFalse(s.css_sent or s.js_sent)
+        self.assertEqual(s.phase,"HOLD")
+        self.assertEqual(self.request(s,"css")[0],403)
+        self.assertEqual(self.request(s,"js")[0],403)
+        with self.assertRaises(PermissionError):r.issue_challenge(s,Port())
+        self.assert_no_effect(o,s)
+
+    def test_f01_stale_locked_offer_never_becomes_served(self):
+        import threading
+        from unittest.mock import patch
+        o,s,r=self.setup_locked()
+        import app
+        held=threading.Event();release=threading.Event();results={}
+        actual=r.Message.get
+        def delayed(headers,key,*a,**kw):
+            value=actual(headers,key,*a,**kw)
+            if key=="X-Studio-Token" and threading.current_thread().name=="stale-css" and not held.is_set():
+                held.set()
+                if not release.wait(.7):raise TimeoutError("controlled header wait")
+            return value
+        def stale():results["stale"]=self.request(s,"css")
+        with patch.object(r.Message,"get",delayed):
+            t=threading.Thread(target=stale,name="stale-css");t.start()
+            self.assertTrue(held.wait(.4))
+            try:
+                self.check_body("css",self.request(s,"css"))
+                self.check_body("js",self.request(s,"js"))
+                port=Port();r.issue_challenge(s,port)
+                h=RehearsalTests()
+                status,raw=h.request(s,r.PAIR,"POST",
+                   body=json.dumps({"code":port.code},separators=(",",":")).encode())
+                self.assertEqual(status,200)
+                token=json.loads(raw)["token"]
+                self.assertEqual(h.request(s,r.PAGE,token=token)[0],200)
+                self.assertEqual(s.phase,"SERVED")
+                with patch.object(o,"current",wraps=o.current) as checks:
+                    release.set();t.join(1)
+                    self.assertFalse(t.is_alive())
+                    self.assertEqual(checks.call_count,0)
+            finally:release.set();t.join(1)
+        self.assertEqual(results["stale"][0],403)
+        self.assertEqual(s.phase,"SERVED")
+        self.assert_no_effect(o,s)
+
+    def test_f02_legitimate_enrollment_interstice_no_fallback(self):
+        import threading
+        from unittest.mock import patch
+        h=RehearsalTests();o,s,port=h.locked()
+        import app
+        import project_file_import_rehearsal as r
+        self.baseline=self.parity(o)
+        actual=r.bridge._bind_fixture;held=threading.Event();release=threading.Event();result={}
+        def pause(*a,**kw):
+            b=actual(*a,**kw);held.set()
+            if not release.wait(.7):raise TimeoutError("controlled bind return")
+            return b
+        def pair():
+            status,_=h.request(s,r.PAIR,"POST",body=json.dumps({"code":port.code},separators=(",",":")).encode())
+            result["status"]=status
+        with patch.object(r.bridge,"_bind_fixture",side_effect=pause):
+            t=threading.Thread(target=pair);t.start();self.assertTrue(held.wait(.4))
+            try:
+                self.assertEqual(s.phase,"ENROLLING")
+                self.assertIsNone(s.binding)
+                self.assertEqual(RehearsalTests().request(s,r.PAGE,token=s.token)[0],403)
+                self.assertEqual(self.request(s,"css")[0],403)
+                self.assertEqual(s.phase,"ENROLLING")
+            finally:release.set();t.join(1)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(result["status"],200)
+        self.assertTrue(s.pair_released);self.assertEqual(s.phase,"ENROLLED_FRESH")
+        self.assert_no_effect(o,s)

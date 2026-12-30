@@ -1004,6 +1004,9 @@ def _inventory(root,sub,names):
         if seen!=names:_deny()
 
 def _run_root(run,mid=None):
+    import sys
+    history=sys.modules.get('project_selected_local_history')
+    if history is not None and type(run) is history._HistoricalLocal:return history._root(run,mid)
     if type(run) is _Historical:return _historical_root(run,mid)
     if type(run) is _HistoricalSoftware:return _historical_software_root(run,mid)
     if type(run) is _HistoricalResearch:return _historical_research_root(run,mid)
@@ -1540,8 +1543,14 @@ def _budget_local(run):
 def run_local_turn(owner,approval):
     """Fresh, one-shot synthetic local turn; never adopt a prior claimed pin."""
     attempted=False;run=None;pin=None
+    import sys
+    history=sys.modules.get('project_selected_local_history')
+    enrolled=None;publication=None;closed=False
     try:
+        if history is not None:enrolled=history._begin(owner,approval)
         st=_local_approval(owner,approval);pin=st._lease.integrity
+        if enrolled is not None and st is not enrolled.store:_deny()
+        if history is None and hasattr(approval.binding.approval.binding.goal.approval.server,'_project_selected_local_history_fixture'):_deny()
         with _LOCK:
             if pin in _SPENT or pin in _RUN_SPENT:return UNCERTAIN
             _RUN_SPENT.add(pin);attempted=True
@@ -1584,8 +1593,11 @@ def run_local_turn(owner,approval):
         m=ae.finish_action(run.mid,aid,result=result,capture=capture,_run=run)
         with _reader(run) as db:
             from security_control import SecurityControl
-            checked=ae.tools.verified_record(m,m['evidence'][0],'evidence',root,control=SecurityControl.in_transaction(db),_run=run)
+            control=SecurityControl.in_transaction(db)
+            checked=ae.tools.verified_record(m,m['evidence'][0],'evidence',root,control=control,_run=run)
             if checked!=snapshots or run.phase!='closed':_deny()
+            if enrolled is not None:publication=history._capture(enrolled,run,db,root,checked,control)
+        closed=True
         return Receipt('SYNTHETIC_LOCAL_TURN_VERIFIED','PAUSED_NO_FURTHER_DISPATCH',mission_id=run.mid)
     except Exception:
         return UNCERTAIN if attempted else HOLD
@@ -1594,6 +1606,10 @@ def run_local_turn(owner,approval):
             with _LOCK:
                 if _LOCAL_PENDING.get(pin)==(owner,approval):_LOCAL_PENDING.pop(pin,None)
                 if run is not None and _RUNS.get(pin) is run:del _RUNS[pin]
+        if enrolled is not None:
+            if closed:
+                if not history._publish(enrolled,publication):return UNCERTAIN
+            else:history._failed(enrolled)
 
 def _budget_gemini(run):
     import math,json

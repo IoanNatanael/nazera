@@ -436,19 +436,75 @@ class IngestionTests(prior.PacketTests):
                 self.assertEqual(self.append(b,bad).status,"HOLD");issuer.assert_not_called()
             self.assertEqual(sha(db.read_bytes()),before)
 
-    def test_ing15_vector_invalid_no_rw(self):
+    def test_ing15_bool(self):
         cases=((True,0,0,0,0,0,0,0),(0,)*8,(float("nan"),0,0,0,0,0,0,0),(float("inf"),0,0,0,0,0,0,0),(1,2))
-        for vector in cases:
-            with self.subTest(case=cases.index(vector)),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
-                w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
-                a,_,_=self.approve(b,w,wire);bad=replace(a,vectors=(vector,));a.issuer.approval=bad
-                before=sha(db.read_bytes());real=sqlite3.connect;rw=[]
-                def connect(p,*a,**kw):
-                    if "memory.sqlite?mode=rw" in str(p):rw.append(True)
-                    return real(p,*a,**kw)
-                with patch.object(sqlite3,"connect",side_effect=connect):
-                    self.assertEqual(self.append(b,bad).status,"HOLD")
-                self.assertEqual(rw,[]);self.assertEqual(sha(db.read_bytes()),before)
+        vector=cases[0]
+        with self.subTest(case=cases.index(vector)),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
+            w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
+            a,_,_=self.approve(b,w,wire);bad=replace(a,vectors=(vector,));a.issuer.approval=bad
+            before=sha(db.read_bytes());real=sqlite3.connect;rw=[]
+            def connect(p,*a,**kw):
+                if "memory.sqlite?mode=rw" in str(p):rw.append(True)
+                return real(p,*a,**kw)
+            with patch.object(sqlite3,"connect",side_effect=connect):
+                self.assertEqual(self.append(b,bad).status,"HOLD")
+            self.assertEqual(rw,[]);self.assertEqual(sha(db.read_bytes()),before)
+
+    def test_ing15_zero(self):
+        cases=((True,0,0,0,0,0,0,0),(0,)*8,(float("nan"),0,0,0,0,0,0,0),(float("inf"),0,0,0,0,0,0,0),(1,2))
+        vector=cases[1]
+        with self.subTest(case=cases.index(vector)),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
+            w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
+            a,_,_=self.approve(b,w,wire);bad=replace(a,vectors=(vector,));a.issuer.approval=bad
+            before=sha(db.read_bytes());real=sqlite3.connect;rw=[]
+            def connect(p,*a,**kw):
+                if "memory.sqlite?mode=rw" in str(p):rw.append(True)
+                return real(p,*a,**kw)
+            with patch.object(sqlite3,"connect",side_effect=connect):
+                self.assertEqual(self.append(b,bad).status,"HOLD")
+            self.assertEqual(rw,[]);self.assertEqual(sha(db.read_bytes()),before)
+
+    def test_ing15_nan(self):
+        cases=((True,0,0,0,0,0,0,0),(0,)*8,(float("nan"),0,0,0,0,0,0,0),(float("inf"),0,0,0,0,0,0,0),(1,2))
+        vector=cases[2]
+        with self.subTest(case=cases.index(vector)),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
+            w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
+            a,_,_=self.approve(b,w,wire);bad=replace(a,vectors=(vector,));a.issuer.approval=bad
+            before=sha(db.read_bytes());real=sqlite3.connect;rw=[]
+            def connect(p,*a,**kw):
+                if "memory.sqlite?mode=rw" in str(p):rw.append(True)
+                return real(p,*a,**kw)
+            with patch.object(sqlite3,"connect",side_effect=connect):
+                self.assertEqual(self.append(b,bad).status,"HOLD")
+            self.assertEqual(rw,[]);self.assertEqual(sha(db.read_bytes()),before)
+
+    def test_ing15_inf(self):
+        cases=((True,0,0,0,0,0,0,0),(0,)*8,(float("nan"),0,0,0,0,0,0,0),(float("inf"),0,0,0,0,0,0,0),(1,2))
+        vector=cases[3]
+        with self.subTest(case=cases.index(vector)),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
+            w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
+            a,_,_=self.approve(b,w,wire);bad=replace(a,vectors=(vector,));a.issuer.approval=bad
+            before=sha(db.read_bytes());real=sqlite3.connect;rw=[]
+            def connect(p,*a,**kw):
+                if "memory.sqlite?mode=rw" in str(p):rw.append(True)
+                return real(p,*a,**kw)
+            with patch.object(sqlite3,"connect",side_effect=connect):
+                self.assertEqual(self.append(b,bad).status,"HOLD")
+            self.assertEqual(rw,[]);self.assertEqual(sha(db.read_bytes()),before)
+
+    def test_ing15_dimension(self):
+        cases=((True,0,0,0,0,0,0,0),(0,)*8,(float("nan"),0,0,0,0,0,0,0),(float("inf"),0,0,0,0,0,0,0),(1,2))
+        vector=cases[4]
+        with self.subTest(case=cases.index(vector)),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
+            w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
+            a,_,_=self.approve(b,w,wire);bad=replace(a,vectors=(vector,));a.issuer.approval=bad
+            before=sha(db.read_bytes());real=sqlite3.connect;rw=[]
+            def connect(p,*a,**kw):
+                if "memory.sqlite?mode=rw" in str(p):rw.append(True)
+                return real(p,*a,**kw)
+            with patch.object(sqlite3,"connect",side_effect=connect):
+                self.assertEqual(self.append(b,bad).status,"HOLD")
+            self.assertEqual(rw,[]);self.assertEqual(sha(db.read_bytes()),before)
 
     def test_ing16_scope_same_bytes_replacement(self):
         with self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
@@ -528,20 +584,33 @@ class IngestionTests(prior.PacketTests):
             result=lane.readback_selected_source(b,permit.owner,permit,*args[2:5],QUERY,list(Q),5)
             self.assertIs(type(result),lane.ReadObservation)
 
-    def test_ing21_source_collision_and_global_pk(self):
-        for kind in ("source","global"):
-            with self.subTest(kind=kind),self.prepared(b"x",collision=kind) as (f,path,args,wire,b,db,auditor):
-                w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
-                a,_,_=self.approve(b,w,wire);before=sha(db.read_bytes())
-                real=sqlite3.connect;rw=[]
-                def connect(p,*a,**kw):
-                    if "memory.sqlite?mode=rw" in str(p):rw.append(True)
-                    return real(p,*a,**kw)
-                with patch.object(sqlite3,"connect",side_effect=connect):
-                    self.assertEqual(self.append(b,a).status,"HOLD")
-                self.assertEqual(rw,[]);self.assertEqual(sha(db.read_bytes()),before)
+    def test_ing21_source_collision(self):
+        kind="source"
+        with self.subTest(kind=kind),self.prepared(b"x",collision=kind) as (f,path,args,wire,b,db,auditor):
+            w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
+            a,_,_=self.approve(b,w,wire);before=sha(db.read_bytes())
+            real=sqlite3.connect;rw=[]
+            def connect(p,*a,**kw):
+                if "memory.sqlite?mode=rw" in str(p):rw.append(True)
+                return real(p,*a,**kw)
+            with patch.object(sqlite3,"connect",side_effect=connect):
+                self.assertEqual(self.append(b,a).status,"HOLD")
+            self.assertEqual(rw,[]);self.assertEqual(sha(db.read_bytes()),before)
 
-    def test_ing22_exact_128_selected_256_total_and_overflow(self):
+    def test_ing21_global_pk_collision(self):
+        kind="global"
+        with self.subTest(kind=kind),self.prepared(b"x",collision=kind) as (f,path,args,wire,b,db,auditor):
+            w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
+            a,_,_=self.approve(b,w,wire);before=sha(db.read_bytes())
+            real=sqlite3.connect;rw=[]
+            def connect(p,*a,**kw):
+                if "memory.sqlite?mode=rw" in str(p):rw.append(True)
+                return real(p,*a,**kw)
+            with patch.object(sqlite3,"connect",side_effect=connect):
+                self.assertEqual(self.append(b,a).status,"HOLD")
+            self.assertEqual(rw,[]);self.assertEqual(sha(db.read_bytes()),before)
+
+    def test_ing22_exact_128_selected_256_total(self):
         with self.prepared(b"x",bulk=(127,127,64)) as (f,path,args,wire,b,db,auditor):
             w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
             a,rows,_=self.approve(b,w,wire)
@@ -551,27 +620,52 @@ class IngestionTests(prior.PacketTests):
             result=lane.readback_selected_source(b,permit.owner,permit,*args[2:5],QUERY,list(Q),5)
             self.assertIs(type(result),lane.ReadObservation)
             print("ACTUAL exact 128 selected 256 total rows independently read back")
-        for bulk in ((128,0,4096),(127,128,64)):
-            with self.subTest(bulk=bulk),self.prepared(b"x",bulk=bulk) as (f,path,args,wire,b,db,auditor):
-                w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
-                a,_,_=self.approve(b,w,wire);before=sha(db.read_bytes())
-                self.assertEqual(self.append(b,a).status,"HOLD")
-                self.assertEqual(sha(db.read_bytes()),before)
 
-    def test_ing23_actual_oversize_db_and_wrong_inode(self):
-        for kind in ("oversize","inode"):
-            with self.subTest(kind=kind),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
-                if kind=="oversize":
-                    with db.open("r+b") as out:out.seek(8*1024*1024);out.write(b"X")
-                else:
-                    other=db.with_name("replacement");other.write_bytes(db.read_bytes());os.replace(other,db)
-                real=sqlite3.connect;memory_open=[]
-                def connect(p,*a,**kw):
-                    if "memory.sqlite" in str(p):memory_open.append(True)
-                    return real(p,*a,**kw)
-                with patch.object(sqlite3,"connect",side_effect=connect):
-                    self.assertEqual(self.capture(b,args).status,"HOLD")
-                self.assertEqual(memory_open,[])
+    def test_ing22_selected_overflow(self):
+        bulk=(128,0,4096)
+        with self.subTest(bulk=bulk),self.prepared(b"x",bulk=bulk) as (f,path,args,wire,b,db,auditor):
+            w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
+            a,_,_=self.approve(b,w,wire);before=sha(db.read_bytes())
+            self.assertEqual(self.append(b,a).status,"HOLD")
+            self.assertEqual(sha(db.read_bytes()),before)
+
+    def test_ing22_global_overflow(self):
+        bulk=(127,128,64)
+        with self.subTest(bulk=bulk),self.prepared(b"x",bulk=bulk) as (f,path,args,wire,b,db,auditor):
+            w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
+            a,_,_=self.approve(b,w,wire);before=sha(db.read_bytes())
+            self.assertEqual(self.append(b,a).status,"HOLD")
+            self.assertEqual(sha(db.read_bytes()),before)
+
+    def test_ing23_oversize_db(self):
+        kind="oversize"
+        with self.subTest(kind=kind),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
+            if kind=="oversize":
+                with db.open("r+b") as out:out.seek(8*1024*1024);out.write(b"X")
+            else:
+                other=db.with_name("replacement");other.write_bytes(db.read_bytes());os.replace(other,db)
+            real=sqlite3.connect;memory_open=[]
+            def connect(p,*a,**kw):
+                if "memory.sqlite" in str(p):memory_open.append(True)
+                return real(p,*a,**kw)
+            with patch.object(sqlite3,"connect",side_effect=connect):
+                self.assertEqual(self.capture(b,args).status,"HOLD")
+            self.assertEqual(memory_open,[])
+
+    def test_ing23_wrong_inode(self):
+        kind="inode"
+        with self.subTest(kind=kind),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
+            if kind=="oversize":
+                with db.open("r+b") as out:out.seek(8*1024*1024);out.write(b"X")
+            else:
+                other=db.with_name("replacement");other.write_bytes(db.read_bytes());os.replace(other,db)
+            real=sqlite3.connect;memory_open=[]
+            def connect(p,*a,**kw):
+                if "memory.sqlite" in str(p):memory_open.append(True)
+                return real(p,*a,**kw)
+            with patch.object(sqlite3,"connect",side_effect=connect):
+                self.assertEqual(self.capture(b,args).status,"HOLD")
+            self.assertEqual(memory_open,[])
 
     def test_ing24_mixed_marker_sticky_before_owner(self):
         with self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
@@ -620,15 +714,35 @@ class IngestionTests(prior.PacketTests):
             self.assertEqual(self.append(b,a).status,"HOLD")
             self.assertEqual(auditor.read((*auditor.before,*rows)),tuple(sorted((*auditor.before,*rows))))
 
-    def test_ing27_wrong_independent_metadata_and_row_digest(self):
-        for field in ("after_metadata_sha256","row_plan_sha256","before_inventory_sha256"):
-            with self.subTest(field=field),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
-                w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
-                a,_,_=self.approve(b,w,wire)
-                bad=replace(a,**{field:"0"*64});a.issuer.approval=bad
-                before=sha(db.read_bytes())
-                self.assertEqual(self.append(b,bad).status,"HOLD")
-                self.assertEqual(sha(db.read_bytes()),before)
+    def test_ing27_after_metadata_sha256(self):
+        field="after_metadata_sha256"
+        with self.subTest(field=field),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
+            w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
+            a,_,_=self.approve(b,w,wire)
+            bad=replace(a,**{field:"0"*64});a.issuer.approval=bad
+            before=sha(db.read_bytes())
+            self.assertEqual(self.append(b,bad).status,"HOLD")
+            self.assertEqual(sha(db.read_bytes()),before)
+
+    def test_ing27_row_plan_sha256(self):
+        field="row_plan_sha256"
+        with self.subTest(field=field),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
+            w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
+            a,_,_=self.approve(b,w,wire)
+            bad=replace(a,**{field:"0"*64});a.issuer.approval=bad
+            before=sha(db.read_bytes())
+            self.assertEqual(self.append(b,bad).status,"HOLD")
+            self.assertEqual(sha(db.read_bytes()),before)
+
+    def test_ing27_before_inventory_sha256(self):
+        field="before_inventory_sha256"
+        with self.subTest(field=field),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
+            w=self.capture(b,args);self.assertIs(type(w),lane.SourceOriginWitness)
+            a,_,_=self.approve(b,w,wire)
+            bad=replace(a,**{field:"0"*64});a.issuer.approval=bad
+            before=sha(db.read_bytes())
+            self.assertEqual(self.append(b,bad).status,"HOLD")
+            self.assertEqual(sha(db.read_bytes()),before)
 
     def test_ing28_exact_8mib_existing_schema(self):
         with self.prepared(b"x",padded=True) as (f,path,args,wire,b,db,auditor):
@@ -666,15 +780,25 @@ class IngestionTests(prior.PacketTests):
             self.assertEqual(self.append(b,a).status,"HOLD")
             self.assertEqual(auditor.read(),auditor.before)
 
-    def test_ing30_expired_approval_and_sidecar_before_source(self):
-        for kind in ("expired","journal"):
-            with self.subTest(kind=kind),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
-                if kind=="expired":
-                    b.origin_owner.permit=replace(b.origin_owner.permit,expires_ns=time.monotonic_ns()-1)
-                else:
-                    db.with_name("memory.sqlite-journal").write_bytes(b"synthetic stale journal")
-                with patch.object(source,"prepare_source_packet",wraps=source.prepare_source_packet) as call:
-                    self.assertEqual(self.capture(b,args).status,"HOLD");call.assert_not_called()
+    def test_ing30_expired_approval(self):
+        kind="expired"
+        with self.subTest(kind=kind),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
+            if kind=="expired":
+                b.origin_owner.permit=replace(b.origin_owner.permit,expires_ns=time.monotonic_ns()-1)
+            else:
+                db.with_name("memory.sqlite-journal").write_bytes(b"synthetic stale journal")
+            with patch.object(source,"prepare_source_packet",wraps=source.prepare_source_packet) as call:
+                self.assertEqual(self.capture(b,args).status,"HOLD");call.assert_not_called()
+
+    def test_ing30_stale_journal(self):
+        kind="journal"
+        with self.subTest(kind=kind),self.prepared(b"x") as (f,path,args,wire,b,db,auditor):
+            if kind=="expired":
+                b.origin_owner.permit=replace(b.origin_owner.permit,expires_ns=time.monotonic_ns()-1)
+            else:
+                db.with_name("memory.sqlite-journal").write_bytes(b"synthetic stale journal")
+            with patch.object(source,"prepare_source_packet",wraps=source.prepare_source_packet) as call:
+                self.assertEqual(self.capture(b,args).status,"HOLD");call.assert_not_called()
 
     def test_ing31_actual_readback_close_loss(self):
         class Lost(sqlite3.Connection):

@@ -1,16 +1,17 @@
 from dataclasses import replace
-import importlib.util
 from pathlib import Path
 import sys
 import unittest
 
-# Isolated -I discovery: load only the two exact local modules.
+# Resolve exact checkout modules without replacing already-imported identities.
 ROOT = Path(__file__).resolve().parents[1]
-for name in ('factual_record_codec', 'factual_retrieval'):
-    spec = importlib.util.spec_from_file_location(name, ROOT / (name + '.py'))
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+import factual_record_codec
+import factual_retrieval
+for module in (factual_record_codec, factual_retrieval):
+    if Path(module.__file__).resolve() != ROOT / (module.__name__ + '.py'):
+        raise ImportError('Unexpected fixture module origin')
 from factual_record_codec import FactualRecord, encode
 from factual_retrieval import Candidate, retrieve
 

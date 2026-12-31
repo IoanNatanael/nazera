@@ -68,8 +68,10 @@ def retrieve(candidates, *, scope, now, enabled, stop, query, query_vector=None)
                 continue
             raw = encode(r)
             key = (r.source_message_id, r.revision)
-            _need(key not in seen)
-            seen.add(key)
+            # A scoped snapshot must contain exactly one current row per source,
+            # including tombstones. Never rank contradictory revisions.
+            _need(r.source_message_id not in seen)
+            seen.add(r.source_message_id)
             if (r.status != 'active' or r.provenance != 'USER_REPORTED' or r.timestamp > now
                     or (r.expiry is not None and r.expiry <= now)):
                 continue

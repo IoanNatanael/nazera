@@ -74,6 +74,25 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.run_query([],scope='global').status,'HOLD_INVALID')
         self.assertEqual(self.run_query([Candidate(self.record())]*2).status,'HOLD_INVALID')
 
+    def test_unreconciled_active_revisions(self):
+        a=self.record(1); b=replace(a, revision=2, value='Vreau mașină albastră cu jante aurii')
+        for pair in ((a,b),(b,a)):
+            with self.subTest(pair=pair):
+                result=self.run_query(map(Candidate,pair))
+                self.assertEqual((result.status,result.records),('HOLD_INVALID',()))
+
+    def test_unreconciled_tombstone(self):
+        a=self.record(1); b=replace(a,revision=2,status='deleted',value='')
+        for pair in ((a,b),(b,a)):
+            with self.subTest(pair=pair):
+                result=self.run_query(map(Candidate,pair))
+                self.assertEqual((result.status,result.records),('HOLD_INVALID',()))
+
+    def test_same_source_in_other_scope_not_collision(self):
+        a=self.record(1); b=replace(a,scope='project:'+'a'*32,revision=2)
+        self.assertEqual(self.run_query(map(Candidate,(a,b))).records,(a,))
+        self.assertEqual(self.run_query(map(Candidate,(a,b)),scope=b.scope).records,(b,))
+
     def test_importance_freshness(self):
         a=self.record(1); b=self.record(2,kind='pin',importance=10); c=self.record(3,timestamp=259300)
         self.assertEqual(self.run_query(map(Candidate,(a,b,c))).records,(c,b,a))

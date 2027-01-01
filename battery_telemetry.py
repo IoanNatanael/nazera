@@ -80,6 +80,14 @@ def analyze_csv_bytes(raw: bytes) -> Report | Invalid:
     Reported power is integrated directly, not silently replaced by V*I.
     No battery capacity, autonomy estimate, load/charger or health inference.
     """
+    return _analyze_csv_bytes(raw)
+
+
+def _analyze_csv_bytes(raw, samples=None, warning=None):
+    """One strict pass; optional private numeric samples for the report.
+
+    The consumer discards samples upon Invalid; no source strings retained.
+    """
     if type(raw) is not bytes:
         return Invalid("INPUT_TYPE")
     if not raw or len(raw)>MAX_BYTES:
@@ -134,6 +142,11 @@ def analyze_csv_bytes(raw: bytes) -> Report | Invalid:
                 low[k]=min(low[k],value);high[k]=max(high[k],value)
             ah_sum+=dt*(previous[2]+row[2])
             wh_sum+=dt*(previous[3]+row[3])
+        if warning is not None and not warning and status=="AVERTIZARE":
+            warning.append(_fraction(row[0]))
+        if samples is not None:
+            samples.append((_fraction(row[0]),_fraction(row[1]),_fraction(row[2]),
+                            Fraction(wh_sum,7200*_SCALE**2),_fraction(row[5]-first[5])))
         previous=row
     duration=previous[0]-first[0]
     intervals=len(lines)-2

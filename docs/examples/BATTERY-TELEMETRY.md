@@ -37,3 +37,29 @@ sau sănătatea bateriei nu sunt inferate. Următorul pas: după confirmarea
 metadatelor de măsură și alegerea unei căi private aprobate, analiza bytes
 reali numai local, cu raportul numeric și validarea independentă pe intervale
 selectate; fără date personale în Git.
+
+## Raport și grafic inert (NZ789)
+
+`battery_telemetry_report.build_analysis_report(raw)` reutilizează o singură
+parcurgere strictă a parserului NZ785. Pentru date invalide întoarce doar
+`Invalid`, fără hash sau artefacte. Pentru date valide oferă `AnalysisReport`:
+SHA-256 al octeților, aceleași valori tipizate exacte, raport Markdown în
+română (≤8 KiB UTF-8) și SVG autonom (≤128 KiB UTF-8). Nu persistă date.
+
+Cele trei panouri arată tensiune V, curent A și energie Wh: integrala cumulată
+a puterii raportate și diferența cumulată a contorului, ambele de la prima
+probă observată. Poziția X folosește timpul real al probelor (inclusiv start
+nenul, intervale neregulate); coordonatele sunt rotunjite la pixeli. Raportul
+numeric păstrează fracțiile exacte. Etichetele axelor marcate ~ sunt
+aproximative. La peste 512 probe se reprezintă cel mult 512 probe, alese
+determinist după indice, păstrând capetele și extremele globale V/A; aceasta
+nu reprezintă fiecare variație dintre probe.
+
+SVG conține numai elemente grafice statice și coordonate/valori validate;
+namespace-ul XML standard nu e o resursă externă. Fără scripturi, linkuri,
+HTML, evenimente, text brut sursă, rețea ori I/O. Nicio activare de produs.
+
+Dacă este prezentă eticheta fixă AVERTIZARE, raportul tipizat păstrează timpul
+primei observații; textul și cele trei panouri îl arată prin marcaj dedicat.
+Aceasta nu reprezintă un prag, o protecție sau o stare fizică demonstrată.
+Fracțiile nefinite zecimal au și aproximarea explicită la 6 zecimale.

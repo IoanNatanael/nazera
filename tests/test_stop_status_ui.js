@@ -2,7 +2,15 @@
 const assert=require('node:assert/strict')
 const vm=require('node:vm')
 const ui=require('node:fs').readFileSync('static/ui.js','utf8')
-const source=ui.match(/^async function api.*$/m)[0]+'\n'+ui.split('// STOP status observation')[1].split('// End STOP status observation')[0]
+function exactSlice(start,end){
+  const first=ui.indexOf(start),last=ui.indexOf(end,first+start.length)
+  assert(first>=0&&last>first,'Missing exact UI fixture seam: '+start)
+  return ui.slice(first,last)
+}
+// api is now multiline and uses the existing session helpers. Keep those
+// actual implementations with the actual STOP block, not a truncated line.
+const source=exactSlice('async function downloadFile','function err(')+'\n'+
+  exactSlice('// STOP status observation','// End STOP status observation')
 const pending={state:'STOP_REQUESTED',persistence:'PERSISTENCE_UNCONFIRMED'}
 const recorded={...pending,persistence:'PERSISTENCE_RECORDED'}
 const flush=()=>new Promise(resolve=>setImmediate(resolve))
@@ -12,6 +20,8 @@ async function scenario(mode){
   let signal
   const context=vm.createContext({
     AbortController,token:'synthetic',confirm:()=>true,err:e=>{throw e},
+    document:{documentElement:{dataset:{}}},
+    projectCreateStopReady:false,projectCreateInvalidate:()=>{},projectCreateControls:()=>{},
     $:id=>id==='emergency-stop'?button:label,
     setTimeout(fn,ms){timers.set(fn,ms);return fn},
     clearTimeout(fn){timers.delete(fn)},
@@ -30,6 +40,9 @@ async function scenario(mode){
     }
   })
   vm.runInContext(source,context)
+  // Initial status is now called by successful pairing rather than as an
+  // ambient startup side effect. Exercise the already-paired ordinary view.
+  await vm.runInContext('observeStop(false)',context)
   await flush()
   await button.onclick()
   assert.match(label.textContent,/neconfirmate/)

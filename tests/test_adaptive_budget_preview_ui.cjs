@@ -257,3 +257,65 @@ test('NZ463-07 actual D DOM removal and lock/pagehide: no stale 403, no unexpect
   assert.equal(f.run('token'),TOKEN);assert(f.calls.findLast(x=>x.path===path(mid)).options.signal.aborted);
   f.events.pagehide();assert.equal(f.run('token'),null);f.finish()
 });
+test('NZ700-01 same mission changed counters invalidate completed preview and pending response',async()=>{
+  const f=fixture({budgetMarker:true});await ready(f);
+  f.expect(path(mid),wire(200,val()));await click(f);assert.match(output(f),/3141/);
+  const updated={...mission(mid),updated:123,used:{steps:2,local:3,cloud:0,tool:0}};
+  f.expect('/api/autonomous/'+mid,reply(200,updated));await f.run('agentRender('+JSON.stringify(mid)+')');
+  assert.equal(output(f),'','stale preview survives changed same-mission checkpoint');
+  assert(f.visible('budget-preview'));assert.equal(f.get('budget-preview-check').disabled,false);
+  const pending=deferred();f.expect(path(mid),pending.promise);const request=click(f);
+  f.expect('/api/autonomous/'+mid,reply(200,{...updated,status:'interrupted',updated:124,
+    uncertain:[{provenance:'UNCONFIRMED'}]}));await f.run('agentRender('+JSON.stringify(mid)+')');
+  pending.resolve(wire(200,val()));await request;
+  assert.equal(output(f),'');assert(f.calls.findLast(x=>x.path===path(mid)).options.signal.aborted);
+  assert.equal(f.calls.filter(x=>x.path===path(mid)).length,2);f.finish()
+});
+test('NZ700-02 advisory values distinguish estimate, fixed reservation and timeout from history',async()=>{
+  const f=fixture({budgetMarker:true});await ready(f);f.expect(path(mid),wire(200,val()));await click(f);
+  assert.match(output(f),/Timeout per apel \(s\)240/);
+  assert.match(output(f),/Rezervă de autoritate32768/);
+  assert.match(output(f),/nu este durata unei lucrări/);
+  assert.match(output(f),/înaintea apelului/);
+  assert.match(output(f),/V1/);
+  assert.match(output(f),/V2.*istoric.*fixture-uri separate/);
+  f.finish()
+});
+test('NZ700-03 stale same-mission detail cannot restore old checkpoint; stale 403 does not lock',async()=>{
+  const f=fixture({budgetMarker:true});await ready(f);
+  const old=deferred();f.expect('/api/autonomous/'+mid,old.promise);
+  const oldRender=f.run('agentRender('+JSON.stringify(mid)+')');
+  const current={...mission(mid),updated:200,used:{steps:2,local:3,cloud:0,tool:0}};
+  f.expect('/api/autonomous/'+mid,reply(200,current));await f.run('agentRender('+JSON.stringify(mid)+')');
+  const pending=deferred();f.expect(path(mid),pending.promise);const request=click(f);
+  old.resolve(reply(200,{...mission(mid),updated:199}));await oldRender;
+  assert.equal(f.run('agentCurrent.updated'),200);
+  assert(!f.calls.findLast(x=>x.path===path(mid)).options.signal.aborted);
+  f.expect('/api/autonomous/'+mid,reply(200,{...current,updated:201}));await f.run('agentRender('+JSON.stringify(mid)+')');
+  pending.resolve(wire(403,{error:'Token invalid'}));await request;
+  assert.equal(f.run('token'),TOKEN);assert.equal(output(f),'');
+  assert(f.calls.findLast(x=>x.path===path(mid)).options.signal.aborted);f.finish()
+});
+test('NZ700-04 positive advisory with impossible full reservation or exhausted cap is neutral HOLD',async()=>{
+  const f=fixture({budgetMarker:true});await ready(f);
+  for(const delta of [{grant_tokens:32767},{project_tokens:32767},{grant_calls:0},{project_calls:0},
+                      {grant_actions:0},{project_actions:0},{mission_steps:0},{project_steps:0},
+                      {mission_local:0,mission_cloud:0},{mission_local:0,mission_cloud:1,project_cloud:1},{deadline_seconds:239}]){
+    f.expect(path(mid),wire(200,val('ADVISORY_CONTINUE','ADVISORY',
+      {...val().preview,hard_remaining:{...hard,...delta}})));await click(f);
+    assert.match(flag(f),/HOLD/);assert.equal(output(f),'');
+  }
+  f.finish()
+});
+test('NZ700-06 identical checkpoint re-render retains preview; oversized metadata is refused without paths',async()=>{
+  const f=fixture({budgetMarker:true});await ready(f);
+  const same={...mission(mid),updated:300,events:[{seq:1,created:300,kind:'started'}]};
+  f.expect('/api/autonomous/'+mid,reply(200,same));await f.run('agentRender('+JSON.stringify(mid)+')');
+  f.expect(path(mid),wire(200,val()));await click(f);assert.match(output(f),/3141/);
+  f.expect('/api/autonomous/'+mid,reply(200,JSON.parse(JSON.stringify(same))));await f.run('agentRender('+JSON.stringify(mid)+')');
+  assert.match(output(f),/3141/);assert.equal(f.calls.filter(x=>x.path===path(mid)).length,1);
+  assert.doesNotMatch(f.run("budgetCheckpoint({...agentCurrent,evidence:[{id:'sample',files:[{path:'PRIVATE_ARTIFACT_PATH',sha256:'abc'}]}]})"),/PRIVATE_ARTIFACT_PATH/);
+  f.run("agentCurrent.events=Array.from({length:501},()=>({seq:1,created:1,kind:'started'}));budgetControls()");
+  assert(!f.visible('budget-preview'));assert.equal(output(f),'');await click(f);
+  assert.equal(f.calls.filter(x=>x.path===path(mid)).length,1);f.finish()
+});

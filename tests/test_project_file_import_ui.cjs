@@ -20,7 +20,8 @@ function capture(folder){
   assert(!page.includes('<script src="/ui.js">')&&!page.includes(TOKEN));
   return out;
 }
-const alpha=capture(process.argv[2]),beta=capture(process.argv[3]),partial=capture(process.argv[4]);
+const captures=require('./project_file_ui_capture.cjs').captureFolders('import');
+const alpha=capture(captures[0]),beta=capture(captures[1]),partial=capture(captures[2]);
 function deferred(){let resolve,reject;const promise=new Promise((r,j)=>{resolve=r;reject=j});return {promise,resolve,reject}}
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 function reply(input,overrides={}){

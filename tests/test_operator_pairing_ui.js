@@ -2,16 +2,26 @@
 'use strict';
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const src=fs.readFileSync('static/ui.js','utf8');
+// The historical tail-to-EOF slice now crosses private fixture controllers.
+// Bound the actual ordinary transport and pairing lifecycle by their current
+// source seams; do not execute unrelated presentation modules in this VM.
+function exactSlice(start,end){
+  const first=src.indexOf(start),last=src.indexOf(end,first+start.length);
+  if(first<0||last<=first)throw Error('Missing exact UI fixture seam: '+start);
+  return src.slice(first,last)
+}
 const parts=[
-  src.slice(src.indexOf('async function downloadFile'),src.indexOf('function err(')),
-  src.slice(src.indexOf('// Pairing is the sole unauthenticated UI request'))
+  exactSlice('async function downloadFile','function err('),
+  exactSlice('// Pairing is the sole unauthenticated UI request','// NZ503 private candidate surface')
 ];
 const nodes=new Map();
 const node=id=>{if(!nodes.has(id))nodes.set(id,{value:'',hidden:false,inert:true,disabled:false});return nodes.get(id)};
 const workspace=[node('aside'),node('main')], events={},calls=[],replies=[];
 let init=0,stops=0,cancels=0;
 const ctx={
-  $:node,document:{querySelectorAll:()=>workspace},
+  $:node,document:{documentElement:{dataset:{}},querySelectorAll:()=>workspace},
+  // Ordinary paired view: selected fixtures have their own whole-HTML tests.
+  selectedOfflineRestricted:()=>false,projectHandoffPresented:false,projectCreateLockWarning:false,
   window:{addEventListener:(k,fn)=>events[k]=fn},
   fetch:async(path,options)=>{calls.push({path,options});const r=replies.shift();if(!r)throw Error('unexpected mock request');if(r instanceof Error)throw r;return r},
   refreshProviders:async()=>{init++},refreshMissions:async()=>{init++},

@@ -5,7 +5,45 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const {test}=require('node:test');
 const {webcrypto,createHash}=require('node:crypto');
 const source=fs.readFileSync('static/project_file_import_ui.js','utf8');
-const input=JSON.parse(fs.readFileSync(0,'utf8'));
+// The historical synchronous fd 0 read waits forever if the producer
+// never closes its pipe. Keep the actual anonymous capture contract, but
+// bound both bytes and time and never echo a malformed bearer-bearing input.
+const CAPTURE_BYTES=2*1024*1024,CAPTURE_MS=5000;
+function readCapture(){
+  return new Promise((resolve,reject)=>{
+    const stream=process.stdin,chunks=[];let size=0,finished=false;
+    const release=()=>{
+      clearTimeout(timer);
+      stream.removeListener('data',onData);
+      stream.removeListener('end',onEnd);
+      stream.removeListener('error',onError);
+      stream.pause()
+    };
+    const fail=()=>{
+      if(finished)return;finished=true;release();chunks.length=0;
+      stream.destroy();reject(Error('HOLD_CAPTURE_INPUT'))
+    };
+    const onData=chunk=>{
+      if(!Buffer.isBuffer(chunk)||size+chunk.length>CAPTURE_BYTES)return fail();
+      size+=chunk.length;chunks.push(chunk)
+    };
+    const onError=()=>fail();
+    const onEnd=()=>{
+      if(finished)return;finished=true;release();
+      try{
+        if(!size)throw Error('empty');
+        const raw=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));
+        chunks.length=0;
+        resolve(JSON.parse(raw))
+      }catch{reject(Error('HOLD_CAPTURE_INPUT'))}
+    };
+    const timer=setTimeout(fail,CAPTURE_MS);
+    if(stream.isTTY)return fail();
+    stream.on('data',onData);stream.once('end',onEnd);stream.once('error',onError);stream.resume()
+  })
+}
+readCapture().then(register).catch(()=>{console.error('HOLD_CAPTURE_INPUT');process.exitCode=1});
+function register(input){
 const decode=k=>Buffer.from(input[k],'base64');
 function wire(key){
   const raw=decode(key),sep=raw.indexOf('\r\n\r\n');
@@ -166,3 +204,5 @@ test('pagehide aborts pending explicit pair and no new request',async()=>{
   assert.match(f.get('pairing-status').textContent,/HOLD/);
   assert.equal(f.calls.length,1);
 });
+
+}

@@ -119,7 +119,33 @@ def current_binding(binding, read, pinned):
         cp._final(*args[:4],store,profile,binding.boundary)
         _need(_store(binding,read) is store)
         cp._current(*args[:3])
-        return _same(binding,pinned) and not binding.stop_latch.is_set()
+        # These final independent owner/provider observations occur AFTER
+        # cp._final's protected read and byte pins. They may change the
+        # cooperating fixture before the HTTP post-export fence releases
+        # the summary. Recheck the same actual selected stores after them;
+        # never search again, reissue an approval, or read a draft/history.
+        actual,current_profile,_ = pm._check_owner(binding.owner,binding.permit,store)
+        _need(binding.provider.memory_owner() is binding.owner)
+        observed_approval=binding.provider.approved_context()
+        cp._approval_shape(observed_approval)
+        observed_permit=binding.owner.approved_permit()
+        _need(observed_approval==binding.approval
+              and type(observed_permit) is pm.ProjectMemoryPermit and observed_permit==binding.permit
+              and actual is store and current_profile==profile
+              and binding.owner.export_boundary() is binding.boundary
+              and pm._boundary_bound(binding.boundary)
+              and store._lease is binding.lease and binding.lease.integrity is read.pin)
+        pm._project_check(store,binding.permit)
+        path=pm._memory_path(profile,binding.permit.identity)
+        _need(pm._file_pin(path,binding.permit.identity)==binding.permit.memory_file_sha256
+              and pm._hash(pm.host._anchor_bytes(store._lease.db))==binding.permit.project_anchor_sha256
+              and pm._boundary_bound(binding.boundary)
+              and not read.pin.metadata_stop_observed()
+              and not pm.stop_signal.requested(profile/"workspace"))
+        return (_same(binding,pinned) and authority.RESTRICTED_SESSION is True
+                and authority.restricted_policy.OFFLINE_DEMO is False
+                and binding.stop_latch is authority._STOP and read.pin._stop_latch is binding.stop_latch
+                and not binding.stop_latch.is_set() and not read.pin._failed)
     except Exception:
         return False
 

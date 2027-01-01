@@ -269,6 +269,19 @@ def _checked_file(owner,approval,project_id,conversation_id,revision,relative_di
                         owner_fence()
                         tree._checked_selection(d,store)
                         owner_fence()
+                        if _http_scope is not None:
+                            # HTTP release must not rely on the selected
+                            # root/approval readback BEFORE the last owner
+                            # callbacks. Confirm the same scope again, then
+                            # check the original open leaf/link, never read
+                            # file bytes a second time.
+                            _need(owner.export_boundary() is boundary
+                                  and directory_owner.export_boundary() is boundary
+                                  and pm._boundary_bound(boundary)
+                                  and owner.approved_file() is a
+                                  and directory_owner.approved_tree() is d)
+                            tree._checked_selection(d,store)
+                            _need(pm._boundary_bound(boundary))
                         _ordinary(a,_http_scope)
                         leaf_fence(aliases=True)
                         return True

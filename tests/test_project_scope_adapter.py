@@ -99,7 +99,12 @@ class OwnedFixture(FixtureOwner):
         if reopen:self.db_id=file_identity(self.db)
 
     def seed(self):
-        c=sqlite3.connect(self.db,timeout=2)
+        # The independent fixture expects a private database. SQLite creates
+        # new files using the ambient umask, so provision the fixture-owned
+        # path exclusively at mode 0600 before opening the existing file.
+        fd=os.open(self.db,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        os.close(fd)
+        c=sqlite3.connect(self.db.as_uri()+"?mode=rw",uri=True,timeout=2)
         try:
             c.execute("PRAGMA foreign_keys=ON")
             for sql in LEGACY_DDL:c.execute(sql)
@@ -158,8 +163,14 @@ class OwnedFixture(FixtureOwner):
             if os.path.lexists(marker):raise RuntimeError("anchored store not admitted")
             for suffix in ("-wal","-shm"):
                 if os.path.lexists(str(self.db)+suffix):raise RuntimeError("unqualified journal")
+            # A positive observation on the current thread's own connection
+            # suffices for the existing any-active-transaction journal check.
+            # Never wait on a competing connection's SQLite mutex while the
+            # current transaction needs to commit to release its writer lock.
             if (os.path.lexists(str(self.db)+"-journal") and
-                    not any(c.in_transaction for c in self.conns.values())):
+                    not connection.in_transaction and
+                    not any(c.in_transaction for c in self.conns.values()
+                            if c is not connection)):
                 raise RuntimeError("unresolved journal")
             if connection.execute("PRAGMA database_list").fetchone()[2]!=str(self.db):
                 raise RuntimeError("connection rebound")
@@ -548,6 +559,40 @@ class Tests(unittest.TestCase):
         self._race([lambda s:s.create_project("P","a"),lambda s:s.create_project("Q","a")],["OK","CONFLICT"])
         self.assertEqual(len(self.s.list_projects()),1)
         self.assertEqual(legacy_snapshot(self.c),legacy)
+
+    def test_fixture_journal_requires_actual_active_transaction(self):
+        self.s.initialize()
+        conn,s=self.reopen();s.initialize()
+        expected=self.owner.observe(conn)
+        journal=Path(str(self.owner.db)+"-journal")
+        before=self.owner.db.read_bytes()
+        # A real rollback journal from an actual registered transaction is
+        # allowed, including when observed on a different idle connection
+        # in this thread. Current-connection short circuit does not drop
+        # the previous independent any-active-transaction requirement.
+        self.c.execute("BEGIN IMMEDIATE")
+        try:
+            self.c.execute("UPDATE missions SET payload=?",("synthetic pending",))
+            self.assertTrue(journal.is_file())
+            self.assertTrue(self.c.in_transaction)
+            self.assertFalse(conn.in_transaction)
+            self.assertEqual(self.owner.observe(self.c),self.expected)
+            self.assertEqual(self.owner.observe(conn),expected)
+        finally:self.c.rollback()
+        self.assertFalse(journal.exists())
+        self.assertEqual(self.owner.db.read_bytes(),before)
+        # No active transaction: never authorize an unresolved sidecar.
+        fd=os.open(journal,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        try:
+            os.close(fd)
+            self.assertFalse(self.c.in_transaction)
+            self.assertFalse(conn.in_transaction)
+            with self.assertRaisesRegex(RuntimeError,"^unresolved journal$"):
+                self.owner.observe(conn)
+            self.deny("HOLD_DENIED",s.list_projects)
+        finally:journal.unlink()
+        self.assertEqual(self.owner.db.read_bytes(),before)
+        self.assertEqual(s.list_projects(),())
 
     def test_competing_existing_writer_refuses_busy_no_retry_or_change(self):
         a,b,c,d=self.seed_scope()

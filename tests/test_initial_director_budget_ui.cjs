@@ -177,12 +177,12 @@ test('NZ475-02 exact one explicit GET and literal aggregate, dynamic bounded est
   const a=click(f),b=click(f);assert.equal(f.calls.filter(x=>x.path===path(mid)).length,1);
   wait.resolve(wire(200,val()));await Promise.all([a,b]);
   assert.match(flag(f),/ADVISORY_CONTINUE.*fără autorizare/);
-  for(const v of [/Apeluri estimate1/,/Tokeni estimați3208/,/Secunde estimate240/,/Țintă soft rămasă2/,/393216/,/3276800/])assert.match(output(f),v);
+  for(const v of [/Apeluri estimate1/,/Tokeni estimați3208/,/Timeout per apel \(s\)240/,/Țintă soft rămasă2/,/393216/,/3276800/])assert.match(output(f),v);
   const details=f.get('budget-preview-values').children.find(x=>x.tag==='details');assert.equal(details.children[1].children.length,15);
   f.expect('/api/autonomous/'+mid,reply(200,mission(mid)));await f.run('agentRender('+JSON.stringify(mid)+')');
   assert.equal(f.calls.filter(x=>x.path===path(mid)).length,1);
   f.expect(path(mid),wire(200,val('ADVISORY_CONTINUE','ADVISORY',{...val().preview,estimated_tokens:1234,estimated_seconds:200})));await click(f);
-  assert.match(output(f),/Tokeni estimați1234/);assert.match(output(f),/Secunde estimate200/);
+  assert.match(output(f),/Tokeni estimați1234/);assert.match(output(f),/Timeout per apel \(s\)200/);
   assert(!f.calls.some(x=>x.method==='POST'));f.finish()
 });
 test('NZ475-03 initial and continuation cross-shape, bounded parser and malformed output never render values',async()=>{
@@ -262,4 +262,14 @@ test('NZ475-07 STOP, timeout, project, lock, pagehide and actual D DOM removal n
     if(action==='showOfflineDemo()')assert.equal(card(f),null);
     assert.equal(f.calls.filter(x=>x.path===path(mid)).length,2);f.finish()
   }
+});
+test('NZ700-05 initial advisory cannot display impossible full model reservation',async()=>{
+  const f=fixture();await ready(f);
+  for(const delta of [{grant_tokens:32767},{project_tokens:32767},{mission_local:0},
+                      {project_local:0},{grant_calls:0},{project_calls:0}]){
+    f.expect(path(mid),wire(200,val('ADVISORY_CONTINUE','ADVISORY',
+      {...val().preview,hard_remaining:{...hard,...delta}})));await click(f);
+    assert.match(flag(f),/HOLD/);assert.equal(output(f),'');
+  }
+  f.finish()
 });

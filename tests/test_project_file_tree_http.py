@@ -101,7 +101,7 @@ class FileTreeHTTPTests(prior.FileTreeTests):
                 # First target scan occurred, second has not. Parent name-only
                 # checks may also be present before entering target.
                 self.assertEqual(sum(x[0]==fd for x in scans[initial:]),1)
-                self.assertEqual(read.call_count,3*len(seen)+2)
+                self.assertEqual(read.call_count,4*len(seen)+2)
                 seen.append((fd,ino))
                 self.assertNotIn(TOKEN.encode(),raw)
                 return actual_export(raw,extra)
@@ -134,11 +134,11 @@ class FileTreeHTTPTests(prior.FileTreeTests):
                     self.assertIn(b"Cache-Control: no-store",headers);self.assertNotIn(b"Content-Disposition:",headers)
                     fd,ino=seen[-1]
                     with self.assertRaises(OSError):os.fstat(fd)
-                self.assertEqual(read.call_count,9);writer.assert_not_called();draft.assert_not_called();messages.assert_not_called()
+                self.assertEqual(read.call_count,12);writer.assert_not_called();draft.assert_not_called();messages.assert_not_called()
             self.assertEqual(len(seen),3);self.assertEqual(len(pins),3)
             self.assertNotIn(str(f.b),[p for _,p in scans])
             self.assertEqual(f.state(),before)
-            print("ACTUAL HTTP 200 root4/sub1/empty0, 3 exports with original fd open, 9 checked exits, parity True")
+            print("ACTUAL HTTP 200 root4/sub1/empty0, 3 exports with original fd open, 12 checked exits, parity True")
 
     def test_h02_peer_scope_before_owner_and_fresh_peer(self):
         with self.bound() as (f,b,approved):
@@ -231,16 +231,17 @@ class FileTreeHTTPTests(prior.FileTreeTests):
             with patch.object(export_guard,"permitted",return_value=False) as export,patch.object(
                     tree,"_checked_selection",wraps=tree._checked_selection) as read:
                 self.assertEqual(self.get(),(403,HOLD));export.assert_called_once();self.assertEqual(read.call_count,2)
-        with self.bound() as (f,b,approved):
-            before=f.state();real=f.store._transaction;calls=[]
-            @contextmanager
-            def lost(*a,**kw):
-                with real(*a,**kw) as result:yield result
-                calls.append(1)
-                if len(calls)==3:raise RuntimeError("checked exit loss")
-            with patch.object(f.store,"_transaction",side_effect=lost):
-                self.assertEqual(self.get(),(503,HOLD));self.assertEqual(len(calls),3)
-            self.assertEqual(f.state(),before)
+        for fail in (3,4):
+            with self.subTest(fail=fail),self.bound() as (f,b,approved):
+                before=f.state();real=f.store._transaction;calls=[]
+                @contextmanager
+                def lost(*a,**kw):
+                    with real(*a,**kw) as result:yield result
+                    calls.append(1)
+                    if len(calls)==fail:raise RuntimeError("checked exit loss")
+                with patch.object(f.store,"_transaction",side_effect=lost):
+                    self.assertEqual(self.get(),(503,HOLD));self.assertEqual(len(calls),fail)
+                self.assertEqual(f.state(),before)
 
     def test_h09_forged_entry_candidate_cannot_release(self):
         for fault in ("valid-looking","bad-bool","duplicate"):

@@ -97,11 +97,11 @@ class TextPresentationTests(TextHTTPTests):
                         ensure_ascii=False,separators=(",",":")).encode()
                     self.assertEqual(body,independent);self.assertEqual(opens,[path])
                     self.assertEqual(sum(n for _,n in reads),len(expected));self.assertEqual(reads[-1][1],0)
-                    self.assertEqual(selection.call_count,3)
+                    self.assertEqual(selection.call_count,4)
                     self.assertEqual(self.get(self.text_url(*a[2:])),(503,HOLD));self.assertEqual(opens,[path])
                 (out/("text-sub.json" if relative else "text-root.json")).write_bytes(body)
                 print("ACTUAL text GET200",ap.name,len(expected),hashlib.sha256(expected).hexdigest(),
-                      len(body),hashlib.sha256(body).hexdigest(),"one acquire EOF, 3 exits")
+                      len(body),hashlib.sha256(body).hexdigest(),"one acquire EOF, 4 exits")
             self.assertEqual(self.get(self.text_url(q,d,0 if peer else 1,"","notes.txt"))[0],404)
             self.assertEqual(f.state(),before)
             print("ACTUAL HTML",len(page),hashlib.sha256(page).hexdigest(),"fixture parity True")

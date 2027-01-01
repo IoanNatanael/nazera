@@ -348,8 +348,16 @@ def _checked_tree(owner,approval,project_id,conversation_id,revision,relative_di
                 _need(_entries(fd)==first)
                 _need(current() is store)
                 if _server_current is not None:
-                    _need(owner.export_boundary() is boundary and pm._boundary_bound(boundary))
+                    _need(owner.export_boundary() is boundary and pm._boundary_bound(boundary)
+                          and owner.approved_tree() is a)
                     external()
+                    # HTTP post-export: late cooperating owner/boundary
+                    # callbacks follow the earlier selected read. Recheck
+                    # the original selected root, revision and protected
+                    # pair after those callbacks; retain the descriptor
+                    # chain and do not enumerate another listing.
+                    _checked_selection(a,store)
+                    _need(pm._boundary_bound(boundary))
                 # Final exact entry/link check after the last owner callback;
                 # no reopening the target or rendering a second listing.
                 for row,identity in first:

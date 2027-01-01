@@ -6,7 +6,8 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const {test}=require('node:test');
 const src=fs.readFileSync('static/ui.js','utf8');
-const alpha=readCapture(process.argv[2]),beta=readCapture(process.argv[3]),limit=readCapture(process.argv[4]);
+const captures=require('./project_file_ui_capture.cjs').captureFolders('text');
+const alpha=readCapture(captures[0]),beta=readCapture(captures[1]),limit=readCapture(captures[2]);
 function readCapture(folder){const out={};for(const n of ['page.html','projects.json','project.json','conversations.json','history.json','peer-project.json','peer-conversations.json','peer-history.json','root.json','sub.json','empty.json','text-root.json','text-sub.json']){if(fs.existsSync(folder+'/'+n))out[n]=fs.readFileSync(folder+'/'+n,'utf8')}return out}
 const TOKEN='T'.repeat(43),CODE='B'.repeat(22),A='a'.repeat(32),B='b'.repeat(32),C='c'.repeat(32),D='d'.repeat(32);
 const BASE='/api/projects',STATUS='/api/security/status',STOP='/api/security/emergency-stop',PAIR='/api/security/pair';

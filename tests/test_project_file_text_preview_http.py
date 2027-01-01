@@ -64,7 +64,7 @@ class TextHTTPTests(FileTreeHTTPTests,prior.TextPreviewTests):
                 expected={"name":name,"size":len(raw),"text":raw.decode(),"status":"SYNTHETIC_FILE_TEXT_ONLY","operational_authority":False}
                 self.assertEqual(body,json.dumps(expected,ensure_ascii=False,separators=(",",":")).encode())
                 self.assertEqual(opens,[path]);self.assertEqual(sum(n for _,n in reads),len(raw))
-                self.assertEqual(reads[-1][1],0);self.assertEqual(selection.call_count,3)
+                self.assertEqual(reads[-1][1],0);self.assertEqual(selection.call_count,4)
                 self.assertEqual(len(fds),1);self.assertEqual(len(guards),1);self.assertGreaterEqual(len(parents),5)
                 for fd,_ in fds+parents:
                     with self.assertRaises(OSError):os.fstat(fd)
@@ -73,7 +73,7 @@ class TextHTTPTests(FileTreeHTTPTests,prior.TextPreviewTests):
                 self.assertEqual(self.get(),(503,HOLD));self.assertEqual((opens,reads),([],[]))
             self.assertEqual(f.state(),before)
             print("ACTUAL GET200",relative or "root",name,len(raw),hashlib.sha256(raw).hexdigest(),
-                  "wire",len(body),hashlib.sha256(body).hexdigest(),"one leaf; EOF; 3 exits; parity")
+                  "wire",len(body),hashlib.sha256(body).hexdigest(),"one leaf; EOF; 4 exits; parity")
 
     def test_x01_alpha_root(self):self.actual_positive("","notes.txt",ROOT)
     def test_x02_alpha_sub(self):self.actual_positive("sub","child.md",SUB)
@@ -152,16 +152,17 @@ class TextHTTPTests(FileTreeHTTPTests,prior.TextPreviewTests):
             with patch.object(export_guard,"permitted",return_value=False):
                 self.assertEqual(self.get(),(403,HOLD))
             self.assertEqual(f.state(),before);self.assertEqual(self.get(),(503,HOLD))
-        with self.file_bound() as (f,b,args,path,tb):
-            before=f.state();real=f.store._transaction;calls=[]
-            @contextmanager
-            def lost(*a,**kw):
-                with real(*a,**kw) as result:yield result
-                calls.append(1)
-                if len(calls)==3:raise RuntimeError("checked exit loss")
-            with patch.object(f.store,"_transaction",side_effect=lost):
-                self.assertEqual(self.get(),(503,HOLD));self.assertEqual(len(calls),3)
-            self.assertEqual(f.state(),before)
+        for fail in (3,4):
+            with self.subTest(fail=fail),self.file_bound() as (f,b,args,path,tb):
+                before=f.state();real=f.store._transaction;calls=[]
+                @contextmanager
+                def lost(*a,**kw):
+                    with real(*a,**kw) as result:yield result
+                    calls.append(1)
+                    if len(calls)==fail:raise RuntimeError("checked exit loss")
+                with patch.object(f.store,"_transaction",side_effect=lost):
+                    self.assertEqual(self.get(),(503,HOLD));self.assertEqual(len(calls),fail)
+                self.assertEqual(f.state(),before)
 
     def test_x10_forged_candidate_and_once_only_release(self):
         with self.file_bound() as (f,b,args,path,tb):

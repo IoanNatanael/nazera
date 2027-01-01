@@ -18,8 +18,10 @@ Object.assign(ctx, {
   render: id => renders.push(id), agentRender: id => renders.push(id)
 });
 const run = code => vm.runInContext(code, ctx);
-const intervals = src.match(/setInterval\(async\(\)=>\{if\(!token\|\|(?:agentPolling|polling).*?\},1800\);/g);
-assert.equal(intervals.length, 2);
+// Current actual pollers include the private-fixture guard before the
+// existing token gate. Keep both gates in the code under test.
+const intervals = src.match(/if\(!selectedOfflineRestricted\(\)\)setInterval\(async\(\)=>\{if\(offlineDemoActive\(\)\|\|selectedOfflineRestricted\(\)\)return;if\(!token\|\|(?:agentPolling|polling).*?\},1800\);/g);
+assert.equal(intervals?.length, 2);
 run(intervals.join('\n'));
 
 async function int02() {

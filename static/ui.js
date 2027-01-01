@@ -387,6 +387,46 @@ function budgetMarkerCurrent(){
   return same&&!budgetMarkerInvalid;
 }
 let budgetGeneration=0,budgetFlight=null,budgetStopBlocked=false;
+let budgetShownCheckpoint=null,budgetMissionRender=0;
+// The mission ID alone does not identify a checkpoint. Actual detail exposes
+// updated time, counters, lifecycle events and evidence metadata. These are
+// presentation invalidation hints only, never a new authority or digest sent
+// to the backend. Do not retain objective, prompt or artifact text here.
+function budgetCheckpoint(m){
+  if(!m)return null;
+  try{
+    const scalar=v=>{
+      if(v===undefined||v===null)return null;
+      if(typeof v==='boolean'||Number.isFinite(v)||typeof v==='string'&&v.length<=200)return v;
+      throw Error('HOLD')
+    };
+    // Existing autonomous detail exposes at most 500 lifecycle events;
+    // original budget evaluator bounds routes at 40 and receipts at 256.
+    // Missing optional metadata is distinct from oversized/malformed data.
+    const list=(v,cap,fn)=>{
+      if(v===undefined||v===null)return null;
+      if(!Array.isArray(v)||v.length>cap)throw Error('HOLD');
+      return v.map(fn)
+    };
+    const counts=v=>['steps','local','cloud','tool','seconds'].map(k=>scalar(v?.[k]));
+    // No file paths, raw evidence text, goal or private artifact content.
+    const record=v=>[scalar(v?.id),scalar(v?.role),scalar(v?.status),scalar(v?.verdict),
+      scalar(v?.provenance),scalar(v?.sha256)];
+    return JSON.stringify([scalar(m.id),scalar(m.updated),scalar(m.status),scalar(m.deadline),
+      scalar(m.pause_requested),scalar(m.inflight?.phase),scalar(m.inflight?.action?.kind),
+      scalar(m.invalid),scalar(m.security_granted),scalar(m.director),scalar(m.local_model),
+      list(m.routes,40,scalar),scalar(m.cloud_confirmed),scalar(m.public_network),scalar(m.lab),
+      scalar(m.require_review),list(m.engineering_models,40,scalar),counts(m.used),counts(m.limits),
+      list(m.events,500,e=>[scalar(e?.seq),scalar(e?.created),scalar(e?.kind)]),
+      list(m.evidence,256,record),list(m.reviews,256,record),list(m.diagnostics,256,record),
+      list(m.uncertain,256,record),list(m.provenance_unconfirmed,256,record)]);
+  }catch(_){return null}
+}
+function budgetInvalidateChanged(){
+  const checkpoint=budgetCheckpoint(agentCurrent);
+  if((budgetFlight&&budgetFlight.checkpoint!==checkpoint)||
+      (budgetShownCheckpoint!==null&&budgetShownCheckpoint!==checkpoint))budgetClear();
+}
 const budgetCaps=Object.freeze({
   mission_steps:40,mission_local:40,mission_cloud:30,mission_tool:24,
   grant_actions:80,grant_calls:70,grant_tokens:2000000,
@@ -409,12 +449,13 @@ function budgetEligible(){
     $('legacy-workspace')&&!$('legacy-workspace').hidden&&!$('legacy-workspace').inert&&
     $('autonomous')&&!$('autonomous').hidden&&$('agent-detail')&&!$('agent-detail').hidden&&
     typeof agentSelected==='string'&&/^[0-9a-f]{32}$/.test(agentSelected)&&agentCurrent?.id===agentSelected&&
+    budgetCheckpoint(agentCurrent)!==null&&
     (budgetKind!=='initial'||agentCurrent.status==='running'&&
       ['steps','local','cloud','tool'].every(k=>agentCurrent.used?.[k]===0))&&
     !!$('budget-preview')&&!!$('budget-preview-title')&&!!$('budget-preview-check')&&!!$('budget-preview-status')&&!!$('budget-preview-values');
 }
 function budgetClear(){
-  budgetGeneration++;
+  budgetGeneration++;budgetShownCheckpoint=null;
   const op=budgetFlight;budgetFlight=null;
   if(op){clearTimeout(op.timer);op.controller.abort()}
   const card=$('budget-preview'),button=$('budget-preview-check'),status=$('budget-preview-status');
@@ -424,12 +465,13 @@ function budgetClear(){
 }
 function budgetControls(){
   if(!budgetEligible()){budgetClear();return}
+  budgetInvalidateChanged();
   if(budgetKind==='initial')$('budget-preview-title').textContent='Estimare inițială · înaintea primei decizii NAZENT · fixture sintetic, fără cotă reală sau autorizare';
   $('budget-preview').hidden=false;$('budget-preview-check').disabled=!!budgetFlight;
 }
 function budgetCurrent(op){
   return budgetFlight===op&&op.generation===budgetGeneration&&op.session===token&&op.mid===agentSelected&&
-    budgetEligible()&&op.kind===budgetKind&&$('budget-preview')===op.card&&$('budget-preview-title')===op.title&&$('budget-preview-status')===op.status&&
+    budgetEligible()&&op.kind===budgetKind&&op.checkpoint===budgetCheckpoint(agentCurrent)&&$('budget-preview')===op.card&&$('budget-preview-title')===op.title&&$('budget-preview-status')===op.status&&
     $('budget-preview-values')===op.values&&$('budget-preview-check')===op.button&&!op.controller.signal.aborted;
 }
 // A tiny bounded JSON grammar: strings are decoded before duplicate-key
@@ -480,6 +522,21 @@ function budgetExact(obj,keys){
     keys.every(k=>Object.prototype.hasOwnProperty.call(obj,k));
 }
 function budgetCount(v,max,min=0){return Number.isSafeInteger(v)&&v>=min&&v<=max}
+// Both C budget adapters use adaptive_resource_budget.evaluate. Its
+// _route_cost binds the request to MAX_TOKEN_RESERVATION=32768, checks
+// full grant/project tokens and one Director step/action before advice. Reject an
+// inconsistent positive presentation instead of displaying impossible advice.
+function budgetAdvisoryHard(v,kind){
+  const h=v.hard_remaining;
+  const local=h.mission_local>=1&&h.project_local>=1;
+  const cloud=h.mission_cloud>=1&&h.project_cloud>=1;
+  const director=agentCurrent?.director;
+  const route=kind==='initial'||director==='local'?local:
+    typeof director==='string'&&director.includes(':')?cloud:false;
+  return h.mission_steps>=1&&h.project_steps>=1&&h.grant_actions>=1&&h.project_actions>=1&&
+    h.grant_calls>=1&&h.project_calls>=1&&h.grant_tokens>=32768&&h.project_tokens>=32768&&
+    h.deadline_seconds>=v.estimated_seconds&&route;
+}
 function budgetValidate(http,j,kind){
   if(kind==='initial'){
     if(!budgetExact(j,['scope','operational_authority','status','reason','preview'])||
@@ -492,7 +549,7 @@ function budgetValidate(http,j,kind){
       budgetCount(v.estimated_seconds,240,1)&&budgetCount(v.soft_remaining,2,2)&&
       budgetExact(v.hard_remaining,Object.keys(budgetCaps))&&
       Object.keys(budgetCaps).every(k=>budgetCount(v.hard_remaining[k],budgetCaps[k]))&&
-      v.hard_remaining.mission_cloud===0&&v.hard_remaining.deadline_seconds>=v.estimated_seconds;
+      v.hard_remaining.mission_cloud===0&&budgetAdvisoryHard(v,kind);
   }
   if(kind!=='continuation')return false;
   if(!budgetExact(j,['scope','operational_authority','status','reason','preview'])||
@@ -508,9 +565,10 @@ function budgetValidate(http,j,kind){
      !budgetCount(v.soft_remaining,1)||!budgetExact(v.hard_remaining,Object.keys(budgetCaps))||
      !Object.keys(budgetCaps).every(k=>budgetCount(v.hard_remaining[k],budgetCaps[k])))return false;
   return advisory?budgetCount(v.estimated_calls,1,1)&&budgetCount(v.estimated_tokens,32768,1)&&
-    budgetCount(v.estimated_seconds,240,1):v.estimated_calls===null&&v.estimated_tokens===null&&v.estimated_seconds===null;
+    budgetCount(v.estimated_seconds,240,1)&&budgetAdvisoryHard(v,kind):v.estimated_calls===null&&v.estimated_tokens===null&&v.estimated_seconds===null;
 }
 function budgetRender(op,j){
+  budgetShownCheckpoint=op.checkpoint;
   op.status.className=j.status==='ADVISORY_CONTINUE'?'budget-advisory':'';
   op.status.textContent=j.status==='ADVISORY_CONTINUE'?'ADVISORY_CONTINUE · estimare, fără autorizare':
     j.status==='PARTIAL_HOLD'?'PARTIAL_HOLD · rezultat parțial, nu este finalizat':'HOLD · verificare neconfirmată';
@@ -523,18 +581,22 @@ function budgetRender(op,j){
     return row
   }
   op.values.append(grid([['Apeluri estimate',v.estimated_calls],['Tokeni estimați',v.estimated_tokens],
-    ['Secunde estimate',v.estimated_seconds],['Țintă soft rămasă',v.soft_remaining],
+    ['Timeout per apel (s)',v.estimated_seconds],['Țintă soft rămasă',v.soft_remaining],
+    ['Rezervă de autoritate',j.status==='ADVISORY_CONTINUE'?32768:null],
     ...['grant_calls','grant_tokens','project_calls','project_tokens'].map(k=>[budgetLabels[k],v.hard_remaining[k]])]));
+  op.values.append(el('p','Timeout-ul este limita unui apel, nu este durata unei lucrări. Tokenii estimați nu sunt consum măsurat; rezerva de autoritate ar fi 32768 tokeni numai dacă apelul ar fi admis. Limitele sunt înaintea apelului. Ținta soft este ținta inițială a specialistului, nu o rezervă de execuție. Previzualizare V1; extensia V2 și estimarea din istoric există doar în fixture-uri separate, fără autorizare de execuție.','muted'));
   const details=el('details');details.append(el('summary','Toate cele 15 limite hard rămase'),
     grid(Object.keys(budgetCaps).map(k=>[budgetLabels[k],v.hard_remaining[k]])));op.values.append(details);
 }
 async function budgetClick(){
   if(!budgetEligible()){budgetClear();return}
+  budgetInvalidateChanged();
   if(budgetFlight)return;
-  const op={generation:budgetGeneration,session:token,mid:agentSelected,kind:budgetKind,controller:new AbortController(),
+  const op={generation:budgetGeneration,session:token,mid:agentSelected,kind:budgetKind,
+    checkpoint:budgetCheckpoint(agentCurrent),controller:new AbortController(),
     card:$('budget-preview'),title:$('budget-preview-title'),button:$('budget-preview-check'),status:$('budget-preview-status'),values:$('budget-preview-values')};
-  budgetFlight=op;op.button.disabled=true;op.values.replaceChildren();op.status.className='';op.status.textContent='Se verifică bugetul consultativ…';
-  const neutral=()=>{op.values.replaceChildren();op.status.textContent='HOLD · verificare indisponibilă; fără estimări confirmate';op.status.className=''};
+  budgetFlight=op;budgetShownCheckpoint=null;op.button.disabled=true;op.values.replaceChildren();op.status.className='';op.status.textContent='Se verifică bugetul consultativ…';
+  const neutral=()=>{budgetShownCheckpoint=op.checkpoint;op.values.replaceChildren();op.status.textContent='HOLD · verificare indisponibilă; fără estimări confirmate';op.status.className=''};
   op.timer=setTimeout(()=>{
     if(budgetCurrent(op)){neutral();budgetFlight=null;op.controller.abort();budgetControls()}
     else if(budgetFlight===op)budgetClear();
@@ -663,12 +725,13 @@ function agentEvidenceContent(row,item){
 }
 async function agentRender(id){
   if(offlineDemoActive()||projectMode)return;
-  const budgetView={session:token,generation:budgetGeneration};
+  const budgetView={session:token,generation:budgetGeneration,render:budgetPresented?++budgetMissionRender:0};
   let m;
   try{m=await api('/api/autonomous/'+id)}
-  catch(e){if(token===budgetView.session&&budgetGeneration===budgetView.generation&&agentSelected===id)budgetClear();throw e}
-  if(offlineDemoActive()||projectMode||agentSelected!==id||$('autonomous').hidden)return;
-  agentCurrent=m;if(m.id!==id)budgetClear();$('agent-title').textContent=m.title;$('agent-status').textContent=agentStates[m.status]||m.status;
+  catch(e){if(token===budgetView.session&&budgetGeneration===budgetView.generation&&agentSelected===id&&(!budgetPresented||budgetView.render===budgetMissionRender))budgetClear();throw e}
+  if(offlineDemoActive()||projectMode||agentSelected!==id||$('autonomous').hidden||
+      budgetPresented&&(budgetView.render!==budgetMissionRender||budgetView.session!==token))return;
+  agentCurrent=m;if(m.id!==id)budgetClear();else if(budgetPresented)budgetInvalidateChanged();$('agent-title').textContent=m.title;$('agent-status').textContent=agentStates[m.status]||m.status;
   $('agent-status').className='state '+(m.status==='running'?'running':m.status.startsWith('completed')?'done':m.status);
   $('agent-reason').textContent=(m.pause_requested?'Pauză solicitată. ':'')+(m.inflight?'În curs: '+(m.inflight.phase==='decision'?'decizia directorului':m.inflight.action.kind)+' · ': '')+(m.reason||'');
   $('agent-director-label').textContent='Director: '+(m.director==='local'?'local / '+m.local_model:m.director)+' · '+(m.mode==='demo'?'fără AI':m.require_review?'review distinct obligatoriu':'review distinct opțional');

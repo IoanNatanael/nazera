@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="@@CSP@@">
+  <title>NAZERA · Preview offline, fără salvare</title>
+  <style>@@STYLE@@</style>
+</head>
+<body class="project-workspace visual-preview">
+  <aside>
+    <div class="brand"><span class="mark" aria-hidden="true">N</span><div><strong class="brand-name">NAZERA</strong><small>Preview vizual · NZ654</small></div></div>
+    <div class="workspace-switch" aria-label="Spațiu de lucru"><button class="navitem active" id="projects-nav" aria-current="page" type="button">Proiecte</button><button type="button" class="navitem" disabled>Misiuni și instrumente · HOLD</button></div>
+    <div id="project-sidebar">
+      <div class="project-rail-heading"><h2>Proiecte</h2><button id="project-refresh" type="button" class="quiet">Reîncarcă selecția</button></div>
+      <nav id="project-list" aria-label="Proiecte"></nav>
+      <div class="project-rail-heading"><h2>Conversații</h2></div>
+      <nav id="project-conversations" aria-label="Conversațiile proiectului"></nav>
+      <section id="project-file-tree-panel" class="project-file-tree-panel" aria-label="Fișiere proiect">
+        <h2>Fișiere · snapshot fixture</h2>
+        <p id="project-file-tree-breadcrumb" class="muted"></p>
+        <ul id="project-file-tree-rows" aria-label="Metadatele fișierelor"></ul>
+      </section>
+      <section id="project-file-text-panel" class="project-file-text-panel" hidden aria-label="Previzualizare fișier">
+        <p id="project-file-text-name" class="muted"></p>
+        <button id="project-file-text-close" type="button" class="quiet">Închide</button>
+        <pre id="project-file-text-body"></pre>
+      </section>
+    </div>
+    <div class="bottom"><span class="dot"></span> Doar fișier HTML <small>Fără server sau cont</small></div>
+  </aside>
+  <main>
+    <header>
+      <span>Spațiu de lucru · fixture static</span>
+      <span class="active-agent"><span id="security-state" role="status">HOLD_CURRENT_START</span><button id="emergency-stop" type="button" class="quiet">STOP preview</button></span>
+    </header>
+    <section id="project-workspace" aria-label="Proiecte fixture local">
+      <div class="eyebrow">PROIECTE · PREVIZUALIZARE CONTROLATĂ</div>
+      <h1 id="project-heading">Proiecte</h1>
+      <p class="preview-banner">Exemple sintetice citite din fixture și apoi închise. Nu există conexiune la NAZERA, AI sau SQLite în browser. ⭐ arată selecția și confirmarea; nu salvează nimic.</p>
+      <noscript><p class="project-read-status">HOLD · JavaScript necesar pentru navigarea snapshotului.</p></noscript>
+      <p class="muted" id="project-root-status"></p>
+      <div class="project-conversation-header"><h2 id="project-conversation-heading"></h2><span class="muted" id="project-conversation-revision"></span></div>
+      <p id="project-read-status" class="project-read-status" role="status" aria-live="polite"></p>
+      <ol id="project-messages" aria-label="Istoricul conversației"></ol>
+      <section class="project-draft-panel" id="preview-pin-card" hidden>
+        <p class="muted">Nota demonstrativă de mai jos provine dintr-un append protejat verificat înainte de închiderea fixture-ului. Nu este autoritate actuală, nu permite pin din istoricul vechi.</p>
+        <div id="preview-pin"></div>
+        <p class="muted" id="preview-pin-explanation" role="status">Salvarea lipsește intenționat. Butonul de confirmare va afișa HOLD; nu există un adaptor de scriere în acest fișier.</p>
+      </section>
+      <section class="project-draft-panel" aria-label="Activitate și buget">
+        <h2>Activitate și buget</h2>
+        <div class="preview-metrics">
+          <div><p class="muted">Director AI</p><strong>HOLD</strong></div>
+          <div><p class="muted">Apeluri în preview</p><strong>0</strong></div>
+          <div><p class="muted">Cost în preview</p><strong>0</strong></div>
+          <div><p class="muted">Execuție reală</p><strong>Indisponibilă</strong></div>
+        </div>
+      </section>
+    </section>
+  </main>
+  <script>@@SCRIPT@@</script>
+</body>
+</html>

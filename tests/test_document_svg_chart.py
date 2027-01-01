@@ -72,3 +72,26 @@ class SvgTests(unittest.TestCase):
         else:
             _,root=self.root(c);texts=''.join(e.text for e in root.findall(NS+'text'))
             for label in (c.title,c.x_label,c.x_unit,c.y_label,c.y_unit,*[a.label for a in c.series]):self.assertIn(label,texts)
+
+    def test_word_wrap_preserves_spaces_and_whole_tokens(self):
+        title='Evoluție sintetică a parametrului monitorizat'
+        self.assertEqual(s._wrap(title,34,1300),('Evoluție sintetică a ','parametrului monitorizat'))
+        for value in (title,'  două  cuvinte  ','W'*90,'a  '+'@'*48+'  z','Limite exacte X: 0 .. 320001234567/10000000; Y: 0 .. 11234567/8932.'):
+            rows=s._wrap(value,34,1300)
+            self.assertEqual(''.join(rows),value);self.assertTrue(all(0<len(row)<=31 for row in rows))
+        _,root=self.root(replace(chart(),title=title))
+        self.assertEqual([e.text for e in root.findall(NS+'text') if e.attrib['font-size']=='34'],list(s._wrap(title,34,1300)))
+
+    def test_fractional_extent_five_distinct_labels_and_geometry(self):
+        for end in (F(320001234567,10**7),F(3200001,101),F(3333333,103)):
+            c=d.LineChart('Evoluție sintetică a parametrului monitorizat','Timp','s','Energie','Wh',(d.ChartSeries('Calcul',(d.ChartPoint(0,0),d.ChartPoint(end/3,F(1,3)),d.ChartPoint(end,F(11234567,8932)))),))
+            r,root=self.root(c);texts=root.findall(NS+'text');axis_y=max(F(e.attrib['y']) for e in texts if e.attrib['font-size']=='16')
+            labels=[e.text for e in texts if e.attrib['font-size']=='16' and F(e.attrib['y'])==axis_y]
+            self.assertEqual(len(labels),5);self.assertEqual(len({s._label_value(label) for label in labels}),5)
+            self.assertTrue(any(label.startswith('~') for label in labels));self.assertIn(str(end),''.join(e.text for e in texts))
+            nodes=self.nodes(self.series(root)[0]);self.assertEqual(len(nodes),3)
+            self.assertLessEqual(abs(nodes[1][0]-(nodes[0][0]+(nodes[2][0]-nodes[0][0])/3)),F(1,2*10**6))
+            self.assertEqual(r,s.build_svg(c))
+        narrow=s._x_ticks(F(10**18,10**9),F(10**18+1,10**9),236,1350)
+        self.assertEqual(len(narrow),1)
+        self.assertEqual(s._label_value('1'),s._label_value('~1'))

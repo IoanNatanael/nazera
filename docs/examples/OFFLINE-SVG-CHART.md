@@ -14,3 +14,11 @@ Text uses generic local sans-serif; rendering depends on the viewer's installed
 font and is not a Windows font qualification. Only fixed SVG path, line and
 text primitives are emitted; literal text is XML-escaped, no active/link/image/
 style/metadata content is generated. PDF/PNG generators remain unchanged.
+
+Word-aware wrapping retains all characters and surrounding spaces, splitting
+inside a token only when that token cannot fit. For a colliding X-axis label
+layout, six then five significant decimal figures are preferred (higher precision is
+tried if needed to distinguish a close domain). Approximate labels are marked
+`~`, numerically duplicate
+labels are never used. Only if five labels cannot safely fit or remain distinct
+are endpoints (or a shared single label) used. Exact domain and geometry remain.

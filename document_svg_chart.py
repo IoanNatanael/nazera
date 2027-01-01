@@ -31,9 +31,10 @@ def _decimal(value):
     return ("-" if n < 0 else "") + str(whole) + (f".{remainder:06d}".rstrip("0") if remainder else "")
 
 
-def _tick(value, precision=9):
+def _tick(value, precision=9, *, compact=False):
     exact = d._chart_tick(value)
-    if "/" not in exact and not exact.startswith("~"):
+    exact = exact if "/" not in exact and not exact.startswith("~") else None
+    if exact is not None and not compact:
         return exact
     # Display only; geometry never uses Decimal or float. Explicit local
     # precision/rounding avoid ambient decimal context altering bytes.
@@ -45,11 +46,17 @@ def _tick(value, precision=9):
             ctx.clamp, ctx.capitals = 0, 0
             for signal in ctx.traps:
                 ctx.traps[signal] = False
-            number = Decimal(value.numerator) / Decimal(value.denominator)
-            label = "~" + format(number.normalize(), "g")
+            number = (Decimal(value.numerator) / Decimal(value.denominator)).normalize()
+            label = ("" if compact and Fraction(number)==value else "~") + format(number, "g")
         if len(label) <= 13:
-            return label
+            return exact if exact is not None and len(exact)<=len(label) else label
     raise d._Refusal("LAYOUT")
+
+
+def _label_value(label):
+    # An exact 1 and approximate ~1 name the same tick, not two distinct
+    # values; compare numerical labels without the approximation marker.
+    return Decimal(label.removeprefix("~"))
 
 
 def _ticks(low, high):
@@ -57,18 +64,51 @@ def _ticks(low, high):
         return ((2, _tick(low)),)
     values = tuple(low + Fraction(i, 4) * (high-low) for i in range(5))
     labels = tuple(_tick(v) for v in values)
-    if len(set(labels)) == 5:
+    if len({_label_value(label) for label in labels}) == 5:
         return tuple(enumerate(labels))
-    return ((2, labels[0]),) if labels[0] == labels[-1] else ((0, labels[0]), (4, labels[-1]))
+    return ((2, "~"+labels[0].removeprefix("~")),) if _label_value(labels[0]) == _label_value(labels[-1]) else ((0, labels[0]), (4, labels[-1]))
+
+
+def _x_ticks(low,high,left,right):
+    preferred=_ticks(low,high)
+    if len(preferred)==1:return preferred
+    def extent(item):
+        i,label=item;gx=left+Fraction(i,4)*(right-left);width=Fraction(len(label)*16*6,5)
+        start=gx if i==0 else gx-width if i==4 else gx-width/2
+        return start,start+width
+    def fits(items):
+        return all(extent(a)[1]+10<=extent(b)[0] for a,b in zip(items,items[1:]))
+    if len(preferred)==5 and fits(preferred):return preferred
+    values=tuple(low+Fraction(i,4)*(high-low) for i in range(5))
+    # Prefer six then five significant figures for compact chart labels.
+    # If those cannot distinguish a close domain, try higher precision
+    # before discarding interior labels; never display duplicates.
+    for precision in (6,5,8,7):
+        labels=tuple(_tick(v,precision,compact=True) for v in values)
+        if len({_label_value(label) for label in labels})!=5:continue
+        items=tuple(enumerate(labels))
+        if fits(items):return items
+    endpoints=(preferred[0],preferred[-1])
+    if not fits(endpoints):raise d._Refusal("LAYOUT")
+    return endpoints
 
 
 def _wrap(value, size, width):
-    # Conservative 1.2em per supported glyph; retain every character even
-    # when wrapping an overlong token. No font files or runtime lookup.
+    # Conservative 1.2em per supported glyph. Prefer a word boundary and
+    # retain its space in a row (xml:space=preserve). Only a
+    # token wider than the whole row needs a hard split.
     cap = width * 5 // (size * 6)
     if cap < 1:
         raise d._Refusal("LAYOUT")
-    return tuple(value[i:i+cap] for i in range(0, len(value), cap))
+    rows=[];start=0
+    while len(value)-start>cap:
+        end=start+cap
+        if value[end]!=" ":
+            boundary=value.rfind(" ",start,end)
+            if boundary>=start:end=boundary+1
+        rows.append(value[start:end]);start=end
+    if start<len(value):rows.append(value[start:])
+    return tuple(rows)
 
 
 def build_svg(chart: d.LineChart) -> SvgResult | d.Refused:
@@ -97,7 +137,7 @@ def build_svg(chart: d.LineChart) -> SvgResult | d.Refused:
         domains = _wrap(f"Limite exacte X: {xmin} .. {xmax}; Y: {ymin} .. {ymax}.", 17, 1300) + _wrap(
             "Axe ~ aproximative; coordonate rotunjite la 0.000001; legături liniare între probe.",17,1300)
         legends = tuple(_wrap(s.label, 21, 1220) for s in chart.series)
-        yticks,xticks=_ticks(ymin,ymax),_ticks(xmin,xmax)
+        yticks=_ticks(ymin,ymax)
         x0=max(145,24+max((len(label)*16*6+4)//5 for _,label in yticks))
         x1,top=1350,y
         bottom = HEIGHT-42-22*len(domains)-sum(27*len(ls)+8 for ls in legends)-44
@@ -113,12 +153,7 @@ def build_svg(chart: d.LineChart) -> SvgResult | d.Refused:
         for i,label in yticks:
             gy=bottom-Fraction(i,4)*(bottom-top)
             text(label,x0-12,gy+5,16,_MUTED,anchor="end")
-        def extent(item):
-            i,label=item;gx=x0+Fraction(i,4)*(x1-x0);width=Fraction(len(label)*16*6,5)
-            left=gx if i==0 else gx-width if i==4 else gx-width/2
-            return left,left+width
-        if any(extent(a)[1]+10>extent(b)[0] for a,b in zip(xticks,xticks[1:])):
-            xticks=(xticks[0],xticks[-1])
+        xticks=_x_ticks(xmin,xmax,x0,x1)
         for i,label in xticks:
             gx=x0+Fraction(i,4)*(x1-x0)
             text(label,gx,bottom+24,16,_MUTED,anchor="start" if i==0 else "end" if i==4 else "middle")

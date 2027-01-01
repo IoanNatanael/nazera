@@ -144,9 +144,9 @@ async function chat(f,p=A,c=C,conversation=row(p,c),messages=old){
   f.expect(chatPath(p,c),reply(200,hist(conversation,messages)));
   await f.run("projectOpenChat('"+p+"','"+c+"')")
 }
-async function ready(f,{p=A,conversations=[row(p)],select=true,messages=old}={}){
+async function ready(f,{p=A,conversations=[row(p)],select=true,messages=old,refresh=false}={}){
   f.expect(STATUS,reply(200,{available:true,stopped:false}));await f.run('observeStop(false)');
-  f.expect(BASE,reply(200,{projects:[prA,prB]}));await f.get('projects-nav').click();
+  f.expect(BASE,reply(200,{projects:[prA,prB]}));await f.get(refresh?'project-refresh':'projects-nav').click();
   await open(f,p,conversations);
   if(select)await chat(f,p,conversations[0].id,conversations[0],messages)
 }
@@ -237,8 +237,8 @@ test('NZ461-05 lost/malformed/ambiguous 201 or readback HOLD, manual exact GET n
     assert.match(warning(f),/neconfirmat/);assert(!f.get('project-messages').textContent.includes('Local ș'));
     assert(f.visible('project-append-reconcile'));await append(f);await create(f);assert.equal(posts(f).length,1);
     f.expect(chatPath(A,C),reply(503,{error:'HOLD_DENIED'}));await f.get('project-append-reconcile').click();
-    // Existing read failure clears selection; reselect exact project/conversation.
-    await ready(f);assert.match(warning(f),/neconfirmat/);
+    // Existing read failure clears selection; explicitly reload and reselect exact project/conversation.
+    await ready(f,{refresh:true});assert.match(warning(f),/neconfirmat/);
     f.expect(chatPath(A,C),reply(200,hist(row(A,C,3),[...old,{seq:2,text:'Local ș🙂'}])));
     await f.get('project-append-reconcile').click();
     assert.match(warning(f),/citită manual/);assert(!f.visible('project-create-form')&&!f.visible('project-append-form'));

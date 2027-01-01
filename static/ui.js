@@ -2792,7 +2792,9 @@ function projectShell(active,restoreLegacy){
   document.body.classList.toggle('project-workspace',active)
 }
 function projectEnter(){
-  if(selectedOfflineRestricted()||offlineDemoActive()||!token||!projectDraftNavigation())return;
+  // Re-selecting this workspace is not an inventory reload. The explicit
+  // Reîncarcă control remains available when a fresh list is needed.
+  if(projectMode||selectedOfflineRestricted()||offlineDemoActive()||!token||!projectDraftNavigation())return;
   // Do not cancel or restart an engine mission. Remove its UI selection so
   // legacy pollers cannot publish a global detail into the project view.
   selected=null;activeMission=null;configMission=null;manualTask=null;editingTask=null;

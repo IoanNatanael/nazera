@@ -1,3 +1,48 @@
+# Stare candidat NAZERA — 1 ianuarie 2027 (NZ740–742)
+
+**Atenție:** aceasta este starea celui mai recent candidat de lucru verificat,
+nu o lansare. `main` a fost verificat de coordonator la
+`166dfeea9a2bbfbe0b26fbb65b8369c19e847859`. Lotul neintegrat
+`candidate/nz740-741-production-prerequisites` are commitul
+`274e40b6a007c8d428b0f9d02948bc96f41d21c5`, tree
+`b8f8910b250d4d61d49f03c2bca88c2ba34a3277`; verificarea coordonatorului a
+confirmat 952/952 fișiere sursă în staging. Față de părintele
+`c3094209c9bd6b0caba8cf3b93d7b23e17f47775`, sunt adăugate numai două
+documente de arhitectură. Acest checkpoint nu schimbă starea `main`,
+versiunea, permisiunile sau calificarea nativă.
+
+| Domeniu | Ce există / ce rămâne de calificat |
+|---|---|
+| Nucleu și STOP | Verificări Restricted offline; pornirea Windows nativă rămâne **NOT_RUN**, START **HOLD**. [Pachet de verificare read-only](docs/examples/WINDOWS-READ-ONLY-PREFLIGHT-BUNDLE.md), nu instalator. |
+| Director și bugete | Fluxuri locale/sintetice și estimări delimitate; NZ737 corectează acceptarea răspunsurilor LOCAL malformate sau incomplete ([regresii](tests/test_local_director_response_protocol.py)). Apelul real al modelului și integrarea operațională nu au fost calificate; Free-only rămâne obligatoriu. |
+| Proiecte, memorie și abilități | Fapte, analogii semantice, stea, reutilizarea dovezilor, corecția explicită și propuneri pending au dovezi offline. [Proba completă de memorie](docs/examples/COMPLETE-MEMORY-TRIAL.md) a trecut 4/4 pe părintele exact. [Dashboardul offline](docs/examples/OFFLINE-OPERATOR-DASHBOARD.md) nu este runtime. |
+| Cercetare, inginerie, software | Trei familii de exemple offline există; [fișa de intake](docs/examples/REAL-PROJECT-INTAKE.md) documentează ce lipsește pentru proiecte reale. Validare end-to-end pe proiecte reale: **0/3**. |
+| Învățare validată | Learning OFF; nicio calificare nouă pentru OBSERVE, SHADOW sau ACTIVE. |
+| Produs utilizabil | Owner-ul nativ de proiect și ancora de integritate a metadata de producție rămân HOLD ([NZ740](docs/architecture/NZ740-PRODUCTION-METADATA-ANCHOR-REVIEW.md), [NZ741](docs/architecture/NZ741-PRODUCTION-PROJECT-NATIVE-OWNER.md)). Instalarea, backup/revenire și cele trei proiecte reale nu sunt validate integral. |
+
+**Dovezi delimitate:** coordonatorul a raportat pe părintele exact 26/26
+teste țintite și proba de memorie efectivă 4/4; nu s-au repetat testele
+pentru cele două documente adăugate. [Campania Python Restricted anterioară](docs/examples/PYTHON-RESTRICTED-SUITE-HEALTH.md)
+a înregistrat 1.296 PASS / 1.473 metode măsurate, 159 eșecuri/erori
+(inclusiv părinți de subteste), 18 skip și 165 din 264 module nerulate.
+Remedierile și verificările țintite ulterioare nu reprezintă un nou rezultat
+integral; **nu declarăm full-suite PASS** sau produs pregătit de lansare.
+
+**Următorul pas practic:** când laptopul țintă este disponibil, verificarea
+read-only pe Windows a distribuției exacte cu Python-ul local deja instalat
+(fără START, administrator ori profil real). Rezultat pozitiv = dovadă
+pentru prerechizitele măsurate, nu autorizație de rulare. Calificarea
+owner-ului nativ și ancorei de producție rămâne separată; între timp,
+operatorul poate alege primul proiect real și completa fișa de intake.
+Nu sunt autorizate prin acest status activarea, inferența reală, plățile,
+merge-ul, CI sau publicarea unei versiuni.
+
+---
+
+**Arhivă istorică:** toate secțiunile de mai jos (inclusiv formulările de
+stare „Current” din 8 decembrie) rămân neschimbate și se interpretează la
+data lor, nu ca stare curentă a candidatului de mai sus.
+
 ## Current release-preparation checkpoint — v0.13.0 CLE integrated OFF (8 December 2026)
 
 **Current source of truth:** stable release reference `v0.12.4` / `main` at `c62dafaa14fb514b3ef43d9aad397da3e9321bc6`; [Draft PR #26](https://github.com/IoanNatanael/nazera/pull/26), `feature/cle-host-adapter`, exact qualified head `bf76812181b5f6520b9c048dba3d76a63da2926e`, unmerged. [CI 48146310528](https://github.com/IoanNatanael/nazera/actions/runs/48146310528) passed all 5 jobs. The earlier failed run 48144431848 is retained; R2 corrected OFF-R01 volatile test state isolation, not product code. The comparison from `6c9c81c391f5b55925d522367bce857d8c38e546` contains only the OFF boundary test and its documentation.

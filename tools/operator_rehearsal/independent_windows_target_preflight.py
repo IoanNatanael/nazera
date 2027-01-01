@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import hmac
 import json
+import os
 from pathlib import Path, PureWindowsPath
 import re
 import stat
@@ -139,6 +140,33 @@ def _audit(legacy, event, args):
             raise PermissionError("read-only numeric target preflight")
 
 
+# Operator guidance only; these labels never participate in a proof decision.
+_VERIFIER_NEXT = "USE_NEW_EXACT_SEPARATE_VERIFIER_COPY_WITHOUT_CACHE_NO_OVERWRITE"
+_SOURCE_NEXT = {
+    "HOLD_SEPARATE_VERIFIER_AND_SOURCE_REQUIRED": "KEEP_VERIFIER_SOURCE_AND_EXTERNAL_MANIFEST_SEPARATE",
+    "HOLD_MANIFEST_SHA256_MISMATCH": "REOBTAIN_EXACT_EXTERNAL_MANIFEST_COMPARE_INDEPENDENT_SHA256_DO_NOT_REPIN",
+    "HOLD_INDEPENDENT_COMMIT_TREE_MISMATCH": "REOBTAIN_SOURCE_FOR_INDEPENDENT_COMMIT_AND_TREE_DO_NOT_REPIN",
+    "HOLD_EXACT_PACKAGE_BYTES_OR_INVENTORY": "VERIFY_PATHS_REEXTRACT_EXACT_TRUSTED_SOURCE_IN_NEW_DIRECTORY_NO_OVERWRITE",
+}
+
+
+def _runtime_next(legacy):
+    # The unchanged NZ656 _runtime_ok() is the sole prerequisite check.
+    # Diagnose its refusal without printing environment values, module names,
+    # paths or suggesting a change to the actual product/profile.
+    if legacy.NO_IMPORT & set(sys.modules):
+        return "HOLD_UNEXPECTED_PRODUCT_RUNTIME_IMPORT_USE_CLEAN_VERIFY_PROCESS"
+    if "RSA_DATA" in os.environ:
+        return "RUN_SEPARATE_VERIFY_PROCESS_WITHOUT_RSA_DATA_DO_NOT_MODIFY_PROFILE"
+    if os.environ.get("NAZERA_SESSION_POLICY", "restricted").strip().lower() != "restricted":
+        return "RUN_VERIFY_PROCESS_WITH_RESTRICTED_POLICY_NO_PRODUCT_SETTING_CHANGE"
+    if sys.implementation.name != "cpython" or not (3, 12) <= sys.version_info[:2] <= (3, 14):
+        return "USE_PREINSTALLED_TRUSTED_CPYTHON_3_12_TO_3_14_NO_INSTALL"
+    if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
+        return "RUN_EXISTING_CPYTHON_WITH_I_S_B_FLAGS"
+    return "HOLD_RECHECK_VERIFY_RUNTIME_PREREQUISITES"
+
+
 def _report():
     return {"status": "HOLD_CURRENT_START", "rc3": "HOLD_NO_LIVE_QUALIFICATION",
             "operational_authority": False, "source_signature": "NOT_VERIFIED",
@@ -158,9 +186,10 @@ def measure(directory, manifest, commit, tree, digest):
     try:
         legacy, presentation, check = _verified_ports()
     except Exception:
-        return {**report, "verifier": "HOLD_LOCAL_SOURCE_OR_CACHE_DRIFT"}
+        return {**report, "verifier": "HOLD_LOCAL_SOURCE_OR_CACHE_DRIFT", "next": _VERIFIER_NEXT}
     if not legacy._runtime_ok():
-        return {**report, "runtime": "HOLD_REQUIRE_CPYTHON_3_12_TO_3_14_ISOLATED_FLAGS_NO_PROFILE_OVERRIDE_RESTRICTED"}
+        return {**report, "runtime": "HOLD_REQUIRE_CPYTHON_3_12_TO_3_14_ISOLATED_FLAGS_NO_PROFILE_OVERRIDE_RESTRICTED",
+                "next": _runtime_next(legacy)}
     report.update(runtime="CPYTHON_RANGE_FLAGS_RESTRICTED_ENV_MATCH_NO_ARM",
                   verifier="EXACT_NZ656_NZ695_NZ613_VERIFIER_BYTES_MATCH")
     if legacy._windows() and not legacy._source_paths_safe(directory, manifest):
@@ -168,7 +197,7 @@ def measure(directory, manifest, commit, tree, digest):
                 "next": "USE_SEPARATE_LOCAL_SOURCE_PACKAGE_AND_MANIFEST_OUTSIDE_PROFILE"}
     report["source"], report["source_files"] = _source(check, directory, manifest, commit, tree, digest)
     if report["source"] != "MATCH_INDEPENDENT_PINNED_SOURCE":
-        return {**report, "next": "PROVIDE_EXACT_SOURCE_AND_INDEPENDENT_TRUSTED_PINS"}
+        return {**report, "next": _SOURCE_NEXT.get(report["source"], "HOLD_RECHECK_EXACT_SOURCE_AND_INDEPENDENT_PINS")}
     if not legacy._windows():
         report.update(windows_target="NOT_RUN_WINDOWS_NATIVE_TARGET_REQUIRED",
                       next="RUN_SAME_READ_ONLY_COMMAND_IN_NON_ELEVATED_WINDOWS_CMD")
@@ -184,7 +213,7 @@ def measure(directory, manifest, commit, tree, digest):
     if legacy.NO_IMPORT & set(sys.modules):
         report.update(status="HOLD_UNEXPECTED_RUNTIME_IMPORT", next="HOLD_UNEXPECTED_PRODUCT_RUNTIME_IMPORT")
     if not _local_parity() or not legacy._local_parity():
-        report.update(verifier="HOLD_LOCAL_SOURCE_OR_CACHE_DRIFT", next="HOLD_REVERIFY_EXACT_LOCAL_VERIFIER")
+        report.update(verifier="HOLD_LOCAL_SOURCE_OR_CACHE_DRIFT", next=_VERIFIER_NEXT)
     return report
 
 
@@ -199,7 +228,7 @@ def main(argv=None):
     try:
         legacy, _, _ = _verified_ports()
     except Exception:
-        result = {**_report(), "verifier": "HOLD_LOCAL_SOURCE_OR_CACHE_DRIFT"}
+        result = {**_report(), "verifier": "HOLD_LOCAL_SOURCE_OR_CACHE_DRIFT", "next": _VERIFIER_NEXT}
     else:
         sys.addaudithook(lambda event, values: _audit(legacy, event, values))
         result = measure(args.distribution, args.manifest, args.commit, args.tree, args.manifest_sha256)

@@ -19,7 +19,7 @@ import zlib
 ROOT=Path(__file__).resolve().parents[2]
 MAX_BUNDLE=24*1024*1024
 VERIFIER_PINS={
-    "tools/operator_rehearsal/independent_windows_target_preflight.py":"2d46295c69f8c2409d0b905d2802af140ad512c0faef07b1606d81e41cf26e1b",
+    "tools/operator_rehearsal/independent_windows_target_preflight.py":"84523bdb81a26cd4e6668fa8a7e01295ec2e521b0d2528bb441bae0d1e1a8e39",
     "tools/operator_rehearsal/current_windows_target_preflight.py":"03a45c350257a29d8db6f46ca92b6acf622d3a30ede766e0fef9ca2af7bfdf40",
     "tools/operator_rehearsal/current_windows_preflight_nz695.py":"3b122e209c4cc85ad6b88a9d44487771ae7e0cdcee8529fb0b138406fd222a1b",
     "tools/operator_rehearsal/current_install_preflight.py":"ff2ddb8acea8b29130bc8f9be205e02bd5f5992f3f0ece03f8d1d425ad52a1f8",
@@ -121,8 +121,9 @@ Commit: {commit}
 Tree: {tree}
 Manifest SHA-256: {digest}
 
-Comanda execută numai verificatorul read-only cu pinii de mai sus. Exit 3
-este intenționat chiar la MATCH: START și RC3 rămân HOLD, autoritate false.
+Comanda execută numai verificatorul read-only cu pinii de mai sus. Câmpul
+JSON next indică pasul de verificare potrivit blocajului, nu o aprobare.
+Exit 3 este intenționat chiar la MATCH: START și RC3 rămân HOLD, autoritate false.
 Pe Windows poate observa token non-elevated, console, DACL pe sursa existentă
 și snapshot numeric port 8773; nu deschide port, nu pornește produsul, nu
 instalează, nu creează profil, nu modifică setări. Nu termina procese automat.

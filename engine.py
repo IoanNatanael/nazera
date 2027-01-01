@@ -289,9 +289,34 @@ def make_plan(m):
     return tasks
 
 def parse_json(text):
+    # Same provider-neutral object/fence contract as intelligence_lab.parse,
+    # without importing benchmark/runtime dependencies into classic planning.
+    if not isinstance(text,str):raise ValueError('Se cere text JSON')
     text=text.strip()
-    if text.startswith('```') and text.endswith('```'): text=text.split('\n',1)[1].rsplit('```',1)[0].strip()
-    return json.loads(text)
+    if text.startswith('~~~'):raise ValueError('Se cere obiect JSON')
+    if text.startswith('```') and text.endswith('```'):
+        lines=text.splitlines()
+        if len(lines)<3 or lines[0].lower() not in ('```','```json') or lines[-1]!='```':
+            raise ValueError('Bloc JSON invalid')
+        text='\n'.join(lines[1:-1])
+    def unique(pairs):
+        obj={}
+        for k,v in pairs:
+            if k in obj:raise ValueError('Cheie JSON duplicată')
+            obj[k]=v
+        return obj
+    def reject(_):raise ValueError('Nonfinite JSON')
+    try:
+        obj=json.loads(text,object_pairs_hook=unique,parse_constant=reject)
+    except (json.JSONDecodeError,RecursionError,UnicodeError,OverflowError):
+        raise ValueError('JSON plan invalid') from None
+    if not isinstance(obj,dict):raise ValueError('Se cere obiect JSON')
+    # The existing export boundary already requires finite, UTF-8 JSON. Check
+    # this before plan validation so overflow/surrogates cannot leak into a retry.
+    try:json.dumps(obj,ensure_ascii=False,allow_nan=False).encode('utf-8','strict')
+    except (ValueError,UnicodeError,RecursionError,OverflowError):
+        raise ValueError('JSON plan invalid') from None
+    return obj
 
 def create(goal,mode,providers,profile='balanced',advisor=False,budget=60,*,advisor_confirmed=False):
     from security_state import _BOUNDED_FIXTURES,PROJECT_MISSION_SOFTWARE_DELIVERY_V1,deny_software_workspace

@@ -360,7 +360,7 @@ test('22 navigation never steals moved focus or restores detached focus after HO
   assert.ok(f.active()===f.get('emergency-stop'),"unexpected keyboard focus");
   const row=f.row('project-conversations');row.focus();f.expect(BASE+'/'+A+'/conversations/'+C,reply(404,{error:'NOT_FOUND'}));await row.click();
   hold(f);assert.ok(f.active()===f.body,"unexpected keyboard focus");
-  await f.enter(p);const again=f.row('project-list');again.focus();const late=deferred();f.expect(BASE+'/'+A,late.promise);const out=again.click();
+  f.expect(BASE,reply(200,list(p)));await f.click('project-refresh');const again=f.row('project-list');again.focus();const late=deferred();f.expect(BASE+'/'+A,late.promise);const out=again.click();
   f.run('projectSessionClear()');assert.ok(f.active()===f.body,"unexpected keyboard focus");
   late.resolve(reply(200,{project:p}));await out;assert.ok(f.active()===f.body,"unexpected keyboard focus");assert(!f.visible('project-workspace'));f.finish()
 });
@@ -379,4 +379,35 @@ test('23 exact identity survives focus movement within the rail; explicit STOP i
   f.expect(BASE+'/'+B+'/conversations',reply(200,convos()));late.resolve(reply(200,{project:q}));await switchRun;
   assert.ok(f.active()===f.get('emergency-stop'),'read-only response must not steal STOP focus');
   assert.equal(f.calls.filter(x=>x.method==='POST').length,1);f.finish()
+});
+
+test('24 reselecting the already active Projects tab preserves named conversation and does not reload implicitly',async()=>{
+  const f=fixture(),p=proj(A,'Atlas'),c=chat(A,C,'Plan');await f.enter(p);await f.open(p,c);await f.openChat(c,'saved history');
+  const calls=f.calls.length,generation=f.run('projectGeneration'),previous=f.get('project-read-status').textContent;
+  const project=f.row('project-list'),conversation=f.row('project-conversations');
+  await f.click('projects-nav');
+  assert.equal(f.calls.length,calls,'active workspace tab must not issue an implicit inventory GET');
+  assert.equal(f.run('projectGeneration'),generation);assert.equal(f.get('project-heading').textContent,p.name);
+  assert.equal(f.get('project-conversation-heading').textContent,c.name);assert.equal(f.get('project-messages').textContent,'Mesaj 1saved history');
+  assert.equal(f.get('project-read-status').textContent,previous);assert.ok(f.row('project-list')===project&&f.row('project-conversations')===conversation);
+  assert.equal(conversation.getAttribute('aria-current'),'true');projectOnly(f);
+  // The explicitly labeled manual reload remains the only way to clear and refresh.
+  f.expect(BASE,reply(200,list(p)));await f.click('project-refresh');assert.equal(f.calls.length,calls+1);
+  assert.equal(f.get('project-conversation-heading').textContent,'Alege o conversație');assert.equal(f.get('project-messages').textContent,'');f.finish()
+});
+test('25 repeat active-tab click during initial loading never aborts or duplicates the pending read',async()=>{
+  const f=fixture(),p=proj(A),pending=deferred();f.expect(BASE,pending.promise);const first=f.click('projects-nav');
+  const signal=f.calls[0].options.signal,generation=f.run('projectGeneration');
+  await f.click('projects-nav');assert.equal(f.calls.length,1,'active tab must not duplicate pending GET');
+  assert.equal(signal.aborted,false);assert.equal(f.run('projectGeneration'),generation);assert.match(f.get('project-read-status').textContent,/încarcă/);
+  pending.resolve(reply(200,list(p)));await first;assert.equal(f.get('project-list').children.length,1);f.finish()
+});
+
+test('26 active Projects tab retains a current HOLD message; retry is explicit through Reîncarcă',async()=>{
+  const f=fixture(),p=proj(A);f.expect(BASE,reply(403,{error:'HOLD_DENIED'}));await f.click('projects-nav');hold(f);
+  const previous=f.get('project-read-status').textContent,generation=f.run('projectGeneration');
+  await f.click('projects-nav');assert.equal(f.calls.length,1);assert.equal(f.get('project-read-status').textContent,previous);
+  assert.equal(f.run('projectGeneration'),generation);assert.equal(f.run('token'),TOKEN);
+  f.expect(BASE,reply(200,list(p)));await f.click('project-refresh');assert.equal(f.calls.length,2);
+  assert.equal(f.row('project-list').textContent,p.name+'VERIFIED');assert.match(f.get('project-read-status').textContent,/Alege un proiect/);f.finish()
 });

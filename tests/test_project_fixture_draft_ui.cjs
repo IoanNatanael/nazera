@@ -294,3 +294,15 @@ test('NZ471-07 pagehide/DOM removal during mutation and timeout preserve warning
     f.finish()
   }
 });
+
+
+test('NZ747 active workspace tab does not disturb an explicitly loaded dirty draft or bypass manual navigation guard',async()=>{
+  const f=fixture({draftMarker:true,marker:true,appendMarker:true});await ready(f);
+  queueLoad(f);await getDraft(f);edit(f,'local unsaved note');const n=f.calls.length;
+  const generation=f.run('projectGeneration'),status=f.get('project-draft-status').textContent;
+  await f.get('projects-nav').click();assert.equal(f.calls.length,n);
+  assert.equal(f.run('projectGeneration'),generation);assert.equal(field(f).value,'local unsaved note');
+  assert.equal(f.get('project-draft-status').textContent,status);assert(!f.get('project-draft-save').disabled);
+  await f.get('project-refresh').click();assert.equal(f.calls.length,n);assert.equal(field(f).value,'local unsaved note');
+  assert.match(f.get('project-draft-status').textContent,/nesalvate/);assert.equal(posts(f).length,0);f.finish()
+});

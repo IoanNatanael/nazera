@@ -30,6 +30,16 @@ Rezultatul este un singur JSON. **Exit 3** este intenționat inclusiv în caz de
 MATCH: `status=HOLD_CURRENT_START`, `rc3=HOLD_NO_LIVE_QUALIFICATION`,
 `operational_authority=false`, `listener=NOT_CREATED`.
 
+Câmpul `next` distinge blocajul real (NZ744): dacă fișierele verificatorului
+lipsesc sau sunt modificate, folosește o copie nouă exactă, fără cache; dacă
+mediul de verificare are `RSA_DATA`, rulează într-un proces separat fără
+acel override, fără să modifici profilul real. Folosește un CPython deja
+instalat și de încredere, nu un alias al Microsoft Store / WindowsApps.
+Un hash sau tree nepotrivit înseamnă obținerea din nou a distribuției și
+pinilor independenți, nu copierea digestului găsit în pachet. Inventarul
+nepotrivit cere extragere nouă, fără suprascriere. Niciun `next` nu acordă
+permisiunea de pornire sau nu modifică criteriile de verificare.
+
 ## Ce verifică efectiv
 
 - SHA-256 independent al manifestului, schema/metadata commit și tree

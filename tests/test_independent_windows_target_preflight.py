@@ -73,14 +73,18 @@ class IndependentPreflightTests(unittest.TestCase):
         with patch.object(check,"inspect_distribution",side_effect=AssertionError("source scan")) as scan:
             r=self.measure(digest="3"*64)
             self.assertEqual(r["source"],"HOLD_MANIFEST_SHA256_MISMATCH")
+            self.assertEqual(r["next"],"REOBTAIN_EXACT_EXTERNAL_MANIFEST_COMPARE_INDEPENDENT_SHA256_DO_NOT_REPIN")
             for pins in ({"tree":"4"*40},{"commit":"5"*40}):
                 r=self.measure(**pins)
                 self.assertEqual(r["source"],"HOLD_INDEPENDENT_COMMIT_TREE_MISMATCH")
+                self.assertEqual(r["next"],"REOBTAIN_SOURCE_FOR_INDEPENDENT_COMMIT_AND_TREE_DO_NOT_REPIN")
             scan.assert_not_called()
 
     def test_wrong_bytes_missing_extra_and_case_alias_refused(self):
         self.file.write_bytes(b"synthetic!")
-        self.assertEqual(self.measure()["source"],"HOLD_EXACT_PACKAGE_BYTES_OR_INVENTORY")
+        result=self.measure()
+        self.assertEqual(result["source"],"HOLD_EXACT_PACKAGE_BYTES_OR_INVENTORY")
+        self.assertEqual(result["next"],"VERIFY_PATHS_REEXTRACT_EXACT_TRUSTED_SOURCE_IN_NEW_DIRECTORY_NO_OVERWRITE")
         self.file.unlink()
         self.assertEqual(self.measure()["source"],"HOLD_EXACT_PACKAGE_BYTES_OR_INVENTORY")
         self.file.write_bytes(b"synthetic\n")
@@ -110,6 +114,7 @@ class IndependentPreflightTests(unittest.TestCase):
         with patch.object(check,"inspect_distribution",side_effect=AssertionError("source scan")) as scan:
             r=self.measure(source=ROOT)
             self.assertEqual(r["source"],"HOLD_SEPARATE_VERIFIER_AND_SOURCE_REQUIRED")
+            self.assertEqual(r["next"],"KEEP_VERIFIER_SOURCE_AND_EXTERNAL_MANIFEST_SEPARATE")
             r=self.measure(manifest=self.file)
             self.assertEqual(r["source"],"HOLD_EXACT_PACKAGE_BYTES_OR_INVENTORY")
             scan.assert_not_called()
@@ -117,7 +122,9 @@ class IndependentPreflightTests(unittest.TestCase):
     def test_local_verifier_drift_and_runtime_gate_before_source(self):
         with patch.object(current,"_local_parity",return_value=False), \
              patch.object(current,"_source",side_effect=AssertionError("source")) as source:
-            self.assertEqual(self.measure()["verifier"],"HOLD_LOCAL_SOURCE_OR_CACHE_DRIFT")
+            r=self.measure()
+            self.assertEqual(r["verifier"],"HOLD_LOCAL_SOURCE_OR_CACHE_DRIFT")
+            self.assertEqual(r["next"],"USE_NEW_EXACT_SEPARATE_VERIFIER_COPY_WITHOUT_CACHE_NO_OVERWRITE")
             source.assert_not_called()
         with patch.object(legacy,"_runtime_ok",return_value=False), \
              patch.object(current,"_source",side_effect=AssertionError("source")) as source:
@@ -170,6 +177,37 @@ class IndependentPreflightTests(unittest.TestCase):
         self.assertEqual(good.returncode,3);r=json.loads(good.stdout)
         self.assert_hold(r);self.assertEqual(r["source"],"MATCH_INDEPENDENT_PINNED_SOURCE")
         self.assertNotIn(str(self.source),good.stdout.decode())
+
+
+    @unittest.skipUnless(os.name=="posix","actual Linux CLI; no native Windows probe in test")
+    def test_cli_valid_pins_runtime_refusal_gives_actionable_next_no_profile(self):
+        args=[sys.executable,"-I","-S","-B",str(SCRIPT),"--distribution",str(self.source),
+              "--manifest",str(self.manifest),"--commit",COMMIT,"--tree",TREE,"--manifest-sha256",self.digest]
+        never_created=self.source.parent/"never-created-profile"
+        for override,next_step in (({"RSA_DATA":str(never_created)},
+                                    "RUN_SEPARATE_VERIFY_PROCESS_WITHOUT_RSA_DATA_DO_NOT_MODIFY_PROFILE"),
+                                   ({"NAZERA_SESSION_POLICY":"standard"},
+                                    "RUN_VERIFY_PROCESS_WITH_RESTRICTED_POLICY_NO_PRODUCT_SETTING_CHANGE")):
+            p=subprocess.run(args,env={"PATH":os.defpath,**override},capture_output=True,timeout=10)
+            self.assertEqual(p.returncode,3);r=json.loads(p.stdout);self.assert_hold(r)
+            self.assertEqual(r["runtime"],"HOLD_REQUIRE_CPYTHON_3_12_TO_3_14_ISOLATED_FLAGS_NO_PROFILE_OVERRIDE_RESTRICTED")
+            self.assertEqual(r["source"],"NOT_MEASURED");self.assertIsNone(r["source_files"])
+            self.assertEqual(r["next"],next_step);self.assertEqual(r["source_commit"],COMMIT)
+            self.assertNotIn(str(never_created),p.stdout.decode())
+        self.assertFalse(never_created.exists())
+
+    @unittest.skipUnless(os.name=="posix","actual Linux CLI; no native Windows probe in test")
+    def test_cli_missing_verifier_with_valid_pins_requests_clean_copy_not_repin(self):
+        root=self.source.parent/"broken-verifier";script=root/"tools/operator_rehearsal"/SCRIPT.name
+        script.parent.mkdir(parents=True);script.write_bytes(SCRIPT.read_bytes())
+        args=[sys.executable,"-I","-S","-B",str(script),"--distribution",str(self.source),
+              "--manifest",str(self.manifest),"--commit",COMMIT,"--tree",TREE,"--manifest-sha256",self.digest]
+        p=subprocess.run(args,env={"PATH":os.defpath},capture_output=True,timeout=10)
+        self.assertEqual(p.returncode,3);r=json.loads(p.stdout);self.assert_hold(r)
+        self.assertEqual(r["verifier"],"HOLD_LOCAL_SOURCE_OR_CACHE_DRIFT")
+        self.assertEqual(r["source"],"NOT_MEASURED");self.assertEqual(r["windows_target"],"NOT_RUN")
+        self.assertEqual(r["next"],"USE_NEW_EXACT_SEPARATE_VERIFIER_COPY_WITHOUT_CACHE_NO_OVERWRITE")
+        self.assertNotIn(str(root),p.stdout.decode())
 
 
 if __name__=="__main__":unittest.main()

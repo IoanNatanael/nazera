@@ -1,4 +1,6 @@
 const identity = document.documentElement.dataset;
+// NZ673 optional fixture marker: normal index never loads the host module.
+const projectMemoryManagementInitial=Object.freeze({root:document.documentElement,marker:identity.projectMemoryManagementFixture,session:identity.projectMemoryManagementSession,keys:Object.freeze(Object.keys(identity))});
 const selectedOfflineKeys=['selectedOfflineFixture','selectedOfflineProject','selectedOfflineConversation','selectedOfflineMid'];
 const selectedOfflineInitial=selectedOfflineKeys.map(k=>identity[k]);
 const selectedOfflinePresented=selectedOfflineKeys.some(k=>Object.prototype.hasOwnProperty.call(identity,k));
@@ -1981,6 +1983,7 @@ function projectCreateContext(){
 }
 function projectCreateControls(){
   projectDraftControls();projectAppendControls();projectContextControls();projectRegisterControls();projectGoalControls();projectHandoffControls();projectFileControls();
+  if(projectMemoryManagementInitial.marker==='1'&&typeof projectMemoryManagementRefresh==='function')projectMemoryManagementRefresh();
   const form=$('project-create-form'),input=$('project-create-name'),submit=$('project-create-submit'),
     status=$('project-create-status'),reconcile=$('project-create-reconcile');
   if(!form||!input||!submit||!status||!reconcile)return;

@@ -136,6 +136,50 @@ def _verify(raw,expected_rows):
           and decoded==expected_rows and len(decoded)==(WIDTH*3+1)*HEIGHT,"FORMAT")
 
 
+
+def _png_tick(value,precision=6):
+    """Readable decimal tick only; exact rational remains in domain footer."""
+    den=value.denominator
+    for factor in (2,5):
+        while den%factor==0:den//=factor
+    exact=d._chart_tick(value)
+    if den==1 and "/" not in exact and not exact.startswith("~"):
+        return exact
+    # Rendering label only, never geometry. Bound scientific notation too.
+    for digits in range(precision,3,-1):
+        label=f"~{float(value):.{digits}g}"
+        if len(label)<=14:return label
+    return f"~{float(value):.3g}"
+
+
+def _axis_labels(low,high):
+    if low==high:return ((2,_png_tick(low)),)
+    vals=tuple(low+Fraction(i,4)*(high-low) for i in range(5))
+    # Prefer six significant figures. Increase only to distinguish intervals.
+    for precision in range(6,11):
+        labels=tuple(_png_tick(v,precision) for v in vals)
+        if len(set(labels))==5:return tuple(enumerate(labels))
+    if labels[0]==labels[-1]:return ((2,labels[0]),)
+    return ((0,labels[0]),(4,labels[-1]))
+
+
+def _marker_indices(series):
+    """Sparse visual markers; never subsample the actual line path."""
+    n=len(series)
+    if n<=24:return tuple(range(n))
+    indices={round(Fraction(i*(n-1),15)) for i in range(16)}
+    indices.update((0,n-1,min(range(n),key=lambda j:series[j][1]),
+                    max(range(n),key=lambda j:series[j][1])))
+    return tuple(sorted(indices))
+
+
+def _series_pixels(series,x0,x1,top,bottom,xmin,xmax,ymin,ymax):
+    points=[]
+    for x,v in series:
+        nx,ny=d._chart_normalize(x,v,xmin,xmax,ymin,ymax)
+        points.append((x0+round(nx*(x1-x0)),bottom-round(ny*(bottom-top))))
+    return tuple(points)
+
 def build_png(chart:d.LineChart)->PngResult|d.Refused:
     """Exact typed series -> neutral fixed RGB PNG; no paths or export grant."""
     global _MODULES
@@ -180,19 +224,27 @@ def build_png(chart:d.LineChart)->PngResult|d.Refused:
                 draw.line((x0,gy,x1,gy),fill=grid,width=1)
             draw.rectangle((x0,top,x1,bottom),outline=muted,width=2)
             def right(text,x,y):draw.text((x-tick.getlength(text),y),text,font=tick,fill=muted,anchor="lt")
-            if ymin==ymax:right(d._chart_tick(ymin),x0-12,(top+bottom)//2-9)
-            else:
-                right(d._chart_tick(ymax),x0-12,top-5);right(d._chart_tick(ymin),x0-12,bottom-16)
-            draw.text((x0,bottom+12),d._chart_tick(xmin),font=tick,fill=muted,anchor="lt")
-            right(d._chart_tick(xmax),x1,bottom+12)
+            for i,label in _axis_labels(ymin,ymax):
+                gy=bottom-round(Fraction(i,4)*(bottom-top))
+                _need(tick.getlength(label)<=x0-24,"LAYOUT")
+                right(label,x0-12,min(bottom-16,max(top-5,gy-9)))
+            xlabels=_axis_labels(xmin,xmax)
+            # If labels would overlap, keep only endpoints (or one shared
+            # approximate value at center for a very narrow exact domain).
+            if len(xlabels)>2 and any(tick.getlength(t)>(x1-x0)/4-14 for _,t in xlabels):
+                xlabels=(xlabels[0],xlabels[-1])
+            for i,label in xlabels:
+                gx=x0+round(Fraction(i,4)*(x1-x0))
+                width=tick.getlength(label)
+                left=gx if i==0 else gx-width if i==4 else gx-width/2
+                draw.text((left,bottom+12),label,font=tick,fill=muted,anchor="lt")
             for i,series in enumerate(pts):
-                points=[]
-                for x,v in series:
-                    nx,ny=d._chart_normalize(x,v,xmin,xmax,ymin,ymax)
-                    points.append((x0+round(nx*(x1-x0)),bottom-round(ny*(bottom-top))))
-                draw.line(points,fill=_COLORS[i],width=4)
-                for x,y in points:
-                    bounds=(x-4,y-4,x+4,y+4)
+                points=_series_pixels(series,x0,x1,top,bottom,xmin,xmax,ymin,ymax)
+                dense=len(points)>24
+                draw.line(points,fill=_COLORS[i],width=2 if dense else 3)
+                for index in _marker_indices(series):
+                    x,y=points[index];radius=3 if dense else 4
+                    bounds=(x-radius,y-radius,x+radius,y+radius)
                     (draw.ellipse if i==0 else draw.rectangle)(bounds,fill=_COLORS[i])
             y=bottom+48
             for i,ls in enumerate(legends):

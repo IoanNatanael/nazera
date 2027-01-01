@@ -6,6 +6,10 @@ maxim 512 puncte în total, coordonate exacte int/Fraction, X strict crescător,
 limitele comune ale axelor și intervale plate. PDF-ul păstrează bytes identice
 pentru fixture-urile precedente. PNG este RGB 1400×900, titlu/axe cu unități,
 legendă distinctă, valori exacte ale domeniului și poziții rotunjite la pixeli.
+Axele utilizează zecimale lizibile (prefix ~ pentru aproximații), tick-uri
+intermediare numai dacă se disting, iar seriile dense au linii subțiri și
+markeri rari, determinist la capete și extreme globale. Toate punctele
+rămân în polilinie, fără eșantionare a datelor.
 Alfabetul explicit suportat include ASCII, diacritice românești și simbolurile
 de inginerie calificate în ambele fonturi Noto Sans; alte caractere sunt HOLD.
 

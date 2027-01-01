@@ -14,7 +14,7 @@ fișiere client sau căi private în Git/chat. Sursa verificată în această an
 |---|---|---|
 | Software | [Validatorul](nz521-selected-software/validator.py), [testele](nz521-selected-software/test_validator.py) și [CLI portabil](nz530-portable-software-cli/README.md): 23 invocări + 20 unit tests istorice PASS; contract ASCII `item_id,quantity` mic, fix. [Rezultat software selectat](nz521-selected-software/verification.json) verificat sintetic. | Un obiectiv de aplicație real ales de operator, exemple proprii autorizate și oracle independent, output utilizabil (nu doar copia validatorului); integrare P și test pe host real, nu tratăm CSV client ca text importat. |
 | Inginerie | [Calculator parametrizat](nz533-pump-engineering/README.md), [CSV](nz533-pump-engineering/curve.csv), [grafic](nz533-pump-engineering/curve.svg), [raport](nz533-pump-engineering/report.md): calcule efective și verificare independentă; [A/B selectat](nz538-selected-pump/README.md) două seturi de parametri și artefacte istorice reale din fixture. | O întrebare tehnică reală, date de intrare și unități din proiectul proprietarului, ipoteze documentate, calcul independent și domeniu de validitate. Date A/B existente sunt artificiale; nu sunt măsurători ale pompei/instalației. |
-| Cercetare | [Referințe publice G3-PLC](nz532-g3-plc-reference/report.md) + [registru](nz532-g3-plc-reference/sources.json), [validator](nz532-g3-plc-reference/verify_evidence.py) și [experiment diagnostic](nz532-g3-plc-reference/diagnostic_results.md): 18 elemente sursă, verificarea curentă fixată raportează 17/18 identificatori referiți; A/B sintetic, concluzie NECONFIRMATĂ. [Bibliografia selectată](nz527-selected-research/report.md) este UNVERIFIED_METADATA, răspuns inert. | Întrebarea reală și criteriile de căutare; acces autorizat la sursele primare, data/versiunea și localizatorul exact, legare claim–evidence, verificare independentă și contradicții. Un rezultat empiric necesită date/experiment validat separat; nicio concluzie de performanță fizică din diagnostic sintetic. |
+| Cercetare | [Referințe publice G3-PLC](nz532-g3-plc-reference/report.md) + [registru](nz532-g3-plc-reference/sources.json), [validator](nz532-g3-plc-reference/verify_evidence.py) și [experiment diagnostic](nz532-g3-plc-reference/diagnostic_results.md): 18 elemente sursă, verificarea fixată raportează 17/18 etichete explicite, deși URL-ul E18 este deja în raport (clarificare NZ765 mai jos); A/B sintetic, concluzie NECONFIRMATĂ. [Bibliografia selectată](nz527-selected-research/report.md) este UNVERIFIED_METADATA, răspuns inert. | Întrebarea reală și criteriile de căutare; acces autorizat la sursele primare, data/versiunea și localizatorul exact, legare claim–evidence, verificare independentă și contradicții. Un rezultat empiric necesită date/experiment validat separat; nicio concluzie de performanță fizică din diagnostic sintetic. |
 
 **Stare demonstrată în checkout:** trei familii de exemple livrate, zero
 trasee complete dovedite aici pe proiect operator real. Nu am reexecutat
@@ -110,10 +110,55 @@ ale unui proiect real nu sunt încă admise prin acest port. Nu adăuga date rea
   verificat parțial/integral/nu | limită`. Nu inventa citate sau concluzii.
 - Livrabile: raport cu afirmații legate de surse, registru, contradicții și
   lacune, verificare independentă; separă ipoteza de măsurătoare și eventualul
-  protocol empiric de rezultatele existente. Dacă refolosești G3-PLC, investighează
-  explicit diferența E18 missing citation din [verificatorul fix](../../tools/operator_rehearsal/verify_demo_examples.py);
-  citează numai dacă susține o afirmație, altfel justifică excluderea. Nu completa
-  automat o referință ca să obții un PASS cosmetic.
+  protocol empiric de rezultatele existente. Nu adăuga referințe doar pentru
+  un PASS cosmetic.
+
+**NZ765 — clarificarea exactă E18, fără rescrierea exemplului istoric.** În
+[raportul NZ532, §1](nz532-g3-plc-reference/report.md), link-ul descriptiv
+`Pagina e-publicației Amd.2` are deja exact URL-ul E18 din
+[registru](nz532-g3-plc-reference/sources.json), o singură dată. E18 este
+`STANDARD_STATUS`: înregistrarea consemnează că HTML-ul nu a furnizat text
+lizibil la consultarea din 29.12.2026. **Nu** suportă clauzele tehnice;
+acestea sunt atribuite PDF-ului oficial prin E05/E08/E12/E13. Nu este o
+sursă tehnică lipsă și nici un record fără rol: discrepanța este lipsa
+etichetei explicite `[E18]`, pe care o cere validatorul fix.
+
+Am verificat pe baza exactă `410798c5d7554450726e0f1c5baa5b84b84b4e01`, tree
+`511869283ce08420326b6f752bb72998907444c5`: raportul original returnează
+`INCOMPLETE / MISSING_CITATIONS`, 18 înregistrări / 17 referite / 17 citări,
+missing E18. O probă **exclusiv în memorie** a înlocuit eticheta descriptivă
+cu `[E18]` la același URL, fără a adăuga link, text, sursă sau afirmație.
+Validatorul real returnează astfel `PASS`, 18/18/18; revenirea la eticheta
+veche reproduce exact bytes originali. În ambele cazuri rămâne
+`source_authenticity=NOT_VERIFIED`, `factual_support=NOT_VERIFIED`,
+`experiment_status=PLANNED NOT_RUN`. [Verificatorul de exemple](../../tools/operator_rehearsal/verify_demo_examples.py)
+folosește o citare adăugată în memorie doar ca oracle de parser; nu este o
+confirmare factuală. Raportul, registrul și validatorul sunt pinned și au
+rămas neschimbate: **verdictul de integritate al raportului publicat rămâne
+INCOMPLETE**. Numai într-o ediție nouă, aprobată și calificată separat, se
+poate relabela link-ul existent; nu trebuie inventată nicio sursă.
+
+[Rezultatul NZ674](nz532-g3-plc-reference/diagnostic_results.md) este etapă
+ulterioară separată, efectiv rulată pe loguri sintetice (nu schimbă câmpul
+istoric PLANNED NOT_RUN): +5,0 pp cauză exactă, IC95% [-1,5; +10,5] pp,
+ecran predeclarat **NECONFIRMAT**, congestie mai slabă (recall 60% față de
+95% baseline). Nu confirmă PDR, latență, semnal, stack sau hardware. În
+NZ765, 47/47 teste originale (NZ597, NZ600, patru oracole NZ674), zero skip,
+și CLI NZ674 executat separat sub guard (3091 B, SHA256
+`c1c988e96cf2a40747990327dda440febd894614704646769b08101e90801e9b`,
+identic cu raportul publicat); a cincea metodă NZ674 lansează subprocess,
+aici nu se numără ca metodă executată. Toate cele 5 hashuri istorice
+neschimbate. Linux nonroot, umask077, env privat, audit child deny
+socket/urllib/process/fork/exec; fără accesare URL, rețea sau inferență.
+Log brut local SHA256 `924dbf9dfda98eaf7368c7e5e0ff6e6c922ca8f3ff7e0e7f0c6c18c6e2068c2e`.
+
+**Următorul input real:** o singură întrebare de cercetare aleasă de operator
+și o primă sursă publică primară autorizată pentru acea întrebare, cu
+ediție/data/locația exactă a pasajului și statutul accesului (text integral,
+rezumat sau indisponibil). Aceasta permite criterii de căutare/claim-evidence
+înainte de o nouă analiză. Dacă se dorește o afirmație empirică, trebuie
+separat date etichetate autorizate și oracle independent, nu rezultatul
+sintetic NZ674. Fișa rămâne INTAKE_ONLY/START_HOLD.
 
 ## Ordinea următoare, fără activare implicită
 

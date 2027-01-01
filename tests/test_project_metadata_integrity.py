@@ -471,6 +471,32 @@ class IntegrityTests(unittest.TestCase):
                 f,s,p,c=self.populated()
                 self.assert_tamper(f,s,p,c,sql)
 
+    def test_g4_metadata_stream_requires_active_host_transaction_and_no_catalog_override(self):
+        f,s,p,c=self.populated()
+        before=f.pair();raw=f.marker.read_bytes()
+        with closing(host.connect(f.path,must_exist=True,fixture=f.pin,component="metadata")) as idle:
+            self.assertFalse(idle.in_transaction)
+            self.denied(host.metadata_digest,idle)
+            self.denied(host._metadata_catalog_contract,idle)
+        # Raw connection to this disposable fixture is not the host owner.
+        with closing(sqlite3.connect(f.path)) as direct:
+            direct.execute("BEGIN")
+            self.denied(host.metadata_digest,direct)
+            self.denied(host._metadata_catalog_contract,direct)
+            direct.rollback()
+        with host.read_transaction(f.path,fixture=f.pin) as reader:
+            pin,bounded,schema=host._metadata_catalog_contract(reader)
+            self.assertIs(pin,f.pin)
+            self.assertIs(bounded,False)
+            self.assertIsNone(schema)
+            self.assertEqual(host.metadata_digest(reader),before.metadata_sha256)
+            with self.assertRaises(TypeError):
+                host.metadata_digest(reader,catalog=frozenset())
+            with self.assertRaises(TypeError):
+                host._metadata_catalog_contract(reader,frozenset())
+        self.assertEqual(f.pair(),before)
+        self.assertEqual(f.marker.read_bytes(),raw)
+
     def test_g4_digest_rejects_invalid_values_without_anchor_comparison(self):
         for sql in ("UPDATE conversations SET draft=x'ff'",
                     "UPDATE conversations SET draft=printf('%020000d',1)",

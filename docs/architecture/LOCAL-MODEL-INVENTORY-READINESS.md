@@ -1,0 +1,17 @@
+# Local model inventory: first read-only check (NZ764)
+
+**Windows target NOT_RUN; selected Director and factual-memory runtime HOLD.** The current app's ordinary `/api/providers` availability and capacity overview use `secure_http.local_inventory()`. A fixed, no-proxy/no-redirect GET of `127.0.0.1:11434/api/tags` has a 2-second socket timeout and 1 MiB framed body cap. It does not call `/api/chat`, `/api/embed`, pull or load model weights. Malformed/duplicate/conflicting inventory now fails closed rather than advertising a spurious available model. The older `name`-only inventory remains readable.
+
+When the operator separately approves a read-only local check on the target Windows PC, with Ollama already running, open **Command Prompt (CMD)** and run the following once (not executed here). Replace both example paths with the actual independently verified candidate source directory and absolute path to the trusted, already installed `python.exe`. If either path is not positively verified, stop; do not use `py`, a PATH lookup, Microsoft Store or an installer. `&&` prevents execution if the directory change fails. Do not start Ollama, download a missing model or retry automatically.
+
+```cmd
+cd /d "C:\NAZERA-VERIFICATA\source" && "C:\Python313\python.exe" -I -S -B -c "import sys; sys.path.insert(0,'.'); from secure_http import local_inventory,local_inventory_model_identity as identity; snapshot=local_inventory(); print({m:identity(snapshot,m) for m in ('embeddinggemma','qwen3:4b')})"
+```
+
+`qwen3:4b` is the fallback Director/local model name in the reviewed `engine.py` (`MODEL = os.environ.get('RSA_MODEL', 'qwen3:4b')`), not an observed configured model or a recommendation to select it. Before the check, replace that literal with the independently chosen exact local Director model name if different. This command does not read the user's model configuration.
+
+A successful result reports only the two exact target catalogue identities: `NOT_LISTED` (name absent), `NAME_ONLY` (name reported, digest unavailable), or `DIGEST_REPORTED` (well-formed reported 64-hex digest). Bare name and exact `:latest` are equivalent only for default tag; other tags/namespaces are not. A transport/parse error is **HOLD**, not `NOT_LISTED`; no retry or fallback is implicit. This is reported local catalogue metadata, not trusted model provenance, loaded-model state, vector dimensionality, inference success, budget, token count, consent or grant. A model can be installed but not loaded. Compare digest to separately observed expected artifact identity before any real pilot; do not send this report to a provider.
+
+The official Ollama [tags response](https://docs.ollama.com/api/tags) reports `name`, `model` and a lowercase 64-hex `digest`; the upstream [default model tag](https://github.com/ollama/ollama/blob/main/types/model/name.go) is `latest`. No actual model metadata was inspected in this task.
+
+Before any separately authorized local inference: validate the Windows native owner/lock and selected scope, exact Ollama/backend + model digest and tokenizer, measured context and full embedding dimensions against the approved model space. Existing V3 request/response/ledger fixtures use `fixture-inert`, exact NOT_SENT bytes and synthetic response, never the `/api/tags` result. They must not be repinned to this catalogue observation. Follow the remaining independent gates in NZ735 and the qualified local pilot contract NZ534. This check is not START, a production memory grant, or actual real-model qualification.

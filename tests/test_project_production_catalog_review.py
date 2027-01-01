@@ -5,6 +5,8 @@ Actual HostConnection read_transaction/_catalog/metadata_digest are reused
 only on the existing disposable legacy fixture; no protected policy changed.
 """
 import ast
+import hashlib
+import json
 from contextlib import closing
 from pathlib import Path
 import sqlite3
@@ -19,7 +21,7 @@ import security_control
 import security_state as host
 from project_scope import SCHEMA
 from project_production_catalog_review import (review_catalog,CANDIDATES,
-    OPTIONAL_COMPONENTS,CLASSIC,AUTONOMOUS,CLASSIC_RESULT,AUTONOMOUS_RESULT,
+    OPTIONAL_COMPONENT_FINGERPRINTS,CLASSIC,AUTONOMOUS,CLASSIC_RESULT,AUTONOMOUS_RESULT,
     CONTINUATION_EXECUTION_ROWS,MAX_CATALOG_ROWS)
 from tests.test_project_metadata_integrity import Fixture
 
@@ -92,7 +94,8 @@ class Tests(unittest.TestCase):
                             host.metadata_digest(db)
                 self.assertEqual(f.marker.read_bytes(),marker)
 
-    def test_optional_source_components_exact_sqlite_catalog_inventory(self):
+    def _optional_components(self):
+        components={}
         with closing(sqlite3.connect(":memory:")) as db:
             prior=set()
             for group,stmts in (("CLE_ENVELOPE",cle_budget.SCHEMA),
@@ -101,8 +104,31 @@ class Tests(unittest.TestCase):
                                ("CLASSIC_REVISION",(host.REVISION_SCHEMA,))):
                 for stmt in stmts:db.execute(stmt)
                 now=set(db.execute("SELECT type,name,tbl_name,sql FROM sqlite_schema"))
-                self.assertEqual(now-prior,OPTIONAL_COMPONENTS[group])
+                components[group]=frozenset(now-prior)
                 prior=now
+        return components
+
+    def test_optional_source_components_exact_sqlite_catalog_inventory(self):
+        components=self._optional_components()
+        self.assertEqual({k:len(v) for k,v in components.items()},
+                         {"CLE_ENVELOPE":20,"CLE_SHADOW":1,"CLE_ACTIVE":3,"CLASSIC_REVISION":6})
+        # Independent actual SQLite materialization and canonical row hash
+        # framing; no production import of optional executable modules.
+        expected={k:frozenset(hashlib.sha256(json.dumps(r,ensure_ascii=True,
+                 separators=(',',':'),allow_nan=False).encode('ascii')).hexdigest()
+                 for r in v) for k,v in components.items()}
+        self.assertEqual(expected,OPTIONAL_COMPONENT_FINGERPRINTS)
+
+    def test_optional_runtime_imports_remain_absent(self):
+        source=Path(__file__).resolve().parents[1]/"project_production_catalog_review.py"
+        tree=ast.parse(source.read_text(encoding="utf-8"))
+        imports={n.module for n in ast.walk(tree) if isinstance(n,ast.ImportFrom)}
+        imports.update(alias.name for n in ast.walk(tree) if isinstance(n,ast.Import) for alias in n.names)
+        self.assertFalse(imports & {"cle_budget","cle_shadow_profile","cle_active_manifest"})
+        # Also evaluate the exact repository-wide OFF import scanner for this
+        # module, rather than altering its whitelist or expected assertions.
+        from tests.test_learning_off_boundary import _scan_off_import_boundary
+        _scan_off_import_boundary(source.name,source.read_text(encoding="utf-8"))
 
     def test_no_default_enable_or_implicit_stop_clear(self):
         self.assertEqual(review_catalog().status,"OFF")
@@ -118,7 +144,7 @@ class Tests(unittest.TestCase):
         self.assert_hold("HOLD_CATALOG_CANDIDATE_MATCH",tuple(reversed(tuple(CANDIDATES[CLASSIC]))))
 
     def test_optional_groups_complete_partial_and_extra_never_accepted(self):
-        for component in OPTIONAL_COMPONENTS.values():
+        for component in self._optional_components().values():
             self.assert_hold("HOLD_OPTIONAL_VARIANT_UNREVIEWED",tuple(CANDIDATES[CLASSIC]|component))
             self.assert_hold("HOLD_OPTIONAL_VARIANT_UNREVIEWED",tuple(CANDIDATES[CLASSIC]|{next(iter(component))}))
         self.assert_hold("HOLD_UNKNOWN_CATALOG",tuple(CANDIDATES[CLASSIC]|{

@@ -137,21 +137,22 @@ class LocalInventoryCompletenessTests(unittest.TestCase):
             with self.subTest(wire=wire[:100]):self.rejected(wire)
 
     def test_one_mib_limit_for_content_length_and_chunked(self):
-        prefix=b'{"pad":"';suffix=b'"}'
+        # Keep the byte-limit oracle independent from strict identity validation.
+        prefix=b'{"models":[],"pad":"';suffix=b'"}'
         def chunked(payload):
             return (f'{len(payload):X}\r\n'.encode()+payload+b'\r\n0\r\n\r\n')
 
         one_twenty_eight_kib=prefix+b'a'*(128*1024-len(prefix)-len(suffix))+suffix
         self.assertEqual(len(one_twenty_eight_kib),128*1024)
         self.assertEqual(self.fetch(_response(b'Transfer-Encoding: chunked\r\n',chunked(one_twenty_eight_kib))),
-                         {'pad':'a'*(128*1024-len(prefix)-len(suffix))})
+                         {'models':[],'pad':'a'*(128*1024-len(prefix)-len(suffix))})
 
         exactly_one_mib=prefix+b'a'*(LIMIT-len(prefix)-len(suffix))+suffix
         self.assertEqual(len(exactly_one_mib),LIMIT)
         self.assertEqual(self.fetch(_response(b'Content-Length: '+str(LIMIT).encode()+b'\r\n',exactly_one_mib)),
-                         {'pad':'a'*(LIMIT-len(prefix)-len(suffix))})
+                         {'models':[],'pad':'a'*(LIMIT-len(prefix)-len(suffix))})
         self.assertEqual(self.fetch(_response(b'Transfer-Encoding: chunked\r\n',chunked(exactly_one_mib))),
-                         {'pad':'a'*(LIMIT-len(prefix)-len(suffix))})
+                         {'models':[],'pad':'a'*(LIMIT-len(prefix)-len(suffix))})
         too_large=LIMIT+1
         self.rejected(_response(b'Content-Length: '+str(too_large).encode()+b'\r\n'))
         chunk=b'x'*too_large

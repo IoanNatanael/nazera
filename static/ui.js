@@ -1087,7 +1087,7 @@ const projectFilePresented=identity.projectFileTreeFixture==='1';
 const projectFileConflicts=['offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture',...selectedOfflineKeys,...pumpInputKeys,...pumpResultKeys,...researchResultKeys,...softwareResultKeys];
 let projectFileInvalid=!projectFilePresented||projectFileConflicts.some(k=>Object.prototype.hasOwnProperty.call(identity,k))||typeof MutationObserver!=='function';
 const projectFileIds=['panel','title','root','back','breadcrumb','status','rows'];
-let projectFileFlight=null,projectFileShown=null;
+let projectFileFlight=null,projectFileShown=null,projectFileRecovery=null;
 function projectFileNodes(){
   const nodes=projectFileIds.map(k=>$('project-file-tree-'+k));
   const sidebar=$('project-sidebar'),workspace=$('project-workspace'),aside=document.querySelector('body > aside'),main=document.querySelector('body > main'),stop=$('emergency-stop');
@@ -1128,9 +1128,9 @@ function projectFileCurrent(op){return projectFileFlight===op&&!op.controller.si
 function projectFileClear(){
   projectTextClear();
   if(!projectFilePresented)return;
-  const flight=projectFileFlight,shown=projectFileShown;projectFileFlight=null;projectFileShown=null;
+  const flight=projectFileFlight,shown=projectFileShown,recovery=projectFileRecovery;projectFileFlight=null;projectFileShown=null;projectFileRecovery=null;
   if(flight){clearTimeout(flight.timer);flight.controller.abort()}
-  for(const n of [flight?.nodes,shown?.nodes,projectFileInitialNodes,projectFileNodes()]){
+  for(const n of [flight?.nodes,shown?.nodes,recovery?.nodes,projectFileInitialNodes,projectFileNodes()]){
     if(!n)continue;
     if(!n.panel.hidden)n.panel.hidden=true;if(!n.panel.inert)n.panel.inert=true;
     if(!n.root.disabled)n.root.disabled=true;if(!n.back.disabled)n.back.disabled=true;if(n.breadcrumb.textContent)n.breadcrumb.textContent='';if(n.status.textContent)n.status.textContent='';if(n.rows.firstChild)n.rows.replaceChildren()
@@ -1144,10 +1144,11 @@ function projectFileClear(){
 function projectFileControls(){
   if(!projectFilePresented)return;
   const h=projectFileSelection(),n=projectFileNodes();
-  if(!h||!n){if(projectFileFlight||projectFileShown||n&&!n.panel.hidden)projectFileClear();return}
-  if(projectFileFlight&&!projectFileMatch(projectFileFlight)||projectFileShown&&!projectFileMatch(projectFileShown))projectFileClear();
+  if(!h||!n){if(projectFileFlight||projectFileShown||projectFileRecovery||n&&!n.panel.hidden)projectFileClear();return}
+  if(projectFileFlight&&!projectFileMatch(projectFileFlight)||projectFileShown&&!projectFileMatch(projectFileShown)||
+      projectFileRecovery&&!projectFileMatch(projectFileRecovery))projectFileClear();
   if(n.panel.hidden)n.panel.hidden=false;if(n.panel.inert)n.panel.inert=false;
-  const busy=!!projectFileFlight,back=busy||!projectFileShown?.path.length;
+  const busy=!!projectFileFlight,back=busy||!(projectFileShown?.path.length||projectFileRecovery?.parentPath);
   if(n.root.disabled!==busy)n.root.disabled=busy;if(n.back.disabled!==back)n.back.disabled=back;
   projectTextControls()
 }
@@ -1391,12 +1392,23 @@ async function projectFileLoad(path){
   const h=projectFileSelection(),n=projectFileNodes();
   if(!h||!n||n.panel.hidden||n.panel.inert){projectFileClear();return}
   if(projectFileFlight||!projectFilePath(path))return;
+  // Recovery retains only a known parent path for a fresh manual read, never
+  // previous rows, breadcrumb or literal content. It is not a displayed result.
+  const from=projectFileShown||projectFileRecovery;
+  const known=from&&projectFileMatch(from)&&(path.length===from.path.length+1&&from.path.every((part,i)=>path[i]===part)||
+    path.length===from.path.length-1&&path.every((part,i)=>from.path[i]===part));
+  const parentPath=known&&path.length?Object.freeze(path.slice(0,-1)):null;
   projectTextClear();
-  projectFileShown=null;n.rows.replaceChildren();n.breadcrumb.textContent='';n.status.textContent='Se încarcă metadatele…';
-  const op={history:h,nodes:n,path:[...path],project:h.project,cid:h.cid,revision:h.revision,session:token,
+  projectFileShown=null;projectFileRecovery=null;n.rows.replaceChildren();n.breadcrumb.textContent='';n.status.textContent='Se încarcă metadatele…';
+  const op={history:h,nodes:n,path:[...path],parentPath,project:h.project,cid:h.cid,revision:h.revision,session:token,
     generation:projectGeneration,controller:new AbortController()};
   projectFileFlight=op;n.root.disabled=true;n.back.disabled=true;
-  const neutral=()=>{n.rows.replaceChildren();n.breadcrumb.textContent='';n.status.textContent='HOLD · director indisponibil sau neconfirmat.'};
+  const neutral=()=>{
+    n.rows.replaceChildren();n.breadcrumb.textContent='';
+    projectFileRecovery=op.parentPath?Object.freeze({history:op.history,nodes:op.nodes,path:Object.freeze([...op.path]),
+      parentPath:op.parentPath,project:op.project,cid:op.cid,revision:op.revision,session:op.session,generation:op.generation}):null;
+    n.status.textContent='HOLD · director indisponibil sau neconfirmat.'+(projectFileRecovery?' Poți reveni explicit la directorul părinte.':'')
+  };
   op.timer=setTimeout(()=>{
     if(projectFileCurrent(op)){neutral();projectFileFlight=null;op.controller.abort();projectFileControls()}
     else if(projectFileFlight===op)projectFileClear()
@@ -1419,7 +1431,11 @@ async function projectFileLoad(path){
 if(projectFileInitialNodes){
   const n=projectFileInitialNodes;
   n.root.onclick=()=>{if(projectFileSameNodes(projectFileNodes())&&!n.root.disabled)return projectFileLoad([])};
-  n.back.onclick=()=>{const shown=projectFileShown;if(shown&&projectFileMatch(shown)&&!n.back.disabled)return projectFileLoad(shown.path.slice(0,-1))}
+  n.back.onclick=()=>{
+    const shown=projectFileShown,recovery=projectFileRecovery;if(n.back.disabled)return;
+    if(shown&&shown.path.length&&projectFileMatch(shown))return projectFileLoad(shown.path.slice(0,-1));
+    if(recovery?.parentPath&&projectFileMatch(recovery))return projectFileLoad(recovery.parentPath)
+  }
 }
 if(projectFilePresented&&typeof MutationObserver==='function'){
   const attrs=['data-project-file-tree-fixture',...projectFileConflicts.map(k=>'data-'+k.replace(/[A-Z]/g,m=>'-'+m.toLowerCase()))];
@@ -1427,7 +1443,7 @@ if(projectFilePresented&&typeof MutationObserver==='function'){
     const fixed=projectFileInitialNodes?Object.values(projectFileInitialNodes):[];
     if(records.some(r=>r.target===projectFileRoot&&attrs.includes(r.attributeName)||
       Array.from(r.removedNodes||[]).some(n=>fixed.some(w=>{for(let p=w;p;p=p.parentNode)if(p===n)return true;return false}))))projectFileInvalid=true;
-    const op=projectFileFlight||projectFileShown,n=projectFileInitialNodes;
+    const op=projectFileFlight||projectFileShown||projectFileRecovery,n=projectFileInitialNodes;
     const visibilityDrift=op&&n&&records.some(r=>
       (['hidden','inert'].includes(r.attributeName)&&[n.panel,n.sidebar,n.aside,n.workspace,n.main].includes(r.target))||
       (r.attributeName==='disabled'&&r.target===n.stop));

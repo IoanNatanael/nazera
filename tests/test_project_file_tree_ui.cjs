@@ -279,3 +279,48 @@ test('transient hidden/restore and marker restore records cannot publish old res
     f.finish()
   }
 });
+
+test('NZ766 failed child directory read keeps Back as explicit fresh parent read, never displays stale rows',async()=>{
+  const f=fixture();await ready(f);await rootData(f);const old=folder(f,'sub');
+  f.expect(treePath(f,'sub'),reply(404,{error:'NOT_FOUND'}));await old.click();
+  noRows(f);assert.match(status(f),/HOLD/);assert.equal(seen(f).length,2);
+  assert.equal(elId(f,'back').disabled,false,'known parent must remain reachable by explicit Back');
+  await old.click();assert.equal(seen(f).length,2);
+  f.expect(treePath(f),captured(f,'root'));await elId(f,'back').click();
+  assert.equal(crumb(f),'Rădăcină');assert.match(rows(f).textContent,/zeta.txt/);assert.equal(seen(f).length,3);f.finish()
+});
+test('NZ766 expired child read retains only parent recovery and rejects the late child response after manual Back',async()=>{
+  const f=fixture();await ready(f);await rootData(f);const old=folder(f,'sub'),pending=deferred();
+  f.expect(treePath(f,'sub'),pending.promise);const request=old.click();f.allTimers.findLast(t=>t.ms===10000).fn();
+  assert(seen(f).at(-1).options.signal.aborted);noRows(f);assert.match(status(f),/HOLD/);
+  assert.equal(elId(f,'back').disabled,false,'expired child read must not strand parent navigation');
+  f.expect(treePath(f),captured(f,'root'));await elId(f,'back').click();pending.resolve(captured(f,'sub'));await request;
+  assert.equal(crumb(f),'Rădăcină');assert.match(rows(f).textContent,/zeta.txt/);assert.equal(seen(f).length,3);f.finish()
+});
+
+test('NZ766 nested failed child returns to exact known parent, not root or failed leaf',async()=>{
+  const f=fixture();await ready(f);await rootData(f);
+  const nested={status:'SYNTHETIC_FILE_METADATA_ONLY',operational_authority:false,entries:[{name:'deep',kind:'DIRECTORY',size:0}]};
+  f.expect(treePath(f,'sub'),reply(200,nested));await folder(f,'sub').click();assert.equal(crumb(f),'Rădăcină / sub');
+  f.expect(treePath(f,'sub/deep'),reply(503,{error:'HOLD_DENIED'}));await folder(f,'deep').click();
+  noRows(f);assert.match(status(f),/HOLD.*părinte/);assert(!elId(f,'back').disabled);
+  f.expect(treePath(f,'sub'),captured(f,'sub'));await elId(f,'back').click();
+  assert.equal(crumb(f),'Rădăcină / sub');assert.match(rows(f).textContent,/child.md/);
+  assert.deepEqual(seen(f).map(x=>x.path),[treePath(f),treePath(f,'sub'),treePath(f,'sub/deep'),treePath(f,'sub')]);f.finish()
+});
+test('NZ766 failed-directory recovery is discarded by selected scope, transient visibility or STOP',async()=>{
+  for(const kind of ['scope','revision','visibility','STOP']){
+    const f=fixture();await ready(f);await rootData(f);
+    f.expect(treePath(f,'sub'),reply(404,{error:'NOT_FOUND'}));await folder(f,'sub').click();assert(!elId(f,'back').disabled);
+    const back=elId(f,'back');
+    if(kind==='scope')await navigate(f,true);
+    else if(kind==='revision')f.run('projectHistory={...projectHistory,revision:projectHistory.revision+1};projectChats.set(projectConversation,{...projectChats.get(projectConversation),revision:projectHistory.revision});projectCreateControls()');
+    else if(kind==='visibility'){
+      const side=f.get('project-sidebar');side.hidden=true;side.hidden=false;
+      f.notify([{target:side,attributeName:'hidden',removedNodes:[]},{target:side,attributeName:'hidden',removedNodes:[]}]);
+    }else{
+      f.expect(STOP,reply(200,{state:'STOP_REQUESTED'}),'POST');f.expect(STATUS,reply(200,{state:'STOP_REQUESTED',persistence:'PERSISTENCE_RECORDED'}));await f.get('emergency-stop').click();
+    }
+    assert(back.disabled);await back.click();noRows(f);assert.equal(seen(f).length,2);f.finish()
+  }
+});

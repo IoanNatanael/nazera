@@ -170,6 +170,8 @@ def validate_plan(raw, providers):
         if not isinstance(tid,str) or not re.fullmatch(r'[a-z0-9_-]{1,24}',tid) or tid in seen: raise ValueError('ID sarcină invalid')
         if not isinstance(deps,list) or any(not isinstance(d,str) or d not in seen for d in deps): raise ValueError('Dependențe invalide sau ciclice')
         if p not in allowed or p in ('codex','claude'): raise ValueError('Provider neautorizat')
+        # Classic execution cannot bind prior text receipts to these nontext leaves.
+        if p in ('research','python') and deps: raise ValueError('Research și Python ISA necesită sarcini fără dependențe')
         title=t.get('title'); prompt=t.get('prompt')
         if not isinstance(title,str) or not title.strip() or len(title)>160 or not isinstance(prompt,str) or not prompt.strip() or len(prompt)>4000: raise ValueError('Text sarcină invalid')
         role=t.get('role','general'); role=role if role in ('general','engineering','critical','planning','research','review','coding','extraction') else 'general'

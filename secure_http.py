@@ -557,12 +557,50 @@ def _read_chunked_inventory(response):
             raise SecurityDenied('response_framing_denied')
 
 
+def _inventory_name(name):
+    if (type(name) is not str or not name or not name.isascii()
+            or any(ord(c)<=32 or ord(c)==127 for c in name)):
+        raise SecurityDenied('inventory_identity_denied')
+    # Ollama's default tag is latest. Only this bare/tagged spelling is
+    # equivalent; do not strip registries, namespaces or other tags.
+    return name if ':' in name.rsplit('/',1)[-1] else name+':latest'
+
+
+def _inventory_rows(obj):
+    if type(obj) is not dict or 'error' in obj or type(obj.get('models')) is not list:
+        raise SecurityDenied('inventory_identity_denied')
+    indexed={}
+    for row in obj['models']:
+        if type(row) is not dict:raise SecurityDenied('inventory_identity_denied')
+        name=_inventory_name(row.get('name'))
+        if name in indexed or ('model' in row and _inventory_name(row['model'])!=name):
+            raise SecurityDenied('inventory_identity_denied')
+        if 'digest' in row:
+            digest=row['digest']
+            if type(digest) is not str or len(digest)!=64 or any(c not in '0123456789abcdef' for c in digest):
+                raise SecurityDenied('inventory_identity_denied')
+        indexed[name]=row
+    return indexed
+
+
+def local_inventory_model_identity(inventory,target):
+    """Project one exact reported catalogue identity, not a loaded-model proof."""
+    row=_inventory_rows(inventory).get(_inventory_name(target))
+    if row is None:return {'status':'NOT_LISTED','reported_name':None,'reported_digest':None}
+    digest=row.get('digest')
+    return {'status':'NAME_ONLY' if digest is None else 'DIGEST_REPORTED',
+            'reported_name':row['name'],'reported_digest':digest}
+
+
 def local_inventory():
     """Unauthenticated fixed GET only, no candidate data or inference."""
     opener=_build_opener(ProxyHandler({}),NoRedirect())
     with opener.open('http://127.0.0.1:11434/api/tags',timeout=2) as response:
         raw=_read_local_inventory(response)
-    return json.loads(raw)
+    try:obj=_body(raw.decode('utf-8'))
+    except (UnicodeError,SecurityDenied):raise SecurityDenied('inventory_identity_denied') from None
+    _inventory_rows(obj)
+    return obj
 
 class _LocalMemorySocket:
     """Concrete inert sendall port, never a socket or arbitrary callback."""

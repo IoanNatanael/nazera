@@ -1482,33 +1482,48 @@ def _bounded_rows(db, table, columns, order, maximum, *, capacity=False):
         yield row
 
 
-def _metadata_parts(db):
-    """Exact classic metadata catalog; bounded typed canonical row stream."""
+def _metadata_catalog_contract(db):
+    """Select and validate the existing exact host catalog before framing.
+
+    No caller-supplied catalog or production-mode inference. Expanded
+    production-shaped catalogs remain unqualified. The active HostConnection
+    transaction remains the only context for the canonical metadata stream;
+    its anchor/fixture policy is decided by the existing host owner.
+    """
     from project_native_transaction_owner import _FULL
+    if type(db) is not HostConnection or not db.in_transaction:raise deny()
+    pin=getattr(db,'_fixture',None)
+    _require_policy_owner(db.host_path,pin)
+    bounded=pin is not None and pin.metadata_policy in _PROJECT_POLICIES
+    handoff=pin is not None and pin.metadata_policy in _HANDOFF_POLICIES
+    if handoff:
+        import project_mission_handoff_schema as mh
+    demo=handoff and pin.metadata_policy in _EXECUTION_POLICIES
+    if pin is not None and pin.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1:
+        import project_mission_pump_schema as ex
+    elif pin is not None and pin.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1:
+        import project_mission_research_schema as ex
+    elif pin is not None and pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
+        import project_mission_software_schema as ex
+    elif pin is not None and pin.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1:
+        import project_mission_gemini_turn_schema as ex
+    elif pin is not None and pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1:
+        import project_mission_local_turn_schema as ex
+    elif demo:
+        import project_mission_execution_schema as ex
+    schema=(ex if demo else mh) if handoff else None
+    _catalog(db,ex.FULL if demo else _FULL | mh.CATALOG if handoff else _FULL)
+    return pin,bounded,schema
+
+
+def _metadata_parts(db):
+    """Exact selected host catalog, then one bounded typed canonical stream."""
     from project_scope_adapter import PROJECT_CATALOG
     from project_scope import (Store, _id, _text,
                                MAX_PROJECTS, MAX_CONVERSATIONS, MAX_MESSAGES,
                                MAX_TEXT, MAX_PROJECT_TEXT)
     try:
-        pin=getattr(db,'_fixture',None)
-        _require_policy_owner(db.host_path,pin)
-        bounded=pin is not None and pin.metadata_policy in _PROJECT_POLICIES
-        handoff=pin is not None and pin.metadata_policy in _HANDOFF_POLICIES
-        if handoff:
-            import project_mission_handoff_schema as mh
-        demo=handoff and pin.metadata_policy in _EXECUTION_POLICIES
-        if pin is not None and pin.metadata_policy==PROJECT_MISSION_PUMP_DEMAND_V1:
-            import project_mission_pump_schema as ex
-        elif pin is not None and pin.metadata_policy==PROJECT_MISSION_RESEARCH_DELIVERY_V1:
-            import project_mission_research_schema as ex
-        elif pin is not None and pin.metadata_policy==PROJECT_MISSION_SOFTWARE_DELIVERY_V1:
-            import project_mission_software_schema as ex
-        elif pin is not None and pin.metadata_policy==PROJECT_MISSION_GEMINI_TURN_V1:
-            import project_mission_gemini_turn_schema as ex
-        elif pin is not None and pin.metadata_policy==PROJECT_MISSION_LOCAL_TURN_V1:
-            import project_mission_local_turn_schema as ex
-        elif demo:
-            import project_mission_execution_schema as ex
+        pin,bounded,schema=_metadata_catalog_contract(db)
         stream_cap=_BOUNDS_STREAM_CAP if bounded else _METADATA_STREAM_CAP
         text_cap=_BOUNDS_TEXT_CAP if bounded else _METADATA_TEXT_CAP
         conv_cap=_BOUNDS_CONVERSATIONS if bounded else MAX_PROJECTS*MAX_CONVERSATIONS
@@ -1516,9 +1531,8 @@ def _metadata_parts(db):
         def overflow():
             if bounded:raise _MetadataCapacity()
             raise deny()
-        _catalog(db,ex.FULL if demo else _FULL | mh.CATALOG if handoff else _FULL)
         h=hashlib.sha256(_METADATA_PREFIX)
-        new=hashlib.sha256((ex.DOMAIN if demo else mh.DOMAIN)+_METADATA_PREFIX) if handoff else None
+        new=hashlib.sha256(schema.DOMAIN+_METADATA_PREFIX) if schema is not None else None
         size=len(_METADATA_PREFIX)
         def record(kind,table,row):
             nonlocal size
@@ -1586,8 +1600,7 @@ def _metadata_parts(db):
             record('row','conversation_messages',row)
         if db.execute("PRAGMA foreign_key_check").fetchone() is not None:raise deny()
         project=h.hexdigest()
-        if handoff:
-            schema=ex if demo else mh
+        if schema is not None:
             state=schema.state(db,pin)
             schema.frame(new,state)
             return new.hexdigest(),project,state

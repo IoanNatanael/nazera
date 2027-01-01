@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 import tempfile
@@ -10,7 +11,6 @@ from urllib.error import HTTPError, URLError
 import autonomous_engine as ae
 import autonomous_tools as tools
 import experience_errors as errors
-from evidence_integrity import build_evidence
 from experience_journal import ExperienceReader, append_usage_revision
 from quotas import QuotaError
 from storage_fixtures import isolated_storage
@@ -171,13 +171,42 @@ class ExperienceJournalTests(unittest.TestCase):
         self.assertIsNone(ExperienceReader(self.path).get_evidence(inflight['id']))
         self.assertEqual(ae.get(mid)['attempts'][validated['fingerprint']], ['uncertain'])
 
-    def test_paged_reader_uses_immutable_context_result_and_evidence(self):
+    def test_unbound_result_cannot_create_positive_journal_evidence(self):
         mid = self.mission()
         _, inflight = self.begin_calculation(mid)
-        result = {'summary':'{"value":4}', 'files':[{'path':'private/synthetic.json', 'sha256':'a'*64, 'bytes':16}],
-                  'usage':{'requests':1}, 'review':None}
-        result['evidence_metadata'] = build_evidence('calculate', inflight['id'], [], [], [], 'sha256:'+'a'*64)
+        result = {'summary':'{"value":4}', 'files':[{'path':'private/synthetic.json',
+                  'sha256':'a'*64, 'bytes':16}], 'usage':{'requests':1}, 'review':None}
         ae.finish_action(mid, inflight['id'], result)
+        execution = self.episodes(mid)[-1]
+        self.assertEqual(execution['operational_status'], 'unknown')
+        self.assertEqual(execution['epistemic_status'], 'not_assessed')
+        self.assertIsNone(execution['output_evidence_id'])
+        self.assertEqual(execution['artifact_digests'], [])
+        self.assertIsNone(ExperienceReader(self.path).get_evidence(inflight['id']))
+
+    def test_paged_reader_uses_immutable_context_result_and_evidence(self):
+        mid = self.mission()
+        state = ae.begin_decision(mid)
+        validated = ae.validate(state, action('calculate', {'expression':'2+2', 'unit':'1'}))
+        pending = ae.begin_action(mid, validated, {})
+        inflight = pending['inflight']
+        root = ae.workspace(mid)
+        folder = root / 'steps' / inflight['id']
+        with ae.safe.capture_result(root, mid, inflight['id']) as capture:
+            ae.safe.write_text(root, 'steps/'+inflight['id']+'/action.json',
+                               ae.dump(ae.journal.action_summary(validated)), exclusive=True)
+            result = tools.execute(pending, validated, root, folder)
+        self.assertTrue(capture.closed)
+        self.assertEqual([row['path'] for row in result['files']],
+                         ['steps/'+inflight['id']+'/'+name for name in ('action.json','result.txt')])
+        actual_result = json.loads((folder/'result.txt').read_text(encoding='utf-8'))
+        self.assertEqual(actual_result['expression'], '2+2')
+        self.assertEqual(actual_result['value'], 4)
+        expected_digests = []
+        for name in ('action.json','result.txt'):
+            raw = (folder/name).read_bytes()
+            expected_digests.append({'sha256':hashlib.sha256(raw).hexdigest(), 'bytes':len(raw)})
+        ae.finish_action(mid, inflight['id'], result, capture=capture)
         reader = ExperienceReader(self.path)
         first = reader.read_after(limit=1)
         second = reader.read_after(first['next_cursor'], limit=1)
@@ -188,8 +217,8 @@ class ExperienceJournalTests(unittest.TestCase):
         self.assertEqual(execution['context']['limits']['tool'], 10)
         self.assertEqual(execution['result_summary'], {'value':4, 'unit_verified':False})
         self.assertEqual(execution['context']['checkpoint_schema'], 1)
-        self.assertEqual(execution['artifact_digests'], [{'sha256':'a'*64, 'bytes':16}])
-        self.assertNotIn('private/synthetic.json', json.dumps(execution))
+        self.assertEqual(execution['artifact_digests'], expected_digests)
+        self.assertNotIn('steps/'+inflight['id'], json.dumps(execution))
         ae.change(mid, lambda c, state: state['evidence'].clear())
         restarted = ExperienceReader(self.path)
         self.assertEqual(restarted.get_experience(execution['experience_id']), execution)
@@ -260,25 +289,29 @@ class ExperienceJournalTests(unittest.TestCase):
         for file in ae.workspace(mid).glob('steps/*/action.json'):
             self.assertNotIn(sentinel, file.read_text(encoding='utf-8'))
 
+    def test_restricted_simulation_is_denied_before_inventory(self):
+        self.assertTrue(ae.restricted_policy.native_simulation_denied())
+        with patch.object(tools.engineering,'available_models',return_value=['rc_charge']) as inventory:
+            with self.assertRaisesRegex(ValueError, 'Niciun șablon ingineresc'):
+                ae.create('Synthetic journal mission',engineering=True)
+            inventory.assert_not_called()
+
     def test_simulation_snapshot_preserves_tool_identity_and_reference_check(self):
-        with patch.object(tools.engineering,'available_models',return_value=['rc_charge']):
-            mid=ae.create('Synthetic journal mission',engineering=True)['id']
-        ae.claim(mid)
+        # Pure projection of a synthetic observation, not an authorized native run.
+        mid = self.mission()
         state = ae.begin_decision(mid)
-        validated = ae.validate(state, action('simulate', {'model':'rc_charge', 'parameters':{}}))
-        ae.begin_action(mid, validated, {})
-        inflight=ae.admit_action(mid,validated)['inflight']
+        synthetic_action = {**action('simulate', {'model':'rc_charge', 'parameters':{}}),
+                            'route':None, 'fingerprint':'b'*64}
         simulated = {'model':'rc_charge', 'template_version':'synthetic-v1',
                      'executable_digests':{'ngspice':'a'*64, 'invalid':'private/path'},
                      'metrics':[{'name':'voltage', 'value':1, 'reference':1, 'passed':True}]}
-        ae.finish_action(mid, inflight['id'], {'summary':'Synthetic simulation', 'files':[],
-                                              'usage':{}, 'review':None, 'simulation':simulated})
-        observed = self.episodes(mid)[-1]
-        self.assertEqual(observed['context']['tool_identity']['kind'], 'simulate')
-        self.assertEqual(observed['result_summary']['template_version'], 'synthetic-v1')
-        self.assertEqual(observed['result_summary']['executable_digests'], {'ngspice':'a'*64})
-        self.assertEqual(observed['result_summary']['reference_checks'][0]['passed'], True)
-        self.assertEqual(observed['epistemic_status'], 'not_assessed')
+        ctx = ae.journal.context(state,'action',synthetic_action)
+        summary = ae.journal.result_summary('simulate',{'simulation':simulated})
+        self.assertEqual(ctx['tool_identity']['kind'], 'simulate')
+        self.assertEqual(summary['template_version'], 'synthetic-v1')
+        self.assertEqual(summary['executable_digests'], {'ngspice':'a'*64})
+        self.assertEqual(summary['reference_checks'][0]['passed'], True)
+        self.assertNotIn('private/path', json.dumps(summary))
 
     def test_observed_reuse_excludes_reviewer_family_and_persists_review_metadata(self):
         producer = 'groq:openai/gpt-oss-120b'
@@ -318,9 +351,13 @@ class ExperienceJournalTests(unittest.TestCase):
                 ae.run_loop(mid)
         self.assertEqual([attempt.args[1] for attempt in call.call_args_list], [producer, next_producer, reviewer])
         saved = ae.get(mid)
-        self.assertEqual(saved['status'], 'completed')
+        self.assertEqual(saved['status'], 'inconclusive')
+        self.assertIsNone(saved['report'])
         first, second = saved['evidence']
         review, = saved['reviews']
+        self.assertEqual(review['verdict'], 'pass')
+        # A recorded pass is not a qualified review of all ancestry.
+        self.assertIsNone(ae.matching_review(saved, claim, [second['id']]))
         reader = ExperienceReader(self.path)
         projected = reader.get_evidence(second['id'])
         self.assertIn(first['id'], projected['dependency_evidence_ids'])

@@ -3642,7 +3642,7 @@ function pumpResultParse(raw){
 let pumpResultManifest=null;
 // Inert preference only: exact document_report_templates.PRESETS IDs.
 const pumpDocumentStyles=Object.freeze(['classic','minimal_print','technical','sidebar','executive','audit','modern_editorial','compact_engineering']);
-const pumpDocumentFormats=Object.freeze(['PDF','DOCX']);
+const pumpDocumentFormats=Object.freeze(['PDF','DOCX','XLSX','PPTX']);
 const pumpDocumentChoices=Object.freeze([...pumpDocumentStyles.map(x=>'style-'+x),...pumpDocumentFormats.map(x=>'format-'+x)]);
 const pumpResultIds=['panel','rail','scope','verify','status','values',...Object.keys(pumpResultNames),'document-style-panel','document-style-status',...pumpDocumentChoices];
 let pumpDocumentStyle=null,pumpDocumentFormat=null;
@@ -3654,20 +3654,35 @@ function pumpDocumentReset(){
     n['document-style-status'].textContent='Nicio selecție. Export indisponibil.'
   }
 }
+// Excel and PowerPoint only expose their fixed default look. "classic" is
+// an inert preference label there, never a request for a PDF/Word preset.
+function pumpDocumentDefaultOnly(format){return format==='XLSX'||format==='PPTX'}
+function pumpDocumentAllowed(style,format){
+  return pumpDocumentStyles.includes(style)&&(format===null||format==='PDF'||format==='DOCX'||pumpDocumentDefaultOnly(format)&&style==='classic')
+}
 function pumpDocumentControls(n,ready,busy){
   const visible=ready&&pumpResultVerified;
   if(!visible){pumpDocumentReset();return}
   n['document-style-panel'].hidden=false;n['document-style-panel'].inert=false;
-  for(const k of pumpDocumentChoices)n[k].disabled=busy;
+  if(pumpDocumentStyle!==null&&!pumpDocumentAllowed(pumpDocumentStyle,pumpDocumentFormat))pumpDocumentStyle=null;
+  for(const k of pumpDocumentChoices){
+    n[k].disabled=busy||k.startsWith('style-')&&!pumpDocumentAllowed(k.slice(6),pumpDocumentFormat);
+    n[k].setAttribute('aria-pressed',String(k==='style-'+pumpDocumentStyle||k==='format-'+pumpDocumentFormat))
+  }
+  if(pumpDocumentStyle===null&&pumpDocumentFormat===null)n['document-style-status'].textContent='Nicio selecție. Export indisponibil.';
+  else n['document-style-status'].textContent='Stil: '+(pumpDocumentStyle===null?'neselectat':pumpDocumentDefaultOnly(pumpDocumentFormat)?'Clasic (implicit)':pumpDocumentStyle)+' · Format: '+(pumpDocumentFormat||'neselectat')+' · Export indisponibil.'
 }
 function pumpDocumentChoose(k,event){
   if(event?.isTrusted!==true||!pumpDocumentChoices.includes(k))return;
   if(!pumpResultCurrent()){pumpResultInvalidate();return}
   const n=pumpResultView.nodes,panel=n['document-style-panel'];
   if(!pumpResultVerified||pumpResultFlight||panel.hidden||panel.inert||n[k].disabled)return;
-  if(k.startsWith('style-'))pumpDocumentStyle=k.slice(6);else pumpDocumentFormat=k.slice(7);
-  for(const key of pumpDocumentChoices)n[key].setAttribute('aria-pressed',String(key==='style-'+pumpDocumentStyle||key==='format-'+pumpDocumentFormat));
-  n['document-style-status'].textContent='Stil: '+(pumpDocumentStyle||'neselectat')+' · Format: '+(pumpDocumentFormat||'neselectat')+' · Export indisponibil.'
+  if(k.startsWith('style-')){
+    const style=k.slice(6);if(!pumpDocumentAllowed(style,pumpDocumentFormat))return;
+    pumpDocumentStyle=style
+  }else pumpDocumentFormat=k.slice(7);
+  // Incompatible preferences are cleared, not replaced by a default.
+  pumpDocumentControls(n,true,false)
 }
 let pumpResultView=null,pumpResultFlight=null,pumpResultVerified=false,pumpResultClosed=false,pumpResultExpiry=null;
 const pumpResultUrls=new Map();

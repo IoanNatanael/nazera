@@ -1,6 +1,7 @@
 """Private selected historical PUMP document presentation; no export authority."""
 from dataclasses import dataclass,field
 from hashlib import sha256
+from fractions import Fraction
 from io import BytesIO
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile, ZipInfo, ZIP_STORED
@@ -14,6 +15,8 @@ import project_pump_ready_run as lane
 from document_report_templates import select_preset
 import document_pdf_report as pdf
 import document_docx_report as docx
+import document_xlsx_report as xlsx
+import document_pptx_report as pptx
 
 VERSION="pump_selected_document_receipt_v1"
 _PDF_CANONICAL=pdf.build_pdf
@@ -217,27 +220,183 @@ def _pdf_parts(raw,data,template_id,pages):
         return parts
 
 
+
+_X="{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_A="{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_P="{http://schemas.openxmlformats.org/presentationml/2006/main}"
+_XLSX_NAMES=("[Content_Types].xml","_rels/.rels","xl/workbook.xml",
+             "xl/_rels/workbook.xml.rels","xl/styles.xml",
+             "xl/worksheets/sheet1.xml","xl/worksheets/sheet2.xml")
+_PPTX_NAMES=("[Content_Types].xml","_rels/.rels","ppt/presentation.xml",
+             "ppt/_rels/presentation.xml.rels","ppt/slideMasters/slideMaster1.xml",
+             "ppt/slideMasters/_rels/slideMaster1.xml.rels","ppt/slideLayouts/slideLayout1.xml",
+             "ppt/slideLayouts/_rels/slideLayout1.xml.rels","ppt/theme/theme1.xml")+tuple(
+                 name for i in range(1,6) for name in
+                 (f"ppt/slides/slide{i}.xml",f"ppt/slides/_rels/slide{i}.xml.rels"))
+
+
+def _workbook(data,proof):
+    # The terminal is a finite JSON decimal number, not an exact binary
+    # measurement. Preserve its existing lexical decimal (same as report)
+    # as a rational; Excel's bounded projection is deliberately separate.
+    values=(proof.head_m,proof.hydraulic_w,proof.shaft_w)
+    if len(data.metrics)!=3 or any(type(v) not in (int,float) or str(v)!=m.value
+                                   for v,m in zip(values,data.metrics)):raise ValueError
+    return xlsx.WorkbookReport(data,tuple(xlsx.Column(m.label,m.unit,"NUMBER") for m in data.metrics),
+                               (tuple(Fraction(m.value) for m in data.metrics),))
+
+
+def _office_xml(raw,exact,limit,spreadsheet):
+    # Only independently rebuilt, exact fixed generator parts. No supplied
+    # package is parsed until all local/central/EOCD bytes equal canonical.
+    if type(raw) is not bytes or not 0<len(raw)<=limit or not 1<=len(exact)<=50:raise ValueError
+    canonical=BytesIO();expected=[]
+    with ZipFile(canonical,"w",compression=ZIP_STORED,allowZip64=not spreadsheet) as z:
+        for name,text in exact:
+            if type(name) is not str or type(text) is not str:raise ValueError
+            value=text.encode("utf-8");expected.append((name,value))
+            info=ZipInfo(name,(1980,1,1,0,0,0));info.compress_type=ZIP_STORED
+            if spreadsheet:
+                info.create_system=3;info.external_attr=0o600<<16
+            # PPTX deliberately matches its existing ZipInfo defaults.
+            z.writestr(info,value)
+    if raw!=canonical.getvalue():raise ValueError
+    parts=[raw];roots={};total=len(raw)
+    forbidden={"hyperlink","hyperlinks","hlinkClick","hlinkMouseOver","externalLink","externalLinks",
+               "externalData","drawing","oleObject","oleObjects","oleObj","control","controls",
+               "script","f","formula","pic","blip","audio","video","custData","embeddedFontLst",
+               "webExtension","extLst","timing","transition"}
+    with ZipFile(BytesIO(raw)) as z:
+        if tuple(z.namelist())!=tuple(n for n,_ in expected):raise ValueError
+        for name,value in expected:
+            actual=z.read(name)
+            if actual!=value or b"<!DOCTYPE" in actual or b"<!ENTITY" in actual:raise ValueError
+            root=ET.fromstring(actual);roots[name]=root;parts.append(actual);total+=len(actual)
+            for e in root.iter():
+                if e.tag.rsplit("}",1)[-1] in forbidden:raise ValueError
+                if e.tag==_R+"Relationship" and e.get("TargetMode") is not None:raise ValueError
+                for text in (e.text,e.tail,*e.attrib.values()):
+                    if text is not None:
+                        b=text.encode("utf-8");parts.append(b);total+=len(b)
+                if len(parts)>8192 or total>4*1024*1024:raise ValueError
+    return roots,parts
+
+
+def _rels(roots,name,targets):
+    root=roots[name]
+    if root.tag!=_R+"Relationships" or tuple(r.get("Target") for r in root)!=targets or any(
+        r.tag!=_R+"Relationship" or r.get("TargetMode") is not None for r in root):raise ValueError
+
+
+def _xlsx_parts(raw,workbook):
+    prepared=xlsx._prepare(workbook)
+    exact=xlsx._parts(workbook,prepared)
+    if tuple(n for n,_ in exact)!=_XLSX_NAMES:raise ValueError
+    roots,parts=_office_xml(raw,exact,xlsx.MAX_XLSX_BYTES,True)
+    _rels(roots,"_rels/.rels",("xl/workbook.xml",))
+    _rels(roots,"xl/_rels/workbook.xml.rels",("worksheets/sheet1.xml","worksheets/sheet2.xml","styles.xml"))
+    if (roots["xl/workbook.xml"].tag!=_X+"workbook"
+        or tuple(s.get("name") for s in roots["xl/workbook.xml"].iter(_X+"sheet"))!=("Rezumat","Date")
+        or any(roots[n].tag!=_X+"worksheet" for n in ("xl/worksheets/sheet1.xml","xl/worksheets/sheet2.xml"))):raise ValueError
+    summary=[e.text for e in roots["xl/worksheets/sheet1.xml"].iter(_X+"t")]
+    if len(summary)!=len(_texts(workbook.summary))+1 or summary[:-1]!=_texts(workbook.summary):raise ValueError
+    if not summary[-1].startswith("Notă numerică:"):raise ValueError
+    root=roots["xl/worksheets/sheet2.xml"]
+    rows=tuple(root.iter(_X+"row"))
+    if len(rows)!=3 or tuple(r.get("r") for r in rows)!=("1","2","3"):raise ValueError
+    def cells(row,expected):
+        cs=tuple(row)
+        if len(cs)!=len(expected):raise ValueError
+        for i,(c,(kind,text)) in enumerate(zip(cs,expected)):
+            if c.tag!=_X+"c" or c.get("r")!=chr(65+i)+row.get("r"):raise ValueError
+            if kind=="number":
+                if c.get("t")!="n" or tuple(e.tag for e in c)!=(_X+"v",) or c[0].text!=text:raise ValueError
+            elif (c.get("t")!="inlineStr" or tuple(e.tag for e in c)!=(_X+"is",)
+                  or tuple(e.tag for e in c[0])!=(_X+"t",) or c[0][0].text!=text):raise ValueError
+    cells(rows[0],tuple(("text",t) for col in workbook.columns for t in (col.label,"Sursă exactă: "+col.label)))
+    cells(rows[1],tuple(("text",col.unit) for col in workbook.columns for _ in range(2)))
+    cells(rows[2],tuple((kind,text) for value in workbook.rows[0] for kind,text in
+                       zip(("number","text"),xlsx._number(value))))
+    parts.extend(t.encode("utf-8") for t in summary)
+    return parts
+
+
+def _pptx_parts(raw,data,slides_count):
+    # Fixed selected report is five editable slides, no raster/chart/media.
+    slides=pptx._slides(data)
+    if type(slides_count) is not int or slides_count!=5 or len(slides)!=5:raise ValueError
+    exact=tuple(pptx._parts(slides,()).items())
+    if tuple(n for n,_ in exact)!=_PPTX_NAMES:raise ValueError
+    roots,parts=_office_xml(raw,exact,pptx.MAX_PPTX_BYTES,False)
+    _rels(roots,"_rels/.rels",("ppt/presentation.xml",))
+    _rels(roots,"ppt/_rels/presentation.xml.rels",("slideMasters/slideMaster1.xml",)+
+          tuple(f"slides/slide{i}.xml" for i in range(1,6)))
+    _rels(roots,"ppt/slideMasters/_rels/slideMaster1.xml.rels",("../slideLayouts/slideLayout1.xml","../theme/theme1.xml"))
+    _rels(roots,"ppt/slideLayouts/_rels/slideLayout1.xml.rels",("../slideMasters/slideMaster1.xml",))
+    if roots["ppt/presentation.xml"].tag!=_P+"presentation" or len(tuple(roots["ppt/presentation.xml"].iter(_P+"sldId")))!=5:raise ValueError
+    expected=((" ",data.title,data.subtitle),
+              (" ",data.sections[0].heading,"2",*data.sections[0].paragraphs),
+              (" ","Mărimi și valori","3"),
+              (" ","Ipoteze și limitări","4",*data.assumptions),
+              (" ","Sursă","5",data.source_note))
+    def joined(node):return "".join(t.text or "" for t in node.iter(_A+"t"))
+    for i,fields in enumerate(expected,1):
+        _rels(roots,f"ppt/slides/_rels/slide{i}.xml.rels",("../slideLayouts/slideLayout1.xml",))
+        root=roots[f"ppt/slides/slide{i}.xml"]
+        if root.tag!=_P+"sld":raise ValueError
+        shapes=tuple(joined(s) for s in root.iter(_P+"sp"))
+        if shapes!=fields:raise ValueError
+        parts.extend(t.encode("utf-8") for t in shapes)
+        frames=tuple(root.iter(_P+"graphicFrame"))
+        if i!=3:
+            if frames:raise ValueError
+            continue
+        if len(frames)!=1:raise ValueError
+        tables=tuple(frames[0].iter(_A+"tbl"))
+        if len(tables)!=1:raise ValueError
+        rows=tuple(tuple(joined(c) for c in r.iter(_A+"tc")) for r in tables[0].iter(_A+"tr"))
+        if rows!=(("Mărime","Valoare","Unitate"),)+tuple((m.label,m.value,m.unit) for m in data.metrics):raise ValueError
+        parts.extend(t.encode("utf-8") for row in rows for t in row)
+    return parts
+
 def prepare(c,scope,format,template_id,current):
     """Fixed selected fixture; PDF additionally requires the joint clean host."""
     try:
         if (type(c) is not history.Capture or c.artifact is not None or
             type(scope) is not tuple or len(scope)!=3 or any(type(v) is not str for v in scope)
-            or type(format) is not str or format not in ("PDF","DOCX") or type(template_id) is not str
+            or type(format) is not str or format not in ("PDF","DOCX","XLSX","PPTX") or type(template_id) is not str
             or not callable(current)):return HOLD
         preset=select_preset(template_id)
-        if preset is None:return HOLD
+        if preset is None or format in ("XLSX","PPTX") and template_id!="classic":return HOLD
         if format=="PDF":pdf._clean_host()
         if type(c.binding) is not history.Binding or scope!=history._ids(c.binding.permit):return HOLD
         if not history.isolated(c.binding.server):return HOLD
         proof,terminal=history._proof(c,current)
         data=_report(proof)
-        _scan(c,[terminal]+[t.encode("utf-8") for t in _texts(data)],current)
+        workbook=_workbook(data,proof) if format=="XLSX" else None
+        logical=_texts(data)
+        if workbook is not None:
+            for column,value in zip(workbook.columns,workbook.rows[0]):
+                logical.extend((column.label,column.unit,"Sursă exactă: "+column.label,*xlsx._number(value)))
+        _scan(c,[terminal]+[t.encode("utf-8") for t in logical],current)
         if format=="DOCX":
             result=docx.build_docx(data,template_id=template_id)
             if type(result) is not docx.DocxResult:return HOLD
             raw=result.docx
             if result.sha256!=sha256(raw).hexdigest():return HOLD
             parts=_docx_parts(raw,data,preset)
+        elif format=="XLSX":
+            result=xlsx.build_xlsx(workbook)
+            if type(result) is not xlsx.XlsxResult:return HOLD
+            raw=result.xlsx
+            if type(raw) is not bytes or type(result.sha256) is not str or result.sha256!=sha256(raw).hexdigest():return HOLD
+            parts=_xlsx_parts(raw,workbook)
+        elif format=="PPTX":
+            result=pptx.build_pptx(data,charts=())
+            if type(result) is not pptx.PptxResult:return HOLD
+            raw=result.pptx
+            if type(raw) is not bytes or type(result.sha256) is not str or result.sha256!=sha256(raw).hexdigest():return HOLD
+            parts=_pptx_parts(raw,data,result.slides)
         else:
             result=pdf.build_pdf(data,template_id=template_id)
             if type(result) is not pdf.PdfResult:return HOLD

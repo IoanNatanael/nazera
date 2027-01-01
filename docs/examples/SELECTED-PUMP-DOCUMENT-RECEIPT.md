@@ -41,3 +41,17 @@ pinned PUMP exact read-only (fără biți write): pump_curve.py și
 docs/examples/nz533-pump-engineering/pump_curve.py, conform
 pump_delivery_fixture._read; nu repin, nu modificare de conținut.
 Nu există fișiere sau date private reale.
+
+NZ873: XLSX și PPTX acceptă numai `template_id="classic"` (stilul neutru
+implicit propriu generatorului, nu celelalte presetări PDF/DOCX), fără
+grafice. XLSX păstrează rezumatul exact și o linie de date cu trei celule
+numerice native, unități m/W/W și coloane pereche cu fracția reprezentării
+zecimale terminale originale; proiecția Excel este rotunjită determinist la
+15 cifre semnificative, nu măsurătoare fizică. PPTX are cinci slide-uri
+editabile, inclusiv tabelul nativ cu exact valorile terminale, unități,
+sursă și limitări. Verificarea reconstruiește bytes canonice din părți XML
+fixe, înainte de orice parser ZIP, verifică explicit semantica și relațiile
+interne fără media/active/externe, și scanează câmpurile logice (inclusiv
+textul reunit după wrap), XML și bytes brute. Nu este scanner generic.
+Nicio schimbare de export, permise, rute, START sau autoritate; orice
+format/stil/valoare/STOP/derivă/secret incompatibil => HOLD.

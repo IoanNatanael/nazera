@@ -330,7 +330,7 @@ test('835-01 exact document presets and formats remain inert until verified, no 
   const registry=fs.readFileSync('document_report_templates.py','utf8');
   assert.deepEqual([...registry.matchAll(/^    "([a-z_]+)":Preset\(/gm)].map(x=>x[1]),styles);
   assert.equal(f.run('JSON.stringify(pumpDocumentStyles)'),JSON.stringify(styles));
-  assert.equal(f.run('JSON.stringify(pumpDocumentFormats)'),JSON.stringify(['PDF','DOCX']));
+  assert.equal(f.run('JSON.stringify(pumpDocumentFormats)'),JSON.stringify(['PDF','DOCX','XLSX','PPTX']));
   assert.equal(f.n('document-style-panel').hidden,true);
   f.click('style-classic');f.click('format-PDF');assert.equal(f.calls.length,0);
   assert.equal(f.run('pumpDocumentStyle'),null);assert.equal(f.run('pumpDocumentFormat'),null);
@@ -361,4 +361,39 @@ test('835-03 existing STOP and abort clear selected style without extra fetch',a
   stop.expect(STOP,reply(202,{state:'STOP_REQUESTED',stopped:true,persisted:false,persistence:'PERSISTENCE_UNCONFIRMED',pending:null,cleanup:'UNCONFIRMED'}),'POST');
   await stop.get('emergency-stop').onclick();
   assert.equal(stop.run('pumpDocumentStyle'),null);assert.equal(stop.run('pumpDocumentFormat'),null);assert.deepEqual(stop.calls.map(x=>x.path),[PATH,STOP]);assert.equal(stop.downloads.length,0);stop.finish()
+});
+
+test('874-01 XLSX/PPTX only expose explicit classic-default preference; switch clears incompatible selection',async()=>{
+  const f=fixture();await f.verify();f.click('format-DOCX');f.click('style-audit');
+  for(const format of ['XLSX','PPTX']){
+    f.click('format-'+format);assert.equal(f.run('pumpDocumentFormat'),format);assert.equal(f.run('pumpDocumentStyle'),null);
+    assert.equal(f.n('style-classic').disabled,false);
+    for(const style of ['minimal_print','technical','sidebar','executive','audit','modern_editorial','compact_engineering']){
+      const n=f.n('style-'+style);assert.equal(n.disabled,true);assert.equal(n.getAttribute('aria-pressed'),'false');
+      n.disabled=false;f.click('style-'+style);assert.equal(f.run('pumpDocumentStyle'),null);n.disabled=true;
+    }
+    f.click('style-classic',false);assert.equal(f.run('pumpDocumentStyle'),null);
+    f.click('style-classic');assert.equal(f.run('pumpDocumentStyle'),'classic');assert.match(f.n('document-style-status').textContent,/Clasic \(implicit\)/);
+    f.click('format-PDF');assert.equal(f.n('style-audit').disabled,false);f.click('style-audit');assert.equal(f.run('pumpDocumentStyle'),'audit');
+  }
+  assert.equal(f.calls.length,1);assert.equal(f.downloads.length,0);assert.equal(f.blobs.size,0);f.finish()
+});
+test('874-02 default-only format switches never auto-select a style or restore stale presets',async()=>{
+  const f=fixture();await f.verify();f.click('format-XLSX');f.click('format-PPTX');assert.equal(f.run('pumpDocumentStyle'),null);
+  f.click('style-classic');f.click('format-XLSX');assert.equal(f.run('pumpDocumentStyle'),'classic');
+  f.click('format-DOCX');f.click('style-technical');f.click('format-PPTX');f.click('format-DOCX');
+  assert.equal(f.run('pumpDocumentStyle'),null);assert.equal(f.n('style-technical').getAttribute('aria-pressed'),'false');
+  assert.equal(f.n('style-technical').disabled,false);assert.equal(f.calls.length,1);assert.match(f.n('document-style-status').textContent,/Export indisponibil/);f.finish()
+});
+test('874-03 new format choices reset on current selected scope change and actual STOP',async()=>{
+  for(const mode of ['scope','stop','verify']){
+    const f=fixture();f.click('format-XLSX');assert.equal(f.run('pumpDocumentFormat'),null);
+    await f.verify();f.click('format-PPTX');f.click('style-classic');
+    if(mode==='scope'){f.doc.documentElement.dataset.selectedPumpConversation=D;f.notify([{target:f.doc.documentElement,attributeName:'data-selected-pump-conversation'}])}
+    else if(mode==='verify'){f.expect(PATH,terminal(expected('b')));await f.click('verify')}
+    else{f.expect(STOP,reply(202,{state:'STOP_REQUESTED',stopped:true,persisted:false,persistence:'PERSISTENCE_UNCONFIRMED',pending:null,cleanup:'UNCONFIRMED'}),'POST');await f.get('emergency-stop').onclick()}
+    assert.equal(f.run('pumpDocumentStyle'),null);assert.equal(f.run('pumpDocumentFormat'),null);
+    for(const k of ['format-XLSX','format-PPTX','style-classic'])assert.equal(f.n(k).getAttribute('aria-pressed'),'false');
+    assert.equal(f.downloads.length,0);assert.equal(f.blobs.size,0);f.finish()
+  }
 });

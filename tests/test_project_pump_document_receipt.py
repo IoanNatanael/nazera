@@ -157,3 +157,178 @@ class ReceiptTests(SamePinHTTPTests):
             with patch.object(d.pdf,"build_pdf",side_effect=stop):
                 self.assertEqual(d.prepare(c,scope,"PDF","audit",lambda:True),d.HOLD)
         finally:sys.path[:]=old
+
+    def test_selected_xlsx_actual_numeric_terminal_and_scope(self):
+        from fractions import Fraction
+        c,scope=self.cap();actual,terminal=http._proof(c,lambda:True)
+        with patch.object(http,"_proof",wraps=http._proof) as seen:
+            result=d.prepare(c,scope,"XLSX","classic",lambda:True)
+            self.assertIs(type(result),d.PresentationReceipt);self.assertEqual(seen.call_count,2)
+        self.assertEqual((result.project_id,result.conversation_id,result.mission_id),scope)
+        self.assertEqual(result.terminal_sha256,sha256(terminal).hexdigest())
+        self.assertEqual(result.artifact_sha256,sha256(result.artifact).hexdigest())
+        self.assertFalse(result.export_authority or result.operational_authority)
+        self.assertFalse(self.guard.downloadable("report.xlsx",result.artifact))
+        with ZipFile(BytesIO(result.artifact)) as z:
+            self.assertEqual(tuple(z.namelist()),d._XLSX_NAMES)
+            root=ET.fromstring(z.read("xl/worksheets/sheet2.xml"))
+            cells={e.get("r"):e for e in root.iter(d._X+"c")}
+            for i,(value,unit) in enumerate(zip((actual.head_m,actual.hydraulic_w,actual.shaft_w),("m","W","W"))):
+                a,b=chr(65+i*2),chr(66+i*2)
+                number,exact=d.xlsx._number(Fraction(str(value)))
+                self.assertEqual((cells[a+"3"].get("t"),cells[a+"3"].findtext(d._X+"v")),("n",number))
+                self.assertEqual((cells[b+"3"].get("t"),cells[b+"3"].findtext(".//"+d._X+"t")),("inlineStr",exact))
+                self.assertEqual(cells[a+"2"].findtext(".//"+d._X+"t"),unit)
+                self.assertEqual(cells[b+"2"].findtext(".//"+d._X+"t"),unit)
+            self.assertFalse(list(root.iter(d._X+"f")))
+            summary=z.read("xl/worksheets/sheet1.xml").decode()
+            self.assertIn("MODEL_ASSUMPTIONS_NOT_MEASURED",summary)
+        # Independent actual editable workbook reader, no file/export effect.
+        import sys
+        old=sys.path[:]
+        try:
+            sys.path.append(str(d.pdf._SITE))
+            from openpyxl import load_workbook
+            w=load_workbook(BytesIO(result.artifact))
+            self.assertEqual(w.sheetnames,["Rezumat","Date"])
+            self.assertEqual(w["Date"]["A3"].data_type,"n")
+            self.assertEqual(w["Date"]["B3"].data_type,"s")
+            w["Date"]["A3"]=7
+            self.assertEqual(w["Date"]["A3"].value,7)
+        finally:sys.path[:]=old
+        self.unchanged()
+
+    def test_selected_pptx_actual_editable_terminal_and_scope(self):
+        c,scope=self.cap();actual,terminal=http._proof(c,lambda:True)
+        with patch.object(http,"_proof",wraps=http._proof) as seen:
+            result=d.prepare(c,scope,"PPTX","classic",lambda:True)
+            self.assertIs(type(result),d.PresentationReceipt);self.assertEqual(seen.call_count,2)
+        self.assertEqual((result.project_id,result.conversation_id,result.mission_id),scope)
+        self.assertEqual(result.terminal_sha256,sha256(terminal).hexdigest())
+        self.assertEqual(result.artifact_sha256,sha256(result.artifact).hexdigest())
+        self.assertFalse(result.export_authority or result.operational_authority)
+        self.assertFalse(self.guard.downloadable("report.pptx",result.artifact))
+        with ZipFile(BytesIO(result.artifact)) as z:
+            self.assertFalse(any(n.startswith("ppt/media/") for n in z.namelist()))
+            root=ET.fromstring(z.read("ppt/slides/slide3.xml"))
+            rows=tuple(tuple("".join(t.text or "" for t in cell.iter(d._A+"t")) for cell in row.iter(d._A+"tc"))
+                       for row in root.iter(d._A+"tr"))
+            self.assertEqual(tuple(r[1:] for r in rows[1:]),tuple(zip(
+                map(str,(actual.head_m,actual.hydraulic_w,actual.shaft_w)),("m","W","W"))))
+            self.assertIn("MODEL_ASSUMPTIONS_NOT_MEASURED",z.read("ppt/slides/slide2.xml").decode())
+        import sys
+        old=sys.path[:]
+        try:
+            sys.path.append(str(d.pdf._SITE))
+            from pptx import Presentation
+            deck=Presentation(BytesIO(result.artifact))
+            self.assertEqual(len(deck.slides),5)
+            tables=[s.table for s in deck.slides[2].shapes if s.has_table]
+            self.assertEqual(len(tables),1)
+            self.assertEqual(tables[0].cell(1,1).text.replace("\n",""),str(actual.head_m))
+            tables[0].cell(1,1).text="7"
+            self.assertEqual(tables[0].cell(1,1).text,"7")
+        finally:sys.path[:]=old
+        self.unchanged()
+
+    def test_new_office_unknown_style_foreign_scope_before_proof(self):
+        c,scope=self.cap()
+        with patch.object(http,"_proof") as proof:
+            for fmt in ("XLSX","PPTX"):
+                for pair,tpl in ((scope,"audit"),(scope,"../classic"),((self.q,self.c,self.mid),"classic")):
+                    self.assertEqual(d.prepare(c,pair,fmt,tpl,lambda:True),d.HOLD)
+            proof.assert_not_called()
+        for fmt in ("XLSX","PPTX"):
+            self.assertEqual(d.prepare(c,scope,fmt,"classic",lambda:False),d.HOLD)
+        authority._STOP.set()
+        for fmt in ("XLSX","PPTX"):
+            self.assertEqual(d.prepare(c,scope,fmt,"classic",lambda:True),d.HOLD)
+
+    def test_new_office_canonical_header_and_trailer_mutations_hold(self):
+        c,scope=self.cap();proof,_=http._proof(c,lambda:True);data=d._report(proof)
+        workbook=d._workbook(data,proof)
+        xl=d.xlsx.build_xlsx(workbook).xlsx;pp=d.pptx.build_pptx(data).pptx
+        for pristine,check in ((xl,lambda raw:d._xlsx_parts(raw,workbook)),
+                               (pp,lambda raw:d._pptx_parts(raw,data,5))):
+            self.assertTrue(check(pristine))
+            central=int.from_bytes(pristine[-6:-2],"little")
+            for offset in (4,6,8,10,12,14,18,22,central+4,central+6,central+36):
+                changed=bytearray(pristine);changed[offset]^=1
+                with self.assertRaises(ValueError):check(bytes(changed))
+            with self.assertRaises(ValueError):check(pristine+b"synthetic extra")
+        for fmt,module,name,field in (("XLSX",d.xlsx,"build_xlsx","xlsx"),("PPTX",d.pptx,"build_pptx","pptx")):
+            old=getattr(module,name)
+            def corrupt(*a,**kw):
+                result=old(*a,**kw);changed=bytearray(getattr(result,field));changed[6]^=1;raw=bytes(changed)
+                return replace(result,**{field:raw,"sha256":sha256(raw).hexdigest()})
+            with patch.object(module,name,side_effect=corrupt):
+                self.assertEqual(d.prepare(c,scope,fmt,"classic",lambda:True),d.HOLD)
+        self.unchanged()
+
+    def test_new_office_logical_and_after_generation_secret_hold(self):
+        c,scope=self.cap()
+        self.secrets.add("Putere hidraulică")
+        with patch.object(d.xlsx,"build_xlsx") as xl,patch.object(d.pptx,"build_pptx") as pp:
+            for fmt in ("XLSX","PPTX"):
+                self.assertEqual(d.prepare(c,scope,fmt,"classic",lambda:True),d.HOLD)
+            xl.assert_not_called();pp.assert_not_called()
+        self.secrets.remove("Putere hidraulică")
+        for fmt,module,name,secret in (("XLSX",d.xlsx,"build_xlsx","Sursă exactă:"),
+                                        ("PPTX",d.pptx,"build_pptx","Metrics table")):
+            old=getattr(module,name)
+            def add(*a,**kw):
+                result=old(*a,**kw);self.secrets.add(secret);return result
+            with patch.object(module,name,side_effect=add):
+                self.assertEqual(d.prepare(c,scope,fmt,"classic",lambda:True),d.HOLD)
+            self.secrets.remove(secret)
+        self.unchanged()
+
+    def test_new_office_late_stop_and_terminal_drift_hold(self):
+        c,scope=self.cap();actual=d.xlsx.build_xlsx
+        def drift(*a,**kw):
+            value=actual(*a,**kw)
+            (self.artifacts/"result.txt").write_bytes(b"synthetic tamper")
+            return value
+        with patch.object(d.xlsx,"build_xlsx",side_effect=drift):
+            self.assertEqual(d.prepare(c,scope,"XLSX","classic",lambda:True),d.HOLD)
+        # This capture is now stale; terminal proof still refuses before any
+        # presentation, never replay or repair the result.
+        with patch.object(d.pptx,"build_pptx") as render:
+            self.assertEqual(d.prepare(c,scope,"PPTX","classic",lambda:True),d.HOLD)
+            render.assert_not_called()
+
+    def test_selected_pptx_late_stop_after_generation(self):
+        c,scope=self.cap();actual=d.pptx.build_pptx
+        def stop(*a,**kw):
+            value=actual(*a,**kw);authority._STOP.set();return value
+        with patch.object(d.pptx,"build_pptx",side_effect=stop):
+            self.assertEqual(d.prepare(c,scope,"PPTX","classic",lambda:True),d.HOLD)
+
+    def test_new_office_valid_zip_changed_logical_value_and_hash_hold(self):
+        from zipfile import ZipInfo,ZIP_STORED
+        c,scope=self.cap();proof,_=http._proof(c,lambda:True);data=d._report(proof)
+        for fmt,module,name,field,member,argument in (
+            ("XLSX",d.xlsx,"build_xlsx","xlsx","xl/worksheets/sheet1.xml",d._workbook(data,proof)),
+            ("PPTX",d.pptx,"build_pptx","pptx","ppt/slides/slide3.xml",data)):
+            result=getattr(module,name)(argument);out=BytesIO()
+            with ZipFile(BytesIO(getattr(result,field))) as source,ZipFile(out,"w",compression=ZIP_STORED) as target:
+                for n in source.namelist():
+                    value=source.read(n)
+                    if n==member:
+                        # Valid XML edit; all structural ZIP checksums
+                        # recomputed. Exact generator equality still fails.
+                        self.assertIn(b"Putere hidraulic",value)
+                        value=value.replace(b"Putere hidraulic",b"Putere hidrauliX",1)
+                    info=ZipInfo(n,(1980,1,1,0,0,0));info.compress_type=ZIP_STORED
+                    if fmt=="XLSX":info.create_system=3;info.external_attr=0o600<<16
+                    target.writestr(info,value)
+            raw=out.getvalue()
+            with ZipFile(BytesIO(raw)) as z:
+                self.assertIsNone(z.testzip())
+                self.assertIn(b"Putere hidrauliX",z.read(member))
+                ET.fromstring(z.read(member))
+            corrupt=replace(result,**{field:raw,"sha256":sha256(raw).hexdigest()})
+            with patch.object(module,name,return_value=corrupt) as render:
+                self.assertEqual(d.prepare(c,scope,fmt,"classic",lambda:True),d.HOLD)
+                render.assert_called_once()
+        self.unchanged()

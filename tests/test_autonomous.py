@@ -214,10 +214,10 @@ class AutonomousTests(unittest.TestCase):
         with self.assertRaises(ValueError):at.safe_path(ae.workspace(m['id']),'../secret.txt')
         with self.assertRaises(ValueError):ae.download(m['id'],'mission.md')
 
-    def test_live_loop_delegates_review_and_finishes(self):
-        rows=[route('groq','openai/gpt-oss-120b',88),route('nvidia','reviewer',91)]
+    def test_live_loop_mixed_evidence_review_is_ineligible_and_bounded(self):
+        rows=[route('groq','openai/gpt-oss-120b',88),route('nvidia','openai/gpt-oss-20b',91)]
         with patch.object(at,'available_routes',return_value=rows):
-            m=ae.create('Evaluate a calculation.',limits={'local':5,'cloud':2},routes=['groq:openai/gpt-oss-120b','nvidia:reviewer'],cloud_confirmed=True,require_review=True)
+            m=ae.create('Evaluate a calculation.',limits={'local':5,'cloud':2},routes=['groq:openai/gpt-oss-120b','nvidia:openai/gpt-oss-20b'],cloud_confirmed=True,require_review=True)
             mid=m['id']
             def director(state):
                 step=state['used']['steps']
@@ -229,18 +229,38 @@ class AutonomousTests(unittest.TestCase):
             def invoke(state,chosen,prompt,structured=False):
                 if chosen=='groq:openai/gpt-oss-120b':
                     return 'Synthetic result: 6 W.',{'requests':1}
-                self.assertEqual(chosen,'nvidia:reviewer')
+                self.assertEqual(chosen,'nvidia:openai/gpt-oss-20b')
                 self.assertTrue(structured)
                 return '{"verdict":"pass","findings":"Arithmetic only; assumptions not verified."}',{'requests':1}
             with patch.object(ae,'decide',side_effect=director),patch.object(at,'invoke',side_effect=invoke) as cloud:
                 ae.claim(mid);ae.run_loop(mid)
         m=ae.get(mid)
-        self.assertEqual(cloud.call_count,2)
-        self.assertEqual(m['status'],'completed')
-        self.assertEqual(m['used']['cloud'],2)
-        self.assertEqual(len(m['reviews']),1)
-        self.assertEqual(m['reviews'][0]['route'],'nvidia:reviewer')
-        self.assertIn('review ai',ae.download(mid,m['report']['path']).decode().lower())
+        self.assertEqual([call.args[1] for call in cloud.call_args_list],
+                         ['groq:openai/gpt-oss-120b', 'nvidia:openai/gpt-oss-20b'])
+        first, second = m['evidence']
+        self.assertEqual([first['kind'], second['kind']], ['calculate', 'delegate'])
+        self.assertEqual(first['evidence_metadata']['provenance_status'], 'observed')
+        self.assertEqual(second['evidence_metadata']['provenance_status'], 'incomplete')
+        self.assertEqual(second['evidence_metadata']['dependency_evidence_ids'], [first['id']])
+        review, = m['reviews']
+        self.assertEqual(review['route'], 'nvidia:openai/gpt-oss-20b')
+        self.assertEqual(ae.journal.public_route(review['route']), review['route'])
+        self.assertNotEqual(at.family(review['route']), at.family(second['route']))
+        self.assertEqual(review['verdict'], 'pass')
+        ids = [first['id'], second['id']]
+        self.assertEqual(review['evidence'], ids)
+        # A distinct reviewer and recorded pass over all references are necessary,
+        # but mixed delegated claims are not qualified calculation evidence.
+        self.assertIsNone(ae.matching_review(m, 'Synthetic product is 6 W.', ids))
+        self.assertEqual(ae.detail(mid)['reviews'][0]['coverage_status'], 'UNCONFIRMED')
+        self.assertIsNone(m['report'])
+        self.assertEqual(m['status'], 'budget_exhausted')
+        self.assertEqual(m['used'], {'steps':5, 'local':5, 'cloud':2, 'tool':1})
+        self.assertEqual(m['used']['local'], m['limits']['local'])
+        self.assertEqual(m['used']['cloud'], m['limits']['cloud'])
+        events = [event['kind'] for event in ae.detail(mid)['events']]
+        self.assertEqual(events.count('decision_rejected'), 2)
+        self.assertEqual(events[-1], 'budget_exhausted')
 
     def test_review_excludes_transitive_known_families(self):
         rows=[route('groq','openai/gpt-oss-120b'),route('cloudflare','@cf/openai/gpt-oss-120b'),route('nvidia','independent')]

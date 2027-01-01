@@ -27,7 +27,10 @@ ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}\Z')
 HEX = re.compile(r'[0-9a-f]{64}\Z')
 # Defense in depth, NOT a complete secret/PII detector. No raw artifacts/prompt
 # fields are accepted. Producer must authorize/redact every exported value.
-SECRET = re.compile(r'(?i)(?:\b(?:api[_ -]?key|authorization|password|access[_ -]?token|client[_ -]?secret|credential)\s*[:=]\s*\S+|\bbearer\s+\S+|\bsk-[a-z0-9_-]{12,}|\bAIza[a-z0-9_-]{20,}|\bgh[pousr]_[a-z0-9]{15,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)')
+# Explicit provider-token shapes, conservatively length-bounded to preserve
+# ordinary short labels; underscore is a separator for composite IDs.
+SECRET = re.compile(r'(?i)(?:\b(?:api[_ -]?key|authorization|password|access[_ -]?token|client[_ -]?secret|credential)\s*[:=]\s*\S+|\bbearer\s+\S+|\bsk-[a-z0-9_-]{12,}|\bAIza[a-z0-9_-]{20,}|\bgh[pousr]_[a-z0-9]{15,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|'
+                    r'(?<![a-z0-9])(?:nvapi-[a-z0-9_-]{20,}|gsk_[a-z0-9]{20,}|hf_[a-z0-9]{20,}|xapp-[a-z0-9-]{20,}))')
 FORBIDDEN_KEYS = frozenset({'raw_prompt','prompt','raw_output','headers','authorization','api_key','password','credentials','token','secret','artifact_path','path','command','code'})
 
 class ContractError(ValueError):

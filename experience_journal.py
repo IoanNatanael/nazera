@@ -19,7 +19,10 @@ DECISION_CONTRACT = '1'
 _HEX_ID = re.compile(r'[0-9a-f]{32}')
 _DIGEST = re.compile(r'[0-9a-f]{64}')
 _LABEL = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,159}')
-_SECRET = re.compile(r'(?:sk[-_]|g[hp][a-z]_|ghp_|aiza|xox[bp]-|bearer|password|api[-_]?key)', re.I)
+# Keep the explicit provider-token shapes in sync with learning_core.contract.
+# The same conservative length floors avoid rejecting short ordinary labels.
+_SECRET = re.compile(r'(?:sk[-_]|g[hp][a-z]_|ghp_|aiza|xox[bp]-|bearer|password|api[-_]?key|'
+                     r'(?<![a-z0-9])(?:nvapi-[a-z0-9_-]{20,}|gsk_[a-z0-9]{20,}|hf_[a-z0-9]{20,}|xapp-[a-z0-9-]{20,}))', re.I)
 _TERMINALS = ('decision_accepted', 'decision_rejected', 'decision_cancelled', 'action_rejected',
               'action_finished', 'action_failed', 'uncertain')
 _TERMINAL_SQL = ','.join('?' for _ in _TERMINALS)

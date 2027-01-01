@@ -1,5 +1,5 @@
 """Versioned benchmark harness. No API calls on import; no code execution on host."""
-import argparse, csv, io, json, math, os, re, sqlite3, tempfile, time, uuid, hashlib, threading
+import argparse, csv, io, json, math, os, re, sqlite3, tempfile, time, uuid, hashlib, threading, unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.request import Request
@@ -481,6 +481,22 @@ def export(fmt):
     import export_guard
     return export_guard.checked_text(_export_impl(fmt))
 
+def _csv_text_cell(value):
+    """Neutralize formula-like CSV text without changing numeric values.
+
+    CSV quoting alone is not a spreadsheet formula boundary. Treat leading
+    whitespace or non-printing characters conservatively: spreadsheet importers
+    may discard them. Prefix an apostrophe while retaining the original text.
+    Also cover full-width equivalents of formula introducers.
+    """
+    if isinstance(value,str) and value:
+        first=value[0]
+        if (first in '=+-@＝＋－＠' or first.isspace()
+                or unicodedata.category(first).startswith('C')):
+            return "'"+value
+    return value
+
+
 def _export_impl(fmt):
     rows=records();data={'suite':VERSION,'visibility':'public-regression','blind_evaluation':False,'profiles':profiles(rows),'approved':approved(),'results':rows}
     if fmt=='blind':return json.dumps(blind_packet(),ensure_ascii=False,indent=2)
@@ -490,7 +506,7 @@ def _export_impl(fmt):
     if fmt=='csv':
         b=io.StringIO();w=csv.writer(b);w.writerow(['model','version','test','score','automatic','manual','seconds','input_tokens','output_tokens','reasoning_tokens','requests','error','id','suite','outcome','finish_reason','max_output_tokens','timeout_seconds'])
         for r in rows:
-            u=r['usage'];g=r['grade'];ev=r['evaluation'] or {};w.writerow([r['model_key'],u.get('modelVersion'),r['test'],r['score'],ev.get('automatic'),g['points'] if g else None,r['seconds'],u.get('promptTokenCount'),u.get('candidatesTokenCount'),u.get('thoughtsTokenCount'),u.get('requests'),r['error'],r['id'],r['suite'],r['outcome'],u.get('finishReason'),r['settings'].get('max_output_tokens'),r['settings'].get('timeout_seconds')])
+            u=r['usage'];g=r['grade'];ev=r['evaluation'] or {};w.writerow(_csv_text_cell(v) for v in [r['model_key'],u.get('modelVersion'),r['test'],r['score'],ev.get('automatic'),g['points'] if g else None,r['seconds'],u.get('promptTokenCount'),u.get('candidatesTokenCount'),u.get('thoughtsTokenCount'),u.get('requests'),r['error'],r['id'],r['suite'],r['outcome'],u.get('finishReason'),r['settings'].get('max_output_tokens'),r['settings'].get('timeout_seconds')])
         return b.getvalue()
     if fmt=='md':
         return f'# {VERSION}\n\n{STARTUP_TITLE}\n\nPublic regression suite; not a blind evaluation.\n\n'+ '\n\n'.join('## '+p['model_key']+' · '+p['version']+'\n\nOverall: '+str(p['overall'])+'\n\n'+', '.join(k+': '+str(v) for k,v in p['scores'].items()) for p in data['profiles'])+'\n'

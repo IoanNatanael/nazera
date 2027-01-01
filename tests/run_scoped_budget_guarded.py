@@ -1,11 +1,13 @@
 """Fixed offline supervisor for historical scoped quota fixtures (NZ707).
 
 Run: python -I -S -B tests/run_scoped_budget_guarded.py
+Selected Gemini fixtures only: append --selected-gemini (NZ711).
 Each existing method executes once in a fresh nonroot private process; paired
 restart phases share only their own disposable root and run in distinct PIDs.
 The Python audit guard is not an OS sandbox. No production runtime is started.
 """
 import os
+import threading
 from pathlib import Path
 import subprocess
 import sys
@@ -43,6 +45,15 @@ SELECTORS = tuple(
     for (module, cls, count), suffixes in zip(TESTS, (SCOPED, MULTI))
     for n, suffix in enumerate(suffixes, 1)
 )
+SELECTED = tuple(
+    f"test_selected_gemini_{kind}.SelectedGemini{cls}Tests.test_{n:02d}_{suffix}"
+    for kind, cls, suffixes in (
+        ("quota", "Quota", ("actual_quota_bound", "wrong_prompt", "wrong_scope_eid", "loss_after_quota",
+                            "stop_after_quota", "context_bound", "tamper_quota_anchor", "wrong_receipt_after_reserve")),
+        ("turn", "Turn", ("actual_full_turn", "wrong_model", "bad_usage", "wrong_action",
+                          "stop_before_send", "loss_after_send", "tamper_quota_before_send", "wrong_response_digest")),
+    ) for n, suffix in enumerate(suffixes, 1)
+)
 FORBIDDEN = {"app", "engine", "autonomous_engine", "external_providers", "gemini_api", "credentials"}
 
 
@@ -52,7 +63,8 @@ def require(ok):
 
 
 def child(selector):
-    require(selector in SELECTORS or selector in {name for name, _ in RESTARTS})
+    selected = selector in SELECTED
+    require(selected or selector in SELECTORS or selector in {name for name, _ in RESTARTS})
     require(os.umask(0o077) == 0o077)
     base = Path(os.environ["TMPDIR"]).parent
     require(base.parent == Path("/tmp") and base.name.startswith("nz707-quota-")
@@ -68,26 +80,82 @@ def child(selector):
         require(p.parent == base and p.is_dir() and p.resolve() == p
                 and p.stat().st_uid == os.geteuid() and p.stat().st_mode & 0o077 == 0)
     denied = []
+    # Selected fixture imports real app/adapter classes only after test stubs
+    # are installed. It exercises _GeminiMemorySocket, never a real socket.
+    forbidden = FORBIDDEN - {"app", "autonomous_engine", "gemini_api"} if selected else FORBIDDEN
+    if selected:
+        require(sys.platform.startswith("linux") and Path("/proc/self/fd").is_dir())
+        # The protected fixture imports these Python definitions; bootstrap
+        # before the audit hook, then prohibit actual native lookup/calls.
+        import ctypes
+        import ctypes.wintypes
     runtime_roots = (Path(sys.base_prefix).resolve(), Path("/usr/lib"), Path("/usr/share/zoneinfo"))
 
     def reject(label):
         denied.append(label)
         raise PermissionError("offline scoped quota test")
 
+    def resolve_at(raw, dir_fd=None):
+        path = Path(os.fsdecode(raw))
+        if dir_fd not in (None, -1) and not path.is_absolute():
+            require(type(dir_fd) is int and dir_fd >= 0)
+            path = Path(os.readlink(f"/proc/self/fd/{dir_fd}")) / path
+        return path.resolve()
+
+    opened = threading.local()
+    if selected:
+        # Python's `open` audit event omits dir_fd. Observe the actual fd
+        # path while forwarding the unchanged OS call; do not mock results,
+        # replace product path handling, or authorize a different target.
+        actual_open = os.open
+        def checked_open(path, flags, mode=0o777, *, dir_fd=None):
+            before = getattr(opened, "path", None)
+            try:
+                opened.path = resolve_at(path, dir_fd)
+                return actual_open(path, flags, mode, dir_fd=dir_fd)
+            finally:
+                opened.path = before
+        os.open = checked_open
+
     def guard(event, args):
-        if ((event == "import" and args and args[0].split(".", 1)[0] in FORBIDDEN)
+        if ((event == "import" and args and args[0].split(".", 1)[0] in forbidden)
                 or event.startswith("socket.") or event in {"subprocess.Popen", "os.system",
                 "os.posix_spawn", "os.spawn", "os.exec", "os.startfile", "webbrowser.open",
                 "urllib.Request", "os.fork", "os.forkpty"}):
             reject(event)
+        if selected and (event.startswith("ctypes.") or event == "os.chroot"):
+            reject(event)
+        if selected and event in {"os.mkdir", "os.remove", "os.rmdir", "os.rename", "os.link", "os.symlink"}:
+            # Path-mutating calls include dir_fd in their audit event. The
+            # selected fixture must keep every target beneath its temp root.
+            if event == "os.mkdir":
+                paths = ((args[0], args[2]),)
+            elif event in {"os.remove", "os.rmdir"}:
+                paths = ((args[0], args[1]),)
+            elif event in {"os.rename", "os.link"}:
+                paths = ((args[0], args[2]), (args[1], args[3]))
+            else:
+                reject(event)
+            for raw, fd in paths:
+                path = resolve_at(raw, fd)
+                # Artifact traversal performs mkdir on each ancestor, then
+                # expects EEXIST from the already-present /tmp. The fixed
+                # system ancestor is not writable by our nonroot UID as a
+                # directory entry under /; allow the real unchanged EEXIST.
+                if (event == "os.mkdir" and path == Path("/tmp")
+                        and path.is_dir() and not path.is_symlink()):
+                    continue
+                if not path.is_relative_to(base):
+                    reject("outside disposable mutation: " + event)
         if event == "open" and isinstance(args[0], (str, bytes)) and isinstance(args[2], int):
             flags = args[2]
-            path = Path(os.fsdecode(args[0])).resolve()
+            path = getattr(opened, "path", None) or Path(os.fsdecode(args[0])).resolve()
             if flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND):
                 if not path.is_relative_to(base):
                     reject("outside disposable write")
             elif (not any(path.is_relative_to(p) for p in (base, ROOT, *runtime_roots))
-                  and path not in {Path("/dev/null"), Path("/etc/localtime").resolve()}):
+                  and path not in {Path("/dev/null"), Path("/etc/localtime").resolve()}
+                  and not (selected and flags & os.O_DIRECTORY and base.is_relative_to(path))):
                 reject("outside fixture/runtime read")
         if event == "sqlite3.connect":
             raw = os.fsdecode(args[0])
@@ -104,6 +172,8 @@ def child(selector):
     suite = unittest.defaultTestLoader.loadTestsFromName(selector)
     require(suite.countTestCases() == 1)
     result = unittest.TextTestRunner(verbosity=2, failfast=True).run(suite)
+    if denied:
+        print("AUDIT_DENIALS", sorted(set(denied)), flush=True)
     require(not denied and result.testsRun == 1 and not result.skipped)
     return 0 if result.wasSuccessful() else 1
 
@@ -138,19 +208,20 @@ def main():
             and sys.flags.no_site and sys.flags.dont_write_bytecode)
     if len(sys.argv) == 3 and sys.argv[1] == "--child":
         return child(sys.argv[2])
-    require(len(sys.argv) == 1)
+    require(sys.argv[1:] in ([], ["--selected-gemini"]))
+    selected = sys.argv[1:] == ["--selected-gemini"]
     require(tuple(map(len, (SCOPED, MULTI))) == tuple(count for _, _, count in TESTS))
     os.umask(0o077)
     failed = []
     total = 0
-    for selector in SELECTORS:
+    for selector in SELECTED if selected else SELECTORS:
         with fresh() as scratch:
             base = Path(scratch)
             prepare(base)
             total += 1
             if not run_one(selector, base):
                 failed.append(selector)
-    for selector, key in RESTARTS:
+    for selector, key in () if selected else RESTARTS:
         with fresh() as scratch:
             base = Path(scratch)
             prepare(base)
@@ -161,10 +232,12 @@ def main():
             total += 1
             if not run_one(selector, base, (key, "B")):
                 failed.append(selector + " phase B")
-    print(f"Scoped quota guarded selector phases: {total-len(failed)}/{total} PASS; expected 38")
+    expected = 16 if selected else 38
+    label = "Selected Gemini guarded selector phases" if selected else "Scoped quota guarded selector phases"
+    print(f"{label}: {total-len(failed)}/{total} PASS; expected {expected}")
     for item in failed:
         print("HOLD", item)
-    return int(bool(failed) or total != 38)
+    return int(bool(failed) or total != expected)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
 """Fixed V2 worker bodies, private inert constructor only. No listener/app."""
 from dataclasses import dataclass
+from enum import Enum
+import offline_stop_wire_v2 as _wire
 import threading
 import time
 
@@ -24,11 +26,31 @@ def offline_demo_server_v2(*, enabled=False):
     return ServerAdmission("HOLD_V2_NATIVE_CONSTRUCTOR_AND_PARSER_REQUIRED" if enabled is True else "OFF")
 
 
+class _WireCase(Enum):
+    VALID = 0
+    WRONG_TOKEN = 1
+    PAIR = 2
+    BAD_JSON = 3
+
+
+# Closed fixture vocabulary; no raw request bytes or real token input.
+_WIRE_HEAD=(b"POST /api/security/emergency-stop HTTP/1.1\r\n"
+            b"Host: 127.0.0.1:8773\r\n"
+            b"X-Studio-Token: synthetic-stop-token-v2\r\n"
+            b"Content-Type: application/json\r\n")
+_FIXED_WIRES=(_WIRE_HEAD+b"Content-Length: 2\r\n\r\n{}",
+              _WIRE_HEAD.replace(b"synthetic-stop-token-v2",b"wrong-synthetic-token")+b"Content-Length: 2\r\n\r\n{}",
+              _WIRE_HEAD.replace(b"/api/security/emergency-stop",b"/api/security/pair")+b"Content-Length: 2\r\n\r\n{}",
+              _WIRE_HEAD+b'Content-Length: 7\r\n\r\n{"x":1}')
+_FIXED_INSPECT=_wire.inspect_frame
+
+
 class _InertRequest:
     """Fixed synthetic work handshake, not a socket or HTTP request."""
-    __slots__=("started","release","closed","_submitted","_owner","_slots","_claim_lock","_fail","status","errors")
-    def __init__(self, *, blocked=False, fail=False):
-        if type(blocked) is not bool or type(fail) is not bool:raise ValueError("HOLD_INERT_REQUEST")
+    __slots__=("started","release","closed","_submitted","_owner","_slots","_wire_case","_claimed_wire_case","_claim_lock","_fail","status","errors")
+    def __init__(self, *, blocked=False, fail=False, wire_case=None):
+        if (type(blocked) is not bool or type(fail) is not bool
+                or wire_case is not None and type(wire_case) is not _WireCase):raise ValueError("HOLD_INERT_REQUEST")
         self.started=threading.Event()
         self.release=threading.Event()
         self.closed=threading.Event()
@@ -36,6 +58,8 @@ class _InertRequest:
         self._submitted=False
         self._owner=None
         self._slots=None
+        self._wire_case=wire_case
+        self._claimed_wire_case=None
         self._claim_lock=threading.Lock()
         self._fail=fail
         self.status="NOT_SUBMITTED"
@@ -120,6 +144,7 @@ class _FixedInertServer(_FixedWorkerMethods):
             request._submitted=True
             request._owner=self
             request._slots=self._worker_slots
+            request._claimed_wire_case=request._wire_case
             # An exception may be indeterminate after registration. Do not
             # close, free the slot or replay it here; the existing owner holds.
             if not _worker_fence(self,request):
@@ -142,7 +167,7 @@ class _FixedInertServer(_FixedWorkerMethods):
         if request._fail:
             request.status="HOLD_INERT_HANDLER"
             raise RuntimeError("HOLD_INERT_HANDLER")
-        request.status="HOLD_NO_HTTP_HANDLER"
+        request.status="HOLD_RESERVED_ONLY" if request._claimed_wire_case is not None else "HOLD_NO_HTTP_HANDLER"
 
     def _reserved_stop_exchange(self,request,deadline):
         # No auth/HTTP parser has been independently wired. This reserved
@@ -157,7 +182,19 @@ class _FixedInertServer(_FixedWorkerMethods):
         if time.monotonic()>=deadline:
             request.status="HOLD_RESERVED_DEADLINE"
             return
-        request.status="HOLD_STOP_PARSER_UNAVAILABLE"
+        case=request._claimed_wire_case
+        if case is None:
+            request.status="HOLD_STOP_PARSER_UNAVAILABLE"
+            return
+        if not _worker_fence(self,request):return
+        verdict=_FIXED_INSPECT(_FIXED_WIRES[case.value],port=8773,rehearsal=True)
+        if not _worker_fence(self,request):return
+        # The inert classifier has its own bounded byte checks. This outer
+        # absolute reserved-slot deadline is never extended for a result.
+        if time.monotonic()>=deadline:
+            request.status="HOLD_RESERVED_DEADLINE"
+            return
+        request.status="FRAME_VALID_ONLY" if verdict=="FRAME_VALID_ONLY" else "HOLD"
 
     def handle_error(self,request,client_address):
         # No arbitrary diagnostic/reflection. Only a fixed synthetic counter.
@@ -244,6 +281,9 @@ def _worker_fence(server,request):
         same=(type(server) is _FixedInertServer
               and type(request) is _InertRequest and request._owner is server
               and request._slots is server._worker_slots
+              and request._wire_case is request._claimed_wire_case
+              and (request._wire_case is None or type(request._wire_case) is _WireCase)
+              and _wire.inspect_frame is _FIXED_INSPECT
               and server._worker_slots[0] is server._request_slots is server._hooks._normal_slot
               and server._worker_slots[1] is server._stop_slot is server._hooks._reserved_slot
               and not server._lifecycle._poisoned and not server._hooks._failed

@@ -24,3 +24,14 @@ erori fixe fără log, drift de target, start incert fără replay și
 observația strict sintetică a încetării. Nu pornesc app, port, browser,
 provider, recovery sau START. Constructorul nativ, handlerul/pairingul,
 parserul STOP real și supervisorul de închidere rămân calificare separată.
+
+NZ890 integrează exclusiv fixture-uri private fixe enum în slotul rezervat:
+STOP sintetic corect, token greșit, pair, JSON nevid. Fără bytes furnizați
+de apelant, token real sau callback. Cererea implicită păstrează
+HOLD_STOP_PARSER_UNAVAILABLE; fixture-ul pe slot normal este HOLD_RESERVED_ONLY.
+Parserul NZ887 exact este apelat numai în slotul rezervat, rezultatul
+FRAME_VALID_ONLY/HOLD nu modifică latch-ul sau ledgerul STOP și nu emite
+răspuns. Identitatea parserului/fixture-ului este verificată înainte și după,
+cu deadline absolut original al slotului înainte/după clasificare și
+deadline intern inert per octet; nu este calificare a I/O nativ. Orice derivă
+produce HOLD sticky, fără schimbarea constructorului public OFF/HOLD.

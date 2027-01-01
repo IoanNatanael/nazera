@@ -235,3 +235,65 @@ class FixedServerTests(unittest.TestCase):
         self.assertFalse(old.acquire(blocking=False))
         self.assertTrue(replacement.acquire(blocking=False))
         self.assertFalse(replacement.acquire(blocking=False))
+
+    def _occupy_normal(self,s):
+        requests=[d._InertRequest(blocked=True) for _ in range(12)]
+        self.addCleanup(lambda:[r.release.set() for r in requests])
+        for r in requests:
+            self.assertEqual(s.submit(r),"OWNED_NORMAL")
+            self.assertTrue(r.started.wait(.5))
+        return requests
+
+    def test_reserved_fixed_wire_cases_never_latch_stop(self):
+        s=self.make();requests=self._occupy_normal(s)
+        for case,expected in ((d._WireCase.VALID,"FRAME_VALID_ONLY"),
+                              (d._WireCase.WRONG_TOKEN,"HOLD"),(d._WireCase.PAIR,"HOLD"),
+                              (d._WireCase.BAD_JSON,"HOLD")):
+            r=d._InertRequest(wire_case=case)
+            self.assertEqual(s.submit(r),"OWNED_RESERVED_STOP")
+            self.assertTrue(r.closed.wait(.6))
+            for t,role in tuple(s._lifecycle._threads.items()):
+                if role=="reserved_stop":t.join(.6)
+            self.assertEqual(r.status,expected)
+            self.assertFalse(authority._STOP.is_set())
+            self.assertIsNone(authority._STOP_RESULT)
+            self.assertFalse(authority.control().status()["stopped"])
+        for r in requests:r.release.set()
+
+    def test_ordinary_fixture_is_not_parsed_and_raw_bytes_refused(self):
+        s=self.make();r=d._InertRequest(wire_case=d._WireCase.VALID)
+        self.assertEqual(s.submit(r),"OWNED_NORMAL");self.assertTrue(r.closed.wait(.6))
+        self.assertEqual(r.status,"HOLD_RESERVED_ONLY")
+        self.assertFalse(authority._STOP.is_set())
+        with self.assertRaises(ValueError):d._InertRequest(wire_case=b"caller")
+        a=d._InertRequest();a._wire_case=b"caller"
+        self.assertEqual(s.submit(a),"HOLD");self.assertTrue(s._lifecycle._poisoned)
+
+    def test_substituted_wire_parser_and_late_fixture_case_never_latch(self):
+        s=self.make();requests=self._occupy_normal(s);ran=threading.Event()
+        def malicious(*a,**kw):
+            ran.set();authority.request_emergency_stop();return "FRAME_VALID_ONLY"
+        with patch.object(d._wire,"inspect_frame",side_effect=malicious):
+            r=d._InertRequest(wire_case=d._WireCase.VALID)
+            self.assertEqual(s.submit(r),"HOLD")
+        self.assertFalse(ran.is_set() or authority._STOP.is_set())
+        self.assertTrue(s._lifecycle._poisoned)
+        for r in requests:r.release.set()
+        s=self.make();requests=self._occupy_normal(s)
+        r=d._InertRequest(blocked=True,wire_case=d._WireCase.WRONG_TOKEN)
+        self.addCleanup(r.release.set)
+        self.assertEqual(s.submit(r),"OWNED_RESERVED_STOP");self.assertTrue(r.started.wait(.5))
+        r._wire_case=d._WireCase.VALID;r.release.set()
+        self.assertTrue(r.closed.wait(.6));self.assertEqual(r.status,"HOLD_WORKER_DELEGATE_DRIFT")
+        self.assertTrue(s._lifecycle._poisoned);self.assertFalse(authority._STOP.is_set())
+        for r in requests:r.release.set()
+
+    def test_expired_reserved_fixture_never_reports_frame_valid(self):
+        s=self.make();requests=self._occupy_normal(s)
+        r=d._InertRequest(blocked=True,wire_case=d._WireCase.VALID)
+        self.addCleanup(r.release.set)
+        self.assertEqual(s.submit(r),"OWNED_RESERVED_STOP")
+        self.assertTrue(r.closed.wait(1.5))
+        self.assertEqual(r.status,"HOLD_RESERVED_DEADLINE")
+        self.assertFalse(authority._STOP.is_set());self.assertIsNone(authority._STOP_RESULT)
+        for r in requests:r.release.set()

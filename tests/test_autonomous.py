@@ -23,6 +23,21 @@ class AutonomousTests(unittest.TestCase):
         directory=self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(isolated_storage(directory))
 
+    def captured_action(self, mid, raw):
+        state=ae.begin_decision(mid)
+        validated=ae.validate(state,raw)
+        pending=ae.begin_action(mid,validated,{})
+        ident=pending['inflight']['id']
+        root=ae.workspace(mid)
+        folder=root/'steps'/ident
+        with ae.safe.capture_result(root,mid,ident) as capture:
+            ae.safe.write_text(root,'steps/'+ident+'/action.json',
+                               ae.dump(ae.journal.action_summary(validated)),exclusive=True)
+            result=at.execute(pending,validated,root,folder)
+        self.assertTrue(capture.closed)
+        ae.finish_action(mid,ident,result,capture=capture)
+        return ident,result
+
     def test_creation_does_not_infer(self):
         with patch.object(at,'invoke') as call:
             m=ae.create('Calculate a synthetic engineering quantity')
@@ -42,12 +57,22 @@ class AutonomousTests(unittest.TestCase):
         self.assertEqual(m['used'],{'steps':3,'local':0,'cloud':0,'tool':2})
         self.assertEqual(len(m['evidence']),1)
         self.assertEqual(m['evidence'][0]['kind'],'isa')
-        kinds=[e['kind'] for e in m['events']]
+        # Internal journal records the actual lifecycle; public detail exposes
+        # only historical placeholders for terminal events, not receipt claims.
+        with ae.db() as c:
+            kinds=[kind for kind, in c.execute('SELECT kind FROM agent_events WHERE mission=? ORDER BY seq',(m['id'],))]
         self.assertIn('action_failed',kinds)
         self.assertIn('action_finished',kinds)
         self.assertIn('completed_unreviewed',kinds)
+        public=[e['kind'] for e in m['events']]
+        self.assertNotIn('action_failed',public)
+        self.assertNotIn('action_finished',public)
+        self.assertNotIn('completed_unreviewed',public)
+        self.assertEqual(public.count('historical_unconfirmed'),4)
         report=ae.download(m['id'],m['report']['path']).decode()
-        self.assertIn('Fără review independent',report)
+        self.assertIn('UNCONFIRMED. Fără verdict pass eligibil.',report)
+        self.assertIsNone(m['report']['review_id'])
+        self.assertEqual(m['reviews'],[])
         self.assertIn('nu sunt măsurători',report)
         self.assertEqual(engine.all_missions(),[])
 
@@ -138,7 +163,13 @@ class AutonomousTests(unittest.TestCase):
         self.assertEqual(inflight['phase'],'action')
         ae.recover()
         ae.recover()
-        m=ae.detail(mid)
+        visible=ae.detail(mid)
+        m=ae.get(mid)
+        self.assertEqual(visible['status'],'interrupted')
+        self.assertEqual(visible['attempts'],{})
+        self.assertEqual(visible['uncertain'],[{'provenance':'UNCONFIRMED'}])
+        self.assertEqual(visible['observations'],[])
+        self.assertIsNone(visible['inflight'])
         self.assertEqual(m['status'],'interrupted')
         self.assertEqual(m['attempts'][a['fingerprint']],['uncertain'])
         self.assertIsNone(m['inflight'])
@@ -148,9 +179,9 @@ class AutonomousTests(unittest.TestCase):
             'cause':'interruption','reason':'Proces întrerupt','id':inflight['id'],
             'fingerprint':a['fingerprint'],'evidence':[],'started_event_seq':inflight['started_event_seq'],
         }])
-        started=next(e for e in m['events'] if e['seq']==inflight['started_event_seq'])
+        started=next(e for e in visible['events'] if e['seq']==inflight['started_event_seq'])
         self.assertEqual(started['kind'],'action_started')
-        self.assertEqual(started['detail']['id'],inflight['id'])
+        self.assertEqual(started['detail'],{'provenance':'HISTORICAL_UNCONFIRMED'})
         self.assertNotIn('action',started['detail'])
         with ae.db() as c:
             row=c.execute('SELECT payload FROM agent_events WHERE seq=?',(started['seq'],)).fetchone()
@@ -263,14 +294,31 @@ class AutonomousTests(unittest.TestCase):
         self.assertEqual(events[-1], 'budget_exhausted')
 
     def test_review_excludes_transitive_known_families(self):
-        rows=[route('groq','openai/gpt-oss-120b'),route('cloudflare','@cf/openai/gpt-oss-120b'),route('nvidia','independent')]
+        producer='groq:openai/gpt-oss-120b'
+        alias='cloudflare:@cf/openai/gpt-oss-120b'
+        distinct='nvidia:openai/gpt-oss-20b'
+        rows=[route('groq','openai/gpt-oss-120b'),route('cloudflare','@cf/openai/gpt-oss-120b'),route('nvidia','openai/gpt-oss-20b')]
+        self.assertEqual(at.family(producer),at.family(alias))
+        self.assertNotEqual(at.family(producer),at.family(distinct))
         with patch.object(at,'available_routes',return_value=rows):
             m=ae.create('goal',limits={'cloud':5},routes=[at.route_id(x) for x in rows],cloud_confirmed=True,require_review=True)
-            m['evidence']=[{'id':'one','route':'groq:openai/gpt-oss-120b','evidence':[]},{'id':'two','route':None,'evidence':['one']}]
-            raw=action('review',{'claim':'Claim','route':'auto'},['two'])
-            self.assertEqual(ae.validate(m,raw)['route'],'nvidia:independent')
-            with self.assertRaises(ValueError):ae.validate(m,action('review',{'claim':'Claim','route':'cloudflare:@cf/openai/gpt-oss-120b'},['two']))
-            with self.assertRaises(ValueError):ae.validate(m,action('finish',{'claim':'Claim'},['two']))
+            mid=m['id'];ae.claim(mid)
+            # Forged ancestry has no live receipt; rejection is necessary.
+            fake={**ae.get(mid),'evidence':[{'id':'one','route':producer,'evidence':[]}]}
+            with self.assertRaises(ValueError):
+                ae.validate(fake,action('review',{'claim':'Claim','route':'auto'},['one']))
+            with patch.object(at,'invoke',return_value=('Synthetic model observation',{'requests':1})) as model:
+                first,_=self.captured_action(mid,action('delegate',{'task':'Fixture only','role':'general','route':producer}))
+                model.assert_called_once()
+            second,_=self.captured_action(mid,action('calculate',{'expression':'2+2','unit':'1'},[first]))
+            m=ae.get(mid)
+            self.assertEqual(m['evidence'][1]['evidence'],[first])
+            self.assertIsNone(m['evidence'][1]['route'])
+            raw=action('review',{'claim':'Claim','route':'auto'},[second])
+            self.assertEqual(ae.validate(m,raw)['route'],distinct)
+            with self.assertRaises(ValueError):ae.validate(m,action('review',{'claim':'Claim','route':alias},[second]))
+            with self.assertRaises(ValueError):ae.validate(m,action('finish',{'claim':'Claim'},[second]))
+            ae.interrupt(mid)
 
     def test_live_director_observes_failure_and_inspects_evidence(self):
         m=ae.create('Correct a failed calculation and read its artifact.')
@@ -303,9 +351,15 @@ class AutonomousTests(unittest.TestCase):
             def decide(state):
                 if state['used']['steps']==1:return raw,{}
                 return action('stop',{'message':'No verified response'}),{}
-            with patch.object(ae,'decide',side_effect=decide),patch.object(at,'invoke',side_effect=TimeoutError):
+            with patch.object(ae,'decide',side_effect=decide),patch.object(at,'invoke',side_effect=TimeoutError) as invoked:
                 ae.claim(m['id']);ae.run_loop(m['id'])
-        m=ae.detail(m['id'])
+            invoked.assert_called_once()
+        mid=m['id']
+        visible=ae.detail(mid)
+        m=ae.get(mid)
+        self.assertEqual(visible['status'],'inconclusive')
+        self.assertEqual(visible['uncertain'],[{'provenance':'UNCONFIRMED'}])
+        self.assertEqual(visible['observations'],[{'kind':'history','provenance':'UNCONFIRMED'}])
         self.assertEqual(m['status'],'inconclusive')
         self.assertEqual(m['used']['cloud'],1)
         self.assertEqual(len(m['uncertain']),1)
@@ -313,7 +367,12 @@ class AutonomousTests(unittest.TestCase):
         self.assertEqual(m['uncertain'][0]['cause'],'execution_error')
         self.assertEqual(m['uncertain'][0]['route'],'groq:a')
         self.assertIn('action_uncertain',[o['kind'] for o in m['observations']])
-        self.assertNotIn('action_failed',[e['kind'] for e in m['events']])
+        with ae.db() as c:
+            kinds=[kind for kind, in c.execute('SELECT kind FROM agent_events WHERE mission=? ORDER BY seq',(mid,))]
+        self.assertNotIn('action_failed',kinds)
+        self.assertEqual(kinds.count('uncertain'),1)
+        self.assertEqual(m['uncertain'][0]['fingerprint'] in m['attempts'],True)
+        self.assertEqual(m['attempts'][m['uncertain'][0]['fingerprint']],['uncertain'])
         self.assertEqual(m['evidence'],[])
 
 
@@ -360,30 +419,24 @@ class AutonomousTests(unittest.TestCase):
                     server.shutdown();worker.join()
 
     def test_lab_only_receives_verified_evidence_files(self):
-        # This is a mock-only lab adapter test, not activation of production Lab.
+        # Production lab remains blocked. Only the pre-existing mock adapter
+        # qualification fixture is exercised; absolutely no native execution.
+        self.assertFalse(at.python_lab.status()['ready'])
+        with self.assertRaises(ValueError):
+            ae.create('Run a synthetic isolated calculation.',lab=True)
         self.enterContext(patch.object(at.python_lab,'status',return_value={'ready':True}))
         m=ae.create('Run a synthetic isolated calculation.',lab=True)
         mid=m['id'];ae.claim(mid)
-        state=ae.begin_decision(mid)
-        a=ae.validate(state,action('isa',{'altitudes_m':[0,1000],'wind_ms':None}))
-        state=ae.begin_action(mid,a,{})
-        ident=state['inflight']['id'];root=ae.workspace(mid);folder=root/'steps'/ident;folder.mkdir(parents=True)
-        result=at.execute(state,a,root,folder)
-        ae.finish_action(mid,ident,result)
-        state=ae.begin_decision(mid)
-        a=ae.validate(state,action('lab',{'code':'print(123)','tests':'assert True'},[ident]))
-        state=ae.begin_action(mid,a,{})
-        second=state['inflight']['id'];folder=root/'steps'/second;folder.mkdir(parents=True)
+        ident,_=self.captured_action(mid,action('isa',{'altitudes_m':[0,1000],'wind_ms':None}))
+        root=ae.workspace(mid)
         def fake(program,inputs,target):
             self.assertEqual(program['code'],'print(123)')
             self.assertEqual({name.split('-',1)[1] for name,_ in inputs},{'wind.csv','parameters.json'})
             self.assertTrue(all(isinstance(raw,bytes) and raw for _,raw in inputs))
-            out=target/'output';out.mkdir(parents=True)
-            (out/'result.json').write_text('{"value":123}',encoding='utf-8')
+            ae.safe.write_text(root,(target/'output'/'result.json').relative_to(root).as_posix(),'{"value":123}',exclusive=True)
             return {'success':True,'files':['result.json']}
         with patch.object(at.python_lab,'run',side_effect=fake) as lab:
-            result=at.execute(state,a,root,folder)
+            _,result=self.captured_action(mid,action('lab',{'code':'print(123)','tests':'assert True'},[ident]))
         self.assertEqual(lab.call_count,1)
         self.assertIn('NU validare independentă',result['summary'])
-        ae.finish_action(mid,second,result)
         ae.interrupt(mid)

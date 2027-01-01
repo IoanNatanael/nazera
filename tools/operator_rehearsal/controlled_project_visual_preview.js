@@ -37,8 +37,11 @@
     p=project;c=conversation;
     closeFile();render();
   }
+  function diagnostic(){
+    if(typeof diagnosticPreview!=='undefined')diagnosticPreview.refresh({project:p.id,conversation:c.id,revision:c.revision,generation,session,stop:stopped,visible:!document.hidden});
+  }
   function render(){
-    mounted.refresh();
+    mounted.refresh();diagnostic();
     $('project-heading').textContent=p.name;
     $('project-root-status').textContent='Rădăcină demonstrativă · fără acces la disc';
     $('project-conversation-heading').textContent=c.name;
@@ -74,7 +77,7 @@
   }
   $('emergency-stop').onclick=latch;
   document.addEventListener('visibilitychange',()=>{
-    generation++;mounted.refresh();
+    generation++;mounted.refresh();diagnostic();
   });
   window.addEventListener('pagehide',latch);
   render();

@@ -10,6 +10,7 @@ from importlib.machinery import BuiltinImporter, FrozenImporter, PathFinder, Fil
 import zipimport
 from threading import RLock
 import unicodedata
+from document_report_templates import select_preset
 
 MAX_CHARS=16000
 MAX_PAGES=20
@@ -25,6 +26,13 @@ _FONT_FILES=(
     ("NAZERAD1NotoBold","/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
      "e83493c945848ecd4a9ad0f6d19164541a0d3e23a9c952304a00a46e00272ac5"),
 )
+_SERIF_FILES=(
+    ("NAZERAD1NotoSerifRegular","/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf",
+     "9d7583b7dc9e812afd32a14280c5cac3160012efe50c8d08938f4fea266ff67f"),
+    ("NAZERAD1NotoSerifBold","/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf",
+     "0af0ff2be8f84910fb21ec5fe1b6b7395e3073250502a334baf6ca2f860c88fe"),
+)
+_SERIF_FONTS=None
 _LOCK=RLock()
 _FONTS=None
 _RENDERER_MODULES=None
@@ -222,6 +230,33 @@ def _clean_host():
         raise _Refusal("HOST") from None
 
 
+def _pinned_fonts(pm,TTFont,files):
+    fonts=[]
+    for name,path,digest in files:
+        # Fixed trusted local dependency only; no caller-supplied path.
+        try:
+            with Path(path).open("rb") as f:raw=f.read(1024*1024+1)
+        except OSError:
+            raise _Refusal("FONT") from None
+        if len(raw)>1024*1024 or sha256(raw).hexdigest()!=digest:
+            raise _Refusal("FONT")
+        font=TTFont(name,BytesIO(raw),validate=1,shapable=False)
+        pm.registerFont(font)
+        if pm.getFont(name) is not font:raise _Refusal("FONT")
+        fonts.append(font)
+    return tuple(fonts)
+
+
+def _classic_fonts(pm):
+    global _SERIF_FONTS
+    # Called only after the qualified renderer is initialized under _LOCK.
+    from reportlab.pdfbase.ttfonts import TTFont
+    if _SERIF_FONTS is None:_SERIF_FONTS=_pinned_fonts(pm,TTFont,_SERIF_FILES)
+    if any(pm.getFont(f.fontName) is not f for f in _SERIF_FONTS):
+        raise _Refusal("FONT")
+    return _SERIF_FONTS
+
+
 def _renderer():
     global _FONTS,_RENDERER_MODULES
     _clean_host()
@@ -237,46 +272,41 @@ def _renderer():
                                if name=="reportlab" or name.startswith("reportlab.")}
     except ImportError:
         raise _Refusal("DEPENDENCY") from None
-    if _FONTS is None:
-        fonts=[]
-        for name,path,digest in _FONT_FILES:
-            # Fixed trusted local dependency only; no caller-supplied path.
-            try:
-                with Path(path).open("rb") as f:raw=f.read(1024*1024+1)
-            except OSError:
-                raise _Refusal("FONT") from None
-            if len(raw)>1024*1024 or sha256(raw).hexdigest()!=digest:
-                raise _Refusal("FONT")
-            font=TTFont(name,BytesIO(raw),validate=1,shapable=False)
-            pdfmetrics.registerFont(font)
-            if pdfmetrics.getFont(name) is not font:raise _Refusal("FONT")
-            fonts.append(font)
-        _FONTS=tuple(fonts)
+    if _FONTS is None:_FONTS=_pinned_fonts(pdfmetrics,TTFont,_FONT_FILES)
     if any(pdfmetrics.getFont(f.fontName) is not f for f in _FONTS):
         raise _Refusal("FONT")
     return canvas,A4,pdfmetrics,_FONTS
 
 
-def build_pdf(data: Report, *, charts: tuple[LineChart,...]=()) -> PdfResult | Refused:
+def build_pdf(data: Report, *, charts: tuple[LineChart,...]=(), template_id: str | None=None) -> PdfResult | Refused:
     """Only plain typed data, deterministic PDF bytes or fixed refusal."""
     global _RENDERER_MODULES
+    try:preset=select_preset(template_id)
+    except ValueError:return Refused("TEMPLATE")
     try:values=_validate(data,charts)
     except _Refusal as exc:return Refused(str(exc))
     with _LOCK:
         try:
             canvas,A4,pm,fonts=_renderer()
+            if template_id=="classic":fonts=_classic_fonts(pm)
             # Both fonts must cover all actual requested glyphs.
             if any(not f.face.charToGlyph.get(ord(c)) for f in fonts for s in values for c in s):
                 raise _Refusal("GLYPH")
             regular,bold=(f.fontName for f in fonts)
             out=BytesIO()
             pdf=canvas.Canvas(out,pagesize=A4,invariant=1,pageCompression=1)
-            pdf.setTitle("NAZERA - raport offline")
-            pdf.setAuthor("NAZERA")
+            pdf.setTitle("NAZERA - raport offline" if preset is None else data.title)
+            pdf.setAuthor("NAZERA" if preset is None else "")
             w,h=A4;left=50;right=w-50;usable=right-left
             bottom=57
             page=0;y=0
             navy="#17364B";teal="#006B73";ink="#243746";muted="#52687A"
+            table="#17364B";table_text="#FFFFFF";alternate="#F0F5F6";rule="#CCD8DE"
+            title_size=23;heading_size=13;body_size=10;body_leading=15;body_gap=5
+            if preset is not None:
+                navy,teal,ink,muted=("#"+v for v in (preset.title,preset.heading,preset.ink,preset.muted))
+                table,table_text,alternate,rule=("#"+v for v in (preset.table,preset.table_text,preset.alternate,preset.rule))
+                title_size,heading_size,body_size,body_leading,body_gap=(preset.title_size,preset.heading_size,preset.body_size,preset.leading,preset.gap)
             def line(s,x,baseline,size=10,font=regular,color=ink):
                 pdf.setFont(font,size);pdf.setFillColor(color)
                 pdf.drawString(x,baseline,s)
@@ -285,10 +315,21 @@ def build_pdf(data: Report, *, charts: tuple[LineChart,...]=()) -> PdfResult | R
                 if page:pdf.showPage()
                 page+=1
                 if page>MAX_PAGES:raise _Refusal("LIMIT")
-                pdf.setFillColor(navy);pdf.rect(0,h-31,w,31,fill=1,stroke=0)
-                line("NAZERA  /  RAPORT TEHNIC",left,h-20,9,bold,"#FFFFFF")
-                pdf.setStrokeColor("#CCD8DE");pdf.line(left,43,right,43)
-                line("Raport offline  •  Date furnizate",left,27,8,regular,muted)
+                if preset is None:
+                    pdf.setFillColor(navy);pdf.rect(0,h-31,w,31,fill=1,stroke=0)
+                    line("NAZERA  /  RAPORT TEHNIC",left,h-20,9,bold,"#FFFFFF")
+                    pdf.setStrokeColor("#CCD8DE");pdf.line(left,43,right,43)
+                    line("Raport offline  •  Date furnizate",left,27,8,regular,muted)
+                else:
+                    if preset.frame=="bar":
+                        pdf.setFillColor(navy);pdf.rect(left,h-32,usable,20,fill=1,stroke=0)
+                        line("RAPORT TEHNIC",left+8,h-25,9,bold,"#FFFFFF")
+                    else:
+                        if preset.frame=="rail":
+                            pdf.setFillColor(teal);pdf.rect(0,0,7,h,fill=1,stroke=0)
+                        line("RAPORT TEHNIC",left,h-24,9,bold,muted)
+                        pdf.setStrokeColor(rule);pdf.line(left,h-34,right,h-34)
+                    pdf.setStrokeColor(rule);pdf.line(left,43,right,43)
                 pdf.setFillColor(muted);pdf.setFont(regular,8)
                 pdf.drawRightString(right,27,f"Pagina {page}")
                 y=h-61
@@ -309,7 +350,7 @@ def build_pdf(data: Report, *, charts: tuple[LineChart,...]=()) -> PdfResult | R
                         current+=c
                 if current:lines.append(current)
                 return lines or [""]
-            def block(s,size=10,font=regular,color=ink,leading=15,gap=5):
+            def block(s,size=body_size,font=regular,color=ink,leading=body_leading,gap=body_gap):
                 nonlocal y
                 for text in wrap(s,usable,font,size):
                     ensure(leading)
@@ -317,12 +358,13 @@ def build_pdf(data: Report, *, charts: tuple[LineChart,...]=()) -> PdfResult | R
                 y-=gap
             def heading(s):
                 nonlocal y
-                ls=wrap(s,usable,bold,13);ensure(18*len(ls)+20)
+                leading=heading_size+5
+                ls=wrap(s,usable,bold,heading_size);ensure(leading*len(ls)+20)
                 for text in ls:
-                    line(text,left,y,13,bold,teal);y-=18
+                    line(text,left,y,heading_size,bold,teal);y-=leading
                 y-=4
             new_page()
-            block(data.title,23,bold,navy,29,6)
+            block(data.title,title_size,bold,navy,title_size+6,6)
             block(data.subtitle,12,regular,muted,17,14)
             for section in data.sections:
                 heading(section.heading)
@@ -332,18 +374,22 @@ def build_pdf(data: Report, *, charts: tuple[LineChart,...]=()) -> PdfResult | R
             widths=(usable*.45,usable*.35,usable*.20)
             def table_header():
                 nonlocal y
-                ensure(28);pdf.setFillColor(navy);pdf.rect(left,y-19,usable,23,fill=1,stroke=0)
+                ensure(28);pdf.setFillColor(table);pdf.rect(left,y-19,usable,23,fill=1,stroke=0)
+                if preset is not None:
+                    pdf.setStrokeColor(rule);pdf.line(left,y-19,right,y-19)
                 x=left
                 for text,width in zip(("Mărime","Valoare","Unitate"),widths):
-                    line(text,x+7,y-10,9,bold,"#FFFFFF");x+=width
+                    line(text,x+7,y-10,9,bold,table_text);x+=width
                 y-=23
             table_header()
             for index,metric in enumerate(data.metrics):
                 cells=[wrap(s,width-14,regular,9) for s,width in zip((metric.label,metric.value,metric.unit),widths)]
                 height=14*max(map(len,cells))+12
                 if y-height<bottom:new_page();table_header()
-                pdf.setFillColor("#F0F5F6" if index%2==0 else "#FFFFFF")
+                pdf.setFillColor(alternate if index%2==0 else "#FFFFFF")
                 pdf.rect(left,y-height+4,usable,height,fill=1,stroke=0)
+                if preset is not None:
+                    pdf.setStrokeColor(rule);pdf.line(left,y-height+4,right,y-height+4)
                 x=left
                 for texts,width in zip(cells,widths):
                     for j,text in enumerate(texts):line(text,x+7,y-8-14*j,9)
@@ -398,7 +444,7 @@ def build_pdf(data: Report, *, charts: tuple[LineChart,...]=()) -> PdfResult | R
                 line(tick(xmin),x0,floor-13,8,regular,muted)
                 pdf.setFont(regular,8);pdf.setFillColor(muted)
                 pdf.drawRightString(x1,floor-13,tick(xmax))
-                colors=("#006B73","#B45309")
+                colors=("#006B73","#B45309") if preset is None else (teal,navy if navy!=teal else muted)
                 for i,series in enumerate(pts):
                     pdf.setStrokeColor(colors[i]);pdf.setLineWidth(1.6)
                     pdf.setDash(4,3) if i else pdf.setDash()

@@ -101,3 +101,75 @@ class PptxTests(TestCase):
             cell=table.cell(1,i);self.assertEqual(cell.text.replace('\n',''),value)
             for para in cell.text_frame.paragraphs:
                 self.assertLessEqual(len(para.text)*16*12700*115,(table.columns[i].width-200000)*100)
+
+
+class ChartSlides(TestCase):
+    def test_actual_qualified_charts_internal_images_and_native_editability(self):
+        import sys
+        from test_document_pdf_chart import chart
+        from document_png_chart import build_png, PngResult
+        c=chart()
+        with patch.object(sys,'path',list(d._CLEAN_PATH)):
+            image=build_png(c);self.assertIs(type(image),PngResult)
+            result=p.build_pptx(sample(),charts=(c,c));self.assertIs(type(result),p.PptxResult)
+            self.assertEqual(result,p.build_pptx(sample(),charts=(c,c)))
+        self.assertEqual(result.slides,8)
+        with ZipFile(BytesIO(result.pptx)) as z:
+            media=[name for name in z.namelist() if '/media/' in name]
+            self.assertEqual(media,['ppt/media/chart1.png','ppt/media/chart2.png'])
+            for i,name in enumerate(media,1):
+                self.assertEqual(z.read(name),image.png)
+                slide=6+i;rels=ET.fromstring(z.read(f'ppt/slides/_rels/slide{slide}.xml.rels'))
+                self.assertEqual([x.get('Target') for x in rels],['../slideLayouts/slideLayout1.xml',f'../media/chart{i}.png'])
+                self.assertTrue(all('TargetMode' not in x.attrib for x in rels))
+                xml=ET.fromstring(z.read(f'ppt/slides/slide{slide}.xml'));self.assertEqual(len(xml.findall('.//{'+p.P+'}pic')),1)
+                self.assertNotIn(c.title,z.read(f'ppt/slides/slide{slide}.xml').decode())
+        from pptx import Presentation
+        deck=Presentation(BytesIO(result.pptx));self.assertEqual(len(deck.slides),8)
+        for slide in list(deck.slides)[-2:]:
+            pic=slide.shapes[0];self.assertEqual((pic.width,pic.height),(9240000,5940000))
+            self.assertEqual(pic.image.blob,image.png);self.assertEqual(pic.width*900,pic.height*1400)
+            self.assertIn('raster static',slide.shapes[1].text)
+        table=next(s.table for slide in deck.slides for s in slide.shapes if s.has_table)
+        table.cell(1,1).text='13,0';out=BytesIO();deck.save(out)
+        again=Presentation(BytesIO(out.getvalue()));self.assertEqual(next(s.table for slide in again.slides for s in slide.shapes if s.has_table).cell(1,1).text,'13,0')
+
+    def test_default_exact_bytes_and_chart_refusals(self):
+        import sys
+        from test_document_pdf_chart import chart
+        c=chart();self.assertEqual(p.build_pptx(sample()).sha256,'f4db551381436c2c8f7b2f284cd40c0f239994638561fdd6fc18478f4705f520')
+        self.assertEqual(p.build_pptx(sample(),charts=()),p.build_pptx(sample()))
+        with patch.object(p.png,'build_png',side_effect=AssertionError('invalid before render')):
+            for bad in ([c],(c,c,c,c),(None,), (replace(c,title='https://invalid.example'),)):
+                self.assertIs(type(p.build_pptx(sample(),charts=bad)),p.Refused)
+            with patch.object(p,'MAX_SLIDES',6):self.assertEqual(p.build_pptx(sample(),charts=(c,)),p.Refused('SLIDE_LIMIT'))
+        # Unqualified ambient path refused by existing host; no fallback.
+        self.assertNotEqual(tuple(sys.path),d._CLEAN_PATH)
+        self.assertEqual(p.build_pptx(sample(),charts=(c,)),p.Refused('CHART_HOLD'))
+
+    def test_malformed_renderer_output_not_packaged(self):
+        from test_document_pdf_chart import chart
+        from document_png_chart import PngResult
+        import struct,zlib
+        def chunk(kind,payload):return struct.pack('>I',len(payload))+kind+payload+struct.pack('>I',zlib.crc32(kind+payload)&0xffffffff)
+        header=chunk(b'IHDR',struct.pack('>IIBBBBB',1400,900,8,2,0,0,0))
+        invalid=b'\x89PNG\r\n\x1a\n'+header+chunk(b'tEXt',b'unsafe')+chunk(b'IDAT',b'x')+chunk(b'IEND',b'')
+        for value in (b'raw',PngResult(invalid,1400,900,sha256(invalid).hexdigest()),
+                      PngResult(invalid,1400,900,'0'*64),PngResult(invalid,1,1,sha256(invalid).hexdigest())):
+            with patch.object(p.png,'build_png',return_value=value),patch.object(p,'_parts',side_effect=AssertionError('no package')):
+                self.assertEqual(p.build_pptx(sample(),charts=(chart(),)),p.Refused('CHART_FORMAT'))
+
+    def test_crc_valid_malformed_or_noncanonical_idat_refused(self):
+        from test_document_pdf_chart import chart
+        from document_png_chart import PngResult
+        import struct,zlib
+        def chunk(kind,payload):return struct.pack('>I',len(payload))+kind+payload+struct.pack('>I',zlib.crc32(kind+payload)&0xffffffff)
+        header=chunk(b'IHDR',struct.pack('>IIBBBBB',1400,900,8,2,0,0,0));end=chunk(b'IEND',b'')
+        size=900*(1400*3+1);rows=bytes(size);valid=zlib.compress(rows,9)
+        streams=(b'not a zlib stream',zlib.compress(rows+b'\0',9),zlib.compress(rows[:-1],9),
+                 valid+b'trailing',valid[:-1],valid+valid,zlib.compress(b'\1'+rows[1:],9),zlib.compress(rows,1))
+        for stream in streams:
+            raw=b'\x89PNG\r\n\x1a\n'+header+chunk(b'IDAT',stream)+end
+            value=PngResult(raw,1400,900,sha256(raw).hexdigest())
+            with self.subTest(stream_length=len(stream)),patch.object(p.png,'build_png',return_value=value),patch.object(p,'_parts',side_effect=AssertionError('no package')):
+                self.assertEqual(p.build_pptx(sample(),charts=(chart(),)),p.Refused('CHART_FORMAT'))

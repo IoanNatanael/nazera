@@ -1,14 +1,18 @@
-"""Deterministic bounded editable scientific slide deck; pure bytes, no I/O."""
+"""Bounded editable scientific deck; optional qualified local chart raster only."""
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
 from textwrap import wrap
 from xml.sax.saxutils import escape
 from zipfile import ZipFile, ZipInfo, ZIP_STORED
-from document_pdf_report import _validate, _Refusal
+from document_pdf_report import _validate, _Refusal, Refused as ChartRefused
+import document_png_chart as png
+import struct
+import zlib
 
 MAX_SLIDES=20
 MAX_PPTX_BYTES=512*1024
+MAX_PPTX_CHART_BYTES=MAX_PPTX_BYTES+3*png.MAX_PNG_BYTES
 W,H=12192000,6858000
 P='http://schemas.openxmlformats.org/presentationml/2006/main'
 A='http://schemas.openxmlformats.org/drawingml/2006/main'
@@ -148,6 +152,54 @@ def _slides(data):
     return slides
 
 
+def _generated_png(result):
+    # The only producer is the existing qualified renderer, which itself
+    # verifies RGB pixels. Recheck its exact bounded envelope and digest here;
+    # no external image decoder, user-provided bytes or metadata is accepted.
+    if type(result) is ChartRefused:raise _Refusal('CHART_HOLD')
+    if (type(result) is not png.PngResult or type(result.width) is not int or result.width!=1400
+            or type(result.height) is not int or result.height!=900 or type(result.png) is not bytes
+            or not 1<=len(result.png)<=png.MAX_PNG_BYTES or type(result.sha256) is not str
+            or sha256(result.png).hexdigest()!=result.sha256):raise _Refusal('CHART_FORMAT')
+    raw=result.png;offset=8
+    if raw[:8]!=b'\x89PNG\r\n\x1a\n':raise _Refusal('CHART_FORMAT')
+    for kind in (b'IHDR',b'IDAT',b'IEND'):
+        if offset+12>len(raw):raise _Refusal('CHART_FORMAT')
+        size=struct.unpack_from('>I',raw,offset)[0];end=offset+12+size
+        if end>len(raw) or raw[offset+4:offset+8]!=kind:raise _Refusal('CHART_FORMAT')
+        payload=raw[offset+8:end-4]
+        if (struct.unpack_from('>I',raw,end-4)[0]!=(zlib.crc32(kind+payload)&0xffffffff)
+                or (kind==b'IHDR' and payload!=struct.pack('>IIBBBBB',1400,900,8,2,0,0,0))
+                or (kind==b'IDAT' and not payload) or (kind==b'IEND' and payload)):
+            raise _Refusal('CHART_FORMAT')
+        if kind==b'IDAT':compressed=payload
+        offset=end
+    if offset!=len(raw):raise _Refusal('CHART_FORMAT')
+    # The renderer emits exactly 900 unfiltered RGB scanlines and zlib level 9.
+    # Check its bounded stream independently before publishing the OOXML part;
+    # never pass attacker-sized decompression or use an external image decoder.
+    stride=1400*3+1;expected=900*stride
+    try:
+        stream=zlib.decompressobj();rows=stream.decompress(compressed,expected+1)
+        if (len(rows)!=expected or not stream.eof or stream.unconsumed_tail
+                or stream.unused_data or any(rows[::stride])
+                or zlib.compress(rows,9)!=compressed):raise _Refusal('CHART_FORMAT')
+    except zlib.error:raise _Refusal('CHART_FORMAT') from None
+    return raw
+
+
+def _chart_slide(n):
+    # Exact 14:9 image ratio, centered with generous margins and footer.
+    cx,cy=9240000,5940000;x=(W-cx)//2;y=250000
+    pic=('<p:pic><p:nvPicPr><p:cNvPr id="2" name="Generated raster chart"/>'
+         '<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>'
+         '<p:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>'
+         f'<p:spPr><a:xfrm>{_rect(x,y,cx,cy)}</a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>')
+    # Raster already contains its title/axes/legend; never double-title it.
+    caption=_shape(3,650000,6410000,10900000,250000,[f'{n}  ·  Grafic raster static; datele nu sunt editabile.'],12,MUTED)
+    return _slide(pic+caption)
+
+
 def _rels(items):
     return D+f'<Relationships xmlns="{PR}">'+''.join(f'<Relationship Id="rId{i}" Type="{R}/{kind}" Target="{target}"/>' for i,kind,target in items)+'</Relationships>'
 
@@ -165,30 +217,39 @@ def _theme():
             +f'<a:bgFillStyleLst>{fill*3}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>')
 
 
-def _parts(slides):
+def _parts(slides,images=()):
     base='application/vnd.openxmlformats-officedocument.presentationml.'
     types={'ppt/presentation.xml':base+'presentation.main+xml','ppt/slideMasters/slideMaster1.xml':base+'slideMaster+xml','ppt/slideLayouts/slideLayout1.xml':base+'slideLayout+xml','ppt/theme/theme1.xml':'application/vnd.openxmlformats-officedocument.theme+xml'}
     for i in range(1,len(slides)+1):types[f'ppt/slides/slide{i}.xml']=base+'slide+xml'
     content=D+f'<Types xmlns="{CT}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'+''.join(f'<Override PartName="/{k}" ContentType="{v}"/>' for k,v in types.items())+'</Types>'
+    if images:content=content.replace('</Types>','<Default Extension="png" ContentType="image/png"/></Types>')
     cmap='<p:clrMap accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" bg1="lt1" bg2="lt2" folHlink="folHlink" hlink="hlink" tx1="dk1" tx2="dk2"/>'
     master=D+f'<p:sldMaster {NS}><p:cSld>'+_sp_tree()+'</p:cSld>'+cmap+'<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle/><p:bodyStyle/><p:otherStyle/></p:txStyles></p:sldMaster>'
     layout=D+f'<p:sldLayout {NS} type="blank" preserve="1"><p:cSld name="Blank">'+_sp_tree()+'</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>'
     pres=D+f'<p:presentation {NS}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>'+''.join(f'<p:sldId id="{255+i}" r:id="rId{i+1}"/>' for i in range(1,len(slides)+1))+f'</p:sldIdLst><p:sldSz cx="{W}" cy="{H}" type="screen16x9"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>'
     parts={'[Content_Types].xml':content,'_rels/.rels':_rels([(1,'officeDocument','ppt/presentation.xml')]),'ppt/presentation.xml':pres,'ppt/_rels/presentation.xml.rels':_rels([(1,'slideMaster','slideMasters/slideMaster1.xml')]+[(i+1,'slide',f'slides/slide{i}.xml') for i in range(1,len(slides)+1)]),'ppt/slideMasters/slideMaster1.xml':master,'ppt/slideMasters/_rels/slideMaster1.xml.rels':_rels([(1,'slideLayout','../slideLayouts/slideLayout1.xml'),(2,'theme','../theme/theme1.xml')]),'ppt/slideLayouts/slideLayout1.xml':layout,'ppt/slideLayouts/_rels/slideLayout1.xml.rels':_rels([(1,'slideMaster','../slideMasters/slideMaster1.xml')]),'ppt/theme/theme1.xml':_theme()}
     for i,slide in enumerate(slides,1):
-        parts[f'ppt/slides/slide{i}.xml']=slide;parts[f'ppt/slides/_rels/slide{i}.xml.rels']=_rels([(1,'slideLayout','../slideLayouts/slideLayout1.xml')])
+        rels=[(1,'slideLayout','../slideLayouts/slideLayout1.xml')]
+        chart=i-(len(slides)-len(images))
+        if chart>0:rels.append((2,'image',f'../media/chart{chart}.png'))
+        parts[f'ppt/slides/slide{i}.xml']=slide;parts[f'ppt/slides/_rels/slide{i}.xml.rels']=_rels(rels)
+    for i,raw in enumerate(images,1):parts[f'ppt/media/chart{i}.png']=raw
     return parts
 
 
-def build_pptx(data):
+def build_pptx(data,*,charts=()):
     try:
-        _validate(data);slides=_slides(data);parts=_parts(slides)
+        _validate(data,charts);slides=_slides(data)
+        if len(slides)+len(charts)>MAX_SLIDES:raise _Refusal('SLIDE_LIMIT')
+        images=tuple(_generated_png(png.build_png(chart)) for chart in charts)
+        for raw in images:_append(slides,_chart_slide(len(slides)+1))
+        parts=_parts(slides,images)
         output=BytesIO()
         with ZipFile(output,'w',compression=ZIP_STORED) as z:
             for name,text in parts.items():
-                raw=text.encode('utf-8');info=ZipInfo(name,(1980,1,1,0,0,0));info.compress_type=ZIP_STORED
+                raw=text if type(text) is bytes else text.encode('utf-8');info=ZipInfo(name,(1980,1,1,0,0,0));info.compress_type=ZIP_STORED
                 z.writestr(info,raw)
         raw=output.getvalue()
-        if len(raw)>MAX_PPTX_BYTES:raise _Refusal('LIMIT')
+        if len(raw)>(MAX_PPTX_CHART_BYTES if images else MAX_PPTX_BYTES):raise _Refusal('LIMIT')
         return PptxResult(raw,len(slides),sha256(raw).hexdigest())
     except _Refusal as exc:return Refused(str(exc))

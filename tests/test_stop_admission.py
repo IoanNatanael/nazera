@@ -58,6 +58,7 @@ class StopAdmission(unittest.TestCase):
         p=patch.dict(sys.modules,stubs);p.start();self.addCleanup(p.stop)
         self.stubs=stubs
         for obj,key,val in ((storage_paths,'workspace_data',lambda:self.root),
+                            (storage_paths,'_session_paths',None),
                             (authority,'_STOP',threading.Event()),(authority,'_STOP_FLIGHT',threading.Lock()),
                             (authority,'_STOP_COMPLETE',threading.Event()),
                             (authority,'_STOP_RESULT',None),(authority,'_LIVE',{}),(authority,'_OPERATOR_OWNERS',set())):

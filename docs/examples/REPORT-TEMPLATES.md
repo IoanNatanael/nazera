@@ -3,7 +3,9 @@
 Apel explicit: `document_pdf_report.build_pdf(report, template_id="classic")`
 sau `document_docx_report.build_docx(report, template_id="classic")`.
 Pentru PDF, opțiunea existentă `charts=(...)` este independentă de stil.
-Word păstrează textul și tabelele editabile; graficele Word rămân amânate.
+Word păstrează textul și tabelele editabile; în host-ul local calificat
+`charts=(...)` permite opțional grafice raster statice (NZ928), nu grafice
+Word native/editabile.
 
 | ID fix | Prezentare |
 |---|---|

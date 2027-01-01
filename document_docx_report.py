@@ -1,4 +1,4 @@
-"""Pure bounded editable OOXML report; no renderer, resource or file input."""
+"""Bounded editable OOXML report; optional fixed qualified local chart renderer."""
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
@@ -6,8 +6,14 @@ from xml.sax.saxutils import escape
 from zipfile import ZipFile, ZipInfo, ZIP_STORED
 from document_pdf_report import Report, _validate, _Refusal
 from document_report_templates import select_preset
+from document_pptx_report import _generated_png
+import document_png_chart as png
 
 MAX_DOCX_BYTES=512*1024
+MAX_DOCX_CHART_BYTES=MAX_DOCX_BYTES+3*png.MAX_PNG_BYTES
+_WP="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+_A="http://schemas.openxmlformats.org/drawingml/2006/main"
+_PIC="http://schemas.openxmlformats.org/drawingml/2006/picture"
 _W="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _R="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _PR="http://schemas.openxmlformats.org/package/2006/relationships"
@@ -108,13 +114,34 @@ def _styles(preset=None):
             +'</w:styles>')
 
 
-def _document(data,preset=None):
+def _chart_picture(i):
+    # Fixed inline drawing: no user resource path, attribute, link or alt text.
+    # 5.6 million EMU fits the A4 170 mm text area, preserving 14:9.
+    size='<a:ext cx="5600000" cy="3600000"/>'
+    return ('<w:p><w:pPr><w:jc w:val="center"/><w:keepNext/></w:pPr><w:r><w:drawing>'
+            f'<wp:inline xmlns:wp="{_WP}" xmlns:a="{_A}" xmlns:pic="{_PIC}" distT="0" distB="0" distL="0" distR="0">'
+            '<wp:extent cx="5600000" cy="3600000"/><wp:effectExtent l="0" t="0" r="0" b="0"/>'
+            f'<wp:docPr id="{i}" name="Generated raster chart {i}"/>'
+            '<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>'
+            f'<a:graphic><a:graphicData uri="{_PIC}"><pic:pic><pic:nvPicPr>'
+            f'<pic:cNvPr id="{i}" name="Generated raster chart {i}"/><pic:cNvPicPr><a:picLocks noChangeAspect="1"/></pic:cNvPicPr></pic:nvPicPr>'
+            f'<pic:blipFill><a:blip r:embed="rId{i+3}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+            '<pic:spPr><a:xfrm><a:off x="0" y="0"/>'+size+'</a:xfrm>'
+            '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
+            '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>')
+
+
+def _document(data,preset=None,images=()):
     body=[_p(data.title,"Title"),_p(data.subtitle,"Subtitle")]
     for section in data.sections:
         body.append(_p(section.heading,"Heading1"))
         body.extend(_p(t) for t in section.paragraphs)
-    body.extend((_p("Mărimi și valori","Heading1"),_table(data.metrics,preset),
-                 _p("Ipoteze și limitări","Heading1")))
+    body.extend((_p("Mărimi și valori","Heading1"),_table(data.metrics,preset)))
+    if images:
+        body.append(_p("Grafice","Heading1"))
+        for i in range(1,len(images)+1):
+            body.extend((_chart_picture(i),_p("Grafic raster static; datele nu sunt editabile.")))
+    body.append(_p("Ipoteze și limitări","Heading1"))
     body.extend(_p(t) for t in data.assumptions)
     body.extend((_p("Sursă","Heading1"),_p(data.source_note)))
     body.append('<w:sectPr><w:headerReference w:type="default" r:id="rId2"/>'
@@ -125,7 +152,7 @@ def _document(data,preset=None):
     return _DECL+f'<w:document xmlns:w="{_W}" xmlns:r="{_R}"><w:body>'+''.join(body)+'</w:body></w:document>'
 
 
-def _parts(data,preset=None):
+def _parts(data,preset=None,images=()):
     types=(_DECL+f'<Types xmlns="{_CT}">'
            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
            '<Default Extension="xml" ContentType="application/xml"/>'
@@ -148,36 +175,43 @@ def _parts(data,preset=None):
     if preset is not None:
         types=types.replace("</Types>",'<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>')
         root_rels=root_rels.replace("</Relationships>",'<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>')
+    if images:
+        types=types.replace("</Types>",'<Default Extension="png" ContentType="image/png"/></Types>')
+        document_rels=document_rels.replace("</Relationships>",
+            ''.join(f'<Relationship Id="rId{i+3}" Type="{_R}/image" Target="media/chart{i}.png"/>'
+                    for i in range(1,len(images)+1))+"</Relationships>")
     parts=(("[Content_Types].xml",types),("_rels/.rels",root_rels),
-            ("word/document.xml",_document(data,preset)),("word/styles.xml",_styles(preset)),
+            ("word/document.xml",_document(data,preset,images)),("word/styles.xml",_styles(preset)),
             ("word/_rels/document.xml.rels",document_rels),
             ("word/header1.xml",header),("word/footer1.xml",footer))
     if preset is not None:
         core=(_DECL+'<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">'
               +'<dc:title>'+escape(data.title)+'</dc:title><dc:creator/></cp:coreProperties>')
         parts+=(("docProps/core.xml",core),)
-    return parts
+    return parts+tuple((f"word/media/chart{i}.png",raw) for i,raw in enumerate(images,1))
 
 
-def build_docx(data: Report, *, template_id: str | None=None) -> DocxResult | Refused:
-    """Return canonical bounded DOCX bytes (no file I/O, no dependency import)."""
+def build_docx(data: Report, *, template_id: str | None=None, charts=()) -> DocxResult | Refused:
+    """Return bounded DOCX bytes; charts use only the qualified local PNG renderer."""
     try:preset=select_preset(template_id)
     except ValueError:return Refused("TEMPLATE")
-    try:_validate(data)
+    try:_validate(data,charts)
+    except _Refusal as exc:return Refused(str(exc))
+    try:images=tuple(_generated_png(png.build_png(chart)) for chart in charts)
     except _Refusal as exc:return Refused(str(exc))
     out=BytesIO()
     try:
         # Fixed names/order/time/permissions, stored bytes to avoid compressor
-        # drift; the tiny XML part set is the complete package.
+        # drift; the XML part set plus optional fixed generated PNGs is complete.
         with ZipFile(out,"w",compression=ZIP_STORED,allowZip64=False) as archive:
-            for name,text in _parts(data,preset):
+            for name,text in _parts(data,preset,images):
                 info=ZipInfo(name,(1980,1,1,0,0,0))
                 info.compress_type=ZIP_STORED
                 info.create_system=3
                 info.external_attr=0o600<<16
-                archive.writestr(info,text.encode("utf-8"))
+                archive.writestr(info,text if type(text) is bytes else text.encode("utf-8"))
         raw=out.getvalue()
-        if len(raw)>MAX_DOCX_BYTES:return Refused("LIMIT")
+        if len(raw)>(MAX_DOCX_CHART_BYTES if images else MAX_DOCX_BYTES):return Refused("LIMIT")
         return DocxResult(raw,sha256(raw).hexdigest())
     except (ValueError,TypeError,OverflowError):
         return Refused("RENDER")

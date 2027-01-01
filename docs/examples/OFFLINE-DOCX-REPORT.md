@@ -3,6 +3,7 @@
 `document_docx_report.build_docx(Report(...))` utilizează exact intrarea
 tipizată și validarea existentă D1 (`Report`, `Section`, `Metric` din
 `document_pdf_report`). Nu apelează rendererul PDF și nu importă ReportLab.
+Implicit, fără grafice, nu apelează niciun renderer.
 Nu validează în locul operatorului adevărul măsurătorilor sau al surselor.
 
 Rezultatul este `DocxResult(docx: bytes, sha256: str)` sau `Refused` cu un
@@ -33,7 +34,30 @@ o pagină și raport lung de cinci pagini, inclusiv antet de tabel repetat și
 numere de pagină. Nu califică Microsoft Word / Windows, nici nu promite
 aceeași paginare în alte editoare.
 
-**Nu este activat în produs.** Graficele DOCX sunt amânate; graficele PDF
-existente rămân separate. Nu presupune export sau partajare autorizată,
+**Nu este activat în produs.** Graficele DOCX native/editabile rămân amânate; graficele raster statice sunt disponibile opțional în candidatul de mai jos. Nu presupune export sau partajare autorizată,
 director de proiect, client, model ori execuție. Următorul pas distinct:
 integrarea autorizată la date tipizate verificate și controlul livrării.
+
+## NZ928 — grafice științifice raster opționale
+
+`build_docx(report, charts=(chart,), template_id="technical")` acceptă exclusiv
+1–3 obiecte `document_pdf_report.LineChart` într-un tuplu tipizat. Tuplul gol
+păstrează exact octeții istorici pentru toate cele opt stiluri și implicit.
+Validarea întregii intrări are loc înainte de randare. Singurul producător
+este `document_png_chart.build_png`, pe host-ul managed local calificat NZ868;
+se reutilizează verificarea strictă a PNG din D3 PPTX (dimensiune/hash,
+IHDR/IDAT/IEND, CRC, flux zlib RGB canonic cu plafon). Nicio imagine aleasă
+de apelant, cale, relație externă sau fallback. În afara host-ului calificat,
+cererea cu grafic este refuzată (fără document parțial). Fără grafice, nu se
+apelează rendererul și pachetul rămâne independent de bibliotecile de randare.
+
+Graficele apar între tabelul valorilor și ipoteze într-o secțiune Grafice,
+ca imagini interne 14:9 centrate, cu legendă/axe/titlu din raster. Textul și
+tabelele Word rămân editabile; datele imaginii nu sunt editabile. Limita totală
+este 512 KiB + 3 MiB doar când există grafice; maxim 3 PNG de câte 1 MiB.
+Numele și ID-urile relațiilor sunt fixe, unic determinate de indexul imaginii.
+Nu se creează/scriu fișiere sau pornesc procese în generator. Verificarea
+sintetică independentă include deschidere/editare/salvare/redeschidere cu
+python-docx, PNG-uri efective pe host-ul calificat, relații interne exacte,
+compatibilitate și refuzuri. Nicio calificare Windows/Word, activare în aplicație
+sau autorizare de export.

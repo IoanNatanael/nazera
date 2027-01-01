@@ -30,7 +30,14 @@ afișează SHA-256 ale ambelor. Distribuie digestul manifestului
 separat printr-un canal de încredere înainte de folosirea NZ666;
 un digest generat din același manifest nu este semnătură a editorului.
 În caz de eroare, exit 3; un folder parțial poate rămâne, nu se șterge
-automat, nu se scrie peste el. Fără atomicitate garantată în caz de crash.
+automat, nu se scrie peste el. `HOLD_OUTPUT_CREATION_UNCONFIRMED_NO_RETRY`
+înseamnă că a fost începută crearea exclusivă, dar rezultatul nu a fost
+confirmat (inclusiv întrerupere imediat după mkdir). Folderul poate exista
+chiar gol; nu deduce proprietatea și nu relansa peste aceeași cale.
+`HOLD_PARTIAL_OUTPUT_RETAINED` înseamnă creare confirmată și ulterior
+eșec; `HOLD_NO_OUTPUT_CREATED` nu înseamnă că un folder concurent sau
+preexistent poate fi șters. O nouă încercare explicită folosește un alt
+folder absent. Fără atomicitate garantată în caz de crash.
 
 ## Ce verifică
 

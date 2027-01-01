@@ -226,7 +226,7 @@ def _build_bytes(check,stage,commit,tree,files):
     return payload,raw_manifest
 
 
-def _write(stage,check,output,zipdata,manifest,created):
+def _write(stage,check,output,zipdata,manifest,attempted,created):
     oldmask=os.umask(0o077)
     try:
         with stage._absolute_dir(output.parent) as parent:
@@ -234,19 +234,26 @@ def _write(stage,check,output,zipdata,manifest,created):
             need(parent_id==stage._id(output.parent.lstat()) and os.fstat(parent).st_uid==os.geteuid()
                  and not os.fstat(parent).st_mode&0o022)
             vfs=os.fstatvfs(parent);need(vfs.f_bavail*vfs.f_frsize>=len(zipdata)+len(manifest)+1024*1024)
-            os.mkdir(output.name,0o700,dir_fd=parent);created()
+            # Exclusive mkdir can take effect before the callback is reached.
+            # Record that uncertainty before the syscall, not a false absence.
+            attempted()
+            try:os.mkdir(output.name,0o700,dir_fd=parent)
+            except FileExistsError:raise Hold("HOLD_OUTPUT_EXISTS") from None
+            created()
             initial=os.stat(output.name,dir_fd=parent,follow_symlinks=False)
             stage._directory(initial,private=True)
-            folder=os.open(output.name,stage.DIR_FLAGS,dir_fd=parent)
+            folder=None
             try:
+                folder=os.open(output.name,stage.DIR_FLAGS,dir_fd=parent)
                 need(stage._id(os.fstat(folder))==stage._id(initial) and not os.listdir(folder))
                 written={}
                 outputs=(("NAZERA-source-preview.zip",zipdata),("NAZERA-source-manifest.json",manifest))
                 for name,raw in outputs:
                     need(stage._id(output.lstat())==stage._id(initial)
                          and stage._id(output.parent.lstat())==parent_id)
-                    fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=folder)
+                    fd=None
                     try:
+                        fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=folder)
                         view=memoryview(raw)
                         while view:
                             count=os.write(fd,view);need(0<count<=len(view));view=view[count:]
@@ -255,7 +262,8 @@ def _write(stage,check,output,zipdata,manifest,created):
                         need(stat.S_ISREG(info.st_mode) and info.st_nlink==1 and info.st_uid==os.geteuid()
                              and stat.S_IMODE(info.st_mode)==0o600 and info.st_size==len(raw))
                         written[name]=stage._id(info)
-                    finally:os.close(fd)
+                    finally:
+                        if fd is not None:os.close(fd)
                 for name,raw in outputs:
                     digest,observed=check._read(output/name,len(raw),keep=True)
                     current=os.stat(name,dir_fd=folder,follow_symlinks=False)
@@ -263,14 +271,18 @@ def _write(stage,check,output,zipdata,manifest,created):
                          and current.st_nlink==1 and stat.S_IMODE(current.st_mode)==0o600)
                 need(sorted(os.listdir(folder))==["NAZERA-source-manifest.json","NAZERA-source-preview.zip"]
                      and stage._id(output.lstat())==stage._id(initial))
-            finally:os.close(folder)
+            finally:
+                if folder is not None:os.close(folder)
     finally:os.umask(oldmask)
 
 
 def build(repo,commit,tree,output,public_or_synthetic=False):
     base={"start":"HOLD_CURRENT_START","operational_authority":False,"signature":"NOT_VERIFIED",
           "launch":"NOT_STARTED","network":"NO_REMOTE_PROTOCOL_REQUESTED"}
-    created=False;phase="PRECHECK"
+    attempted=False;created=False;phase="PRECHECK"
+    def mark_attempt():
+        nonlocal attempted
+        attempted=True
     def mark():
         nonlocal created
         created=True
@@ -284,13 +296,16 @@ def build(repo,commit,tree,output,public_or_synthetic=False):
         phase="CANONICAL_ZIP_AND_MANIFEST"
         payload,manifest=_build_bytes(check,stage,commit,tree,files)
         phase="EXCLUSIVE_OUTPUT_AND_READBACK"
-        _write(stage,check,destination,payload,manifest,mark)
+        _write(stage,check,destination,payload,manifest,mark_attempt,mark)
         return {**base,"status":"CANONICAL_PACKAGE_CREATED","commit":commit,"tree":tree,
                 "files":len(files),"bytes":sum(len(data) for _,data in files.values()),
                 "archive_bytes":len(payload),"archive_sha256":_sha(payload),
                 "manifest_sha256":_sha(manifest),"atomicity":"NO_CRASH_ATOMICITY_CLAIM"}
-    except (Exception,KeyboardInterrupt):
-        return {**base,"status":"HOLD_PARTIAL_OUTPUT_RETAINED" if created else "HOLD_NO_OUTPUT_CREATED",
+    except (Exception,KeyboardInterrupt) as exc:
+        conflict=type(exc) is Hold and str(exc)=="HOLD_OUTPUT_EXISTS"
+        status=("HOLD_PARTIAL_OUTPUT_RETAINED" if created else
+                "HOLD_OUTPUT_CREATION_UNCONFIRMED_NO_RETRY" if attempted and not conflict else "HOLD_NO_OUTPUT_CREATED")
+        return {**base,"status":status,
                 "phase":phase,"cleanup":"NO_AUTOMATIC_OUTPUT_DELETION"}
 
 

@@ -66,6 +66,13 @@ def _need(ok,reason="BINDING"):
 
 
 def _check(owner,a,s,p,base,receipts,h_approval,conn,now):
+    # The current running mission is not an independent completed historical
+    # job. Its actual calls already contribute to current hard residuals.
+    # Match the existing LOCAL V2 contract: refuse the whole approved set
+    # rather than silently shrink it or reuse it as a fifth history sample.
+    _need(type(receipts) is tuple and len(receipts)<=history.MAX_JOBS
+          and all(type(r) is history.JobReceipt and r.mission_id!=s.mission_id
+                  for r in receipts),"BINDING")
     _need(isinstance(owner,FixtureAuthority) and type(a) is Approval and owner.approved() is a
           and a.version==VERSION and budget.ident(a.approval_id)
           and type(a.scope) is history.Scope and a.scope==base.scope

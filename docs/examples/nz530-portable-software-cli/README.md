@@ -4,17 +4,99 @@
 
 ## Utilizare
 
-Din rădăcina repository-ului, cu Python 3.10+ (biblioteca standard, fără instalare de pachete):
+Dintr-un checkout verificat, folosește un Python 3.10+ **deja instalat** și de
+încredere, cu cale absolută, fără launcher/PATH/instalare automată. Aceste
+comenzi sunt pentru exemplele sintetice publicate, nu pentru proiect client.
 
-```sh
-python -I -S -B docs/examples/nz521-selected-software/validator.py docs/examples/nz530-portable-software-cli/valid.csv
+Windows CMD (instrucțiuni, **NOT_RUN pe Windows**):
+
+```bat
+set "PY=C:\CALE_CATRE_PYTHON_INSTALAT\python.exe"
+set "ROOT=C:\CALE_CATRE_CHECKOUT"
+if not exist "%PY%" exit /b 3
+if not exist "%ROOT%\docs\examples\nz521-selected-software\validator.py" exit /b 3
+"%PY%" -I -S -B "%ROOT%\docs\examples\nz521-selected-software\validator.py" "%ROOT%\docs\examples\nz530-portable-software-cli\valid.csv"
+set "RC=%ERRORLEVEL%"
+echo Exit=%RC%
 ```
 
-Rezultat observat: `VALID rows=2` (exit 0). Pentru [invalid.csv](invalid.csv), înlocuiește doar ultimul argument: `INVALID QUANTITY` (exit 2). Cale/argument/I/O refuzat: `REFUSED` (exit 3). Nu se produce niciun fișier. Păstrează formatul ASCII cu LF final: antet exact `item_id,quantity`, 1–32 rânduri, maximum 4096 B, ID unic 1–16 caractere A–Z inițial și apoi A–Z/0–9/underscore, cantitate canonică 0–9999 fără zerouri inițiale (exceptând 0). Fără CRLF, BOM, ghilimele, escape sau spații.
+Bash Linux (din root-ul checkout-ului, setează calea Python verificată):
+
+```sh
+PY='/cale/python3'
+"$PY" -I -S -B docs/examples/nz521-selected-software/validator.py docs/examples/nz530-portable-software-cli/valid.csv
+rc=$?
+printf 'Exit=%s\n' "$rc"
+```
+
+**Acceptare:** numai exit 0 și singura linie completă `VALID rows=2` pentru
+exemplul valid, fără alte diagnostice. Într-un viitor test pe date proprii,
+N trebuie să fie numărul de rânduri stabilit independent. VALID verifică
+forma și limitele datelor, nu faptul că inventarul reflectă stocul real.
+Pentru [invalid.csv](invalid.csv), înlocuiește doar ultimul argument:
+`INVALID QUANTITY` (exit 2, test negativ corect, nu acceptare). Exit 3 și
+`REFUSED` = cale/argument/I/O refuzat. Orice alt exit, stdout disparut/parțial,
+divergență între mesaj și cod sau eroare la prezentarea rezultatului = **HOLD**;
+nu raporta VALID și nu relansa automat asupra unui fișier necunoscut.
+Capturează codul imediat după comandă. Utilitarul nu scrie fișiere;
+redirecționarea shell spre un fișier existent poate însă să-l trunchieze chiar
+înainte de validare. Nu redirecționa peste input/rezultat anterior.
+
+### Intrare pentru o viitoare aplicație reală
+
+- Alege numai datele proprii/autorizate, dintr-un director local canonic privat
+  verificat de operator și fără symlink/junction/reparse, hardlink, alias,
+  mount/UNC/network folder sau acces de la alt proiect. Nu folosi path-uri
+  arbitrare furnizate de altcineva. Nu presupune că CLI verifică strămoșii căii,
+  ownership-ul sau izolarea proiectului; **nu este o frontieră de autoritate
+  NAZERA**. Verificarea manuală nu este protecție race-proof; dacă există
+  ambiguitate, concurență sau date din alt proiect: HOLD. Nu importă automat
+  CSV în proiect, nu modifica extensia pentru a ocoli intake text-only.
+- Păstrează originalul; dacă testul autorizat necesită o copie, pregătește-o
+  explicit, local și compară bytes/schema. Contractul este ASCII, LF final,
+  antet exact `item_id,quantity`, 1–32 rânduri, max 4096 B, ID unic 1–16
+  caractere A–Z inițial și apoi A–Z/0–9/underscore, cantitate canonică 0–9999
+  fără zerouri inițiale (exceptând 0). Fără CRLF, BOM, ghilimele, escape sau
+  spații. Un export CSV din editor/spreadsheet poate avea CRLF sau BOM;
+  validatorul refuză, nu normalizează și nu pretinde suport CSV general.
+- Completează [fișa proiectului real](../REAL-PROJECT-INTAKE.md) cu problema
+  proprie, schema aprobată, un caz normal/limită/invalid/I/O și rezultatul
+  așteptat înaintea execuției. Dacă schema nu coincide, trebuie un contract
+  nou, nu rescrierea liniilor pentru a obține un PASS cosmetic.
 
 Sursa, testele și dovada publicate anterior în [nz521-selected-software](../nz521-selected-software/) rămân **identice**. `CLI_EXECUTION_NOT_RUN` descrie etapa istorică, nu este rescris retroactiv: aici se califică doar rularea explicită a utilitarului standalone.
 
-## Dovezi reale
+## NZ760 — observații operator actuale (fără schimbarea validatorului)
+
+Bază `c69c237b8289e4572e4e9f30b6ec44c9403c8847`, tree
+`40bee891c0dd67b7166e605ce41559b3416813ca`. Linux nonroot, `-I -S -B`,
+umask 077 explicit, env și director privat. Actual CLI pe copii sintetice:
+valid exit0 `VALID rows=2`, invalid exit2 `INVALID QUANTITY`, CRLF exit2
+`INVALID FRAMING`, BOM exit2 `INVALID ENCODING`, final-link și absent exit3
+`REFUSED`. Într-un root temporar cu două directoare sintetice distincte,
+`alpha/alias/other.csv` (alias symlink către `peer`, leaf regular) a dat
+**exit0 `VALID rows=1`** deși bytes aparțineau celuilalt director. Nu a
+reflectat date brute, dar a citit fișierul aliased; `_read_explicit_file`
+verifică leaf-ul, nu lanțul de strămoși și nu autoritatea de proiect.
+Cu stdout conectat la pipe închis, același input valid a dat **exit120**,
+interpreter `BrokenPipeError`, niciun rezultat livrat. `main` tratează
+`print` OSError drept 3, dar flush final al interpreterului poate schimba
+codul: contractul normal 0/2/3 presupune canal de ieșire funcțional.
+
+8 invocări efective (7 cu rezultat normal, una cu stdout eșuat), 20/20 teste
+unitare independente originale PASS prin `unittest`, 6/6 hashuri
+source/test/manifest/exemple neschimbate și bytes ai copiilor neschimbați.
+Audit child refuză orice socket, urllib.Request, subprocess/fork/exec;
+nu s-au folosit date reale, rețea, provider, native sau START. Nu este o nouă
+calificare kernel/Windows. SHA256 loguri locale nepublicate:
+`06c06dbf34cccec7ae0067d2f1bf793b11e156343cb1b09ac62a7e7ac9ed5843` (CLI),
+`7c555c577c4bdf5f9bb0c770c01ec0de0b8617e233678fbd2408228c6c427c10` (unit).
+Sursa validator SHA256 `4b2b5798be45b379679009491395737a2803233b0422a630f181155fed3400ae`
+este fixată în policy/schema software, delivery/HTTP și NZ600; nu am repinat
+sau schimbat codul ori oracolele. O frontieră de citire izolată cu verificare
+ancestrală trebuie calificată separat în P, nu pretinsă aici.
+
+## Dovezi reale (campania istorică NZ530)
 
 Bază exactă `771ac10966a0ffe60e9f0fbb2f03943d67b3d46f`. Linux 6.18.64 x86_64, glibc 2.41, CPython 3.12.16; UID/GID 1000, umask 0077, `env -i`, `-I -S -B`. Fiecare caz într-un proces separat, stdin închis către date, cwd privat gol, sursă și fixture montate read-only, rădăcină de mount read-only. Bubblewrap: user/PID/IPC/UTS namespaces, capabilități eliminate, numai runtime Python/biblioteci sistem și cele trei directoare sintetice; lipsesc /home, /root, /etc, /workspace, /proc. Preflight inert: `PR_GET_SECCOMP=2`, `PR_GET_NO_NEW_PRIVS=1`, creare locală AF_UNIX refuzată EPERM înaintea oricărei conexiuni; doar LC_ALL/PWD în mediu. Filtru kernel seccomp interzice socket/socketpair/connect și toate căile de socket enumerate, io_uring, fork/clone, ptrace, acces inter-proces și mount/setns; fără FD-uri de rețea moștenite. Prima prevalidare inertă cu namespace de rețea a refuzat NETLINK_ROUTE (EPERM); niciun cod produs nu a rulat atunci. Campania a folosit filtrul seccomp explicit, **nu** pretinde un namespace de rețea separat. Niciun acces la rețea/provider/chei, date client, model sau profil NAZERA. Toate comenzile sub 5 s; campanie 2.040502 s (limită 180 s). Preluare inițială text a adăugat un LF la manifest; corectat prin octeții Git base64 și verificat înainte de orice execuție, toate cele patru pin-uri exacte.
 

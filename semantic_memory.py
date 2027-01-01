@@ -43,8 +43,30 @@ def embed_local(texts):
     import execution_authority as authority
     active=authority.tool_sink('memory','local',{'texts':texts})
     req=Request('http://127.0.0.1:11434/api/embed',data=json.dumps({'model':MODEL,'input':texts,'truncate':False}).encode(),headers={'Content-Type':'application/json'})
-    with urlopen(req,timeout=min(120,active.seconds)) as r:obj=json.load(r)
-    return obj['embeddings']
+    def unique(pairs):
+        obj=dict(pairs)
+        if len(obj)!=len(pairs):raise ValueError('Embedding response invalid')
+        return obj
+    def invalid_constant(_):raise ValueError('Embedding response invalid')
+    with urlopen(req,timeout=min(120,active.seconds)) as r:
+        if r.status!=200:raise ValueError('Embedding response invalid')
+        try:obj=json.loads(r.read().decode('utf-8'),object_pairs_hook=unique,parse_constant=invalid_constant)
+        except (ValueError,RecursionError):raise ValueError('Embedding response invalid') from None
+    # Ollama may echo the bare request name or its canonical default tag.
+    # This is a protocol check, NOT a proof of loaded model/digest identity.
+    if (type(obj) is not dict or obj.get('model') not in (MODEL,MODEL+':latest')
+            or 'error' in obj):raise ValueError('Embedding response invalid')
+    vs=obj.get('embeddings')
+    if type(vs) is not list or not vs or len(vs)!=len(texts):raise ValueError('Număr de vectori invalid')
+    dimension=None
+    # Validate the entire batch before the guarded leaf can report delivery.
+    # Leave existing normalization/storage behavior and embedding spaces intact.
+    for v in vs:
+        try:validated=vector(v)
+        except (ValueError,OverflowError):raise ValueError('Vector invalid') from None
+        if dimension is not None and dimension!=len(validated):raise ValueError('Dimensiuni vectori incompatibile')
+        dimension=len(validated)
+    return vs
 
 def add(source,text,scope='global',embed=embed_local,space='ollama:embeddinggemma',*,authorized=False):
     _deny_project_scope(scope)

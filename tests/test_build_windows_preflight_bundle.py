@@ -110,6 +110,65 @@ class BundleTests(unittest.TestCase):
         self.hold(archive=str(alias));self.assertFalse(self.output.exists());alias.unlink()
         os.link(self.archive,alias);self.hold(archive=str(alias));self.assertFalse(self.output.exists())
 
+    def creation_boundary(self,mode):
+        # Actual O_EXCL open in the real bundle builder. Capture the assigned
+        # descriptor before the success callback, then verify its cleanup.
+        child=r'''import errno,inspect,json,os,sys
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+from tools.operator_rehearsal import build_windows_preflight_bundle as bundle,stage_portable_source as stage
+archive,manifest,commit,tree,digest,verifier,output,mode=sys.argv[2:];output=Path(output)
+assert stage._platform()
+lines,start=inspect.getsourcelines(bundle._write)
+line=next(start+i for i,v in enumerate(lines) if (v.strip()=='on_created()' if mode=='interrupt' else v.strip().startswith('fd=os.open(output.name')))
+hits=[]
+def trace(frame,event,arg):
+    if frame.f_code is bundle._write.__code__ and event=='line' and frame.f_lineno==line:
+        if mode=='interrupt':
+            fd=frame.f_locals['fd'];assert output.is_file() and os.fstat(fd).st_size==0
+            hits.append(fd);raise KeyboardInterrupt
+        output.write_bytes(b'preserve');hits.append(True)
+    return trace
+sys.addaudithook(stage._audit)
+try:
+    sys.settrace(trace)
+    result=bundle.build(archive,manifest,commit,tree,digest,verifier,str(output))
+finally:sys.settrace(None)
+assert len(hits)==1
+if mode=='interrupt':
+    fd=hits[0]
+    try:os.fstat(fd)
+    except OSError as exc:assert exc.errno==errno.EBADF
+    else:
+        os.close(fd)
+        raise AssertionError('assigned output descriptor leaked')
+print(json.dumps(result,sort_keys=True))
+sys.exit(0 if result['status']=='WINDOWS_READ_ONLY_PREFLIGHT_BUNDLE_CREATED' else 3)
+'''
+        process=subprocess.run([sys.executable,"-I","-S","-B","-c",child,str(ROOT),
+                                str(self.archive),str(self.manifest),COMMIT,TREE,self.digest,
+                                str(ROOT),str(self.output),mode],env={"PATH":os.defpath},
+                               capture_output=True,text=True,timeout=20)
+        self.assertEqual(process.returncode,3,process.stderr)
+        return json.loads(process.stdout)
+
+    def test_interrupted_actual_output_open_before_success_mark_unknown_and_fd_closed(self):
+        before=self.archive.read_bytes(),self.manifest.read_bytes()
+        result=self.creation_boundary("interrupt")
+        self.assertEqual(result["status"],"HOLD_OUTPUT_CREATION_UNCONFIRMED_NO_RETRY")
+        self.assertEqual(result["cleanup"],"NO_AUTOMATIC_DELETION")
+        self.assertFalse(result["operational_authority"])
+        self.assertTrue(self.output.is_file());self.assertEqual(self.output.read_bytes(),b"")
+        self.assertEqual((self.archive.read_bytes(),self.manifest.read_bytes()),before)
+        self.hold();self.assertEqual(self.output.read_bytes(),b"")
+
+    def test_late_competing_output_file_never_overwritten(self):
+        result=self.creation_boundary("conflict")
+        self.assertEqual(result["status"],"HOLD_NO_OUTPUT_CREATED")
+        self.assertFalse(result["operational_authority"])
+        self.assertEqual(self.output.read_bytes(),b"preserve")
+        self.hold();self.assertEqual(self.output.read_bytes(),b"preserve")
+
     def test_verifier_byte_drift_and_symlink_refused(self):
         vr=self.root/"reviewed";vr.mkdir()
         for name in bundle.VERIFIER_PINS:

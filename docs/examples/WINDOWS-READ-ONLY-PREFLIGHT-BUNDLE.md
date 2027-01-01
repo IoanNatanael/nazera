@@ -28,6 +28,15 @@ ieșiri existente, nu adoptă symlink/hardlink și nu face ștergere automată
 la eșec. Fără promisiune de atomicitate la crash sau semnătură a editorului.
 SHA-256 al ZIP-ului rezultat se comunică separat utilizatorului.
 
+`HOLD_OUTPUT_CREATION_UNCONFIRMED_NO_RETRY` indică o încercare de
+creare exclusivă fără rezultat confirmat (de exemplu, întrerupere când
+fișierul ZIP a fost creat, înaintea confirmării în cod). Poate exista un
+fișier gol; nu este un pachet valid, nu presupune proprietatea lui.
+`HOLD_PARTIAL_OUTPUT_RETAINED` indică o creare confirmată urmată de eșec.
+`HOLD_NO_OUTPUT_CREATED` nu autorizează ștergerea unui fișier preexistent
+sau creat concurent. Nu suprascrie și nu relua automat; păstrează calea,
+iar o încercare explicită ulterioară folosește un alt fișier absent.
+
 ## Pe laptop
 
 Extrage ZIP-ul verificat într-un director nou, separat de profilul real.

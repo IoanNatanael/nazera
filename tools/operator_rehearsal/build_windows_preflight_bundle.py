@@ -161,16 +161,22 @@ def _zip(check,stage,files):
     return payload
 
 
-def _write(check,stage,output,payload,on_created):
+def _write(check,stage,output,payload,on_attempted,on_created):
     oldmask=os.umask(0o077)
     try:
         with stage._absolute_dir(output.parent) as parent:
             parent_id=stage._id(os.fstat(parent))
             need(parent_id==stage._id(output.parent.lstat()) and os.fstat(parent).st_uid==os.geteuid()
                  and not os.fstat(parent).st_mode&0o022)
-            fd=os.open(output.name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=parent)
-            on_created()
+            on_attempted()
+            fd=None
             try:
+                try:
+                    fd=os.open(output.name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=parent)
+                except FileExistsError:raise Hold("HOLD_OUTPUT_EXISTS") from None
+                # The assigned descriptor is already inside its cleanup
+                # boundary, including interruption before this callback.
+                on_created()
                 before=os.fstat(fd);need(stat.S_ISREG(before.st_mode) and before.st_nlink==1
                                          and before.st_uid==os.geteuid() and stat.S_IMODE(before.st_mode)==0o600)
                 view=memoryview(payload)
@@ -182,14 +188,18 @@ def _write(check,stage,output,payload,on_created):
                 digest,raw=check._read(output,MAX_BUNDLE,keep=True)
                 need(raw==payload and digest==_sha(payload) and stage._id(output.lstat())==stage._id(final)
                      and stage._id(output.parent.lstat())==parent_id)
-            finally:os.close(fd)
+            finally:
+                if fd is not None:os.close(fd)
     finally:os.umask(oldmask)
 
 
 def build(archive_arg,manifest_arg,commit,tree,digest,verifier_arg,output_arg):
     base={"start":"HOLD_CURRENT_START","rc3":"HOLD_NO_LIVE_QUALIFICATION","operational_authority":False,
           "launch":"NOT_STARTED","windows_native":"NOT_RUN","signature":"NOT_VERIFIED"}
-    created=False;phase="PRECHECK"
+    attempted=False;created=False;phase="PRECHECK"
+    def mark_attempt():
+        nonlocal attempted
+        attempted=True
     def mark():
         nonlocal created
         created=True
@@ -226,15 +236,18 @@ def build(archive_arg,manifest_arg,commit,tree,digest,verifier_arg,output_arg):
             current();need(_manifest(check,manifest,commit,tree,digest)==(raw_manifest,expected)
                            and _verifier(check,stage,verifier_arg)[1]==verified)
             phase="EXCLUSIVE_OUTPUT_AND_READBACK"
-            _write(check,stage,output,payload,mark)
+            _write(check,stage,output,payload,mark_attempt,mark)
             current();need(_manifest(check,manifest,commit,tree,digest)==(raw_manifest,expected)
                            and _verifier(check,stage,verifier_arg)[1]==verified)
         return {**base,"status":"WINDOWS_READ_ONLY_PREFLIGHT_BUNDLE_CREATED","commit":commit,"tree":tree,
                 "manifest_sha256":digest,"source_files":len(expected),"verifier_files":len(verified),
                 "bundle_files":len(files),"bundle_bytes":len(payload),"bundle_sha256":_sha(payload),
                 "atomicity":"NO_CRASH_ATOMICITY_CLAIM"}
-    except (Exception,KeyboardInterrupt):
-        return {**base,"status":"HOLD_PARTIAL_OUTPUT_RETAINED" if created else "HOLD_NO_OUTPUT_CREATED",
+    except (Exception,KeyboardInterrupt) as exc:
+        conflict=type(exc) is Hold and str(exc)=="HOLD_OUTPUT_EXISTS"
+        status=("HOLD_PARTIAL_OUTPUT_RETAINED" if created else
+                "HOLD_OUTPUT_CREATION_UNCONFIRMED_NO_RETRY" if attempted and not conflict else "HOLD_NO_OUTPUT_CREATED")
+        return {**base,"status":status,
                 "phase":phase,"cleanup":"NO_AUTOMATIC_DELETION"}
 
 

@@ -10,7 +10,7 @@ from unittest.mock import patch
 import adaptive_resource_budget as b
 import adaptive_history_estimator_fixture as h
 import adaptive_history_planning_bridge_fixture as bridge
-from test_adaptive_resource_budget import fixture,execution,route_change,account_change,quotas,regrant,ident,NOW,GEM,LOCAL
+from test_adaptive_resource_budget import fixture,execution,route_change,account_change,quotas,regrant,ident,NOW,GEM,LOCAL,grant_pin,inventory_pin
 from test_adaptive_history_estimator_fixture import Jobs
 
 
@@ -136,6 +136,46 @@ class Tests(unittest.TestCase):
         view=evaluate(self.jobs,self.s,self.p,self.base,self.receipts+(foreign,uncertain))
         self.assertEqual((view.historical.jobs,view.historical.excluded),(5,2))
         self.assertEqual(view.historical.evidence_sha256,h.digest(self.receipts))
+
+    def test_current_mission_not_counted_as_independent_completed_history_job(self):
+        # The fifth historical-shaped receipt is actually the current running
+        # mission. Bind its exact real SQLite execution IDs and observed/
+        # reserved values into the independently projected current inventory.
+        self_ref=self.receipts[-1]
+        rows=tuple(replace(execution("director",i+1,f"current-{i}",GEM),
+            execution_id=w.execution_id,fingerprint=w.fingerprint,binding_sha256=w.binding,
+            reserved_calls=w.reserved_calls,reserved_tokens=w.reserved_tokens,
+            reserved_seconds=w.reserved_seconds,observed_calls=w.observed_calls,
+            observed_tokens=w.observed_tokens) for i,w in enumerate(self_ref.executions))
+        s,p=fixture(rows,role="director",ordinal=1,requested=GEM,director=GEM,
+                    route_ids=(GEM,LOCAL),grant_calls=8)
+        s=route_change(s,GEM,model=quotas({"rpm":10,"tpm":250000,"rpd":40},{"rpm":1,"tpm":300,"rpd":2}))
+        mid=self_ref.mission_id
+        ledger_rows=tuple(replace(r,mission_id=mid) for r in s.executions)
+        missions=(replace(s.missions[0],mission_id=mid),)
+        inv=inventory_pin(missions,ledger_rows)
+        grant=grant_pin(replace(s.grant,mission_id=mid))
+        p=replace(p,mission_id=mid,grant_sha256=grant.grant_sha256,inventory_sha256=inv)
+        s=replace(s,mission_id=mid,grant=grant,missions=missions,executions=ledger_rows,
+                  inventory_sha256=inv,approved_next=p)
+        current_decision=b.evaluate(s,p)
+        self.assertEqual(current_decision.status,"ADVISORY_CONTINUE")
+        self.assertEqual(current_decision.hard_remaining.grant_calls,4)
+        self.assertEqual({e.execution_id for e in s.executions},
+                         {w.execution_id for w in self_ref.executions})
+        base=baseline_for(s,p)
+        few=evaluate(self.jobs,s,p,base,self.receipts[:-1])
+        self.assertEqual((few.status,few.historical.jobs),("INSUFFICIENT_EVIDENCE",4))
+        owner,history_owner=owners(self.jobs,s,p,base,self.receipts)
+        before=self.jobs.db.total_changes
+        with patch.object(h,"estimate",wraps=h.estimate) as read:
+            view=evaluate(self.jobs,s,p,base,self.receipts,owner,history_owner)
+            read.assert_not_called()
+        self.assertEqual((view.status,view.reason),("HOLD","BINDING"))
+        self.assertIsNone(view.historical)
+        self.assertIsNone(view.full_token_reservation_if_planned)
+        self.assertFalse(owner.used or history_owner.used)
+        self.assertEqual(self.jobs.db.total_changes,before)
 
     def test_stop_or_current_uncertain_never_reads_history(self):
         with patch.object(h,"estimate") as estimator:

@@ -63,13 +63,16 @@ class ProvenanceTests(unittest.TestCase):
         for target in ('socket.socket','socket.getaddrinfo','socket.create_connection','subprocess.Popen'):
             p=patch(target,side_effect=AssertionError('real external effect forbidden'))
             mock=p.start();self.addCleanup(p.stop);self.addCleanup(mock.assert_not_called)
-        m=self.ae.create('synthetic objective',limits={'steps':40,'local':20,'tool':24,'seconds':3600},
-                         public_network=True,lab=True)
+        m=self.create_fixture_mission()
         self.mid=m['id'];self.root=self.ae.workspace(self.mid)
         self.ae.claim(self.mid)
         self.assertTrue(auth.native_simulation_denied())
         with closing(security_state.connect(self.path)) as db:
             self.assertNotIn('result_binding',{r[1] for r in db.execute('PRAGMA table_info(executions)')})
+
+    def create_fixture_mission(self):
+        return self.ae.create('synthetic objective',limits={'steps':40,'local':20,'tool':24,'seconds':3600},
+                              public_network=True,lab=True)
 
     def action(self,kind='calculate',args=None,refs=(),route=None):
         a={'kind':kind,'args':args if args is not None else {'expression':'2+3','unit':'m'},
@@ -93,9 +96,9 @@ class ProvenanceTests(unittest.TestCase):
             m['attempts'].setdefault(a['fingerprint'],[]).append('running')
         return ident,self.ae.change(self.mid,op)
 
-    def perform(self,a=None,*,finish=True,err=None,uncertain=False,prewrite=None):
+    def perform(self,a=None,*,finish=True,err=None,uncertain=False,prewrite=None,ident=None):
         a=a or self.action()
-        ident,m=self.pending(a)
+        ident,m=self.pending(a,ident)
         with safe.capture_result(self.root,self.mid,ident) as capture:
             safe.write_text(self.root,'steps/'+ident+'/action.json',self.ae.dump(self.ae.journal.action_summary(a)),exclusive=True)
             folder=self.root/'steps'/ident

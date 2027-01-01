@@ -34,9 +34,63 @@ class RouterTest(unittest.TestCase):
             self.assertIn('2 scenarii',r.wind(params,p));self.assertIn('assumed',(p/'wind.csv').read_text());self.assertTrue((p/'parameters.json').exists())
             with self.assertRaises(ValueError):r.wind({**params,'cp':.9},p)
     def test_crossref(self):
+        # Detached metadata fixture: no actual transport or execution lease.
+        # DOI syntax must satisfy the current metadata schema; this is not a
+        # real verified citation. Retain the former invalid literal below.
+        import execution_authority as authority
+        import secure_http
+        from hashlib import sha256
+        from identity import USER_AGENT
+        from urllib.request import Request
+        doi='10.1234/fixture-router-test'
+        url='https://doi.org/'+doi
+        fake={'message':{'items':[{'title':['Sample metadata'],'DOI':doi,'URL':url,'published':{'date-parts':[[2020]]}}]}}
+        raw=json.dumps(fake).encode()
+        endpoint='https://api.crossref.org/works?query.bibliographic=wind&rows=8&select=DOI%2Ctitle%2Cauthor%2Cpublished%2CURL%2Ctype'
+        with tempfile.TemporaryDirectory() as d,isolated_storage(d),patch.object(r,'urlopen',return_value=io.BytesIO(raw)) as transport,patch.object(authority,'recheck') as recheck,patch.object(secure_http,'urlopen',side_effect=AssertionError('external fixture transport forbidden')) as external:
+            p=Path(d); output=r._literature_impl('wind',p)
+            self.assertIn('nu text integral',output)
+            self.assertIn('UNVERIFIED_METADATA',output)
+            artifact=json.loads((p/'sources.json').read_text())
+            self.assertEqual(artifact['records'][0]['doi'],doi)
+            self.assertEqual(artifact['records'],[{'title':'Sample metadata','doi':doi,'url':url,'year':2020,'type':None}])
+            self.assertEqual((artifact['query'],artifact['endpoint'],artifact['schema_version'],artifact['evidence_status'],artifact['response_sha256']),
+                             ('wind',endpoint,'crossref_metadata_v1','UNVERIFIED_METADATA',sha256(raw).hexdigest()))
+            transport.assert_called_once()
+            (request,)=transport.call_args.args
+            self.assertIsInstance(request,Request)
+            self.assertEqual((request.full_url,request.get_method(),request.data),(endpoint,'GET',None))
+            self.assertEqual(request.get_header('User-agent'),USER_AGENT+' (local research)')
+            self.assertEqual(transport.call_args.kwargs,{'timeout':30})
+            recheck.assert_called_once_with()
+            external.assert_not_called()
+    def test_crossref_invalid_historical_doi_rejected(self):
+        import execution_authority as authority
+        import secure_http
         fake={'message':{'items':[{'title':['Sample metadata'],'DOI':'10.0/test','URL':'https://doi.org/10.0/test','published':{'date-parts':[[2020]]}}]}}
-        with tempfile.TemporaryDirectory() as d,patch.object(r,'urlopen',return_value=io.BytesIO(json.dumps(fake).encode())):
-            p=Path(d); self.assertIn('nu text integral',r._literature_impl('wind',p)); self.assertEqual(json.loads((p/'sources.json').read_text())['records'][0]['doi'],'10.0/test')
+        with tempfile.TemporaryDirectory() as d,isolated_storage(d),patch.object(r,'urlopen',return_value=io.BytesIO(json.dumps(fake).encode())) as transport,patch.object(authority,'recheck') as recheck,patch.object(secure_http,'urlopen',side_effect=AssertionError('external fixture transport forbidden')) as external:
+            p=Path(d)
+            with self.assertRaisesRegex(RuntimeError,'^Crossref: metadate invalide$'):
+                r._literature_impl('wind',p)
+            self.assertFalse((p/'sources.json').exists())
+            transport.assert_called_once()
+            recheck.assert_not_called()
+            external.assert_not_called()
+    def test_crossref_valid_metadata_without_lease_not_published(self):
+        import execution_authority as authority
+        import secure_http
+        from security_control import SecurityDenied
+        fake={'message':{'items':[{'title':['Sample metadata'],'DOI':'10.1234/fixture-router-test','URL':'https://doi.org/10.1234/fixture-router-test'}]}}
+        with tempfile.TemporaryDirectory() as d,isolated_storage(d),patch.object(r,'urlopen',return_value=io.BytesIO(json.dumps(fake).encode())) as transport,patch.object(authority,'recheck',wraps=authority.recheck) as recheck,patch.object(secure_http,'urlopen',side_effect=AssertionError('external fixture transport forbidden')) as external:
+            p=Path(d)
+            self.assertIsNone(authority.current())
+            with self.assertRaisesRegex(SecurityDenied,'lease_required'):
+                r._literature_impl('wind',p)
+            self.assertFalse((p/'sources.json').exists())
+            transport.assert_called_once()
+            recheck.assert_called_once_with()
+            external.assert_not_called()
+            self.assertIsNone(authority.current())
     def test_review_revision_once(self):
         raw={'tasks':[dict(id='work',title='Work',prompt='Compute',provider='ollama',deps=[]),dict(id='review',title='Review',prompt='Review',provider='ollama',deps=['work'],kind='review')]}
         def wait(mid,states):

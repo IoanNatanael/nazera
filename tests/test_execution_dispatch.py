@@ -1,6 +1,7 @@
 """End-to-end host admission tests with temporary data and synthetic effects."""
 import sqlite3
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 import autonomous_engine as ae
@@ -12,8 +13,14 @@ class DispatchTests(unittest.TestCase):
     def setUp(self):
         self.root=self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(isolated_storage(self.root))
+        # Every disposable profile simulates a distinct process, not a way
+        # to reset a consumed STOP flight inside one actual process. The
+        # generic storage fixture already isolates the fast memory latch.
+        import execution_authority as auth
+        self.enterContext(patch.multiple(auth,_STOP_FLIGHT=threading.Lock(),
+                                        _STOP_RESULT=None,_STOP_COMPLETE=threading.Event()))
 
-    def pending(self):
+    def pending(self,*,create_folder=True):
         mid=ae.create('synthetic',mode='demo')['id']
         ae.claim(mid)
         m=ae.begin_decision(mid)
@@ -21,31 +28,51 @@ class DispatchTests(unittest.TestCase):
         m=ae.begin_action(mid,a,{})
         root=ae.workspace(mid)
         folder=root/'steps'/m['inflight']['id']
-        folder.mkdir(parents=True)
+        if create_folder:folder.mkdir(parents=True)
         return m,a,root,folder
 
     def test_adapter_rejects_modified_arguments_and_replay(self):
-        m,a,root,folder=self.pending()
+        m,a,root,folder=self.pending(create_folder=False)
         altered={**a,'args':{'expression':'9+9','unit':'1'}}
-        with patch.object(at,'arithmetic',wraps=at.arithmetic) as effect:
-            with self.assertRaises(SecurityDenied):
-                at.execute(m,altered,root,folder)
-            effect.assert_not_called()
-            result=at.execute(m,a,root,folder)
-            self.assertEqual(effect.call_count,1)
-            with self.assertRaises(SecurityDenied):
-                at.execute(m,a,root,folder)
-            self.assertEqual(effect.call_count,1)
         ident=m['inflight']['id']
+        # Match the actual run loop: exclusive capture, canonical action
+        # record, durable execution binding, then close before finalization.
+        with ae.safe.capture_result(root,m['id'],ident) as capture:
+            ae.safe.write_text(root,'steps/'+ident+'/action.json',ae.dump(ae.journal.action_summary(a)),exclusive=True)
+            with patch.object(at,'arithmetic',wraps=at.arithmetic) as effect:
+                with self.assertRaises(SecurityDenied):
+                    at.execute(m,altered,root,folder)
+                effect.assert_not_called()
+                result=at.execute(m,a,root,folder)
+                self.assertEqual(effect.call_count,1)
+                with self.assertRaises(SecurityDenied):
+                    at.execute(m,a,root,folder)
+                self.assertEqual(effect.call_count,1)
+        self.assertTrue(capture.closed)
         sec=ae.get(m['id'])['inflight']['security_execution']
         with patch.object(ae,'save',side_effect=sqlite3.OperationalError('synthetic interruption')):
             with self.assertRaises(sqlite3.OperationalError):
-                ae.finish_action(m['id'],ident,result)
+                ae.finish_action(m['id'],ident,result,capture=capture)
         ledger=SecurityControl(ae.storage_paths.workspace_data()/'studio.sqlite')
         self.assertEqual(ledger.state(sec),'started')
-        ae.finish_action(m['id'],ident,result)
+        ae.finish_action(m['id'],ident,result,capture=capture)
         self.assertEqual(ledger.state(sec),'succeeded')
         self.assertEqual(len(ae.get(m['id'])['evidence']),1)
+
+    def test_adapter_without_result_capture_denies_before_effect(self):
+        m,a,root,folder=self.pending()
+        with patch.object(at,'arithmetic') as effect:
+            with self.assertRaisesRegex(ValueError,'^Result capture identity denied$'):
+                at.execute(m,a,root,folder)
+            effect.assert_not_called()
+            # Even a missing capture cannot be used to retry a consumed lease.
+            with self.assertRaises(SecurityDenied):
+                at.execute(m,a,root,folder)
+            effect.assert_not_called()
+        fresh=ae.get(m['id'])
+        self.assertEqual(fresh['evidence'],[])
+        ledger=SecurityControl(ae.storage_paths.workspace_data()/'studio.sqlite')
+        self.assertEqual(ledger.state(fresh['inflight']['security_execution']),'started')
 
     def test_direct_model_without_checkpoint_denied(self):
         m=ae.create('synthetic')
@@ -135,6 +162,8 @@ class DispatchTests(unittest.TestCase):
                 self.assertTrue(result['stopped'])
                 self.assertTrue(result['persisted'])
                 self.assertEqual(events,['synthetic-process'])
+                self.assertEqual(auth.emergency_stop(),result)
+                self.assertEqual(events,['synthetic-process'])
                 with self.assertRaises(SecurityDenied):
                     auth.tracked_launch(lambda:events.append('unexpected'),lambda h:None)
                 auth.untrack(token)
@@ -223,6 +252,8 @@ class DispatchTests(unittest.TestCase):
         with patch.object(auth,'_STOP',threading.Event()):
             with auth.scope(m['id'],f['security_execution'],a['kind'],seconds=f['security_seconds'],args=a,refs=a['evidence']):
                 stop_signal.request(ae.storage_paths.workspace_data())
+                self.assertTrue(auth.is_stopped())
+                self.assertFalse(auth.control().status()['stopped'])
                 with self.assertRaises(SecurityDenied):auth.recheck()
             auth.startup_recover()
             self.assertTrue(auth.control().status()['stopped'])

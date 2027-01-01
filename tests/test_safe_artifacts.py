@@ -46,14 +46,20 @@ class SnapshotTests(unittest.TestCase):
             with self.assertRaises(ValueError):safe.write_snapshot(root,'normal/result.txt',b'other',exclusive=True)
 
     def test_classic_context_rejects_substituted_result(self):
-        import engine
-        with tempfile.TemporaryDirectory() as d:
-            root=Path(d)
-            digest=safe.write_text(root,'one.md','expected')
-            m={'tasks':[{'id':'one','artifact':'one.md','artifact_digest':digest}]}
-            self.assertEqual(engine.read_result(m,'one',root),'expected')
-            safe.write_text(root,'one.md','changed')
-            with self.assertRaises(ValueError):engine.read_result(m,'one',root)
+        import test_classic_artifact_provenance as provenance
+        fixture=provenance.ClassicProvenance()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        # Actual selected checkpoint and terminal receipt. No model transport.
+        task=fixture.replace_task('a','python')
+        leaf=fixture.leaf(task,'expected',route='',kind='isa',
+                          args={'params':{},'task':'a'})
+        fixture.select(task,leaf)
+        m=fixture.e.get(fixture.mid)
+        self.assertEqual(fixture.e.read_result(m,'a',fixture.root),'expected')
+        (fixture.root/leaf.path).write_bytes(b'changed!')
+        with self.assertRaisesRegex(ValueError,'^Artifact digest mismatch$'):
+            fixture.e.read_result(m,'a',fixture.root)
 
     def test_write_receipt_matches_published_bytes_not_reopened_path(self):
         with tempfile.TemporaryDirectory() as d:

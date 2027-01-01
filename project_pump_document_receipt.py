@@ -406,5 +406,62 @@ def prepare(c,scope,format,template_id,current):
         _scan(c,parts,current)
         now,terminal_now=history._proof(c,current)
         if now!=proof or terminal_now!=terminal or not history.pinned(c) or current() is not True:return HOLD
+        # The final protected proof includes independent owner callbacks. A
+        # callback can register a new secret after our first compound scan.
+        # Recheck the same validated bytes and logical fields with only the
+        # live local pin predicate; do not invoke external current/owner again.
+        _scan(c,[terminal]+[t.encode("utf-8") for t in logical]+parts,lambda:history.pinned(c))
+        if scope!=history._ids(c.binding.permit) or not history.pinned(c):return HOLD
         return PresentationReceipt(*scope,sha256(terminal).hexdigest(),format,template_id,len(raw),result.sha256,raw)
+    except Exception:return HOLD
+
+
+def _receipt_fields(value):
+    """Strict primitive comparison only; never trust an incoming receipt."""
+    if type(value) is not PresentationReceipt or value.operational_authority is not False or value.export_authority is not False:
+        raise ValueError
+    def hexfield(text,length):
+        return type(text) is str and len(text)==length and all(ch in '0123456789abcdef' for ch in text)
+    scope=(value.project_id,value.conversation_id,value.mission_id)
+    limits={"PDF":pdf.MAX_PDF_BYTES,"DOCX":docx.MAX_DOCX_BYTES,
+            "XLSX":xlsx.MAX_XLSX_BYTES,"PPTX":pptx.MAX_PPTX_BYTES}
+    if (not all(hexfield(v,32) for v in scope) or not hexfield(value.terminal_sha256,64)
+            or type(value.version) is not str or value.version!=VERSION
+            or type(value.format) is not str or value.format not in limits
+            or type(value.template_id) is not str or not 1<=len(value.template_id)<=32
+            or select_preset(value.template_id) is None
+            or value.format in ("XLSX","PPTX") and value.template_id!="classic"
+            or type(value.bytes_count) is not int or not 0<value.bytes_count<=limits[value.format]
+            or type(value.artifact) is not bytes or len(value.artifact)!=value.bytes_count
+            or not hexfield(value.artifact_sha256,64) or sha256(value.artifact).hexdigest()!=value.artifact_sha256):
+        raise ValueError
+    # Every compared item is now an exact built-in primitive; never invoke
+    # dataclass/custom equality or coerce an untrusted object.
+    return (*scope,value.terminal_sha256,value.format,value.template_id,
+            value.bytes_count,value.artifact_sha256,value.artifact,value.version)
+
+
+def revalidate(c,prior,current):
+    """Fresh private presentation equality; never release/export permission.
+
+    Reuse the full protected preparation and independent format/secret scans.
+    The prior receipt is only a comparison candidate, not an issuer or grant.
+    After the last external current callback, repeat the protected preparation
+    with a callback-free local pin predicate: detect late terminal/secret drift
+    without another caller callback after the final readback.
+    """
+    try:
+        expected=_receipt_fields(prior)
+        if (type(c) is not history.Capture or type(c.binding) is not history.Binding
+                or c.artifact is not None or not callable(current)):return HOLD
+        scope=history._ids(c.binding.permit)
+        if type(scope) is not tuple or len(scope)!=3 or any(type(v) is not str for v in scope) or scope!=expected[:3]:return HOLD
+        format,template_id=expected[4:6]
+        fresh=prepare(c,scope,format,template_id,current)
+        if _receipt_fields(fresh)!=expected or current() is not True or not history.pinned(c):return HOLD
+        # No cached caller approval is passed to the renderer or owner.
+        # Every internal fence still checks the exact live protected Capture.
+        final=prepare(c,scope,format,template_id,lambda:history.pinned(c))
+        if _receipt_fields(final)!=expected or not history.pinned(c):return HOLD
+        return final
     except Exception:return HOLD

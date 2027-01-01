@@ -55,3 +55,7 @@ interne fără media/active/externe, și scanează câmpurile logice (inclusiv
 textul reunit după wrap), XML și bytes brute. Nu este scanner generic.
 Nicio schimbare de export, permise, rute, START sau autoritate; orice
 format/stil/valoare/STOP/derivă/secret incompatibil => HOLD.
+
+NZ881: `revalidate(c, prior, current)` accepts only an exact, bounded `PresentationReceipt` as untrusted comparison data (both authority flags false). It re-prepares the exact selected protected Capture, canonical format and decoded/logical secret scan, compares every primitive field and byte, then makes the final external current check and repeats the protected preparation with only the exact live pin predicate, without another caller callback after final readback. Any scope, terminal, artifact, format/style, hash, byte, STOP or secret drift yields HOLD. The returned receipt is freshly generated and non-authoritative; no release, export, route, file or storage operation is added.
+
+NZ881-R1: after the final protected proof and external current observation, re-scan the exact validated terminal, logical fields and compound bytes with only a live local pin predicate. This catches a newly registered secret during the independent owner observation; no external current/owner callback follows that scan.

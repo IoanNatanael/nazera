@@ -332,3 +332,89 @@ class ReceiptTests(SamePinHTTPTests):
                 self.assertEqual(d.prepare(c,scope,fmt,"classic",lambda:True),d.HOLD)
                 render.assert_called_once()
         self.unchanged()
+
+    def test_revalidate_fresh_all_four_formats_same_pin(self):
+        import sys
+        c,scope=self.cap();http._proof(c,lambda:True)
+        for fmt in ('DOCX','XLSX','PPTX','PDF'):
+            with self.subTest(fmt=fmt):
+                old=sys.path[:]
+                try:
+                    if fmt=='PDF':sys.path[:]=list(d.pdf._CLEAN_PATH)
+                    initial=d.prepare(c,scope,fmt,'classic',lambda:True)
+                    self.assertIs(type(initial),d.PresentationReceipt)
+                    final=d.revalidate(c,initial,lambda:True)
+                    self.assertIs(type(final),d.PresentationReceipt)
+                    self.assertIsNot(final,initial);self.assertEqual(d._receipt_fields(final),d._receipt_fields(initial))
+                    self.assertFalse(final.export_authority or final.operational_authority)
+                    self.assertFalse(self.guard.downloadable('report.'+fmt.lower(),final.artifact))
+                finally:sys.path[:]=old
+        self.unchanged()
+
+    def test_revalidate_forged_primitives_before_protected_read(self):
+        c,scope=self.cap();prior=d.prepare(c,scope,'DOCX','audit',lambda:True)
+        self.assertIs(type(prior),d.PresentationReceipt)
+        class HostileString(str):
+            def __eq__(self,other):raise AssertionError('custom equality')
+            def __hash__(self):raise AssertionError('custom hash')
+        class HostileBytes(bytes):
+            def __eq__(self,other):raise AssertionError('custom equality')
+        forged=(None,replace(prior,format=HostileString('DOCX')),replace(prior,artifact=HostileBytes(prior.artifact)),
+                replace(prior,version='wrong'),replace(prior,format='OTHER'),replace(prior,template_id='../classic'),
+                replace(prior,format='XLSX',template_id='audit'),replace(prior,project_id='a'),
+                replace(prior,terminal_sha256='0'*63),replace(prior,bytes_count=True),
+                replace(prior,bytes_count=d.docx.MAX_DOCX_BYTES+1),replace(prior,artifact_sha256='0'*64),
+                replace(prior,operational_authority=True),replace(prior,export_authority=0),
+                replace(prior,artifact=b'x'),replace(prior,project_id=self.q))
+        with patch.object(http,'_proof',side_effect=AssertionError('protected proof')) as proof:
+            for value in forged:self.assertEqual(d.revalidate(c,value,lambda:True),d.HOLD)
+            proof.assert_not_called()
+        # Syntactically valid but unrelated terminal/artifact: actual recompute mismatch.
+        raw=prior.artifact+b'x'
+        self.assertEqual(d.revalidate(c,replace(prior,terminal_sha256='1'*64),lambda:True),d.HOLD)
+        self.assertEqual(d.revalidate(c,replace(prior,artifact=raw,bytes_count=len(raw),artifact_sha256=sha256(raw).hexdigest()),lambda:True),d.HOLD)
+        self.unchanged()
+
+    def test_revalidate_final_callback_secret_drift_withholds(self):
+        c,scope=self.cap();prior=d.prepare(c,scope,'DOCX','classic',lambda:True)
+        self.assertIs(type(prior),d.PresentationReceipt);actual=d.prepare;finished=False
+        def observe(*args):
+            nonlocal finished
+            value=actual(*args);finished=True;return value
+        def current():
+            if finished:self.secrets.add('Pagina ')
+            return True
+        with patch.object(d,'prepare',side_effect=observe) as prepared:
+            self.assertEqual(d.revalidate(c,prior,current),d.HOLD);self.assertEqual(prepared.call_count,2)
+        self.unchanged()
+
+    def test_revalidate_final_callback_terminal_drift_and_stop_withhold(self):
+        c,scope=self.cap();prior=d.prepare(c,scope,'PPTX','classic',lambda:True)
+        self.assertIs(type(prior),d.PresentationReceipt);actual=d.prepare;finished=False
+        def observe(*args):
+            nonlocal finished
+            value=actual(*args);finished=True;return value
+        def current():
+            if finished:(self.artifacts/'result.txt').write_bytes(b'synthetic late drift')
+            return True
+        with patch.object(d,'prepare',side_effect=observe):self.assertEqual(d.revalidate(c,prior,current),d.HOLD)
+        authority._STOP.set();self.assertEqual(d.revalidate(c,prior,lambda:True),d.HOLD)
+
+    def test_revalidate_final_owner_observation_secret_drift_withholds(self):
+        c,scope=self.cap();prior=d.prepare(c,scope,'DOCX','classic',lambda:True)
+        self.assertIs(type(prior),d.PresentationReceipt)
+        actual=http._proof;observe=self.cr.observe_history;observations=0;proofs=0
+        def counted(*args):
+            nonlocal proofs
+            proofs+=1;return actual(*args)
+        def late():
+            nonlocal observations
+            result=observe()
+            if proofs==4:
+                self.secrets.add('Pagina ');observations+=1
+            return result
+        with patch.object(http,'_proof',side_effect=counted),patch.object(self.cr,'observe_history',side_effect=late):
+            result=d.revalidate(c,prior,lambda:True)
+        self.assertEqual(proofs,4);self.assertGreater(observations,0)
+        self.assertEqual(result,d.HOLD)
+        self.unchanged()

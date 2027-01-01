@@ -54,6 +54,17 @@ class Tests(unittest.TestCase):
         self.assertIn("PREPARED_NOT_SENT",director);self.assertIn("Tokeni reali",director)
         for denied in ("mașină roșie","request_body","source_sha256","proof_advisory","session_token"):
             self.assertNotIn(denied,director)
+        hybrid=(directory/"memorie-v3.html").read_text()
+        self.assertIn("PREPARED_NOT_SENT · TRIAL NOT_RUN",index)
+        self.assertIn("NOT_RUN · proba completă NZ730",hybrid)
+        self.assertNotIn("PASS_COMPLETE_MEMORY_TRIAL",hybrid)
+        self.assertIn("operator_dashboard_index.py --memory-trial",hybrid)
+        self.assertLess(hybrid.index("Următorul pas"),hybrid.index("Sumarul cererii pregătite"))
+        for label,value in (("Fapte acceptate selectate",5),("Propuneri neconfirmate",1),("Doar semantic",2),
+                            ("Analogii fără cuvinte comune",2),("⭐ Note selectate",1),("Dovezi independente",2)):
+            self.assertIn(f"<small>{label}</small><h2>{value}</h2>",hybrid)
+        for denied in ("mașină roșie","jante aurii","request_body","binding_sha256","source_ref","evidence-1","<script"):
+            self.assertNotIn(denied,hybrid)
         self.assertIn("NECONFIRMAT",(directory/"diagnostic.html").read_text())
         self.assertIn("global_cap",(directory/"buget.html").read_text())
         self.assertIn("DEMO SINTETIC",(directory/"pornire.html").read_text())
@@ -74,6 +85,33 @@ class Tests(unittest.TestCase):
         with patch.object(dash,"capture",side_effect=AssertionError("must not execute")) as c:
             with self.assertRaises((ValueError,TypeError)):dash.build({"linux":{"secret":"private"}})
             c.assert_not_called()
+
+    def test_exact_frozen_trial_report_refuses_partial_or_fabricated_marker(self):
+        from complete_memory_trial import GROUPS,FINAL
+        expected=(("Baza offline","5/5 probe existente, inclusiv 6 verificări inițiale."),)+tuple((label,summary) for label,_,summary in GROUPS)
+        report="".join(f"[{i}/4] {label}: PASS (1.25 s) | {summary}\n" for i,(label,summary) in enumerate(expected,1))
+        report+="Fixture offline; apeluri AI reale 0; instalarea Windows, modelul și START rămân necalificate.\n"+FINAL+"\n"
+        parsed=dash.memory_trial_report(report)
+        self.assertEqual(parsed,tuple((label,"1.25") for label,_ in expected))
+        for bad in (FINAL+"\n",report.replace("[2/4]","[1/4]"),report.replace("1.25 s","999.99 s"),
+                    report.replace("apeluri AI reale 0","apeluri AI reale 1"),report+"extra\n",report.replace("PASS (","HOLD (",1)):
+            with self.assertRaises(ValueError):dash.memory_trial_report(bad)
+        with patch.object(dash,"capture",side_effect=AssertionError("must not execute")) as child:
+            with self.assertRaises(ValueError):dash.build(memory_trial="yes")
+            child.assert_not_called()
+
+    def test_opt_in_fixed_runner_invocation_without_arbitrary_path(self):
+        from complete_memory_trial import GROUPS,FINAL
+        expected=(("Baza offline","5/5 probe existente, inclusiv 6 verificări inițiale."),)+tuple((label,summary) for label,_,summary in GROUPS)
+        report="".join(f"[{i}/4] {label}: PASS (1.25 s) | {summary}\n" for i,(label,summary) in enumerate(expected,1))
+        report+="Fixture offline; apeluri AI reale 0; instalarea Windows, modelul și START rămân necalificate.\n"+FINAL+"\n"
+        # This checks the exact invocation contract only; actual complete runner
+        # execution is separately exercised by the explicit dashboard CLI.
+        with patch('complete_memory_trial.capture',return_value=(report,5)) as child:
+            self.assertEqual(len(dash.run_memory_trial()),4)
+            child.assert_called_once_with([str(ROOT/'tools/operator_rehearsal/complete_memory_trial.py')],480)
+        with patch('complete_memory_trial.capture',return_value=(FINAL+"\n",0)):
+            with self.assertRaises(ValueError):dash.run_memory_trial()
 
     def test_html_validator_rejects_external_resources_and_csp_drift(self):
         raw=dash.index(False)

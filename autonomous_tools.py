@@ -142,7 +142,29 @@ def _invoke_impl(m,route,prompt,structured=False,timeout=None):
                     or type(obj['prompt_eval_count']) is not int or obj['prompt_eval_count']!=190
                     or type(obj['eval_count']) is not int or obj['eval_count']!=42
                     or _body(obj['message']['content'])!=RAW_ACTION):raise SecurityDenied('selected_response')
-        else:obj=json.loads(raw)
+        else:
+            # Non-streaming Ollama chat must identify the responding model and
+            # deliver a terminal assistant message. Optional duration/usage and
+            # reasoning fields are not an authority or a closed response schema.
+            # A legacy terminal response may omit done_reason; if supplied,
+            # only stop or length is accepted for this nonempty chat request.
+            # Existing delivery classification rejects length, even valid JSON.
+            # Do not let duplicate JSON keys or missing completion/model/role
+            # turn malformed delivery into an ordinary accepted Director result.
+            from secure_http import _body
+            try:
+                obj=_body(raw.decode('utf-8','strict'))
+            except (SecurityDenied,UnicodeDecodeError):
+                raise errors.ExecutionError(errors.Cause('network','invalid_protocol_response')) from None
+            message=obj.get('message')
+            if (type(obj.get('model')) is not str or not obj['model'] or obj.get('done') is not True
+                    or type(message) is not dict or message.get('role')!='assistant'
+                    or type(message.get('content')) is not str
+                    or ('done_reason' in obj and (type(obj['done_reason']) is not str
+                        or obj['done_reason'] not in ('stop','length')))
+                    or any(name in obj and (type(obj[name]) is not int or obj[name]<0)
+                           for name in ('prompt_eval_count','eval_count'))):
+                raise errors.ExecutionError(errors.Cause('network','invalid_protocol_response'))
         if not isinstance(obj,dict) or not isinstance(obj.get('message'),dict):
             raise errors.ExecutionError(errors.Cause('network','invalid_protocol_response'))
         answer=obj['message'].get('content') or ''

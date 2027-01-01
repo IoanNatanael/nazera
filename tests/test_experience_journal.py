@@ -119,7 +119,7 @@ class ExperienceJournalTests(unittest.TestCase):
     def test_adapter_records_actual_requested_settings_and_truncation_telemetry(self):
         mid = self.mission()
         model = ae.get(mid)['local_model']
-        body = {'model':model, 'message':{'content':'{"kind":'}, 'done_reason':'length',
+        body = {'model':model, 'done':True, 'message':{'role':'assistant','content':'{"kind":'}, 'done_reason':'length',
                 'prompt_eval_count':12, 'eval_count':3}
         with patch.object(tools, 'urlopen') as request:
             request.return_value.__enter__.return_value.read.return_value = json.dumps(body).encode()

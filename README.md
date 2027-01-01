@@ -5,32 +5,65 @@
 
 NAZERA is a local-first, Windows-first autonomous engineering intelligence ecosystem. Its first agent, **NAZENT**, coordinates language models, numerical tools and scientific workflows with explicit permissions, budgets, persistent checkpoints and evidence.
 
-> Experimental pre-alpha software under active development. Not a certified engineering tool. Stable reference: v0.12.4 Restricted. The v0.13.0 CLE candidate is qualified for **OFF distribution only**, not yet published. See [PROJECT_STATUS.md](PROJECT_STATUS.md), [draft release notes](docs/v0.13.0-release-notes.md) and [known limitations](KNOWN_ISSUES.md).
+> Experimental pre-alpha software under active development, not a certified engineering tool or a released installer. Historical stable reference: v0.12.4 Restricted; the v0.13.0 CLE reference was qualified for **OFF distribution only**. **Current direct startup is HOLD:** the available first-use paths below are offline previews and controlled fixtures, not a running NAZERA application. See [PROJECT_STATUS.md](PROJECT_STATUS.md), [draft release notes](docs/v0.13.0-release-notes.md) and [known limitations](KNOWN_ISSUES.md).
 
 **Learning is OFF in the product.** OBSERVE, SHADOW and ACTIVE are not authorized. The integral Epistemic Integrity Gate is not accepted. The experimental harnesses are not production features. Do not configure a Learning envelope, adopt an experimental database, or bypass Restricted. Existing Q2/Q3, Python Lab and unqualified native/CLI capabilities remain restricted.
 
-## What it does
+## Implementation scope
+
+These are implemented or historical components, not a claim that the current candidate grants operational access.
 
 - A serial autonomous agent loop: observe, decide, validate, reserve, execute, checkpoint and replan.
-- Ollama local coordinator; explicitly authorized free-tier cloud specialists. No inference simply by opening the UI.
+- Local/cloud model coordination adapters with explicit authorization and budget contracts. The current offline previews use synthetic inputs; no live inference, provider eligibility or cloud activation is established by opening them.
 - Python scientific laboratory in Docker and native engineering adapters on the v0.12 release line; these are historical/implemented components, **not enabled or qualified for operational use in Restricted**.
 - Integrated CLE host and evidence contracts with synthetic exact-use qualification; no normal execution consumes Learning data.
 - Numerical and analytical checks, SHA-256 evidence manifests, separate diagnostics, review and reports. Hashes verify integrity, not scientific truth.
 - Public engineering regression benchmark E01–E12; versioned results, separate delivery outcomes and approved profiles. Public reference answers are not a blind intelligence evaluation.
 
-## Quick start — Windows CMD
+## Quick start — offline first use
 
-Install a supported Python 3 interpreter (CI targets 3.12 and 3.14); Git and Node are needed for development checks. The qualified OFF/Restricted path does not require Docker or native solvers. Do not enable unqualified capabilities.
+**Choose an offline preview; do not start a local server.** Restricted, Free-only and Learning OFF remain in force.
 
-```cmd
-git clone https://github.com/IoanNatanael/nazera.git
-cd nazera
-START.bat
+### 1. Explore the visual preview (Windows or Linux)
+
+- If you received the verified **offline operator dashboard ZIP**, extract it into a new local folder and open `index.html` in your browser. Keep the pages together. The dashboard shows synthetic projects, memory, diagnostic results, prepared Director context, budget and startup readiness. It does not save to a real project or call an AI.
+- If you only have the verified source package, open the included [`docs/examples/nz604-demo-results-preview/index.html`](docs/examples/nz604-demo-results-preview/index.html) **from your extracted local folder**. This read-only page presents previously recorded example results, not a live dashboard.
+
+To generate the interactive static dashboard ZIP from a trusted verified checkout on Linux/POSIX, use a non-root account and an existing CPython 3.12+ interpreter:
+
+```sh
+python3 -I -S -B tools/operator_rehearsal/operator_dashboard_index.py
 ```
 
-Open [http://127.0.0.1:8773](http://127.0.0.1:8773). Try NAZENT's offline demo before enabling models or cloud routes. The application stores data separately from its source checkout, under %LOCALAPPDATA%\NAZERA on migrated Windows systems. For setup, upgrade and backups read [CONTRIBUTING.md](CONTRIBUTING.md). Do not overwrite or reset existing data.
+Add `--memory-trial` to the same fixed command to execute the complete offline memory trial and include its actual outcome in the dashboard. Without that option the complete memory trial is explicitly NOT_RUN. The command prints the index/ZIP locations and digest after success; it does not open a browser. Copy the generated ZIP to the laptop, extract it, and open `index.html`. See the [offline dashboard instructions](docs/examples/OFFLINE-OPERATOR-DASHBOARD.md). Do not enter real project data into these synthetic previews.
 
-The Python Lab and live Docker/native runtime paths are not qualified for this Restricted release scope. Do not run SETUP_LAB.bat to enable them under this release mandate. The historical v0.12.1 locked lab candidate is documented in [LAB_REPRODUCIBILITY.md](LAB_REPRODUCIBILITY.md).
+### 2. Run the complete offline memory trial (Linux/POSIX)
+
+From the root of the same verified checkout, as a non-root user with existing CPython 3.12+, Restricted policy and no `RSA_DATA` override:
+
+```sh
+python3 -I -S -B tools/operator_rehearsal/complete_memory_trial.py
+```
+
+Expected final marker: `PASS_COMPLETE_MEMORY_TRIAL | 4/4 | OPERATIONAL_AUTHORITY_FALSE | HOLD_CURRENT_START`. The command runs fixed isolated fixtures for project/file workflows, memory retrieval and hybrid context, explicit correction, pending memory proposals, and STOP/UNCERTAIN handling. It does not run a real model or use a real profile. A `HOLD_COMPLETE_MEMORY_TRIAL` result means the trial stopped; do not automatically replay it. See [complete memory trial](docs/examples/COMPLETE-MEMORY-TRIAL.md).
+
+### 3. Check a Windows target without starting NAZERA
+
+A verified source ZIP and manifest establish source-byte equality, not installation, Windows-native qualification or permission to operate. Linux [portable staging](docs/examples/PORTABLE-SOURCE-STAGING.md) is not a qualified Windows installer. Obtain the exact distribution and independently confirmed commit, tree and manifest SHA-256 from the distributor/coordinator; do not derive trust from the package itself.
+
+If you received the separate [Windows read-only preflight bundle](docs/examples/WINDOWS-READ-ONLY-PREFLIGHT-BUNDLE.md), extract it into a new folder, away from any existing NAZERA profile. Use ordinary Windows CMD (not Administrator) and the absolute path of a trusted, already installed CPython 3.12–3.14 interpreter:
+
+```cmd
+C:\NZ-VERIFICARE\VERIFICA-NAZERA.cmd "C:\Python313\python.exe"
+```
+
+Replace both paths with your actual locations. The wrapper does not install Python. It reads the exact source inventory and observes Windows token/console, source-directory DACL and numeric TCP 8773 state; it does not bind or connect to a port, change settings, create a profile, launch NAZERA or start a browser. Expected exit **3** retains `HOLD_CURRENT_START` and `operational_authority=false`, even when the source matches. A positive read-only Windows result is not native startup qualification. The generic verifier and independent input requirements are documented in [Windows target preflight](docs/examples/INDEPENDENT-WINDOWS-TARGET-PREFLIGHT.md).
+
+### Current startup status
+
+`START.bat` invokes `app.py --check-ready-only`. It is only a check, **not an application launcher**: the current entry exits with `HOLD_CURRENT_START` (exit 3), without opening a service or accessing a profile. Do not expect a UI at `http://127.0.0.1:8773` after this check. Do not bypass the gate or activate providers, Learning, native/CLI capabilities or Docker/Python Lab. Do not run `SETUP_LAB.bat`, overwrite or reset existing data.
+
+For the three real v1.0 acceptance projects, use the [operator project intake](docs/examples/REAL-PROJECT-INTAKE.md) locally first; existing examples are not real-project acceptance. Before real operation, independent qualification is still required for the exact source and native lifecycle, fresh private profile and locks, no-egress isolation and loopback, clean browser, pairing, persistent STOP and expiry, explicit live consent, and any model/provider authority. The historical v0.12.1 locked lab candidate is documented in [LAB_REPRODUCIBILITY.md](LAB_REPRODUCIBILITY.md); historical qualification does not authorize the current candidate.
 
 ## Verification
 

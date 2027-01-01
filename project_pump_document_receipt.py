@@ -1,10 +1,13 @@
-"""Private selected historical PUMP DOCX presentation only; no export authority."""
+"""Private selected historical PUMP document presentation; no export authority."""
 from dataclasses import dataclass,field
 from hashlib import sha256
 from io import BytesIO
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile, ZipInfo, ZIP_STORED
 import struct
+import sys
+from importlib.machinery import PathFinder
+from threading import RLock
 import project_pump_ready_history_http as history
 import project_mission_pump_http as shared
 import project_pump_ready_run as lane
@@ -13,6 +16,10 @@ import document_pdf_report as pdf
 import document_docx_report as docx
 
 VERSION="pump_selected_document_receipt_v1"
+_PDF_CANONICAL=pdf.build_pdf
+_PDF_LOCK=RLock()
+_READER_MODULES=None
+
 _W="{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _R="{http://schemas.openxmlformats.org/package/2006/relationships}"
 _DC="{http://purl.org/dc/elements/1.1/}"
@@ -145,25 +152,99 @@ def _docx_parts(raw,data,preset):
     return parts
 
 
+def _pdf_parts(raw,data,template_id,pages):
+    global _READER_MODULES
+    if type(raw) is not bytes or not 0<len(raw)<=pdf.MAX_PDF_BYTES or pages!=1:raise ValueError
+    with _PDF_LOCK:
+        # Exact deterministic trusted output before any independent parser.
+        expected=_PDF_CANONICAL(data,template_id=template_id)
+        if type(expected) is not pdf.PdfResult or expected.pages!=pages or expected.pdf!=raw:raise ValueError
+        pdf._clean_host()
+        spec=PathFinder.find_spec("pypdf",list(pdf._CLEAN_PATH))
+        if spec is None or spec.origin!=str(pdf._SITE/"pypdf/__init__.py"):raise ValueError
+        loaded={k:v for k,v in sys.modules.items() if k=="pypdf" or k.startswith("pypdf.")}
+        if _READER_MODULES is None:
+            if loaded:raise ValueError
+        elif set(loaded)!=set(_READER_MODULES) or any(loaded[k] is not v for k,v in _READER_MODULES.items()):
+            raise ValueError
+        import pypdf
+        if pypdf.__version__!="6.21.4":raise ValueError
+        from pypdf.generic import DictionaryObject,ArrayObject,IndirectObject,StreamObject
+        reader=pypdf.PdfReader(BytesIO(raw),strict=True)
+        if reader.is_encrypted or len(reader.pages)!=1:raise ValueError
+        page=reader.pages[0]
+        if (set(reader.trailer)!={"/ID","/Info","/Root","/Size"}
+                or set(reader.root_object)!={"/PageMode","/Pages","/Type"}
+                or set(page)!={"/Contents","/MediaBox","/Parent","/Resources","/Rotate","/Trans","/Type"}
+                or abs(float(page.mediabox.width)-595.2756)>0.01
+                or abs(float(page.mediabox.height)-841.8898)>0.01):raise ValueError
+        if reader.metadata.title!=data.title or reader.metadata.author!="":raise ValueError
+        parts=[raw];seen=set();count=0;total=len(raw)
+        forbidden={"/AA","/OpenAction","/AcroForm","/Names","/JavaScript","/JS","/URI","/Launch",
+                   "/EmbeddedFiles","/Annots","/RichMedia","/GoToR","/SubmitForm","/FileSpec","/XObject"}
+        def append(value):
+            nonlocal total
+            total+=len(value)
+            if total>4*1024*1024 or len(parts)>=4096:raise ValueError
+            parts.append(value)
+        def visit(obj,depth=0):
+            nonlocal count
+            count+=1
+            if count>4096 or depth>40:raise ValueError
+            if isinstance(obj,IndirectObject):
+                key=(obj.idnum,obj.generation)
+                if key in seen:return
+                seen.add(key);visit(obj.get_object(),depth+1)
+            elif isinstance(obj,DictionaryObject):
+                if forbidden.intersection(obj.keys()) or obj.get("/Subtype")=="/Image":raise ValueError
+                if isinstance(obj,StreamObject):
+                    filters=obj.get("/Filter",[])
+                    if isinstance(filters,str):filters=[filters]
+                    if any(str(f) not in ("/ASCII85Decode","/FlateDecode") for f in filters):raise ValueError
+                    append(obj.get_data())
+                for k,v in obj.items():
+                    append(str(k).encode("utf-8"));visit(v,depth+1)
+            elif isinstance(obj,ArrayObject):
+                for v in obj:visit(v,depth+1)
+            elif isinstance(obj,str):append(obj.encode("utf-8"))
+            elif isinstance(obj,bytes):append(bytes(obj))
+        visit(reader.trailer)
+        text=page.extract_text()
+        expected_text=" ".join(("RAPORT TEHNIC","Pagina 1",*_texts(data)))
+        if " ".join(text.split())!=" ".join(expected_text.split()):raise ValueError
+        append(text.encode("utf-8"))
+        _READER_MODULES={k:v for k,v in sys.modules.items() if k=="pypdf" or k.startswith("pypdf.")}
+        return parts
+
+
 def prepare(c,scope,format,template_id,current):
-    """Fixed selected fixture, DOCX only; PDF HOLD until parser/host jointly proven."""
+    """Fixed selected fixture; PDF additionally requires the joint clean host."""
     try:
         if (type(c) is not history.Capture or c.artifact is not None or
             type(scope) is not tuple or len(scope)!=3 or any(type(v) is not str for v in scope)
             or type(format) is not str or format not in ("PDF","DOCX") or type(template_id) is not str
             or not callable(current)):return HOLD
         preset=select_preset(template_id)
-        if preset is None or format=="PDF":return HOLD
+        if preset is None:return HOLD
+        if format=="PDF":pdf._clean_host()
         if type(c.binding) is not history.Binding or scope!=history._ids(c.binding.permit):return HOLD
         if not history.isolated(c.binding.server):return HOLD
         proof,terminal=history._proof(c,current)
         data=_report(proof)
         _scan(c,[terminal]+[t.encode("utf-8") for t in _texts(data)],current)
-        result=docx.build_docx(data,template_id=template_id)
-        if type(result) is not docx.DocxResult:return HOLD
-        raw=result.docx
-        if result.sha256!=sha256(raw).hexdigest():return HOLD
-        _scan(c,_docx_parts(raw,data,preset),current)
+        if format=="DOCX":
+            result=docx.build_docx(data,template_id=template_id)
+            if type(result) is not docx.DocxResult:return HOLD
+            raw=result.docx
+            if result.sha256!=sha256(raw).hexdigest():return HOLD
+            parts=_docx_parts(raw,data,preset)
+        else:
+            result=pdf.build_pdf(data,template_id=template_id)
+            if type(result) is not pdf.PdfResult:return HOLD
+            raw=result.pdf
+            if result.sha256!=sha256(raw).hexdigest():return HOLD
+            parts=_pdf_parts(raw,data,template_id,result.pages)
+        _scan(c,parts,current)
         now,terminal_now=history._proof(c,current)
         if now!=proof or terminal_now!=terminal or not history.pinned(c) or current() is not True:return HOLD
         return PresentationReceipt(*scope,sha256(terminal).hexdigest(),format,template_id,len(raw),result.sha256,raw)

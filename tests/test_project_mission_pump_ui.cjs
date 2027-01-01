@@ -324,3 +324,41 @@ test('540-15 marker removal, sticky late research and replaced HTML root',async(
     assert.equal(f.downloads.length,0);assert(f.calls[1].options.signal.aborted);assert(f.n('curve').disabled);f.finish()
   }
 });
+
+test('835-01 exact document presets and formats remain inert until verified, no fallback or binary export',async()=>{
+  const f=fixture(), styles=['classic','minimal_print','technical','sidebar','executive','audit','modern_editorial','compact_engineering'];
+  const registry=fs.readFileSync('document_report_templates.py','utf8');
+  assert.deepEqual([...registry.matchAll(/^    "([a-z_]+)":Preset\(/gm)].map(x=>x[1]),styles);
+  assert.equal(f.run('JSON.stringify(pumpDocumentStyles)'),JSON.stringify(styles));
+  assert.equal(f.run('JSON.stringify(pumpDocumentFormats)'),JSON.stringify(['PDF','DOCX']));
+  assert.equal(f.n('document-style-panel').hidden,true);
+  f.click('style-classic');f.click('format-PDF');assert.equal(f.calls.length,0);
+  assert.equal(f.run('pumpDocumentStyle'),null);assert.equal(f.run('pumpDocumentFormat'),null);
+  await f.verify();assert.equal(f.n('document-style-panel').hidden,false);
+  f.click('style-classic',false);assert.equal(f.run('pumpDocumentStyle'),null);
+  for(const style of styles){f.click('style-'+style);assert.equal(f.run('pumpDocumentStyle'),style);assert.equal(f.n('style-'+style).getAttribute('aria-pressed'),'true')}
+  f.click('format-PDF');f.click('format-DOCX');assert.equal(f.run('pumpDocumentFormat'),'DOCX');
+  assert.equal(f.n('format-PDF').getAttribute('aria-pressed'),'false');assert.match(f.n('document-style-status').textContent,/Export indisponibil/);
+  f.run("pumpDocumentChoose('style-unknown',{isTrusted:true})");assert.equal(f.run('pumpDocumentStyle'),'compact_engineering');
+  assert.equal(f.calls.length,1);assert.equal(f.downloads.length,0);assert.equal(f.blobs.size,0);f.finish()
+});
+test('835-02 selection reset on verification revision, scope drift, visibility and expiry',async()=>{
+  for(const mode of ['verify','scope','hidden','expiry']){
+    const f=fixture();await f.verify();f.click('style-audit');f.click('format-PDF');
+    if(mode==='verify'){f.expect(PATH,terminal(expected('b')));await f.click('verify')}
+    else if(mode==='scope'){f.doc.documentElement.dataset.selectedPumpMid=D;f.notify([{target:f.doc.documentElement,attributeName:'data-selected-pump-mid'}])}
+    else if(mode==='hidden'){f.doc.hidden=true;f.events.visibilitychange()}
+    else for(const t of [...f.timers.values()])if(t.ms===30000)t.fn();
+    assert.equal(f.run('pumpDocumentStyle'),null);assert.equal(f.run('pumpDocumentFormat'),null);
+    assert.equal(f.n('style-audit').getAttribute('aria-pressed'),'false');assert.equal(f.n('format-PDF').getAttribute('aria-pressed'),'false');
+    assert.equal(f.n('document-style-panel').hidden,mode!=='verify');assert.equal(f.downloads.length,0);f.finish()
+  }
+});
+test('835-03 existing STOP and abort clear selected style without extra fetch',async()=>{
+  const f=fixture();await f.verify();f.click('style-technical');f.click('format-DOCX');
+  f.run('pumpResultAbort()');assert.equal(f.run('pumpDocumentStyle'),null);assert.equal(f.n('document-style-panel').hidden,true);assert.equal(f.calls.length,1);
+  f.finish();const stop=fixture();await stop.verify();stop.click('style-sidebar');stop.click('format-PDF');
+  stop.expect(STOP,reply(202,{state:'STOP_REQUESTED',stopped:true,persisted:false,persistence:'PERSISTENCE_UNCONFIRMED',pending:null,cleanup:'UNCONFIRMED'}),'POST');
+  await stop.get('emergency-stop').onclick();
+  assert.equal(stop.run('pumpDocumentStyle'),null);assert.equal(stop.run('pumpDocumentFormat'),null);assert.deepEqual(stop.calls.map(x=>x.path),[PATH,STOP]);assert.equal(stop.downloads.length,0);stop.finish()
+});

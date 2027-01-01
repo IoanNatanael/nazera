@@ -101,3 +101,59 @@ class ReceiptTests(SamePinHTTPTests):
         with patch.object(d.docx,"build_docx",side_effect=corrupt):
             self.assertEqual(d.prepare(c,scope,"DOCX","classic",lambda:True),d.HOLD)
         self.unchanged()
+
+    def test_selected_pdf_joint_clean_host_actual_proof(self):
+        import sys
+        c,scope=self.cap()
+        # Explicit trusted fixture bootstrap before removing project paths.
+        # This is not a product path mutation or an authority bypass.
+        proof,_=http._proof(c,lambda:True)
+        old=sys.path[:]
+        try:
+            sys.path[:]=list(d.pdf._CLEAN_PATH)
+            with patch.object(http,"_proof",wraps=http._proof) as observed:
+                result=d.prepare(c,scope,"PDF","classic",lambda:True)
+                self.assertIs(type(result),d.PresentationReceipt)
+                self.assertEqual(observed.call_count,2)
+            self.assertEqual(result.format,"PDF")
+            self.assertEqual(result.artifact_sha256,sha256(result.artifact).hexdigest())
+            self.assertFalse(result.export_authority)
+            self.assertFalse(self.guard.downloadable("report.pdf",result.artifact))
+            import pypdf
+            reader=pypdf.PdfReader(BytesIO(result.artifact),strict=True)
+            text=reader.pages[0].extract_text()
+            for v in (str(proof.head_m),str(proof.hydraulic_w),str(proof.shaft_w),"MODEL_ASSUMPTIONS_NOT_MEASURED"):
+                self.assertIn(v,text)
+            actual=d.pdf.build_pdf
+            def junk(*a,**kw):
+                value=actual(*a,**kw);raw=value.pdf+b"synthetic extra"
+                return d.pdf.PdfResult(raw,value.pages,sha256(raw).hexdigest())
+            with patch.object(d.pdf,"build_pdf",side_effect=junk):
+                self.assertEqual(d.prepare(c,scope,"PDF","classic",lambda:True),d.HOLD)
+        finally:sys.path[:]=old
+        self.unchanged()
+
+    def test_selected_pdf_late_stop_and_logical_secret_hold(self):
+        import sys
+        c,scope=self.cap();http._proof(c,lambda:True)
+        old=sys.path[:]
+        try:
+            sys.path[:]=list(d.pdf._CLEAN_PATH)
+            self.secrets.add("Putere hidraulică")
+            with patch.object(d.pdf,"build_pdf") as renderer:
+                self.assertEqual(d.prepare(c,scope,"PDF","audit",lambda:True),d.HOLD)
+                renderer.assert_not_called()
+            self.secrets.remove("Putere hidraulică")
+            result=d.prepare(c,scope,"PDF","audit",lambda:True)
+            self.assertIs(type(result),d.PresentationReceipt)
+            actual=d.pdf.build_pdf
+            def secret(*a,**kw):
+                value=actual(*a,**kw);self.secrets.add("Pagina 1");return value
+            with patch.object(d.pdf,"build_pdf",side_effect=secret):
+                self.assertEqual(d.prepare(c,scope,"PDF","audit",lambda:True),d.HOLD)
+            self.secrets.remove("Pagina 1")
+            def stop(*a,**kw):
+                value=actual(*a,**kw);authority._STOP.set();return value
+            with patch.object(d.pdf,"build_pdf",side_effect=stop):
+                self.assertEqual(d.prepare(c,scope,"PDF","audit",lambda:True),d.HOLD)
+        finally:sys.path[:]=old

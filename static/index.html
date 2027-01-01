@@ -235,6 +235,25 @@
           <button id="selected-pump-verification" type="button" class="quiet" disabled>Verificare JSON</button>
           <button id="selected-pump-svg" type="button" class="quiet" disabled>Grafic SVG (fișier)</button>
         </div>
+        <section id="selected-pump-document-style-panel" class="pump-document-style" hidden inert>
+          <h3>Selecție stil – export indisponibil</h3>
+          <p class="muted">Mostre schematice de aspect, nu documente generate.</p>
+          <div class="pump-document-style-grid" role="group" aria-label="Stil document">
+            <button id="selected-pump-style-classic" type="button" class="pump-document-style-card" aria-pressed="false" disabled><span class="pump-document-style-swatch style-classic" aria-hidden="true"></span><span>Clasic</span></button>
+            <button id="selected-pump-style-minimal_print" type="button" class="pump-document-style-card" aria-pressed="false" disabled><span class="pump-document-style-swatch style-minimal_print" aria-hidden="true"></span><span>Minimal / print</span></button>
+            <button id="selected-pump-style-technical" type="button" class="pump-document-style-card" aria-pressed="false" disabled><span class="pump-document-style-swatch style-technical" aria-hidden="true"></span><span>Tehnic</span></button>
+            <button id="selected-pump-style-sidebar" type="button" class="pump-document-style-card" aria-pressed="false" disabled><span class="pump-document-style-swatch style-sidebar" aria-hidden="true"></span><span>Bară laterală</span></button>
+            <button id="selected-pump-style-executive" type="button" class="pump-document-style-card" aria-pressed="false" disabled><span class="pump-document-style-swatch style-executive" aria-hidden="true"></span><span>Executiv</span></button>
+            <button id="selected-pump-style-audit" type="button" class="pump-document-style-card" aria-pressed="false" disabled><span class="pump-document-style-swatch style-audit" aria-hidden="true"></span><span>Audit</span></button>
+            <button id="selected-pump-style-modern_editorial" type="button" class="pump-document-style-card" aria-pressed="false" disabled><span class="pump-document-style-swatch style-modern_editorial" aria-hidden="true"></span><span>Editorial modern</span></button>
+            <button id="selected-pump-style-compact_engineering" type="button" class="pump-document-style-card" aria-pressed="false" disabled><span class="pump-document-style-swatch style-compact_engineering" aria-hidden="true"></span><span>Inginerie compactă</span></button>
+          </div>
+          <div class="pump-document-formats" role="group" aria-label="Format document">
+            <button id="selected-pump-format-PDF" type="button" class="quiet" aria-pressed="false" disabled>PDF</button>
+            <button id="selected-pump-format-DOCX" type="button" class="quiet" aria-pressed="false" disabled>Word (DOCX)</button>
+          </div>
+          <p id="selected-pump-document-style-status" class="muted" role="status" aria-live="polite">Nicio selecție. Export indisponibil.</p>
+        </section>
       </div>
     </section>
     <section id="project-workspace" hidden inert aria-label="Proiecte, fixture local">

@@ -3640,7 +3640,35 @@ function pumpResultParse(raw){
   return Object.freeze({last:Object.freeze(last.slice(1).map(Number)),manifest:Object.freeze(manifest)})
 }
 let pumpResultManifest=null;
-const pumpResultIds=['panel','rail','scope','verify','status','values',...Object.keys(pumpResultNames)];
+// Inert preference only: exact document_report_templates.PRESETS IDs.
+const pumpDocumentStyles=Object.freeze(['classic','minimal_print','technical','sidebar','executive','audit','modern_editorial','compact_engineering']);
+const pumpDocumentFormats=Object.freeze(['PDF','DOCX']);
+const pumpDocumentChoices=Object.freeze([...pumpDocumentStyles.map(x=>'style-'+x),...pumpDocumentFormats.map(x=>'format-'+x)]);
+const pumpResultIds=['panel','rail','scope','verify','status','values',...Object.keys(pumpResultNames),'document-style-panel','document-style-status',...pumpDocumentChoices];
+let pumpDocumentStyle=null,pumpDocumentFormat=null;
+function pumpDocumentReset(){
+  pumpDocumentStyle=null;pumpDocumentFormat=null;
+  for(const n of [pumpResultView?.nodes,pumpResultNodes()])if(n){
+    n['document-style-panel'].hidden=true;n['document-style-panel'].inert=true;
+    for(const k of pumpDocumentChoices){n[k].disabled=true;n[k].setAttribute('aria-pressed','false')}
+    n['document-style-status'].textContent='Nicio selecție. Export indisponibil.'
+  }
+}
+function pumpDocumentControls(n,ready,busy){
+  const visible=ready&&pumpResultVerified;
+  if(!visible){pumpDocumentReset();return}
+  n['document-style-panel'].hidden=false;n['document-style-panel'].inert=false;
+  for(const k of pumpDocumentChoices)n[k].disabled=busy;
+}
+function pumpDocumentChoose(k,event){
+  if(event?.isTrusted!==true||!pumpDocumentChoices.includes(k))return;
+  if(!pumpResultCurrent()){pumpResultInvalidate();return}
+  const n=pumpResultView.nodes,panel=n['document-style-panel'];
+  if(!pumpResultVerified||pumpResultFlight||panel.hidden||panel.inert||n[k].disabled)return;
+  if(k.startsWith('style-'))pumpDocumentStyle=k.slice(6);else pumpDocumentFormat=k.slice(7);
+  for(const key of pumpDocumentChoices)n[key].setAttribute('aria-pressed',String(key==='style-'+pumpDocumentStyle||key==='format-'+pumpDocumentFormat));
+  n['document-style-status'].textContent='Stil: '+(pumpDocumentStyle||'neselectat')+' · Format: '+(pumpDocumentFormat||'neselectat')+' · Export indisponibil.'
+}
 let pumpResultView=null,pumpResultFlight=null,pumpResultVerified=false,pumpResultClosed=false,pumpResultExpiry=null;
 const pumpResultUrls=new Map();
 function pumpResultMarker(){
@@ -3666,6 +3694,7 @@ function pumpResultCurrent(){
     !v.header.hidden&&!v.header.inert&&!v.stop.hidden&&!v.stop.inert&&!v.main.hidden&&!v.main.inert&&!v.aside.hidden&&!v.aside.inert&&!n.panel.hidden&&!n.panel.inert&&!n.rail.hidden&&!n.rail.inert&&
     $('emergency-stop')===v.stop&&pumpResultWithin(v.stop,v.header)&&pumpResultIds.every(k=>n[k]===v.nodes[k])&&
     pumpResultWithin(n.scope,n.rail)&&pumpResultIds.filter(k=>!['panel','rail','scope'].includes(k)).every(k=>pumpResultWithin(n[k],n.panel))&&
+    ['document-style-status',...pumpDocumentChoices].every(k=>pumpResultWithin(n[k],n['document-style-panel']))&&
     Array.from(v.main.children).every(x=>x===v.header||x===n.panel||x.hidden&&x.inert)&&
     Array.from(v.aside.children).every(x=>x===n.rail||['brand','brand-origin'].includes(x.className)||x.hidden&&x.inert)
 }
@@ -3676,7 +3705,7 @@ function pumpResultRevoke(){
 function pumpResultAbort(){
   const op=pumpResultFlight;pumpResultFlight=null;
   if(op){clearTimeout(op.timer);op.controller.abort()}
-  pumpResultVerified=false;pumpResultManifest=null;clearTimeout(pumpResultExpiry);pumpResultExpiry=null;pumpResultRevoke();
+  pumpResultVerified=false;pumpResultManifest=null;clearTimeout(pumpResultExpiry);pumpResultExpiry=null;pumpResultRevoke();pumpDocumentReset();
   for(const n of [pumpResultView?.nodes,pumpResultNodes()])if(n){
     n.values.replaceChildren();n.verify.disabled=true;
     for(const k of Object.keys(pumpResultNames))n[k].disabled=true
@@ -3687,6 +3716,7 @@ function pumpResultControls(message){
   const ready=pumpResultCurrent(),busy=!!pumpResultFlight;
   n.verify.disabled=!ready||busy;
   for(const k of Object.keys(pumpResultNames))n[k].disabled=!ready||busy||!pumpResultVerified;
+  pumpDocumentControls(n,ready,busy);
   if(message!==undefined)n.status.textContent=message;
   else if(!ready)n.status.textContent='HOLD · contextul nu mai este confirmat.'
 }
@@ -3769,7 +3799,7 @@ async function pumpResultRequest(kind,event){
   const n=pumpResultView.nodes,verify=kind==='verify',
     artifact=Object.prototype.hasOwnProperty.call(pumpResultNames,kind)?pumpResultManifest?.[kind]:null;
   if(!verify&&!artifact||verify&&n.verify.disabled||artifact&&(!pumpResultVerified||n[kind].disabled))return;
-  if(verify){pumpResultVerified=false;pumpResultManifest=null;clearTimeout(pumpResultExpiry);pumpResultExpiry=null;n.values.replaceChildren();pumpResultRevoke()}
+  if(verify){pumpResultVerified=false;pumpResultManifest=null;clearTimeout(pumpResultExpiry);pumpResultExpiry=null;n.values.replaceChildren();pumpResultRevoke();pumpDocumentReset()}
   const op=pumpResultFlight={controller:new AbortController(),manifest:pumpResultManifest};
   op.timer=setTimeout(()=>{
     if(pumpResultFlight!==op)return;
@@ -3829,7 +3859,8 @@ if(pumpResultPresented){
   const n=pumpResultNodes();
   if(n){
     n.verify.onclick=event=>pumpResultRequest('verify',event);
-    for(const k of Object.keys(pumpResultNames))n[k].onclick=event=>pumpResultRequest(k,event)
+    for(const k of Object.keys(pumpResultNames))n[k].onclick=event=>pumpResultRequest(k,event);
+    for(const k of pumpDocumentChoices)n[k].onclick=event=>pumpDocumentChoose(k,event)
   }
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){pumpResultAbort();pumpResultControls('HOLD · vizualizare ascunsă.')}

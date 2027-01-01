@@ -15,7 +15,7 @@ if __name__ == '__main__':
     raise SystemExit(3)
 
 
-import json, os, re, secrets, socket, string, time, webbrowser, threading, traceback
+import io, json, os, re, secrets, socket, string, time, webbrowser, threading, traceback
 from email.message import Message
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -634,6 +634,8 @@ STOP_LINE_LIMIT=4096
 STOP_HEADER_LIMIT=8192
 STOP_BODY_LIMIT=256
 STOP_SECONDS=1.0
+ORDINARY_READ_SECONDS=30.0
+ORDINARY_IDLE_SECONDS=5.0
 
 
 def _guard_headers(headers):
@@ -648,6 +650,65 @@ def _remaining(deadline):
     remaining=deadline-time.monotonic()
     if remaining<=0:raise TimeoutError('STOP deadline')
     return remaining
+
+
+class _OrdinaryRaw(io.RawIOBase):
+    """One read deadline beneath the existing buffered request parser.
+
+    Inactive during canonical STOP/pair classification and handling; their
+    existing _StopReader owns the socket timing. No execution/write deadline.
+    """
+    def __init__(self,source,request):
+        super().__init__()
+        self.source=source;self.request=request;self.deadline=None;self.failed=False
+
+    def readable(self):return True
+
+    def check(self):
+        if self.deadline is None:return None
+        if self.failed:raise TimeoutError('Ordinary input expired')
+        try:return _remaining(self.deadline)
+        except TimeoutError:
+            self.failed=True
+            raise
+
+    def readinto(self,target):
+        if self.deadline is None:return self.source.readinto(target)
+        self.request.settimeout(min(ORDINARY_IDLE_SECONDS,self.check()))
+        try:
+            count=self.source.readinto(target)
+            self.check()
+            return count
+        except TimeoutError:
+            self.failed=True
+            raise
+        finally:
+            # Keep response writes on the existing inactivity budget, even
+            # when input admission expires. Never reset the read deadline.
+            self.request.settimeout(ORDINARY_IDLE_SECONDS)
+
+    def close(self):
+        if not self.closed:
+            try:super().close()
+            finally:self.source.close()
+
+
+class _OrdinaryInput(io.BufferedReader):
+    """Preserve buffered read semantics, also checking cached-byte reads."""
+    def __init__(self,source,request):super().__init__(_OrdinaryRaw(source,request))
+
+    def begin(self,deadline):
+        if self.raw.deadline is not None:raise ValueError('Ordinary read already active')
+        self.raw.deadline=deadline
+        self.raw.check()
+
+    def end(self):self.raw.deadline=None
+
+    def read(self,*args):
+        self.raw.check();value=super().read(*args);self.raw.check();return value
+
+    def readline(self,*args):
+        self.raw.check();value=super().readline(*args);self.raw.check();return value
 
 
 class _StopReader:
@@ -885,7 +946,11 @@ class Handler(BaseHTTPRequestHandler):
     server_version = USER_AGENT
     def setup(self):
         self.request.settimeout(5)
+        # Preserve the independent rehearsal stream. For ordinary handlers,
+        # install the guard beneath buffering before any prefix bytes arrive.
+        if not _REHEARSAL:self.rbufsize=0
         super().setup()
+        if not _REHEARSAL:self.rfile=_OrdinaryInput(self.rfile,self.request)
     def handle_one_request(self):
         if _REHEARSAL:
             from project_file_import_rehearsal import handle
@@ -893,6 +958,7 @@ class Handler(BaseHTTPRequestHandler):
         # The canonical prefix gets the same bounded parser on an ordinary
         # slot. Once the prefix diverges, retain the standard HTTP dispatch.
         reader=_StopReader(self.request,self.rfile.read,time.monotonic()+STOP_SECONDS)
+        ordinary=None
         try:
             prefix=reader.prefix(ordinary=True)
             if prefix==PAIR_PREFIX:
@@ -909,7 +975,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             from project_mission_handoff import research_isolated,pump_isolated
             research_scope=(_file_import_fixture_observed(getattr(self,'server',None)) or pump_isolated(getattr(self,'server',None)) or research_isolated(getattr(self,'server',None)))
-            self.request.settimeout(5)
+            # Direct in-memory Handler fixtures have never called setup.
+            # Only exact BytesIO is safe to wrap here without losing buffered
+            # prefix data; a real unguarded socket stream fails closed.
+            if type(self.rfile) is io.BytesIO:
+                self.rfile=_OrdinaryInput(self.rfile,self.request)
+            if type(self.rfile) is not _OrdinaryInput:raise ValueError('Ordinary input guard unavailable')
+            ordinary=self.rfile
+            ordinary.begin(reader.deadline-STOP_SECONDS+ORDINARY_READ_SECONDS)
+            self.request.settimeout(ORDINARY_IDLE_SECONDS)
             self.raw_requestline=prefix if prefix.endswith(b'\n') else prefix+self.rfile.readline(65537-len(prefix))
             if len(self.raw_requestline)>65536:
                 self.requestline='';self.request_version='';self.command=''
@@ -925,6 +999,10 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
         except (OSError,ValueError):
             self.close_connection=True
+        finally:
+            if ordinary is not None:
+                if ordinary.raw.failed:self.close_connection=True
+                ordinary.end()
 
     def validated_route(self):
         # BaseHTTPRequestHandler normalizes leading // before dispatch.

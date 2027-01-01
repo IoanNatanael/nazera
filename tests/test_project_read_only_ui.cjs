@@ -33,7 +33,15 @@ class Node {
   get firstChild(){return this.children[0]}
   get options(){return this.children.filter(n=>n.tag==='option')}
   append(...nodes){for(const v of nodes){let n=typeof v==='string'?new Node('#text'):v;if(typeof v==='string')n._text=v;n.parent=this;this.children.push(n)}}
-  replaceChildren(...nodes){for(const n of this.children)n.parent=null;this.children=[];this._text='';this.append(...nodes)}
+  replaceChildren(...nodes){
+    const root=rootOf(this),focused=root.focused;
+    if(this.children.some(n=>n===focused||descendants(n).includes(focused)))root.focused=null;
+    for(const n of this.children)n.parent=null;this.children=[];this._text='';this.append(...nodes)
+  }
+  focus(){
+    for(let n=this;n;n=n.parent)if(n.hidden||n.inert||n.disabled)return;
+    const root=rootOf(this);if(root.tag==='document')root.focused=this
+  }
   setAttribute(k,v){this.attrs.set(k,String(v))}
   getAttribute(k){return this.attrs.get(k)??null}
   removeAttribute(k){this.attrs.delete(k)}
@@ -47,6 +55,7 @@ class Node {
   querySelectorAll(selector){return descendants(this).filter(n=>selector.split(',').some(s=>matches(n,s.trim())))}
   querySelector(selector){return this.querySelectorAll(selector)[0]||null}
 }
+function rootOf(n){while(n.parent)n=n.parent;return n}
 function descendants(n){return n.children.flatMap(x=>[x,...descendants(x)])}
 function matches(n,s){
   if(s==='body > aside'||s==='body > main')return n.parent?.tag==='body'&&n.tag===s.split(' ').at(-1);
@@ -81,7 +90,7 @@ function dom(){
   }
   const docEl=root.querySelector('html'),body=root.querySelector('body');
   docEl.dataset={project:'synthetic',agent:'synthetic'};
-  const doc={documentElement:docEl,body,getElementById:id=>ids.get(id)||null,
+  const doc={documentElement:docEl,body,get activeElement(){return root.focused||body},getElementById:id=>ids.get(id)||null,
     createElement:tag=>new Node(tag),createTextNode:text=>{let n=new Node('#text');n._text=text;return n},
     querySelectorAll:s=>root.querySelectorAll(s),querySelector:s=>root.querySelector(s)};
   return {doc,ids,body}
@@ -122,7 +131,7 @@ function fixture({paired=true}={}){
   const enter=async(...projects)=>{expect(BASE,reply(200,list(...projects)));await click('projects-nav')};
   const open=async(p,...chats)=>{expect(BASE+'/'+p.id,reply(200,{project:p}));expect(BASE+'/'+p.id+'/conversations',reply(200,convos(...chats)));await run("projectOpen('"+p.id+"')")};
   const openChat=async(c,...texts)=>{expect(BASE+'/'+c.project_id+'/conversations/'+c.id,reply(200,details(c,...texts)));await run("projectOpenChat('"+c.project_id+"','"+c.id+"')")};
-  return {get,run,click,row,calls,expect,visible,finish,enter,open,openChat,intervals,events,timers,body}
+  return {get,run,click,row,calls,expect,visible,finish,enter,open,openChat,intervals,events,timers,body,active:()=>doc.activeElement}
 }
 function hold(f){assert.match(f.get('project-read-status').textContent,/^HOLD/);assert.equal(f.get('project-messages').children.length,0);assert.equal(f.get('project-heading').textContent,'Proiecte');assert.equal(f.get('project-conversations').children.length,0);assert.equal(f.get('project-list').children.length,0);assert.equal(f.get('project-conversation-revision').textContent,'');}
 function projectOnly(f){assert(f.visible('project-workspace'));assert(f.visible('project-sidebar'));assert(!f.visible('legacy-navigation'));assert(!f.visible('legacy-workspace'));assert(!f.visible('crossref-consent'));assert(!f.visible('missions'));assert(f.visible('emergency-stop'));assert(f.visible('legacy-nav'));assert.equal(f.get('projects-nav').getAttribute('aria-current'),'page')}
@@ -321,4 +330,53 @@ test('20 STOP observation is bounded to ten negative reads without a new POST',a
   assert.equal(f.calls.filter(x=>x.method==='POST').length,1);
   assert.equal(f.timers.size,0);assert.match(f.get('security-state').textContent,/neconfirmate/);
   projectOnly(f);f.finish()
+});
+
+
+test('21 keyboard focus stays on the exact project and conversation row through guarded asynchronous rerenders',async()=>{
+  const f=fixture(),p=proj(A),q=proj(B),c=chat(A,C),d=chat(A,D);
+  await f.enter(p,q);
+  const pending=deferred(),first=f.row('project-list',0);
+  first.focus();assert.ok(f.active()===first,"unexpected keyboard focus");
+  f.expect(BASE+'/'+A,pending.promise);f.expect(BASE+'/'+A+'/conversations',reply(200,convos(c,d)));
+  const opening=first.click();
+  assert.notEqual(f.row('project-list',0),first);assert.ok(f.active()===f.row('project-list',0),"unexpected keyboard focus");
+  assert.equal(f.active().getAttribute('aria-current'),null,'loading is not a verified selection');
+  pending.resolve(reply(200,{project:p}));await opening;
+  assert.ok(f.active()===f.row('project-list',0),"unexpected keyboard focus");assert.equal(f.active().getAttribute('aria-current'),'true');
+  const chatPending=deferred(),chatFirst=f.row('project-conversations',1);
+  chatFirst.focus();f.expect(BASE+'/'+A+'/conversations/'+D,chatPending.promise);
+  const chatOpening=chatFirst.click();
+  assert.notEqual(f.row('project-conversations',1),chatFirst);assert.ok(f.active()===f.row('project-conversations',1),"unexpected keyboard focus");
+  assert.equal(f.active().getAttribute('aria-current'),null);
+  chatPending.resolve(reply(200,details(d,'second conversation')));await chatOpening;
+  assert.ok(f.active()===f.row('project-conversations',1),"unexpected keyboard focus");assert.equal(f.active().getAttribute('aria-current'),'true');
+  assert.equal(f.row('project-conversations',0).getAttribute('aria-current'),null);f.finish()
+});
+test('22 navigation never steals moved focus or restores detached focus after HOLD or session clear',async()=>{
+  const f=fixture(),p=proj(A),c=chat(A,C),pending=deferred();await f.enter(p);
+  const first=f.row('project-list');first.focus();f.expect(BASE+'/'+A,pending.promise);f.expect(BASE+'/'+A+'/conversations',reply(200,convos(c)));
+  const opening=first.click();f.get('emergency-stop').focus();pending.resolve(reply(200,{project:p}));await opening;
+  assert.ok(f.active()===f.get('emergency-stop'),"unexpected keyboard focus");
+  const row=f.row('project-conversations');row.focus();f.expect(BASE+'/'+A+'/conversations/'+C,reply(404,{error:'NOT_FOUND'}));await row.click();
+  hold(f);assert.ok(f.active()===f.body,"unexpected keyboard focus");
+  await f.enter(p);const again=f.row('project-list');again.focus();const late=deferred();f.expect(BASE+'/'+A,late.promise);const out=again.click();
+  f.run('projectSessionClear()');assert.ok(f.active()===f.body,"unexpected keyboard focus");
+  late.resolve(reply(200,{project:p}));await out;assert.ok(f.active()===f.body,"unexpected keyboard focus");assert(!f.visible('project-workspace'));f.finish()
+});
+
+test('23 exact identity survives focus movement within the rail; explicit STOP is not refocused into navigation',async()=>{
+  const f=fixture(),p=proj(A,'Same title'),q=proj(B,'Same title'),pending=deferred();await f.enter(p,q);
+  const first=f.row('project-list',0);first.focus();f.expect(BASE+'/'+A,pending.promise);f.expect(BASE+'/'+A+'/conversations',reply(200,convos()));
+  const opening=first.click();f.row('project-list',1).focus();pending.resolve(reply(200,{project:p}));await opening;
+  assert.ok(f.active()===f.row('project-list',1),'focus follows exact row, not duplicate title or selected project');
+  assert.equal(f.row('project-list',0).getAttribute('aria-current'),'true');assert.equal(f.active().getAttribute('aria-current'),null);
+  const late=deferred(),second=f.row('project-list',1);f.expect(BASE+'/'+B,late.promise);const switchRun=second.click();
+  f.get('emergency-stop').focus();
+  f.expect('/api/security/emergency-stop',reply(202,{state:'STOP_REQUESTED'}),'POST');
+  f.expect('/api/security/status',reply(200,{state:'STOP_REQUESTED',persistence:'PERSISTENCE_RECORDED'}));
+  await f.click('emergency-stop');assert(f.get('emergency-stop').disabled);
+  f.expect(BASE+'/'+B+'/conversations',reply(200,convos()));late.resolve(reply(200,{project:q}));await switchRun;
+  assert.ok(f.active()===f.get('emergency-stop'),'read-only response must not steal STOP focus');
+  assert.equal(f.calls.filter(x=>x.method==='POST').length,1);f.finish()
 });

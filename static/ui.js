@@ -2673,24 +2673,39 @@ function projectFailure(run,e){
   };
   projectStatus((Object.prototype.hasOwnProperty.call(messages,e?.message)?messages[e.message]:'HOLD · date indisponibile sau răspuns nevalid.')+' Reîncarcă manual.')
 }
+// The guarded rail is regenerated for loading and verified responses. Preserve
+// keyboard position only for a currently focused direct row, by exact identity
+// (not label or index). Never retain focus across a clear, HOLD or scope exit.
+const projectRailRows=new WeakMap();
+function projectRailFocus(root){
+  const active=document.activeElement,sidebar=$('project-sidebar');
+  return projectMode&&token&&sidebar&&!sidebar.hidden&&!sidebar.inert&&!root.hidden&&!root.inert&&
+    Array.prototype.includes.call(root.children,active)?projectRailRows.get(active):undefined
+}
 function projectRail(){
-  const root=$('project-list');root.replaceChildren();
+  const root=$('project-list'),focused=projectRailFocus(root);let replacement;
+  root.replaceChildren();
   for(const row of projectInventory.values()){
     const b=el('button',undefined,'navitem');b.type='button';
     if(projectSelected===row.id)b.setAttribute('aria-current','true');
     b.append(el('span',row.name),el('small',row.root_status));
     b.onclick=()=>{if(projectMode&&projectInventory.get(row.id)===row)return projectOpen(row.id)};
+    projectRailRows.set(b,row.id);if(focused===row.id)replacement=b;
     root.append(b)
   }
+  if(replacement&&document.activeElement===document.body)replacement.focus()
 }
 function projectChatRail(){
-  const root=$('project-conversations');root.replaceChildren();
+  const root=$('project-conversations'),focused=projectRailFocus(root);let replacement;
+  root.replaceChildren();
   for(const row of projectChats.values()){
     const b=el('button',row.name,'navitem');b.type='button';
     if(projectConversation===row.id)b.setAttribute('aria-current','true');
     b.onclick=()=>{if(projectMode&&projectChats.get(row.id)===row)return projectOpenChat(row.project_id,row.id)};
+    projectRailRows.set(b,row.id);if(focused===row.id)replacement=b;
     root.append(b)
   }
+  if(replacement&&document.activeElement===document.body)replacement.focus()
 }
 async function projectReload(){
   if(offlineDemoActive()||!projectMode||!token||!projectDraftNavigation())return;

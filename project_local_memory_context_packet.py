@@ -5,6 +5,11 @@ factual paths: existing lexical/pending V2 preview and NZ655 semantic query.
 Their fixture stores are separately owned and cooperative/exclusive; no
 cross-store atomicity, real model inference, runtime eligibility, or authority.
 Original bundle, factual reader, schema and production routes are unchanged.
+The default combined V1 stays lexical-first; the explicit HYBRID V2 approval
+reserves one already relevant semantic-only seat and prioritizes relevant pins
+in the rest. Its policy is part of the exact approved prompt bytes, not a
+model-selected option. Existing proof/request/turn consumers require V1; a
+separately approved versioned downstream contract would be needed.
 """
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -22,6 +27,8 @@ import project_skill_bundle as sb
 import skill_registry as reg
 
 VERSION = 'project_local_memory_context_packet_v1'
+VERSION_HYBRID = 'project_local_memory_context_packet_v2_hybrid'
+HYBRID_POLICY = 'strongest_nonlexical_reserve_one_relevant_pin_priority_v1'
 MAX_BYTES = base.MAX_BYTES
 MAX_FACTUAL_RESERVE = 3072
 
@@ -40,6 +47,11 @@ class MemoryContextApproval:
     connection: sqlite3.Connection = field(repr=False)
     factual_reserve: int
     expected_prompt_sha256: str
+
+
+@dataclass(frozen=True, slots=True)
+class HybridMemoryContextApproval(MemoryContextApproval):
+    """Explicit alternative selection policy; never an implicit V1 upgrade."""
 
 
 class MemoryContextAuthority(ABC):
@@ -99,8 +111,9 @@ def _json(value):
                       separators=(',', ':'), allow_nan=False)
 
 
-def _shape(a, selection, query, mode):
-    _need(type(a) is MemoryContextApproval and type(a.version) is str and a.version == VERSION
+def _shape(a, selection, query, mode, *, hybrid=False):
+    expected_type,version = (HybridMemoryContextApproval,VERSION_HYBRID) if hybrid else (MemoryContextApproval,VERSION)
+    _need(type(a) is expected_type and type(a.version) is str and a.version == version
           and sb._id(a.approval_id) and sb._id(a.turn_id)
           and reg.hexid(a.expected_prompt_sha256, 64)
           and type(a.connection) is sqlite3.Connection
@@ -136,8 +149,8 @@ def _shape(a, selection, query, mode):
     return args
 
 
-def _current(issuer,a,selection,query,mode):
-    args = _shape(a,selection,query,mode)
+def _current(issuer,a,selection,query,mode,*,hybrid=False):
+    args = _shape(a,selection,query,mode,hybrid=hybrid)
     b = a.base_approval
     owner = b.goal_binding.owner
     _need(isinstance(issuer,MemoryContextAuthority)
@@ -145,7 +158,7 @@ def _current(issuer,a,selection,query,mode):
                                   owner,b.bundle_authority)}) == 6
           and issuer.approved_context() is a)
     o = issuer.observe_context()
-    _need(type(o) is MemoryContextApproval and o is not a and o == a
+    _need(type(o) is type(a) and o is not a and o == a
           and all(getattr(o,k) is getattr(a,k) for k in (
               'base_issuer','base_approval','lexical_issuer','lexical_approval',
               'semantic_issuer','semantic_approval','connection'))
@@ -201,7 +214,7 @@ def _project(record,match):
             'timestamp':record.timestamp,'expiry':record.expiry,'match':match}
 
 
-def _merge(raw,hits,scope):
+def _merge_candidates(raw,hits,scope):
     data = json.loads(raw)
     _need(set(data) == {'accepted','pending'}
           and data['accepted']['kind'] == lexical.ACCEPTED_LABEL
@@ -223,22 +236,74 @@ def _merge(raw,hits,scope):
             ordered[r.source_message_id] = (r,'lexical_and_semantic')
         else:
             ordered[r.source_message_id] = (r,'semantic')
-    rows = tuple(ordered.values())[:lexical.MAX_ACCEPTED]
+    return tuple(ordered.values()),pending
+
+
+def _merge(raw,hits,scope):
+    ordered,pending = _merge_candidates(raw,hits,scope)
+    rows = ordered[:lexical.MAX_ACCEPTED]
     return {'accepted':{'kind':lexical.ACCEPTED_LABEL,'records':[_project(r,m) for r,m in rows]},
             'pending':{'kind':lexical.PENDING_LABEL,'records':[_project(r,'lexical') for r in pending]}}
 
 
+def _merge_hybrid(raw,hits,scope,query):
+    """Rank only the already independently approved bounded result union.
+
+    One seat is reserved for the strongest semantic-only hit, preferring a
+    genuine no-shared-word analogy. This prevents a saturated lexical lane
+    from starving analogies; the remaining seats prioritize explicit pins.
+    No cross-score comparison, extra search, threshold change or fallback.
+    """
+    candidates,pending = _merge_candidates(raw,hits,scope)
+    q = lexical._tokens(query)
+    _need(bool(q))
+    lex_rank = {r.source_message_id:i for i,(r,match) in enumerate(candidates)
+                if match != 'semantic'}
+    sem_rank = {hit.record.source_message_id:i for i,hit in enumerate(hits)}
+    _need(len(sem_rank)==len(hits))
+    sem_only = [item for item in candidates if item[1]=='semantic']
+    analogies = [item for item in sem_only if not q & lexical._tokens(item[0].value)]
+    reserved = min(analogies or sem_only,key=lambda item:sem_rank[item[0].source_message_id],default=None)
+    def priority(item):
+        r,match = item
+        ident = r.source_message_id
+        # A pin is already user-reported and relevant; no star-only retrieval.
+        starred = r.kind=='pin' and r.importance==10
+        lane = {'lexical_and_semantic':0,'lexical':1,'semantic':2}[match]
+        rank = lex_rank[ident] if ident in lex_rank else sem_rank[ident]
+        return (-int(starred),lane,-r.importance,rank,-r.timestamp,ident)
+    remaining = sorted((item for item in candidates if item != reserved),key=priority)
+    rows = remaining[:lexical.MAX_ACCEPTED-int(reserved is not None)]
+    if reserved is not None:
+        rows.append(reserved)
+    rows.sort(key=priority)
+    return {'selection_policy':HYBRID_POLICY,
+            'accepted':{'kind':lexical.ACCEPTED_LABEL,'records':[_project(r,m) for r,m in rows]},
+            'pending':{'kind':lexical.PENDING_LABEL,'records':[_project(r,'lexical') for r in pending]}}
+
+
 def compose(issuer,approval,selection,query,query_vector,k,raw_catalog,cards,budget,*,mode='P'):
+    """Frozen V1 lexical-first packet. No new selection policy or authority."""
+    return _compose(issuer,approval,selection,query,query_vector,k,raw_catalog,cards,budget,mode=mode,hybrid=False)
+
+
+def compose_hybrid(issuer,approval,selection,query,query_vector,k,raw_catalog,cards,budget,*,mode='P'):
+    """Opt-in V2 selected LOCAL advisory; existing operational consumers deny it."""
+    return _compose(issuer,approval,selection,query,query_vector,k,raw_catalog,cards,budget,mode=mode,hybrid=True)
+
+
+def _compose(issuer,approval,selection,query,query_vector,k,raw_catalog,cards,budget,*,mode,hybrid):
     """All-or-none composed local advisory; no inference, fallback or runtime."""
     try:
         a = approval
-        args = _shape(a,selection,query,mode)
+        version = VERSION_HYBRID if hybrid else VERSION
+        args = _shape(a,selection,query,mode,hybrid=hybrid)
         b = a.base_approval
         base._input_pins(b,selection,query,query_vector,k,raw_catalog,cards,budget,mode,v2=True)
-        store,profile,boundary = _current(issuer,a,selection,query,mode)
+        store,profile,boundary = _current(issuer,a,selection,query,mode,hybrid=hybrid)
         _need(set(pm._project_check(store,b.permit)) == set(a.lexical_approval.registered_projects))
         _need(issuer.claim_turn(a) is True)
-        _same_current(_current(issuer,a,selection,query,mode),store,profile,boundary)
+        _same_current(_current(issuer,a,selection,query,mode,hybrid=hybrid),store,profile,boundary)
         original = base.preview_v2(a.base_issuer,b,selection,query,query_vector,k,
                                    raw_catalog,cards,budget,mode=mode)
         _need(type(original) is base.PreviewV2 and original.version == base.VERSION_V2
@@ -249,7 +314,7 @@ def compose(issuer,approval,selection,query,query_vector,k,raw_catalog,cards,bud
               and original.runtime_eligibility == 'NOT_VERIFIED' and original.admission == 'NOT_AUTHORIZED'
               and original.projection == b.projection and original.bounds == b.bounds and original.prompt_sha256 == b.expected_prompt_sha256
               and _sha(original.prompt.encode('ascii')) == b.expected_prompt_sha256)
-        _same_current(_current(issuer,a,selection,query,mode),store,profile,boundary)
+        _same_current(_current(issuer,a,selection,query,mode,hybrid=hybrid),store,profile,boundary)
         # Both sub-authorities consume the exact same selected turn separately.
         scope = args[1]
         kw = dict(scope=scope,turn_id=a.turn_id,query=query,now=a.lexical_approval.now,
@@ -265,7 +330,8 @@ def compose(issuer,approval,selection,query,query_vector,k,raw_catalog,cards,bud
         _need(first[2] == lv.section and first[3] == sv.hits)
         payload = json.loads(original.prompt)
         _need(type(payload) is dict and set(payload) == {'frame','category','objective','memory','skills'})
-        payload['factual_memory'] = _merge(lv.section,sv.hits,scope)
+        payload['factual_memory'] = (_merge_hybrid(lv.section,sv.hits,scope,query) if hybrid
+                                     else _merge(lv.section,sv.hits,scope))
         prompt = _json(payload)
         data = prompt.encode('ascii')
         extra = len(data)-len(original.prompt.encode('ascii'))
@@ -274,15 +340,15 @@ def compose(issuer,approval,selection,query,query_vector,k,raw_catalog,cards,bud
               and digest == a.expected_prompt_sha256
               and all(value not in prompt for value in (str(profile),selection.project_id,
                   selection.conversation_id,a.approval_id,a.turn_id)))
-        result = MemoryContextPacket(VERSION,prompt,digest,original.prompt_sha256,
+        result = MemoryContextPacket(version,prompt,digest,original.prompt_sha256,
                                      a.factual_reserve,extra,b.bounds)
         # Exact preexisting synthetic export boundary, never a live registry.
-        pm._guard_record({'version':VERSION,'prompt':prompt},boundary)
-        _same_current(_current(issuer,a,selection,query,mode),store,profile,boundary)
+        pm._guard_record({'version':version,'prompt':prompt},boundary)
+        _same_current(_current(issuer,a,selection,query,mode,hybrid=hybrid),store,profile,boundary)
         base._input_pins(b,selection,query,query_vector,k,raw_catalog,cards,budget,mode,v2=True)
         _need(set(pm._project_check(store,b.permit)) == set(a.lexical_approval.registered_projects))
         _need(goal._read(store,selection) == payload['objective'])
-        _same_current(_current(issuer,a,selection,query,mode),store,profile,boundary)
+        _same_current(_current(issuer,a,selection,query,mode,hybrid=hybrid),store,profile,boundary)
         # All cooperating approval callbacks are now finished. Revalidate
         # mutable inputs, selected draft/root and both pinned stores.
         base._input_pins(b,selection,query,query_vector,k,raw_catalog,cards,budget,mode,v2=True)

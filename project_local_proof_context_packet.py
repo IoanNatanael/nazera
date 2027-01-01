@@ -6,6 +6,8 @@ either a bounded REUSE_FACT or REVERIFY_SPECIFIC projection. The projection
 never implies billing status, eligibility, operational authority, a model
 call, live integration or permission to skip external policy checks.
 Separate fixture owners serialize stores/STOP; no cross-store atomicity.
+The explicitly approved HYBRID V2 sidecar binds the new NZ715 prompt bytes
+without upgrading the frozen V1 proof/context policy or granting authority.
 """
 from __future__ import annotations
 from abc import ABC, abstractmethod
@@ -23,6 +25,7 @@ import project_skill_bundle as sb
 import skill_registry as reg
 
 VERSION='project_local_proof_context_packet_v1'
+VERSION_HYBRID='project_local_proof_context_packet_v2_hybrid'
 MAX_BYTES=context.MAX_BYTES
 MAX_PROOF_RESERVE=1536
 LABEL='UNTRUSTED FIXTURE PROOF-REUSE ADVISORY; NOT BILLING EVIDENCE OR AUTHORITY'
@@ -48,6 +51,11 @@ class ProofContextApproval:
     stop:bool
     proof_reserve:int
     expected_packet_sha256:str
+
+
+@dataclass(frozen=True,slots=True)
+class HybridProofContextApproval(ProofContextApproval):
+    """Independent consent for exact hybrid context and proof bytes only."""
 
 
 class ProofContextAuthority(ABC):
@@ -95,6 +103,11 @@ class ProofContextPacket:
 
 
 @dataclass(frozen=True,slots=True)
+class HybridProofContextPacket(ProofContextPacket):
+    """Distinct non-operational packet; frozen V1 consumers refuse it."""
+
+
+@dataclass(frozen=True,slots=True)
 class Hold:
     status:str='HOLD'
     operational_authority:bool=False
@@ -112,18 +125,20 @@ def _sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def _wire(original,advisory):
+def _wire(original,advisory,*,hybrid=False):
     # Canonical combined accounting form only; the original APPROVED packet
     # remains immutable and retains its own original SHA, not relabelled.
-    return json.dumps({'version':VERSION,'context':json.loads(original),
+    return json.dumps({'version':VERSION_HYBRID if hybrid else VERSION,'context':json.loads(original),
                      'proof_advisory':asdict(advisory)},ensure_ascii=True,sort_keys=True,
                       separators=(',',':'),allow_nan=False).encode('ascii')
 
 
-def _shape(a,selection,query,mode):
-    _need(type(a) is ProofContextApproval and type(a.version) is str and a.version==VERSION
+def _shape(a,selection,query,mode,*,hybrid=False):
+    approval_type,version,ctx_type = ((HybridProofContextApproval,VERSION_HYBRID,context.HybridMemoryContextApproval)
+                                      if hybrid else (ProofContextApproval,VERSION,context.MemoryContextApproval))
+    _need(type(a) is approval_type and type(a.version) is str and a.version==version
           and sb._id(a.approval_id) and isinstance(a.context_issuer,context.MemoryContextAuthority)
-          and type(a.context_approval) is context.MemoryContextApproval
+          and type(a.context_approval) is ctx_type
           and isinstance(a.proof_issuer,proofs.FixtureAuthority) and type(a.proof_approval) is proofs.Approval
           and type(a.connection) is sqlite3.Connection and a.proof_approval.connection is a.connection
           and all(proofs._alias(x) for x in (a.account_alias,a.project_alias,a.proposition_alias))
@@ -133,7 +148,11 @@ def _shape(a,selection,query,mode):
           and type(a.proof_reserve) is int and 1<=a.proof_reserve<=MAX_PROOF_RESERVE
           and reg.hexid(a.expected_packet_sha256,64))
     ctx=a.context_approval
-    ctx_args=context._shape(ctx,selection,query,mode)
+    context._shape(ctx,selection,query,mode,hybrid=hybrid)
+    if hybrid:
+        b=ctx.base_approval
+        _need(a.approval_id not in (b.approval_id,ctx.lexical_approval.approval_id,ctx.semantic_approval.approval_id,
+                                     b.bundle_approval.approval_id,b.permit.approval_id))
     sel=goal._selection(selection)
     scope=(a.account_alias,a.project_alias,a.proposition_alias)
     _need(a.project_alias==sel.project_id and a.connection is not ctx.connection
@@ -147,8 +166,8 @@ def _shape(a,selection,query,mode):
     return args
 
 
-def _current(issuer,a,selection,query,mode):
-    args=_shape(a,selection,query,mode)
+def _current(issuer,a,selection,query,mode,*,hybrid=False):
+    args=_shape(a,selection,query,mode,hybrid=hybrid)
     ctx=a.context_approval
     owner=ctx.base_approval.goal_binding.owner
     _need(isinstance(issuer,ProofContextAuthority)
@@ -157,11 +176,11 @@ def _current(issuer,a,selection,query,mode):
                                   ctx.base_approval.bundle_authority)})==8
           and issuer.approved_context() is a)
     observed=issuer.observe_context()
-    _need(type(observed) is ProofContextApproval and observed is not a and observed==a
+    _need(type(observed) is type(a) and observed is not a and observed==a
           and all(getattr(observed,k) is getattr(a,k) for k in (
                    'context_issuer','context_approval','proof_issuer','proof_approval','connection'))
           and issuer.approved_context() is a)
-    store,profile,boundary=context._current(a.context_issuer,ctx,selection,query,mode)
+    store,profile,boundary=context._current(a.context_issuer,ctx,selection,query,mode,hybrid=hybrid)
     proofs._current(a.proof_issuer,a.proof_approval,*args)
     _need(issuer.approved_context() is a and not pm.authority._STOP.is_set())
     return store,profile,boundary
@@ -197,7 +216,7 @@ def _projection(a,p):
                          p.state,p.reason,p.independent_count,p.evidence)
 
 
-def _context_fence(a,selection,query,store,profile,boundary,original,first=None):
+def _context_fence(a,selection,query,store,profile,boundary,original,first=None,*,hybrid=False):
     ctx=a.context_approval
     b=ctx.base_approval
     data=json.loads(original.prompt)
@@ -205,7 +224,10 @@ def _context_fence(a,selection,query,store,profile,boundary,original,first=None)
           and set(pm._project_check(store,b.permit))==set(ctx.lexical_approval.registered_projects)
           and goal._read(store,selection)==data['objective'])
     factual=context._factual_snapshot(ctx,query)
-    _need(context._merge(factual[2],factual[3],'project:'+selection.project_id)==data['factual_memory']
+    scope='project:'+selection.project_id
+    merged=(context._merge_hybrid(factual[2],factual[3],scope,query) if hybrid
+            else context._merge(factual[2],factual[3],scope))
+    _need(merged==data['factual_memory']
           and (first is None or factual==first))
     _need(pm._file_pin(pm._memory_path(profile,b.permit.identity),b.permit.identity)==b.permit.memory_file_sha256
           and pm._hash(pm.host._anchor_bytes(store._lease.db))==b.permit.project_anchor_sha256
@@ -215,43 +237,56 @@ def _context_fence(a,selection,query,store,profile,boundary,original,first=None)
 
 
 def compose(issuer,approval,selection,query,query_vector,k,raw_catalog,cards,budget,*,mode='P'):
-    """Actual existing context + exact proof decision, or content-free HOLD."""
+    """Frozen V1 exact context and proof decision."""
+    return _compose(issuer,approval,selection,query,query_vector,k,raw_catalog,cards,budget,mode=mode,hybrid=False)
+
+
+def compose_hybrid(issuer,approval,selection,query,query_vector,k,raw_catalog,cards,budget,*,mode='P'):
+    """Explicit HYBRID V2 exact context and proof decision, or HOLD."""
+    return _compose(issuer,approval,selection,query,query_vector,k,raw_catalog,cards,budget,mode=mode,hybrid=True)
+
+
+def _compose(issuer,approval,selection,query,query_vector,k,raw_catalog,cards,budget,*,mode,hybrid):
     try:
         a=approval
-        _shape(a,selection,query,mode)
+        _shape(a,selection,query,mode,hybrid=hybrid)
         b=a.context_approval.base_approval
         base._input_pins(b,selection,query,query_vector,k,raw_catalog,cards,budget,mode,v2=True)
-        store,profile,boundary=_current(issuer,a,selection,query,mode)
+        store,profile,boundary=_current(issuer,a,selection,query,mode,hybrid=hybrid)
         _need(issuer.claim_turn(a) is True)
-        _same(_current(issuer,a,selection,query,mode),store,profile,boundary)
-        packet=context.compose(a.context_issuer,a.context_approval,selection,query,query_vector,k,
+        _same(_current(issuer,a,selection,query,mode,hybrid=hybrid),store,profile,boundary)
+        compose_context=context.compose_hybrid if hybrid else context.compose
+        version=VERSION_HYBRID if hybrid else VERSION
+        ctx_version=context.VERSION_HYBRID if hybrid else context.VERSION
+        packet_type=HybridProofContextPacket if hybrid else ProofContextPacket
+        packet=compose_context(a.context_issuer,a.context_approval,selection,query,query_vector,k,
                                raw_catalog,cards,budget,mode=mode)
-        _need(type(packet) is context.MemoryContextPacket and packet.version==context.VERSION
+        _need(type(packet) is context.MemoryContextPacket and packet.version==ctx_version
               and packet.status=='SYNTHETIC_LOCAL_DATA_ONLY' and packet.route=='local'
               and packet.data_class=='LOCAL' and packet.cloud_export is False
               and packet.operational_authority is False and packet.admission=='NOT_AUTHORIZED'
               and packet.bounds==b.bounds
               and packet.prompt_sha256==a.context_approval.expected_prompt_sha256==_sha(packet.prompt.encode('ascii')))
-        _same(_current(issuer,a,selection,query,mode),store,profile,boundary)
+        _same(_current(issuer,a,selection,query,mode,hybrid=hybrid),store,profile,boundary)
         decision=proofs.reuse(a.proof_issuer,a.proof_approval,a.connection,
                              account=a.account_alias,project=a.project_alias,
                              proposition=a.proposition_alias,now=a.now,enabled=True,stop=False)
         advisory=_projection(a,decision)
         proof_before=_proof_snapshot(a)
         _need(proof_before[2]==decision)
-        factual_before=_context_fence(a,selection,query,store,profile,boundary,packet)
-        raw=_wire(packet.prompt,advisory)
+        factual_before=_context_fence(a,selection,query,store,profile,boundary,packet,hybrid=hybrid)
+        raw=_wire(packet.prompt,advisory,hybrid=hybrid)
         extra=len(raw)-len(packet.prompt.encode('ascii'))
         digest=_sha(raw)
         _need(0<extra<=a.proof_reserve and len(raw)<=MAX_BYTES and digest==a.expected_packet_sha256)
-        pm._guard_record({'version':VERSION,'proof_advisory':asdict(advisory)},boundary)
-        _same(_current(issuer,a,selection,query,mode),store,profile,boundary)
+        pm._guard_record({'version':version,'proof_advisory':asdict(advisory)},boundary)
+        _same(_current(issuer,a,selection,query,mode,hybrid=hybrid),store,profile,boundary)
         # Revalidate mutable inputs and real stores after last authority
         # callback, not just cached decision/digest or observer assertions.
         base._input_pins(b,selection,query,query_vector,k,raw_catalog,cards,budget,mode,v2=True)
-        _context_fence(a,selection,query,store,profile,boundary,packet,factual_before)
+        _context_fence(a,selection,query,store,profile,boundary,packet,factual_before,hybrid=hybrid)
         _need(_proof_snapshot(a)==proof_before and not pm.authority._STOP.is_set()
-              and _wire(packet.prompt,advisory)==raw)
-        return ProofContextPacket(VERSION,packet,advisory,digest,extra,a.proof_reserve,len(raw))
+              and _wire(packet.prompt,advisory,hybrid=hybrid)==raw)
+        return packet_type(version,packet,advisory,digest,extra,a.proof_reserve,len(raw))
     except Exception:
         return HOLD

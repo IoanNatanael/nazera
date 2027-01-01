@@ -369,3 +369,6 @@ html[data-project-file-import-fixture="1"] #project-file-tree-panel{max-height:n
 html[data-project-file-import-fixture="1"] aside{overflow:auto}
 html[data-project-file-import-fixture="1"] header{position:sticky;top:0;background:var(--bg);z-index:2;gap:8px;flex-wrap:wrap}
 html[data-project-file-import-fixture="1"] button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+/* Selected cross-source fixture only: literal whitespace with mobile wrapping. */
+.project-cross-correction-literal{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;margin:12px 0;font:inherit}

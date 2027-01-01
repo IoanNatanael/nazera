@@ -12,6 +12,7 @@ function projectMemoryManagementRefresh(){
 function installProjectMemoryManagementFixture(host){
   const id=/^[a-f0-9]{32}$/;
   const keys=['marker','session','observeProjection','confirmChange'];
+  const crossKeys=['observeProjection','confirmCorrection'];
   const conflicts=['offlineDemo','budgetPreviewFixture','budgetPreviewKind','projectMissionHandoffFixture',
     'projectCreateFixture','projectAppendFixture','projectDraftFixture','projectContextFixture','projectGoalPreflightFixture',
     'projectRegisterFixture','projectFileTreeFixture','projectFileTextPreviewFixture',
@@ -23,11 +24,15 @@ function installProjectMemoryManagementFixture(host){
     typeof projectMemoryManagementInitial.session==='string'&&id.test(projectMemoryManagementInitial.session)&&
     identity.projectMemoryManagementSession===projectMemoryManagementInitial.session&&
     !conflicts.some(k=>Object.hasOwn(identity,k)||projectMemoryManagementInitial.keys.includes(k));
-  if(projectMemoryManagementAttempted||!marker()||!shape(host,keys)||host.marker!=='1'||
+  const cross=shape(host,[...keys,'crossCorrection'])?host.crossCorrection:null;
+  const crossAllowed=!!cross&&shape(cross,crossKeys)&&typeof cross.observeProjection==='function'&&
+    typeof cross.confirmCorrection==='function'&&typeof memoryCrossSourceCorrectionFixtureUI!=='undefined';
+  if(projectMemoryManagementAttempted||!marker()||!(shape(host,keys)||crossAllowed)||host.marker!=='1'||
       host.session!==projectMemoryManagementInitial.session||typeof host.observeProjection!=='function'||
       typeof host.confirmChange!=='function'||typeof memoryManagementFixtureUI==='undefined')return false;
   projectMemoryManagementAttempted=true;
-  const configure=Object.freeze({session:host.session,observe:host.observeProjection,confirm:host.confirmChange});
+  const configure=Object.freeze({session:host.session,observe:host.observeProjection,confirm:host.confirmChange,
+    cross:crossAllowed?Object.freeze({observe:cross.observeProjection,confirm:cross.confirmCorrection}):null});
   const workspace=$('project-workspace'),main=document.querySelector('body > main'),stop=$('emergency-stop');
   const appSession=token;
   if(!workspace||!main||!stop||workspace.parentNode!==main||!appSession||pairingInvalid)return false;
@@ -37,7 +42,7 @@ function installProjectMemoryManagementFixture(host){
   const scopeKeys=['project','conversation','generation','session'];
   const selectionKeys=['fixture',...scopeKeys,'enabled','stop','visible','record'];
   const recordKeys=['source','revision','value','status','provenance','canCorrect','canForget'];
-  let closed=false;
+  let closed=false,actionInFlight=false;
   function permanent(){
     return !marker()||token!==appSession||pairingInvalid||$('project-workspace')!==workspace||
       document.querySelector('body > main')!==main||workspace.parentNode!==main||
@@ -71,27 +76,50 @@ function installProjectMemoryManagementFixture(host){
     return matches(p,scope)&&p.status==='MEMORY_CHANGE_CONFIRMATION_REQUIRED'&&p.operational_authority===false;
   }
   async function confirmChange(payload){
+    if(configure.cross&&actionInFlight)return {status:'HOLD',operational_authority:false};
     const c=context(),projected=observe();
     if(!c||!projected||!equalRequest(payload,c)||!matches(c,context())||
       projected.record?.source!==payload.source||projected.record?.revision!==payload.revision||
       projected.record?.value!==payload.original)return {status:'HOLD',operational_authority:false};
     let result;
+    if(configure.cross)actionInFlight=true;
     try{result=await configure.confirm(payload);}catch{return {status:'UNCERTAIN',operational_authority:false};}
+    finally{if(configure.cross)actionInFlight=false;}
     if(!matches(c,context()))return {status:'UNCERTAIN',operational_authority:false};
     return result;
   }
   const mounted=memoryManagementFixtureUI.mount(panel,{observe,confirmChange});
+  let crossMounted=null;
+  if(configure.cross){
+    const subsection=document.createElement('section');subsection.className='project-draft-panel';panel.append(subsection);
+    const crossScope=()=>subsection.parentNode===panel&&!subsection.hidden&&!subsection.inert?context():null;
+    function crossProjection(){
+      const before=crossScope();if(!before)return null;
+      let result;try{result=configure.cross.observe(before);}catch{return null;}
+      return matches(before,crossScope())?result:null;
+    }
+    async function crossConfirm(payload){
+      if(actionInFlight)return {status:'HOLD',operational_authority:false};
+      const before=crossScope(),selected=memoryCrossSourceCorrectionFixtureUI.read(before,crossProjection);
+      if(!before||!selected||!matches(before,crossScope())||!memoryCrossSourceCorrectionFixtureUI.matchesRequest(payload,selected))return {status:'HOLD',operational_authority:false};
+      actionInFlight=true;
+      try{const result=await configure.cross.confirm(payload);return matches(before,crossScope())?result:{status:'UNCERTAIN',operational_authority:false};}
+      catch{return {status:'UNCERTAIN',operational_authority:false};}
+      finally{actionInFlight=false;}
+    }
+    crossMounted=memoryCrossSourceCorrectionFixtureUI.mount(subsection,{observeScope:crossScope,observeProjection:crossProjection,confirmCorrection:crossConfirm});
+  }
   function refresh(){
     if(closed)return;
     if(permanent()){
-      closed=true;mounted.dispose();panel.hidden=true;panel.inert=true;return;
+      closed=true;crossMounted?.dispose();mounted.dispose();panel.hidden=true;panel.inert=true;return;
     }
     const show=!!context();
     if(panel.hidden===show)panel.hidden=!show;
     if(panel.inert===show)panel.inert=!show;
-    mounted.refresh();
+    mounted.refresh();crossMounted?.refresh();
   }
-  function close(){if(!closed){closed=true;mounted.dispose();panel.hidden=true;panel.inert=true;}}
+  function close(){if(!closed){closed=true;crossMounted?.dispose();mounted.dispose();panel.hidden=true;panel.inert=true;}}
   projectMemoryManagementInstalled=Object.freeze({refresh,close});
   document.addEventListener?.('visibilitychange',refresh);
   window.addEventListener('pagehide',close);
@@ -99,7 +127,7 @@ function installProjectMemoryManagementFixture(host){
     const attr=['data-project-memory-management-fixture','data-project-memory-management-session',...conflicts.map(k=>'data-'+k.replace(/[A-Z]/g,m=>'-'+m.toLowerCase()))];
     const watcher=new MutationObserver(records=>{
       if(records.some(r=>r.target===document.documentElement&&attr.includes(r.attributeName)))close();
-      else if(permanent()||records.some(r=>[main,workspace,stop].includes(r.target)))refresh();
+      else if(permanent()||records.some(r=>[main,workspace,stop,panel].includes(r.target)))refresh();
     });
     watcher.observe(document.documentElement,{subtree:true,attributes:true,childList:true,attributeFilter:[...attr,'hidden','inert','disabled']});
   }

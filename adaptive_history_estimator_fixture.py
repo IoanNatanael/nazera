@@ -141,11 +141,18 @@ def _time(v):
 
 
 def _receipt(r):
-    _need(type(r) is JobReceipt and all(budget.ident(x) for x in (r.receipt_id,r.observer_id,r.mission_id))
+    _need(type(r) is JobReceipt)
+    _receipt_fields(r,_scope)
+
+
+def _receipt_fields(r,scope_check):
+    # Shared witness checks for versioned fixture-only history scopes; each
+    # entry point checks its exact receipt class and its own scope first.
+    _need(all(budget.ident(x) for x in (r.receipt_id,r.observer_id,r.mission_id))
           and r.receipt_id!=r.observer_id and r.mission_id!=r.observer_id
           and _time(r.completed) and _time(r.expires) and 0<r.expires-r.completed<=MAX_AGE
           and type(r.executions) is tuple and 1<=len(r.executions)<=MAX_CALLS_PER_JOB)
-    _scope(r.scope)
+    scope_check(r.scope)
     for w in r.executions:
         _need(type(w) is ExecutionWitness and budget.ident(w.execution_id)
               and budget.pin(w.fingerprint) and budget.pin(w.binding)

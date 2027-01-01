@@ -201,3 +201,76 @@ test('marker drift permanently closes and cannot remount; default index unchange
   assert.equal(panel(f).children.length,0);assert.equal(f.run('installProjectMemoryManagementFixture(host)'),false);
   f.finish();
 });
+
+// NZ722 explicit optional extension, actual Python-produced selected records and
+// exact UI payload readback against a fresh deterministic disposable SQLite fixture.
+function crossPython(mode,generation,input){
+  const {spawnSync}=require('node:child_process');
+  const p=spawnSync('python3',['-I','-S','-B','tests/test_project_factual_cross_correction_ui_fixture.py',mode,String(generation)],
+    {encoding:'utf8',input:input===undefined?undefined:JSON.stringify(input),timeout:10000,maxBuffer:16384});
+  assert.equal(p.status,0,p.stderr);assert.equal(p.stderr,'');return JSON.parse(p.stdout);
+}
+function crossInstall(f,oldReady=false){
+  f.run(fs.readFileSync('static/memory_cross_source_correction_fixture_ui.js','utf8'));
+  return f.run(`let crossCalls=0,crossReads=0,crossProjectionValue=null,crossRequest=null,crossDone=null;
+    let oldCalls=0,oldDone=null;
+    const crossHost={marker:'1',session:'${'e'.repeat(32)}',observeProjection:s=>${oldReady}?{status:'DATA_READY',operational_authority:false,selection:{fixture:'MEMORY_MANAGEMENT_FIXTURE',...s,enabled:true,stop:false,visible:true,record:{source:'${'f'.repeat(32)}',revision:1,value:'${OLD}',status:'active',provenance:'USER_REPORTED',canCorrect:true,canForget:true}}}:{status:'HOLD',operational_authority:false},
+      confirmChange:()=>{oldCalls++;return new Promise(resolve=>oldDone=resolve);},crossCorrection:{
+        observeProjection:()=>{crossReads++;return crossProjectionValue;},
+        confirmCorrection:p=>{crossCalls++;crossRequest=p;return new Promise(resolve=>crossDone=resolve);}}};
+    installProjectMemoryManagementFixture(crossHost)`);
+}
+function crossPanel(f){return panel(f).children.at(-1);}
+async function crossSelected(f){
+  await selected(f);const generation=f.run('projectGeneration'),projection=crossPython('projection',generation);
+  f.run(`crossProjectionValue=${JSON.stringify(projection)};projectCreateControls()`);assert.equal(f.run('crossReads'),0);
+  crossPanel(f).children[4].click();assert(f.run('crossReads')>0);return {generation,projection};
+}
+test('NZ722 optional host compares actual selected cross-message literals and confirms one exact actual Python correction',async()=>{
+  const f=fixture();assert.equal(crossInstall(f),true);assert.equal(f.run('crossReads'),0);
+  const {generation,projection}=await crossSelected(f),section=crossPanel(f);
+  const [,notice,old,next,,propose,confirm,cancel,status]=section.children;
+  assert.match(notice.textContent,/întreaga notă veche/);assert.match(notice.textContent,/Nu combină atribute/);
+  assert.match(old.textContent,/roșie cu jante aurii/);assert.match(next.textContent,/acum o vreau albastră/);
+  assert.equal(old.tag,'pre');assert.equal(next.tag,'pre');assert.equal(old.getAttribute('tabindex'),'0');
+  assert(!next.textContent.includes('aurii'));assert(old.textContent.includes(projection.selection.old.sha256));
+  assert.equal(confirm.disabled,true);propose.click();assert.equal(confirm.disabled,false);cancel.click();assert.equal(confirm.disabled,true);assert.equal(f.run('crossCalls'),0);
+  propose.click();const flight=confirm.click();assert.equal(f.run('crossCalls'),1);await confirm.click();assert.equal(f.run('crossCalls'),1);
+  const payload=JSON.parse(f.run('JSON.stringify(crossRequest)'));assert.equal(payload.generation,generation);assert.equal(payload.new.value,'acum o vreau albastră');
+  const outcome=crossPython('confirm',generation,payload);assert.equal(outcome.result.status,'CORRECTED_AND_RETIRED');assert.equal(outcome.verified,true);
+  f.run(`crossProjectionValue={status:'HOLD',operational_authority:false};crossDone(${JSON.stringify(outcome.result)})`);await flight;
+  assert.match(status.textContent,/retrasă logic, recitire verificată/);assert.equal(old.textContent,'');assert.equal(next.textContent,'');
+  assert.equal(confirm.disabled,true);assert.equal(f.calls.length,4);f.finish();
+});
+test('NZ722 explicit marker, selected generation, STOP and late result remain default-denied and never replay',async()=>{
+  const normal=fixture({marker:false});assert.equal(crossInstall(normal),false);await selected(normal);assert.equal(normal.run('crossReads'),0);normal.finish();
+  const f=fixture();assert.equal(crossInstall(f),true);await crossSelected(f);const section=crossPanel(f),propose=section.children[5],confirm=section.children[6],status=section.children[8];
+  propose.click();f.run('projectCreateStopReady=false;projectCreateInvalidate()');assert.equal(confirm.disabled,true);assert.equal(f.run('crossCalls'),0);
+  f.run('projectCreateStopReady=true;projectCreateControls()');section.children[4].click();propose.click();const flight=confirm.click();assert.equal(f.run('crossCalls'),1);
+  f.run('projectCreateStopReady=false;projectCreateInvalidate()');f.run("crossDone({status:'CORRECTED_AND_RETIRED',operational_authority:false})");await flight;
+  assert.match(status.textContent,/neconfirmat/);assert.equal(section.children[2].textContent,'');
+  f.run('projectCreateStopReady=true;projectCreateControls()');propose.click();await confirm.click();assert.equal(f.run('crossCalls'),1);f.finish();
+});
+
+test('NZ722 detached comparison controls cannot dispatch even if old project scope remains current',async()=>{
+  const f=fixture();assert.equal(crossInstall(f),true);await crossSelected(f);const p=panel(f),section=crossPanel(f),propose=section.children[5],confirm=section.children[6];
+  propose.click();assert.equal(confirm.disabled,false);p.replaceChildren(...p.children.filter(n=>n!==section));
+  await confirm.click();assert.equal(f.run('crossCalls'),0);assert.equal(section.children[2].textContent,'');f.finish();
+});
+
+test('NZ722 stale projection or mismatched success cannot be shown as verified; no repeated action',async()=>{
+  for(const [result,clear] of [['CORRECTED_AND_RETIRED',false],['CORRECTED_ACCEPTED',true]]){
+    const f=fixture();assert.equal(crossInstall(f),true);await crossSelected(f);const section=crossPanel(f),propose=section.children[5],confirm=section.children[6];
+    propose.click();const flight=confirm.click();if(clear)f.run("crossProjectionValue={status:'HOLD',operational_authority:false}");
+    f.run(`crossDone({status:'${result}',operational_authority:false})`);await flight;
+    assert.match(section.children[8].textContent,/neconfirmat/);assert.equal(section.children[2].textContent,'');
+    propose.click();await confirm.click();assert.equal(f.run('crossCalls'),1);f.finish();
+  }
+});
+test('NZ722 optional host serializes existing memory change and cross correction callbacks',async()=>{
+  const f=fixture();assert.equal(crossInstall(f,true),true);await crossSelected(f);const p=panel(f),section=crossPanel(f);
+  p.children[3].click();const oldFlight=p.children[6].click();assert.equal(f.run('oldCalls'),1);
+  section.children[5].click();await section.children[6].click();assert.equal(f.run('crossCalls'),0);
+  f.run("oldDone({status:'HOLD',operational_authority:false})");await oldFlight;
+  section.children[5].click();await section.children[6].click();assert.equal(f.run('crossCalls'),0);f.finish();
+});

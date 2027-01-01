@@ -64,6 +64,9 @@ class ReceiptResult:
     status: str
     receipt: AppendReceipt | None = field(default=None, repr=False)
     operational_authority: bool = False
+    # Actual public-shaped metadata ACK, retained only for an exact verified
+    # append. It is not the receipt/history and cannot authorize capture.
+    _acknowledgement: bytes | None = field(default=None, repr=False, compare=False)
 
 
 HOLD = ReceiptResult('HOLD')
@@ -190,6 +193,10 @@ def append_with_receipt(route, raw, binding, intent, observe):
         if result.status != 'SOURCE_READY' or result.operational_authority is not False:
             return UNCERTAIN
         _check(binding, intent, p, c, observe)
-        return ReceiptResult('RECEIPT_READY', receipt)
+        # Retain exact original bytes; never regenerate or reappend to obtain
+        # an ACK. Noncanonical equivalent JSON preserves legacy receipt behavior
+        # but cannot enter the new exact ACK port.
+        acknowledgement=response if response==read._encoded(ack) else None
+        return ReceiptResult('RECEIPT_READY', receipt, _acknowledgement=acknowledgement)
     except Exception:
         return UNCERTAIN if attempted else HOLD

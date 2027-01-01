@@ -92,6 +92,23 @@ def _observe_capture(consent, observe, bound, intent):
                                         state.conversation,intent,True,False,state.now)
 
 
+def _append_receipt(route, raw, append_binding, append_intent, observe_append):
+    try:
+        # No external receipt argument or fallback. Existing append coordinator
+        # validates exact request, owner, current selection, CAS and STOP;
+        # claims the original one-use append intent before attempting effects.
+        result = appended.append_with_receipt(route,raw,append_binding,append_intent,observe_append)
+        if type(result) is not appended.ReceiptResult or result.operational_authority is not False:
+            return None, UNCERTAIN
+        if result.status == 'HOLD' and result.receipt is None:
+            return None, HOLD
+        if result.status != 'RECEIPT_READY' or type(result.receipt) is not AppendReceipt:
+            return None, UNCERTAIN
+        return result, None
+    except Exception:
+        return None, UNCERTAIN
+
+
 def append_then_capture(route, raw, append_binding, append_intent, observe_append,
                         *, capture_consent=None, observe_capture=None):
     """Fixed status pair only; exact append can succeed independently of memory.
@@ -101,20 +118,15 @@ def append_then_capture(route, raw, append_binding, append_intent, observe_appen
     a verified append. Capture uncertainty reports possible pending commit,
     never a second append or a retry recommendation.
     """
-    try:
-        # No external receipt argument or fallback. Existing append coordinator
-        # validates exact request, owner, current selection, CAS and STOP;
-        # claims the original one-use append intent before attempting effects.
-        result = appended.append_with_receipt(route,raw,append_binding,append_intent,observe_append)
-        if type(result) is not appended.ReceiptResult or result.operational_authority is not False:
-            return UNCERTAIN
-        if result.status == 'HOLD' and result.receipt is None:
-            return HOLD
-        if result.status != 'RECEIPT_READY' or type(result.receipt) is not AppendReceipt:
-            return UNCERTAIN
-    except Exception:
-        return UNCERTAIN
+    result, refused = _append_receipt(route,raw,append_binding,append_intent,observe_append)
+    if refused is not None:
+        return refused
+    return _capture_verified_append(result,append_binding,append_intent,capture_consent,observe_capture)
 
+
+def _capture_verified_append(result, append_binding, append_intent, capture_consent, observe_capture):
+    # Private continuation only: both public entry points obtain the result
+    # directly from the same one-shot append coordinator; no historical input.
     # At this boundary actual append receipt already proves exact scoped
     # readback. Later capture refusal must never degrade that result.
     attempted = False
@@ -151,6 +163,96 @@ def append_then_capture(route, raw, append_binding, append_intent, observe_appen
         return PipelineResult('APPENDED_VERIFIED','UNCERTAIN_CAPTURE')
     except Exception:
         return PipelineResult('APPENDED_VERIFIED','UNCERTAIN_CAPTURE' if attempted else 'HOLD_CAPTURE')
+
+
+HOST_ACK_VERSION = 'protected_append_capture_ack_v1'
+
+
+@dataclass(frozen=True, slots=True)
+class HostAppendResult:
+    append_status: str
+    candidate_status: str
+    ack_status: str = 'HOLD_ACK'
+    http_status: int | None = None
+    acknowledgement: bytes | None = field(default=None, repr=False)
+    version: str = HOST_ACK_VERSION
+    operational_authority: bool = False
+
+
+def _current_ack(result, binding, intent, observe):
+    """Fresh selected metadata fence, not ACK reconstruction or another append."""
+    receipt=result.receipt
+    ack=result._acknowledgement
+    if type(ack) is not bytes:
+        raise ValueError('HOLD')
+    p,c=receipt.appended_conversation.project_id,receipt.appended_conversation.id
+    store=appended._check(binding,intent,p,c,observe)
+    # No transcript/draft read. The original verified bytes are held until
+    # current exact revision and scope are positively checked in the same
+    # protected store, then the existing pin/STOP gate rechecked.
+    with store._transaction():
+        summary=store._owned(p,c)
+        store._scope(p)
+        if summary!=receipt.appended_conversation:
+            raise ValueError('HOLD')
+    if appended._check(binding,intent,p,c,observe) is not store:
+        raise ValueError('HOLD')
+    # A selected-owner callback can itself advance the conversation after
+    # the first read. Final root verification can also change the selection.
+    # Check that selection before the last exact summary read in the protected
+    # transaction; a reentrant observer must fail closed rather than mutate.
+    # No selected-owner callback follows this read. The fixture owner must
+    # still serialize selection/control and both stores; no atomic HTTP fence.
+    with store._transaction():
+        # Preserve composite membership before any project root access.
+        if store._owned(p,c)!=receipt.appended_conversation:
+            raise ValueError('HOLD')
+        store._scope(p)
+        if appended._check(binding,intent,p,c,observe) is not store:
+            raise ValueError('HOLD')
+        if store._owned(p,c)!=receipt.appended_conversation:
+            raise ValueError('HOLD')
+    if appended._store(binding) is not store:
+        raise ValueError('HOLD')
+    return ack
+
+
+def append_then_capture_host_v1(route, raw, append_binding, append_intent, observe_append,
+                                *, capture_consent=None, observe_capture=None):
+    """Trusted in-process host result port, no HTTP route or default hook.
+
+    Preserve the existing exact 201 metadata ACK only from this verified
+    append; return independent append/capture statuses. Missing/noncanonical
+    ACK, stale selected revision, STOP, owner loss or uncertain capture
+    withholds ACK without rewriting an already verified append disposition.
+    Never retry, reconstruct a prior receipt, return literal/history, or
+    accept a memory proposal. No memory access without explicit opt-in.
+    A future route still needs its own final pairing/export fence and exact
+    refusal mapping; this port supplies no HTTP response on HOLD/UNCERTAIN.
+    """
+    result,refused=_append_receipt(route,raw,append_binding,append_intent,observe_append)
+    if refused is not None:
+        return HostAppendResult(refused.append_status,refused.candidate_status)
+    if type(result._acknowledgement) is not bytes:
+        return HostAppendResult('APPENDED_VERIFIED','NOT_ATTEMPTED')
+    observed_stop=False
+    def observe_host_capture():
+        nonlocal observed_stop
+        state=observe_capture()
+        # A negative STOP observation must not be hidden by the fixed
+        # HOLD_CAPTURE result or a later inconsistent cleared observation.
+        if type(state) is CaptureSelection and state.stop is not False:
+            observed_stop=True
+        return state
+    observer=observe_host_capture if callable(observe_capture) else observe_capture
+    outcome=_capture_verified_append(result,append_binding,append_intent,capture_consent,observer)
+    if observed_stop or outcome.candidate_status=='UNCERTAIN_CAPTURE':
+        return HostAppendResult(outcome.append_status,outcome.candidate_status)
+    try:
+        ack=_current_ack(result,append_binding,append_intent,observe_append)
+        return HostAppendResult(outcome.append_status,outcome.candidate_status,'ACK_READY',201,ack)
+    except Exception:
+        return HostAppendResult(outcome.append_status,outcome.candidate_status)
 
 
 # Explicit, separate proposal lane. Existing heuristic append_then_capture

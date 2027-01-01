@@ -331,6 +331,9 @@ def provider_sink(route,prompt,settings=None):
                 or active.effect_used or (route=="local" and active.local_model
                                           and (settings or {}).get("model")!=active.local_model)):
             raise SecurityDenied("provider_effect_denied")
+        if route=='local':
+            from secure_http import _deny_local_cloud_model
+            _deny_local_cloud_model((settings or {}).get('model'))
         import export_guard
         if not export_guard.permitted(prompt.encode("utf-8")):
             raise SecurityDenied("known_secret_or_registry_unavailable")

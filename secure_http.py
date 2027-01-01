@@ -49,6 +49,15 @@ def _body(raw):
         raise SecurityDenied('transport_body_denied') from None
 
 
+def _deny_local_cloud_model(model):
+    """Refuse explicit Ollama cloud tags on the LOCAL route (not local proof)."""
+    if type(model) is str:
+        _,separator,tag=model.rsplit('/',1)[-1].rpartition(':')
+        tag=tag.casefold()
+        if separator and (tag=='cloud' or tag.endswith('-cloud')):
+            raise SecurityDenied('local_cloud_model_denied')
+
+
 def _wire_effect(active,request,url,method,path):
     import execution_authority as authority
     effect=authority.effect_payload()
@@ -75,6 +84,10 @@ def _wire_effect(active,request,url,method,path):
             if not ok or request.data is not None:raise SecurityDenied('metadata_path_denied')
         return
     settings=effect.get('settings',{})
+    local_body=None
+    if active.route=='local':
+        local_body=_body(request.data)
+        _deny_local_cloud_model(local_body.get('model'))
     if settings.get('specialist'):
         if (settings.get('wire_url')!=request.full_url or settings.get('wire_sha256')!=hashlib.sha256(request.data or b'').hexdigest()
                 or settings.get('wire_mime')!=request.get_header('Content-type')):
@@ -106,7 +119,7 @@ def _wire_effect(active,request,url,method,path):
             except (KeyError,IndexError,TypeError,ValueError,AttributeError):
                 raise SecurityDenied('transport_body_denied') from None
         return
-    body=_body(request.data)
+    body=local_body if local_body is not None else _body(request.data)
     if active.action=='memory':
         if body!={'model':'embeddinggemma','input':effect.get('texts'),'truncate':False}:
             raise SecurityDenied('transport_effect_denied')

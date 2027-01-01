@@ -278,6 +278,36 @@ def _renderer():
     return canvas,A4,pdfmetrics,_FONTS
 
 
+
+def _chart_geometry(chart):
+    """Exact common bounds of an already validated LineChart."""
+    pts=tuple(tuple((Fraction(p.x),Fraction(p.y)) for p in series.points)
+              for series in chart.series)
+    return (pts,min(x for series in pts for x,_ in series),
+            max(x for series in pts for x,_ in series),
+            min(v for series in pts for _,v in series),
+            max(v for series in pts for _,v in series))
+
+
+def _chart_normalize(x,v,xmin,xmax,ymin,ymax):
+    return ((x-xmin)/(xmax-xmin),
+            Fraction(1,2) if ymin==ymax else (v-ymin)/(ymax-ymin))
+
+
+def _chart_tick(value):
+    # Prefer exact terminating decimals for ordinary axes.
+    den=value.denominator;finite=den
+    for factor in (2,5):
+        while finite%factor==0:finite//=factor
+    if finite==1:
+        whole,rem=divmod(abs(value.numerator),den);digits=[]
+        while rem and len(digits)<12:
+            digit,rem=divmod(rem*10,den);digits.append(str(digit))
+        exact=("-" if value<0 else "")+str(whole)+("."+"".join(digits) if digits else "")
+        if not rem and len(exact)<=13:return exact
+    exact=str(value)
+    return exact if len(exact)<=13 else f"~{float(value):.7g}"
+
 def build_pdf(data: Report, *, charts: tuple[LineChart,...]=(), template_id: str | None=None) -> PdfResult | Refused:
     """Only plain typed data, deterministic PDF bytes or fixed refusal."""
     global _RENDERER_MODULES
@@ -400,25 +430,8 @@ def build_pdf(data: Report, *, charts: tuple[LineChart,...]=(), template_id: str
                 nonlocal y
                 # Both axes use exact rational bounds. Only normalized
                 # bounded PDF point coordinates are converted to floats.
-                pts=tuple(tuple((Fraction(p.x),Fraction(p.y)) for p in series.points)
-                          for series in chart.series)
-                xmin=min(x for series in pts for x,_ in series)
-                xmax=max(x for series in pts for x,_ in series)
-                ymin=min(v for series in pts for _,v in series)
-                ymax=max(v for series in pts for _,v in series)
-                def tick(value):
-                    # Prefer exact terminating decimals for ordinary axes.
-                    den=value.denominator;finite=den
-                    for factor in (2,5):
-                        while finite%factor==0:finite//=factor
-                    if finite==1:
-                        whole,rem=divmod(abs(value.numerator),den);digits=[]
-                        while rem and len(digits)<12:
-                            digit,rem=divmod(rem*10,den);digits.append(str(digit))
-                        exact=("-" if value<0 else "")+str(whole)+("."+"".join(digits) if digits else "")
-                        if not rem and len(exact)<=13:return exact
-                    exact=str(value)
-                    return exact if len(exact)<=13 else f"~{float(value):.7g}"
+                pts,xmin,xmax,ymin,ymax=_chart_geometry(chart)
+                tick=_chart_tick
                 subtitle=(f"X: {chart.x_label} ({chart.x_unit}); Y: {chart.y_label} ({chart.y_unit})")
                 domain=(f"Limite exacte X: {xmin} .. {xmax}; Y: {ymin} .. {ymax}. "
                         "Axe ~ aproximative; legături liniare între probe.")
@@ -450,8 +463,9 @@ def build_pdf(data: Report, *, charts: tuple[LineChart,...]=(), template_id: str
                     pdf.setDash(4,3) if i else pdf.setDash()
                     path=pdf.beginPath()
                     for j,(x,v) in enumerate(series):
-                        px=x0+width*float((x-xmin)/(xmax-xmin))
-                        py=floor+height/2 if ymin==ymax else floor+height*float((v-ymin)/(ymax-ymin))
+                        nx,ny=_chart_normalize(x,v,xmin,xmax,ymin,ymax)
+                        px=x0+width*float(nx)
+                        py=floor+height/2 if ymin==ymax else floor+height*float(ny)
                         if j:path.lineTo(px,py)
                         else:path.moveTo(px,py)
                     pdf.drawPath(path)

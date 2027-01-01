@@ -71,3 +71,29 @@ extrage textul cu diacritice și redă paginile pentru control vizual. Nicio
 probă reală de client nu a fost utilizată. Următorul pas separat este
 integrarea autorizată la o sursă tipizată verificată + control independent
 al livrării/exportului; acest candidat nu schimbă niciun grant.
+
+## NZ806 — grafice vectoriale opționale (D1)
+
+`build_pdf(report, charts=(LineChart(...),))` adaugă între tabel și limitări
+cel mult trei grafice liniare, cu maximum două serii fiecare și **512 puncte
+în total pe grafic**. Tipuri exacte: `LineChart(title, x_label, x_unit,
+y_label, y_unit, series)`, `ChartSeries(label, points)`,
+`ChartPoint(x, y)`. Numere întregi sau `fractions.Fraction` (nu float,
+bool, NaN/Inf), magnitudine ≤10^12, numărător/numitor ≤128 biți, timp/axa X
+strict crescătoare în fiecare serie, minimum două puncte. Unitățile sunt
+text explicit al apelantului; nu se fac conversii sau comparații fizice.
+Validarea textului și a limitelor este înainte de renderer.
+
+Axe comune pentru seriile aceluiași grafic, scalare exactă rațională înainte
+de conversia coordonatelor normalizate în puncte PDF; domeniul plat Y este
+centrat și etichetat o dată. Etichetele axelor marcate ~ sunt aproximative,
+sub grafic sunt limitele raționale exacte. Legături liniare între probe,
+nu interpolare fizică demonstrată. Legendele folosesc culori și linie
+continuă/punctată. Graficul nu conține SVG, imagini, fișiere externe,
+activitate sau comenzi. Nu acceptă markup executabil sau căi de resurse.
+
+Opțiunea absentă sau `charts=()` păstrează octeții PDF anteriori. Aceleași
+limite de pagini/octet, același host strict NZ803 și aceleași refuzuri.
+Validarea sintetică verifică geometria efectivă din stream-ul PDF,
+distanța neregulată X, axe comune, zero/flat, fracții și domenii înguste,
+limite și obiecte PDF inactive. Niciun jurnal sau grafic real de client.

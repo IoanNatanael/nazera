@@ -1,5 +1,6 @@
 """Bounded offline plain-text A4 report; optional pinned local renderer only."""
 from dataclasses import dataclass
+from fractions import Fraction
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -13,6 +14,10 @@ import unicodedata
 MAX_CHARS=16000
 MAX_PAGES=20
 MAX_PDF_BYTES=1024*1024
+MAX_CHARTS=3
+MAX_CHART_POINTS=512
+MAX_CHART_MAGNITUDE=10**12
+MAX_RATIONAL_BITS=128
 REPORTLAB_VERSION="4.4.10"
 _FONT_FILES=(
     ("NAZERAD1NotoRegular","/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
@@ -56,6 +61,28 @@ class Report:
 
 
 @dataclass(frozen=True,slots=True)
+class ChartPoint:
+    x: int | Fraction
+    y: int | Fraction
+
+
+@dataclass(frozen=True,slots=True)
+class ChartSeries:
+    label: str
+    points: tuple[ChartPoint,...]
+
+
+@dataclass(frozen=True,slots=True)
+class LineChart:
+    title: str
+    x_label: str
+    x_unit: str
+    y_label: str
+    y_unit: str
+    series: tuple[ChartSeries,...]
+
+
+@dataclass(frozen=True,slots=True)
 class Refused:
     reason: str
 
@@ -71,7 +98,22 @@ class _Refusal(Exception):
     pass
 
 
-def _validate(data):
+def _number(value):
+    # Reject floats (including NaN/Inf), bool, subclasses and unbounded
+    # integers before any rational conversion or arithmetic.
+    if type(value) is int:
+        if value.bit_length()>MAX_RATIONAL_BITS:raise _Refusal("CHART_NUMBER")
+        value=Fraction(value)
+    elif type(value) is not Fraction:
+        raise _Refusal("CHART_NUMBER")
+    if (value.numerator.bit_length()>MAX_RATIONAL_BITS
+            or value.denominator.bit_length()>MAX_RATIONAL_BITS
+            or abs(value)>MAX_CHART_MAGNITUDE):
+        raise _Refusal("CHART_NUMBER")
+    return value
+
+
+def _validate(data,charts=()):
     if (type(data) is not Report or type(data.sections) is not tuple
             or not 1<=len(data.sections)<=12 or type(data.metrics) is not tuple
             or not 1<=len(data.metrics)<=64 or type(data.assumptions) is not tuple
@@ -105,6 +147,28 @@ def _validate(data):
         text(metric.label,120);text(metric.value,120);text(metric.unit,60)
     text(data.source_note,800)
     for t in data.assumptions:text(t,800)
+    if type(charts) is not tuple or len(charts)>MAX_CHARTS:
+        raise _Refusal("CHART_SHAPE")
+    for chart in charts:
+        if type(chart) is not LineChart or type(chart.series) is not tuple or not 1<=len(chart.series)<=2:
+            raise _Refusal("CHART_SHAPE")
+        text(chart.title,90);text(chart.x_label,60);text(chart.x_unit,20)
+        text(chart.y_label,60);text(chart.y_unit,20)
+        count=0;labels=set()
+        for series in chart.series:
+            if type(series) is not ChartSeries or type(series.points) is not tuple or not 2<=len(series.points)<=MAX_CHART_POINTS:
+                raise _Refusal("CHART_SHAPE")
+            text(series.label,80)
+            if series.label in labels:raise _Refusal("CHART_SHAPE")
+            labels.add(series.label)
+            count+=len(series.points)
+            if count>MAX_CHART_POINTS:raise _Refusal("CHART_LIMIT")
+            previous=None
+            for point in series.points:
+                if type(point) is not ChartPoint:raise _Refusal("CHART_SHAPE")
+                x=_number(point.x);_number(point.y)
+                if previous is not None and x<=previous:raise _Refusal("CHART_ORDER")
+                previous=x
     return values
 
 
@@ -193,10 +257,10 @@ def _renderer():
     return canvas,A4,pdfmetrics,_FONTS
 
 
-def build_pdf(data: Report) -> PdfResult | Refused:
+def build_pdf(data: Report, *, charts: tuple[LineChart,...]=()) -> PdfResult | Refused:
     """Only plain typed data, deterministic PDF bytes or fixed refusal."""
     global _RENDERER_MODULES
-    try:values=_validate(data)
+    try:values=_validate(data,charts)
     except _Refusal as exc:return Refused(str(exc))
     with _LOCK:
         try:
@@ -286,6 +350,78 @@ def build_pdf(data: Report) -> PdfResult | Refused:
                     x+=width
                 y-=height
             y-=18
+            def draw_chart(chart):
+                nonlocal y
+                # Both axes use exact rational bounds. Only normalized
+                # bounded PDF point coordinates are converted to floats.
+                pts=tuple(tuple((Fraction(p.x),Fraction(p.y)) for p in series.points)
+                          for series in chart.series)
+                xmin=min(x for series in pts for x,_ in series)
+                xmax=max(x for series in pts for x,_ in series)
+                ymin=min(v for series in pts for _,v in series)
+                ymax=max(v for series in pts for _,v in series)
+                def tick(value):
+                    # Prefer exact terminating decimals for ordinary axes.
+                    den=value.denominator;finite=den
+                    for factor in (2,5):
+                        while finite%factor==0:finite//=factor
+                    if finite==1:
+                        whole,rem=divmod(abs(value.numerator),den);digits=[]
+                        while rem and len(digits)<12:
+                            digit,rem=divmod(rem*10,den);digits.append(str(digit))
+                        exact=("-" if value<0 else "")+str(whole)+("."+"".join(digits) if digits else "")
+                        if not rem and len(exact)<=13:return exact
+                    exact=str(value)
+                    return exact if len(exact)<=13 else f"~{float(value):.7g}"
+                subtitle=(f"X: {chart.x_label} ({chart.x_unit}); Y: {chart.y_label} ({chart.y_unit})")
+                domain=(f"Limite exacte X: {xmin} .. {xmax}; Y: {ymin} .. {ymax}. "
+                        "Axe ~ aproximative; legături liniare între probe.")
+                titles=wrap(chart.title,usable,bold,13)
+                subtitles=wrap(subtitle,usable,regular,9)
+                domains=wrap(domain,usable,regular,8)
+                legends=[wrap(series.label,usable-30,regular,9) for series in chart.series]
+                required=18*len(titles)+13*len(subtitles)+145+12*len(domains)+sum(13*len(ls)+4 for ls in legends)+12
+                ensure(required)
+                for t in titles:line(t,left,y,13,bold,teal);y-=18
+                for t in subtitles:line(t,left,y,9,regular,muted);y-=13
+                x0=left+90;x1=right-10
+                top=y-8;floor=top-106
+                width=x1-x0;height=top-floor
+                pdf.setStrokeColor("#CCD8DE");pdf.setLineWidth(0.7)
+                pdf.line(x0,floor,x1,floor);pdf.line(x0,floor,x0,top)
+                pdf.setFont(regular,8);pdf.setFillColor(muted)
+                if ymin==ymax:
+                    pdf.drawRightString(x0-5,floor+height/2,tick(ymin))
+                else:
+                    pdf.drawRightString(x0-5,top-3,tick(ymax))
+                    pdf.drawRightString(x0-5,floor,tick(ymin))
+                line(tick(xmin),x0,floor-13,8,regular,muted)
+                pdf.setFont(regular,8);pdf.setFillColor(muted)
+                pdf.drawRightString(x1,floor-13,tick(xmax))
+                colors=("#006B73","#B45309")
+                for i,series in enumerate(pts):
+                    pdf.setStrokeColor(colors[i]);pdf.setLineWidth(1.6)
+                    pdf.setDash(4,3) if i else pdf.setDash()
+                    path=pdf.beginPath()
+                    for j,(x,v) in enumerate(series):
+                        px=x0+width*float((x-xmin)/(xmax-xmin))
+                        py=floor+height/2 if ymin==ymax else floor+height*float((v-ymin)/(ymax-ymin))
+                        if j:path.lineTo(px,py)
+                        else:path.moveTo(px,py)
+                    pdf.drawPath(path)
+                pdf.setDash();pdf.setLineWidth(1)
+                y=floor-28
+                for i,ls in enumerate(legends):
+                    pdf.setStrokeColor(colors[i]);pdf.setLineWidth(1.6)
+                    pdf.setDash(4,3) if i else pdf.setDash()
+                    pdf.line(left,y+3,left+24,y+3)
+                    pdf.setDash();pdf.setLineWidth(1)
+                    for t in ls:line(t,left+30,y,9);y-=13
+                    y-=4
+                for t in domains:line(t,left,y,8,regular,muted);y-=12
+                y-=12
+            for chart in charts:
+                draw_chart(chart)
             heading("Ipoteze și limitări")
             for t in data.assumptions:block(t)
             heading("Sursă")

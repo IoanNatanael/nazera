@@ -49,6 +49,9 @@ def finite_budget(p,x,l):
 
 
 SESSION={}
+# Volatile fence only. A new process requires separately qualified recovery of
+# the persisted provider config; this is not a durable recovery record.
+_UNCERTAIN_PROVIDER_KEYS=set()
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*a,**kw):return None
 
@@ -87,6 +90,10 @@ def read(c,p):
 def write(c,p,x):c.execute('INSERT OR REPLACE INTO config VALUES (?,?)',(p,json.dumps(x,ensure_ascii=False)))
 
 def secret(p,x):
+    # Fail closed before both stores, including the Windows DPAPI fallback.
+    # Raise rather than hide a known secret from the export scanner.
+    if p in _UNCERTAIN_PROVIDER_KEYS:
+        raise ValueError('Provider configuration uncertain; explicit reconfiguration required')
     if p in SESSION:return SESSION[p]
     if os.name=='nt' and x.get('encrypted_key'):
         return credentials._dpapi(base64.b64decode(x['encrypted_key'],validate=True),decrypt=True).decode('utf-8')
@@ -105,30 +112,69 @@ def configure(p,key='',account='',confirmed=False,shared=None,safety_calls=None)
     check(p)
     if confirmed is not True:raise ValueError('Confirmă contul gratuit/trial, fără facturare activă.')
     if not isinstance(key,str) or len(key)>4096 or any(ord(a)<33 or ord(a)>126 for a in key):raise ValueError('Cheie invalidă')
-    with db() as c:
-        c.execute('BEGIN IMMEDIATE');x=read(c,p)
-        if p=='cloudflare':
-            account=account or x.get('account','')
-            if not isinstance(account,str) or not re.fullmatch('[a-fA-F0-9]{32}',account):raise ValueError('Cloudflare: Account ID (32 caractere hex) obligatoriu')
-        else:account=''
+    windows=os.name=='nt'
+    rotation_attempted=False
+    try:
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE');x=read(c,p)
+            if p=='cloudflare':
+                account=account or x.get('account','')
+                if not isinstance(account,str) or not re.fullmatch('[a-fA-F0-9]{32}',account):raise ValueError('Cloudflare: Account ID (32 caractere hex) obligatoriu')
+            else:account=''
+            # Cloudflare's account selector is part of the transport identity,
+            # independently of whether a different credential is supplied.
+            identity_changed=bool(key) or (p=='cloudflare' and account!=x['account'])
+            # Validate the proposal without changing the live session key. An
+            # uncertain identity requires an explicit key, or explicit forget.
+            if not key and not secret(p,x):raise ValueError('Introdu cheia API')
+            x.update(account=account,confirmed=True)
+            if shared is not None:
+                s=limits(shared)
+                for k,v in DEFAULT_SHARED.get(p,{}).items():
+                    if not 0<s[k]<=v:raise ValueError(f'{k}: limita maximă implicită este {v}; confirmă o valoare pozitivă mai mică sau egală')
+                x['shared']=s
+            if p=='nvidia' and safety_calls is not None:
+                if type(safety_calls) is not int or not 1<=safety_calls<=10000:raise ValueError('Buget local NVIDIA: 1–10000 apeluri/24h')
+                x['safety_calls']=safety_calls
+            if key and windows:
+                encrypted=credentials._dpapi(key.encode())
+                # Preserve the existing DPAPI readback validation without
+                # removing any current in-memory key before persistence.
+                if credentials._dpapi(encrypted,decrypt=True).decode('utf-8')!=key:
+                    raise ValueError('Cheie invalidă')
+                x['encrypted_key']=base64.b64encode(encrypted).decode()
+            if identity_changed:
+                rotation_attempted=True
+                _UNCERTAIN_PROVIDER_KEYS.add(p)
+                c.execute('DELETE FROM telemetry WHERE provider=?',(p,))
+                # Previous account/model authorization never transfers to a
+                # new credential or distinct Cloudflare account selector.
+                for m in x['models'].values():m['enabled']=False
+            write(c,p,x)
+        # Positive commit/close plus exact row readback/close before credential
+        # publication. Existing exclusive operator activity excludes transport.
+        if rotation_attempted:
+            with db() as c:
+                if read(c,p)!=x:raise ValueError('Provider configuration readback unconfirmed')
         if key:
-            if os.name=='nt':x['encrypted_key']=base64.b64encode(credentials._dpapi(key.encode())).decode();SESSION.pop(p,None)
-            else:SESSION[p]=key
-            c.execute('DELETE FROM telemetry WHERE provider=?',(p,))
-            # Reauthorize models on key rotation (possibly a different project/account).
-            for m in x['models'].values():m['enabled']=False
-        if not secret(p,x):raise ValueError('Introdu cheia API')
-        x.update(account=account,confirmed=True)
-        if shared is not None:
-            s=limits(shared)
-            for k,v in DEFAULT_SHARED.get(p,{}).items():
-                if not 0<s[k]<=v:raise ValueError(f'{k}: limita maximă implicită este {v}; confirmă o valoare pozitivă mai mică sau egală')
-            x['shared']=s
-        if p=='nvidia' and safety_calls is not None:
-            if type(safety_calls) is not int or not 1<=safety_calls<=10000:raise ValueError('Buget local NVIDIA: 1–10000 apeluri/24h')
-            x['safety_calls']=safety_calls
-        write(c,p,x)
-    return status(p)
+            if windows:SESSION.pop(p,None)
+            else:
+                SESSION[p]=key
+                if SESSION.get(p)!=key:raise ValueError('Provider configuration publication unconfirmed')
+        if rotation_attempted:_UNCERTAIN_PROVIDER_KEYS.discard(p)
+        result=status(p)
+        if rotation_attempted and (result['configured'] is not True or result['account']!=account
+                or any(m['enabled'] for m in result['models'].values())):
+            raise ValueError('Provider configuration readback unconfirmed')
+        return result
+    except BaseException:
+        # Once the rotation has touched persistence, completion may be unknown.
+        # Do not keep a usable volatile key paired with an uncertain config.
+        # Pre-write validation failures leave the previous key/state unchanged.
+        if rotation_attempted:
+            _UNCERTAIN_PROVIDER_KEYS.add(p)
+            SESSION.pop(p,None)
+        raise
 
 def set_nvidia_safety(calls):
     if type(calls) is not int or not 1<=calls<=10000:raise ValueError('Buget local NVIDIA: 1–10000 apeluri/24h')
@@ -138,11 +184,30 @@ def set_nvidia_safety(calls):
 
 def forget(p):
     check(p)
-    with db() as c:
-        c.execute('BEGIN IMMEDIATE');x=read(c,p);x.pop('encrypted_key',None);x['confirmed']=False
-        for m in x['models'].values():m['enabled']=False
-        write(c,p,x)
-    SESSION.pop(p,None);return status(p)
+    attempted=False
+    try:
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE');x=read(c,p);x.pop('encrypted_key',None);x['confirmed']=False
+            for m in x['models'].values():m['enabled']=False
+            attempted=True
+            _UNCERTAIN_PROVIDER_KEYS.add(p)
+            write(c,p,x)
+        with db() as c:
+            if read(c,p)!=x:raise ValueError('Provider removal readback unconfirmed')
+        SESSION.pop(p,None)
+        # Only independently completed explicit forget clears the fence.
+        _UNCERTAIN_PROVIDER_KEYS.discard(p)
+        result=status(p)
+        if (result['configured'] is not False or result['persisted'] is not False
+                or any(m['enabled'] for m in result['models'].values())):
+            raise ValueError('Provider removal readback unconfirmed')
+        return result
+    except BaseException:
+        if attempted:
+            _UNCERTAIN_PROVIDER_KEYS.add(p)
+            SESSION.pop(p,None)
+        raise
+
 
 def http_error_detail(error,key):
     """Only return a short, sanitized API error; never show full HTML or headers."""

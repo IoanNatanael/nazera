@@ -253,7 +253,7 @@ def _verify_member(zf, entry, expected, output=None):
     need(count == length and hmac.compare_digest(sha.hexdigest(), digest))
 
 
-def _stage(check, zf, entries, files, dirs, dest, current, manifest, digest, on_created):
+def _stage(check, zf, entries, files, dirs, dest, current, manifest, digest, on_attempted, on_created):
     oldmask = os.umask(0o077)
     try:
         with _absolute_dir(dest.parent) as parent:
@@ -263,7 +263,16 @@ def _stage(check, zf, entries, files, dirs, dest, current, manifest, digest, on_
             vfs = os.fstatvfs(parent)
             need(vfs.f_bavail * vfs.f_frsize >= sum(size for size, _ in files.values()) + 1024 * 1024)
             current()
-            os.mkdir(dest.name, 0o700, dir_fd=parent)  # exclusive new name
+            # Record the attempt *before* the syscall. An interruption can
+            # occur after a successful mkdir but before the success callback.
+            # Do not assert no destination was created in that uncertainty.
+            on_attempted()
+            try:
+                os.mkdir(dest.name, 0o700, dir_fd=parent)  # exclusive new name
+            except FileExistsError:
+                # A concurrent creator may have won since _paths(). This
+                # syscall did not create/adopt their directory; never inspect it.
+                raise Hold("HOLD_DESTINATION_EXISTS") from None
             on_created()
             created_info = os.stat(dest.name, dir_fd=parent, follow_symlinks=False)
             _directory(created_info, private=True)
@@ -345,8 +354,12 @@ def stage(archive_arg, manifest_arg, digest, dest_arg):
             "windows_native": "NOT_QUALIFIED"}
     if not _platform():
         return {**base, "status": "HOLD_REQUIRE_NONROOT_LINUX_ISOLATED_CPYTHON_NO_PROFILE"}
+    attempted = False
     created = False
     phase = "SOURCE_PATHS"
+    def mark_attempt():
+        nonlocal attempted
+        attempted = True
     def mark():
         nonlocal created
         created = True
@@ -366,16 +379,23 @@ def stage(archive_arg, manifest_arg, digest, dest_arg):
                     _verify_member(zf, entries[name], files[name])
                 current()
                 phase = "EXCLUSIVE_STAGE_AND_READBACK"
-                _stage(check, zf, entries, files, dirs, dest, current, manifest, digest, mark)
+                _stage(check, zf, entries, files, dirs, dest, current, manifest, digest, mark_attempt, mark)
         return {**base, "status": "STAGED_SOURCE_BYTES_MATCH", "commit": commit, "tree": tree,
                 "files": len(files), "bytes": sum(size for size, _ in files.values()),
                 "manifest_sha256": digest, "permissions": "PRIVATE_DATA_ONLY_NO_EXECUTABLE_BITS",
                 "atomicity": "NO_CRASH_ATOMICITY_CLAIM", "native_start": "HOLD"}
     except (Exception, KeyboardInterrupt) as exc:
-        reason = "DESTINATION_EXISTS" if type(exc) is Hold and str(exc) == "HOLD_DESTINATION_EXISTS" else "CHECK_FAILED"
-        return {**base, "status": ("HOLD_PARTIAL_DESTINATION_RETAINED_NO_RETRY" if created
-                                    else "HOLD_NO_DESTINATION_CREATED"),
-                "phase": phase, "reason": reason, "cleanup": "NO_AUTOMATIC_DELETION"}
+        conflict = type(exc) is Hold and str(exc) == "HOLD_DESTINATION_EXISTS"
+        if created:
+            status, reason = "HOLD_PARTIAL_DESTINATION_RETAINED_NO_RETRY", "CHECK_FAILED"
+        elif conflict:
+            status, reason = "HOLD_NO_DESTINATION_CREATED", "DESTINATION_EXISTS"
+        elif attempted:
+            status, reason = "HOLD_DESTINATION_CREATION_UNCONFIRMED_NO_RETRY", "CREATION_OUTCOME_UNCONFIRMED"
+        else:
+            status, reason = "HOLD_NO_DESTINATION_CREATED", "CHECK_FAILED"
+        return {**base, "status": status, "phase": phase, "reason": reason,
+                "cleanup": "NO_AUTOMATIC_DELETION"}
 
 
 def _audit(event, args):

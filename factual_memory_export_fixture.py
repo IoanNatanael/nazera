@@ -218,6 +218,10 @@ def prepare_export(owner, permit):
         _current(owner,permit)
         raw,a,d=_read(permit.selection)
         _current(owner,permit)
+        # The final owner callback can retire/correct a selected record while
+        # selection metadata stays identical. Require fresh canonical parity
+        # after all callbacks before even publishing the preview summary.
+        _need(_read(permit.selection)==(raw,a,d))
         result=_summary(permit,raw,a,d)
         _need(permit._claim.issue(result))
         return result
@@ -240,6 +244,9 @@ def confirm_export(owner, approval):
         current,c,d2=_read(permit.selection)
         _need((raw,a,d)==(current,c,d2))
         _current(owner,permit,approval)
+        # Never release cached bytes after a callback-induced correction or
+        # logical deletion. No further owner callbacks follow this read.
+        _need(_read(permit.selection)==(raw,a,d))
         return ExportResult('EXPORTED_BYTES',raw,FIXED_NAME,sha256(raw).hexdigest())
     except Exception:
         return HOLD

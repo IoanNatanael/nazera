@@ -174,6 +174,63 @@ class StageTests(unittest.TestCase):
         self.assertEqual(marker.read_bytes(), b"untouched")
         self.assert_hold()
 
+    def creation_boundary(self, mode):
+        # Isolated real stage entry: no patched platform or mkdir. Python's
+        # line tracer injects an interruption or competing mkdir at the exact
+        # boundary of the actual exclusive syscall in our own temp fixture.
+        child = r'''import inspect,json,sys
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+from tools.operator_rehearsal import stage_portable_source as stage
+archive,manifest,digest,dest,mode=sys.argv[2:];dest=Path(dest)
+assert stage._platform()
+lines,start=inspect.getsourcelines(stage._stage)
+line=next(start+i for i,v in enumerate(lines) if (v.strip()=='on_created()' if mode=='interrupt' else v.strip().startswith('os.mkdir(dest.name')))
+hits=[]
+def trace(frame,event,arg):
+    if frame.f_code is stage._stage.__code__ and event=='line' and frame.f_lineno==line:
+        hits.append(True)
+        if mode=='interrupt':
+            assert dest.is_dir() and not list(dest.iterdir())
+            raise KeyboardInterrupt
+        dest.mkdir(mode=0o700)
+        (dest/'other-owner.txt').write_bytes(b'leave intact')
+    return trace
+sys.addaudithook(stage._audit)
+try:
+    sys.settrace(trace)
+    record=stage.stage(archive,manifest,digest,str(dest))
+finally:sys.settrace(None)
+assert hits==[True]
+print(json.dumps(record,sort_keys=True))
+sys.exit(0 if record['status']=='STAGED_SOURCE_BYTES_MATCH' else 3)
+'''
+        result=subprocess.run([sys.executable,"-I","-S","-B","-c",child,str(ROOT),
+                               str(self.archive),str(self.manifest),self.digest,str(self.dest),mode],
+                              capture_output=True,text=True,timeout=15,env={"PATH":os.defpath})
+        self.assertEqual(result.returncode,3,result.stderr)
+        return json.loads(result.stdout)
+
+    def test_interrupt_after_actual_mkdir_before_success_callback_is_unknown_no_retry(self):
+        before=self.archive.read_bytes(),self.manifest.read_bytes()
+        record=self.creation_boundary("interrupt")
+        self.assertEqual(record["status"],"HOLD_DESTINATION_CREATION_UNCONFIRMED_NO_RETRY")
+        self.assertEqual(record["reason"],"CREATION_OUTCOME_UNCONFIRMED")
+        self.assertEqual(record["cleanup"],"NO_AUTOMATIC_DELETION")
+        self.assertFalse(record["operational_authority"])
+        self.assertTrue(self.dest.is_dir());self.assertEqual(list(self.dest.iterdir()),[])
+        self.assertEqual((self.archive.read_bytes(),self.manifest.read_bytes()),before)
+        self.assert_hold();self.assertEqual(list(self.dest.iterdir()),[])
+
+    def test_late_competing_directory_is_existing_conflict_never_adopted(self):
+        record=self.creation_boundary("conflict")
+        self.assertEqual(record["status"],"HOLD_NO_DESTINATION_CREATED")
+        self.assertEqual(record["reason"],"DESTINATION_EXISTS")
+        self.assertFalse(record["operational_authority"])
+        self.assertEqual([p.name for p in self.dest.iterdir()],["other-owner.txt"])
+        self.assertEqual((self.dest/"other-owner.txt").read_bytes(),b"leave intact")
+        self.assert_hold();self.assertEqual((self.dest/"other-owner.txt").read_bytes(),b"leave intact")
+
     def test_private_parent_and_known_profile_exclusion(self):
         unsafe = self.root / "shared"
         unsafe.mkdir(mode=0o777)

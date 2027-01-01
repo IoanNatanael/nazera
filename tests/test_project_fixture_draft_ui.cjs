@@ -306,3 +306,46 @@ test('NZ747 active workspace tab does not disturb an explicitly loaded dirty dra
   await f.get('project-refresh').click();assert.equal(f.calls.length,n);assert.equal(field(f).value,'local unsaved note');
   assert.match(f.get('project-draft-status').textContent,/nesalvate/);assert.equal(posts(f).length,0);f.finish()
 });
+
+test('NZ751 pending explicit draft GET announces reading, not creation or instructions to load again',async()=>{
+  const f=fixture({draftMarker:true,marker:true});await ready(f);
+  const pending=deferred();f.expect(dp(),pending.promise);const loading=getDraft(f);await flush();
+  assert.match(f.get('project-draft-status').textContent,/citire draft în curs/i);
+  assert.doesNotMatch(f.get('project-create-status').textContent,/Creare în curs/);
+  assert(f.get('project-draft-load').disabled);assert(f.get('project-create-submit').disabled);assert.equal(posts(f).length,0);
+  pending.resolve(reply(200,draft(row(),'Saved draft')));await loading;
+  assert.equal(field(f).value,'Saved draft');assert.match(f.get('project-draft-status').textContent,/citit explicit/);f.finish()
+});
+test('NZ751 read-only timeout announces HOLD and allows a new explicit read even if old transport has not settled',async()=>{
+  const f=fixture({draftMarker:true});await ready(f);
+  const pending=deferred();f.expect(dp(),pending.promise);const loading=getDraft(f);await flush();
+  const oldSignal=f.calls.at(-1).options.signal;const timer=f.allTimers.filter(t=>t.ms===10000).at(-1);timer.fn();
+  assert(oldSignal.aborted);assert.match(f.get('project-draft-status').textContent,/HOLD.*expirat/i);
+  assert.equal(f.get('project-draft-load').disabled,false,'expired GET must not indefinitely block manual read');
+  assert.equal(field(f).value,'');assert.equal(posts(f).length,0);assert.equal(f.calls.filter(x=>x.path===dp()).length,1);
+  queueLoad(f,'current explicit draft');await getDraft(f);assert.equal(field(f).value,'current explicit draft');
+  pending.resolve(reply(200,draft(row(),'old late response')));await loading;
+  assert.equal(field(f).value,'current explicit draft');assert.equal(f.get('project-conversation-revision').textContent,'Revizia 2');
+  assert.equal(f.calls.filter(x=>x.path===dp()).length,2);assert.equal(posts(f).length,0);f.finish()
+});
+
+test('NZ751 expired read in a prior conversation releases only that flight without labeling the current draft',async()=>{
+  const f=fixture({draftMarker:true});await ready(f,{conversations:[row(),row(A,D,1)]});
+  const pending=deferred();f.expect(dp(),pending.promise);const loading=getDraft(f);await flush();
+  const timer=f.allTimers.filter(t=>t.ms===10000).at(-1),oldSignal=f.calls.at(-1).options.signal;
+  await chat(f,A,D,row(A,D,1));assert(oldSignal.aborted);assert.match(f.get('project-draft-status').textContent,/anterioară/);
+  timer.fn();assert.doesNotMatch(f.get('project-draft-status').textContent,/expirat/);
+  assert.equal(f.get('project-draft-load').disabled,false);queueLoad(f,'D draft',A,D,1);await getDraft(f);
+  pending.resolve(reply(403,{error:'Token invalid'}));await loading;
+  assert.equal(f.run('token'),TOKEN);assert.equal(field(f).value,'D draft');assert.equal(posts(f).length,0);f.finish()
+});
+test('NZ751 timed-out sent draft remains uncertain and cannot use the read-only release path',async()=>{
+  const f=fixture({draftMarker:true,marker:true});await ready(f);queueLoad(f);await getDraft(f);edit(f,'new unsaved');
+  const pending=deferred();f.expect(dp(),pending.promise,'POST');const saving=save(f);await flush();
+  assert.match(f.get('project-draft-status').textContent,/Salvare draft în curs/);
+  const flight=f.run('projectDraftFlight'),timer=f.allTimers.filter(t=>t.ms===10000).at(-1);timer.fn();
+  assert.ok(f.run('projectDraftFlight')===flight);assert(flight.controller.signal.aborted);
+  assert.match(f.get('project-draft-status').textContent,/HOLD.*neconfirmată/);assert(f.get('project-draft-save').disabled);assert(f.get('project-draft-load').disabled);
+  await save(f);await getDraft(f);assert.equal(posts(f).length,1);assert.equal(f.calls.filter(x=>x.path===dp()&&x.method==='GET').length,1);
+  pending.resolve(reply(200,saveReceipt()));await saving;assert.match(f.get('project-draft-status').textContent,/HOLD/);assert.equal(posts(f).length,1);f.finish()
+});

@@ -14,7 +14,8 @@ import sys
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
-from security_control import result_record_digest as _fixture_result_digest
+import security_control as _classifier_control
+import storage_paths as _classifier_storage
 
 ROOT=Path(__file__).resolve().parents[1]
 GOAL="Obiectiv sintetic pentru planificare"
@@ -88,6 +89,8 @@ class ConsentTests(unittest.TestCase):
     def post(self,body,authenticated=True):
         raw=json.dumps(body).encode()
         h=self.app.Handler.__new__(self.app.Handler)
+        # Ordinary unmarked, weakref-capable host object; no listener or profile.
+        h.server=type("OrdinaryServer",(),{})()
         h.path="/api/missions";h.command="POST";h.requestline="POST /api/missions HTTP/1.1"
         h.headers=Message()
         h.headers["Host"]=f"127.0.0.1:{self.app.PORT}"
@@ -95,11 +98,24 @@ class ConsentTests(unittest.TestCase):
         h.headers["Content-Length"]=str(len(raw))
         h.headers["X-Studio-Token"]=self.pair_session() if authenticated else "invalid-fixture"
         h.rfile=BytesIO(raw);h.respond=Mock()
-        # Planning-only fixture has no artifact ledger. Model unavailable ledger
-        # as a denial, not a successful report or bypass of public_mission.
-        sys.modules["security_control"].result_record_digest=_fixture_result_digest
-        with patch.object(self.e.threading,"Thread"),patch.object(self.e,"conn",side_effect=Denied("fixture_no_result_ledger")):
-            h.do_POST()
+        # The current pre-auth route classifiers import the real host schema
+        # and StoragePaths type. Keep those import-only definitions actual;
+        # the engine/Handler already retain the original inert action ports.
+        # Do not fake a classification or a successful result-ledger read.
+        with patch.dict(sys.modules,{"storage_paths":_classifier_storage,
+                                    "security_control":_classifier_control}), \
+             patch.object(_classifier_storage,"workspace_data",side_effect=AssertionError("storage forbidden")), \
+             patch.object(_classifier_storage,"user_data_root",side_effect=AssertionError("storage forbidden")), \
+             patch.object(_classifier_storage,"session_paths",side_effect=AssertionError("storage forbidden")):
+            import security_state
+            # public_mission now also asks for the revision projection through
+            # an anchored read, not only engine.conn. Both unavailable reads
+            # are explicitly denied in this planning-only fixture.
+            with patch.object(self.e,"workspace_data",return_value=ROOT/"fixture-no-result-ledger"), \
+                 patch.object(security_state,"read_transaction",side_effect=Denied("fixture_no_result_ledger")), \
+                 patch.object(self.e.threading,"Thread"), \
+                 patch.object(self.e,"conn",side_effect=Denied("fixture_no_result_ledger")):
+                h.do_POST()
         return h.respond.call_args.args
 
     def test_default_off_with_gemini_configured(self):
@@ -131,6 +147,8 @@ class ConsentTests(unittest.TestCase):
         status,m=self.post(body)
         self.assertEqual(status,201)
         self.assertIs(m["advisor"],False)
+        self.assertNotIn("advisor_consent",m)
+        self.assertEqual(m["aggregate_provenance"],"HOLD")
         self.e.make_plan(deepcopy(self.persisted[m["id"]]))
         self.g.routed.assert_not_called()
         status,m=self.post(dict(body,advisor=True,advisor_confirmed=True,
@@ -138,7 +156,9 @@ class ConsentTests(unittest.TestCase):
         self.assertEqual(status,201)
         self.assertNotIn("advisor_consent",m)  # H07 public projection hides internal consent.
         m=deepcopy(self.persisted[m["id"]])
-        self.assertEqual(m["advisor_consent"]["destination"],"gemini")
+        self.assertEqual(m["advisor_consent"],{
+            "mission_id":m["id"],"goal_sha256":sha256(GOAL.encode()).hexdigest(),
+            "scope":"planning","destination":"gemini","models":["gemini-a","gemini-b"]})
         self.e.make_plan(m)
         self.g.routed.assert_called_once()
 
@@ -224,4 +244,4 @@ class ConsentTests(unittest.TestCase):
         self.assertIn("înaintea aprobării planului",h)
         self.assertIn("advisor,advisor_confirmed:advisor",js)
         self.assertIn("function goalLength(){$('advisor').checked=false;",js)
-        self.assertIn("function compose(){$('advisor').checked=false;",js)
+        self.assertIn("function compose(){if(offlineDemoActive())return;if(projectMode&&!projectExit())return;$('advisor').checked=false;",js)

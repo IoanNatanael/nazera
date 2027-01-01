@@ -2059,7 +2059,8 @@ function projectCreateControls(){
       'HOLD · lista a fost citită manual; rezultatul cererii rămâne neconfirmat. Nu retrimite.':
       'HOLD · rezultat neconfirmat. Verifică manual lista proiectului inițial; nu retrimite.'):
     projectCreateUnavailable?'HOLD · crearea în fixture este indisponibilă.':
-    projectMutationBusy()?'Creare în curs; nu retrimite.':projectCreateNote;
+    projectCreateFlight?'Creare în curs; nu retrimite.':
+    projectMutationBusy()?'Altă operație fixture în curs; nu retrimite.':projectCreateNote;
   status.hidden=!context||!warning;status.textContent=context?warning:'';
   reconcile.hidden=!(context&&projectCreateUncertain&&!projectMutationBusy()&&projectSelected===projectCreateUncertain.project&&
     token===projectCreateUncertain.session);
@@ -2387,7 +2388,8 @@ function projectDraftControls(){
   const target=projectDraftUncertain||projectDraftConflict,other=projectCreateUncertain||projectAppendUncertain;
   const busy=projectMutationBusy(),dirty=projectDraftDirty();
   const ready=!busy&&!projectMutationUncertain()&&!projectDraftConflict&&!projectDraftUnavailable&&!projectAppendConflict;
-  const loaded=projectDraftLoaded?.history===h;
+  const loaded=projectDraftLoaded?.history===h,flight=projectDraftFlight;
+  const currentFlight=flight&&flight.history===h&&!flight.controller.signal.aborted?flight:null;
   n.panel.hidden=false;n.panel.inert=false;
   n.load.disabled=!ready||dirty;
   n.text.disabled=!ready||!loaded;
@@ -2402,6 +2404,9 @@ function projectDraftControls(){
     other?'HOLD · altă operație fixture neconfirmată; nu retrimite.':
     projectDraftConflict?'Revizie schimbată. Citește manual draftul inițial; modificările locale nu au fost salvate.':
     projectDraftUnavailable?'HOLD · draftul protejat este indisponibil.':
+    currentFlight?.kind==='load'?'Citire draft în curs…':
+    currentFlight?.kind==='save'?'Salvare draft în curs; nu retrimite.':
+    flight&&!flight.sent?'Citirea anterioară se închide; draftul actual nu a fost citit.':
     projectDraftNote||(dirty?'Modificări locale nesalvate.':loaded?'Draft citit; salvare explicită.':'Încarcă manual draftul.')
 }
 function projectDraftCurrent(op){
@@ -2503,6 +2508,16 @@ function projectDraftStart(kind){
     generation:projectGeneration,controller:new AbortController(),sent:false,text:''};
   op.timer=setTimeout(()=>{
     if(projectDraftFlight!==op)return;
+    if(!op.sent&&(op.kind==='load'||op.kind==='reconcile')){
+      // A read-only deadline cannot leave the selected editor indefinitely
+      // busy if the transport ignores abort. Permit only a fresh explicit GET;
+      // exact flight identity rejects the late result. Do not label a new scope.
+      const current=projectDraftCurrent(op);
+      if(current)projectDraftForget();
+      projectDraftFlight=null;op.controller.abort();
+      if(current)projectDraftNote='HOLD · citire draft expirată; încarcă manual.';
+      projectCreateControls();return
+    }
     projectDraftMarkUncertain(op);projectDraftForget();op.controller.abort();projectCreateControls()
   },10000);projectDraftNote='';projectCreateControls();return op
 }

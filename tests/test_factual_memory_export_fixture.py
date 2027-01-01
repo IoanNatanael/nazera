@@ -13,7 +13,9 @@ import factual_memory_export_fixture as x
 from factual_catalog_fixture import SCHEMA
 from factual_record_codec import FactualRecord, encode
 from factual_store_fixture import put, identity, scope_key, SPACE
-from factual_pending_fixture import put_pending
+from factual_pending_fixture import put_pending, list_pending
+from factual_source_correction_fixture import (CorrectionOwner, CorrectionPermit,
+    CorrectionSelection, CorrectionState, correct_source)
 from factual_capture_candidate import SourceSnapshot,capture
 
 P,Q='a'*32,'b'*32
@@ -137,6 +139,84 @@ class Tests(unittest.TestCase):
         with patch.object(x,'_read',side_effect=read):
             self.hold(x.confirm_export(self.owner,a))
         self.assertEqual(calls,2)
+
+    def _forget_current_note(self):
+        # Actual accepted-store logical deletion; no raw SQL edits or mock data.
+        self.db.execute('PRAGMA query_only=OFF')
+        try:
+            self.assertEqual(put(self.db,replace(self.active,revision=2,timestamp=2,
+                value='',status='deleted'),scope=S,enabled=True,stop=False),'STORED')
+        finally:
+            self.db.execute('PRAGMA query_only=ON')
+
+    def test_final_confirmation_observation_forgets_note_no_old_export(self):
+        p=self.prepare();a=self.approve(p)
+        actual=self.owner.observe_selection;calls=0
+        def observe():
+            nonlocal calls
+            calls+=1
+            if calls==3:self._forget_current_note()
+            return actual()
+        with patch.object(self.owner,'observe_selection',side_effect=observe):
+            self.hold(x.confirm_export(self.owner,a))
+        self.assertEqual(calls,3)
+        latest,active,deleted=x._read(self.state)
+        self.assertEqual((active,deleted),(0,2))
+        self.assertNotIn(NOTE,latest.decode())
+        self.hold(x.confirm_export(self.owner,a))  # failed attempt stays spent
+
+    def test_final_confirmation_observation_corrects_cross_source_no_old_export(self):
+        p=self.prepare();a=self.approve(p)
+        pending=list_pending(self.db,scope=S,enabled=True,stop=False,now=5).records
+        self.assertEqual(len(pending),1)
+        new=pending[0]
+        source=SourceSnapshot(new.source_message_id,new.revision,S,'user',PENDING)
+        selected=CorrectionSelection(S,self.active.source_message_id,self.active.revision,
+            sha256(encode(self.active)).hexdigest(),new.source_message_id,new.revision,
+            sha256(encode(new)).hexdigest(),'pending')
+        state=CorrectionState(self.db,S,(P,Q),1,'c'*32,source,5,True,False)
+        permit=CorrectionPermit('5'*32,state,selected,sha256(PENDING.encode()).hexdigest(),
+                                0,len(PENDING),2,10,True)
+        class Correction(CorrectionOwner):
+            def observe_correction(self):return state
+            def approved_correction(self):return permit
+        actual=self.owner.observe_selection;calls=0
+        def observe():
+            nonlocal calls
+            calls+=1
+            if calls==3:
+                self.db.execute('PRAGMA query_only=OFF')
+                try:
+                    self.assertEqual(correct_source(Correction(),permit).status,
+                                     'CORRECTED_AND_RETIRED')
+                finally:self.db.execute('PRAGMA query_only=ON')
+            return actual()
+        with patch.object(self.owner,'observe_selection',side_effect=observe):
+            self.hold(x.confirm_export(self.owner,a))
+        self.assertEqual(calls,3)
+        self.hold(x.confirm_export(self.owner,a))
+        self.assertEqual(list_pending(self.db,scope=S,enabled=True,stop=False,now=5).records,())
+        # Fresh independent approval exports only the current replacement and tombstones.
+        self.owner=Owner(self.state)
+        fresh=x.confirm_export(self.owner,self.approve(self.prepare()))
+        self.assertEqual(fresh.status,'EXPORTED_BYTES')
+        self.assertNotIn(NOTE,fresh.raw.decode())
+        active=[r for r in json.loads(fresh.raw)['records'] if r['status']=='active']
+        self.assertEqual([(r['source_message_id'],r['value'],r['provenance']) for r in active],
+                         [(new.source_message_id,PENDING,'USER_REPORTED')])
+
+    def test_final_preview_observation_forgets_note_no_stale_summary(self):
+        actual=self.owner.observe_selection;calls=0
+        def observe():
+            nonlocal calls
+            calls+=1
+            if calls==2:self._forget_current_note()
+            return actual()
+        with patch.object(self.owner,'observe_selection',side_effect=observe):
+            self.hold(self.prepare())
+        self.assertEqual(calls,2)
+        self.assertEqual(x._read(self.state)[1:],(0,2))
+        self.hold(self.prepare())
 
     def test_corrupt_selected_record_rejected(self):
         self.db.execute('PRAGMA query_only=OFF')

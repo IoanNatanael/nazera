@@ -34,7 +34,16 @@ Linux local. Windows nativ rămâne HOLD pentru writer, netestat.
 - `STAGED_SOURCE_BYTES_MATCH`: folder nou, inventar exact și octeți
   recitiți prin verificatorul NZ613; fișiere 0600 și directoare 0700,
   fără biți executabili restaurați; exit 0.
-- `HOLD_NO_DESTINATION_CREATED`: refuz înaintea creării folderului.
+- `HOLD_NO_DESTINATION_CREATED`: încercarea nu a creat un folder nou.
+  Dacă `reason=DESTINATION_EXISTS`, calea există deja (inclusiv dacă
+  alt proces a câștigat crearea exclusivă în timpul verificării).
+  Folderul nu a fost adoptat, verificat sau modificat. Nu îl șterge
+  și nu presupune că este o instalare validă.
+- `HOLD_DESTINATION_CREATION_UNCONFIRMED_NO_RETRY`: încercarea a ajuns
+  la crearea exclusivă, dar rezultatul nu a fost confirmat (de exemplu,
+  întrerupere imediat după `mkdir`). Folderul poate exista chiar dacă
+  nu conține fișiere. Nu deduce proprietatea și nu relansa peste cale;
+  nu se șterge automat nimic. Exit 3.
 - `HOLD_PARTIAL_DESTINATION_RETAINED_NO_RETRY`: o încercare a creat
   folderul, dar nu este o instalare validă. Nu relansa din acel folder.
   Nu se șterge automat nimic și nu se reia peste el. Exit 3.
@@ -43,6 +52,14 @@ Linux local. Windows nativ rămâne HOLD pentru writer, netestat.
 Verificarea compară doar fișierele cu manifestul independent, nu acordă
 permisiune de pornire și nu pretinde atomicitate în caz de crash sau
 apărare contra unor procese ostile cu același UID.
+
+După conflict/întrerupere, păstrează calea existentă și datele vechi
+intacte. O încercare nouă, numai după o decizie explicită, folosește
+un alt folder absent, nu continuă cea anterioară. Dacă refuzul este
+în faza `EXTERNAL_MANIFEST` sau `ZIP_INVENTORY_AND_CONTENT_PREFLIGHT`,
+obține perechea ZIP/manifest și digestul independent al versiunii
+corecte; nu repina automat și nu muta fișiere pentru a forța MATCH.
+Staging-ul nu este recuperare de profil sau rollback activ.
 
 ## Protecții și dovada obținută
 

@@ -16,9 +16,15 @@ original NZ841 rămâne hard-disabled, fără schimbare de flag.
 Consola trebuie dedicată, atașată exclusiv procesului Python (lista Win32
 exact un PID și un singur thread Python). Un CMD obișnuit cu shell atașat
 poate fi refuzat. Se folosește doar PeekConsoleInputW neconsumator cu max
-256 records și prefix stabil; nu ReadConsole/readline/getwch, fără thread
-ascuns. Tastele nu se afișează; provocarea exactă REHEARSE NATIVE OWNER
-expiră în 60s. Schimbarea consolei/sursei produce HOLD fără retry.
+256 records și prefix stabil; un singur snapshot cu 257 sloturi (ultimul
+este control de supracapacitate) evită diferența count/peek la tastare.
+Nu ReadConsole/readline/getwch, fără thread ascuns. Tastele nu se afișează;
+în consolă apare un mesaj fix când se observă primul caracter imprimabil,
+fără a reproduce caracterele. Tastează imediat linia completă afișată
+REHEARSE NATIVE OWNER și codul, apoi Enter. Expiră în 60s; nu aștepta
+răspuns extern. HOLD arată un cod de motiv dintr-o listă fixă, fără date de
+intrare sau text arbitrar de excepție. Schimbarea consolei/sursei produce
+HOLD fără retry.
 Liveness Windows și structurile consolei sunt încă NOT_RUN nativ.
 
 După consimțământ: director nou aleatoriu lângă arborele verificator

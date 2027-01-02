@@ -58,6 +58,64 @@ class RehearsalTests(unittest.TestCase):
         with self.assertRaisesRegex(r.Hold,"HOLD_CONSOLE_QUEUE_CHANGED"):
             r._ConsoleQueue(lambda:tuple((b"x",None) for _ in range(257)))
 
+    def test_single_peek_accepts_growing_prefix_without_count_race(self):
+        import ctypes as c
+        class Record(c.Structure):
+            _fields_=[("kind",c.c_uint16),("tag",c.c_uint16)]
+        obj=r._DedicatedConsole.__new__(r._DedicatedConsole)
+        obj._D=c.c_uint32;obj._c=c;obj._Record=Record;obj._handles=(1,2,3)
+        obj._verify=lambda:None
+        events=[];calls=[]
+        def peek(handle,rows,n,observed):
+            calls.append(n)
+            self.assertEqual(handle,1)
+            self.assertEqual(n,r._MAX_CONSOLE_RECORDS+1)
+            for i,tag in enumerate(events):
+                rows[i].kind=2;rows[i].tag=tag
+            c.cast(observed,c.POINTER(c.c_uint32))[0]=len(events)
+            return 1
+        obj._peek=peek
+        q=r._ConsoleQueue(obj._snapshot)
+        events.extend([1,2]);self.assertIsNone(q.poll())
+        events.append(3);self.assertIsNone(q.poll())
+        self.assertEqual(calls,[257,257,257])
+        events[0]=4
+        with self.assertRaisesRegex(r.Hold,"HOLD_CONSOLE_QUEUE_CHANGED"):
+            q.poll()
+
+    def test_single_peek_overflow_or_failure_refused(self):
+        import ctypes as c
+        class Record(c.Structure):
+            _fields_=[("kind",c.c_uint16)]
+        obj=r._DedicatedConsole.__new__(r._DedicatedConsole)
+        obj._D=c.c_uint32;obj._c=c;obj._Record=Record;obj._handles=(1,2,3)
+        obj._verify=lambda:None
+        def overflow(handle,rows,n,observed):
+            c.cast(observed,c.POINTER(c.c_uint32))[0]=n
+            return 1
+        obj._peek=overflow
+        with self.assertRaisesRegex(r.Hold,"HOLD_CONSOLE_QUEUE_LIMIT"):
+            obj._snapshot()
+        obj._peek=lambda *args:0
+        with self.assertRaisesRegex(r.Hold,"HOLD_CONSOLE_SNAPSHOT"):
+            obj._snapshot()
+
+    def test_diagnostic_only_fixed_allowlist_no_raw_exception(self):
+        self.assertEqual(r._public_hold_reason(r.Hold("HOLD_CONSOLE_TIMEOUT")),"HOLD_CONSOLE_TIMEOUT")
+        self.assertEqual(r._public_hold_reason(ValueError("private/path / token")),"HOLD_UNCLASSIFIED")
+        self.assertEqual(r._public_hold_reason(ValueError("HOLD_CONSOLE_INPUT", "private")),"HOLD_UNCLASSIFIED")
+        import io
+        from contextlib import redirect_stdout
+        args=["--rehearse-native-owner","--distribution","bad","--manifest","bad",
+              "--commit","a"*40,"--tree","b"*40,"--manifest-sha256","c"*64]
+        for exc,code in ((r.Hold("HOLD_CONSOLE_QUEUE_CHANGED"),"HOLD_CONSOLE_QUEUE_CHANGED"),(ValueError("private"),"HOLD_UNCLASSIFIED")):
+            out=io.StringIO()
+            with patch.object(r,"_ATTEMPTED",False),patch.object(r,"_windows",return_value=True),patch.object(r,"_preflight",side_effect=exc),redirect_stdout(out),patch.object(r.sys,"flags",type("F",(),{"isolated":True,"no_site":True,"dont_write_bytecode":True})()):
+                self.assertEqual(r.main(args),3)
+            self.assertIn("NO_START; NO_RETRY",out.getvalue())
+            self.assertIn("REASON: "+code,out.getvalue())
+            self.assertNotIn("private",out.getvalue())
+
     def test_actual_source_consent_wrong_never_replay(self):
         pre,source,_=self.source()
         pin=source.observe_source()
@@ -69,6 +127,16 @@ class RehearsalTests(unittest.TestCase):
             source.observe_source()
         with self.assertRaisesRegex(pre.Hold,"HOLD_CONSENT_SPENT"):
             r._consent(pre,source,pin,Console(),lambda _:None)
+
+    def test_feedback_once_no_input_disclosure_and_exact_phrase_still_required(self):
+        pre,source,_=self.source();pin=source.observe_source();chars=[];feedback=[]
+        def prompt(text):chars.extend(text+"\r")
+        class Console:
+            def poll(self):return chars.pop(0)
+        deadline=r._consent(pre,source,pin,Console(),prompt,feedback=lambda:feedback.append("seen"))
+        self.assertIs(type(deadline),int)
+        self.assertEqual(feedback,["seen"])
+        self.assertFalse(chars)
 
     def test_source_change_after_rehearsal_phrase_never_accepted(self):
         pre,source,dir=self.source()

@@ -143,7 +143,6 @@ class _DedicatedConsole:
             f=getattr(k,name);f.restype=restype;f.argtypes=args;return f
         self._processes=api("GetConsoleProcessList",DWORD,c.POINTER(DWORD),DWORD)
         self._mode=api("GetConsoleMode",BOOL,HANDLE,c.POINTER(DWORD))
-        self._count=api("GetNumberOfConsoleInputEvents",BOOL,HANDLE,c.POINTER(DWORD))
         self._peek=api("PeekConsoleInputW",BOOL,HANDLE,c.POINTER(Record),DWORD,c.POINTER(DWORD))
         self._c,self._D,self._Record,self._ms=c,DWORD,Record,msvcrt
         self._streams=(sys.stdin,sys.stdout,sys.stderr)
@@ -162,15 +161,15 @@ class _DedicatedConsole:
 
     def _snapshot(self):
         self._verify()
-        count=self._D()
-        need(self._count(self._handles[0],self._c.byref(count))
-             and count.value<=_MAX_CONSOLE_RECORDS,"HOLD_CONSOLE_QUEUE_LIMIT")
-        if not count.value:return ()
-        rows=(self._Record*count.value)();observed=self._D()
-        need(self._peek(self._handles[0],rows,count.value,self._c.byref(observed))
-             and observed.value==count.value,"HOLD_CONSOLE_QUEUE_CHANGED")
+        # A count/peek pair can disagree during normal input arrival. Use one
+        # bounded, non-consuming snapshot with a sentinel slot, not a sampled
+        # length. Existing stable-prefix and sole-console checks remain strict.
+        rows=(self._Record*(_MAX_CONSOLE_RECORDS+1))();observed=self._D()
+        need(self._peek(self._handles[0],rows,len(rows),self._c.byref(observed)),
+             "HOLD_CONSOLE_SNAPSHOT")
+        need(observed.value<=_MAX_CONSOLE_RECORDS,"HOLD_CONSOLE_QUEUE_LIMIT")
         result=[]
-        for row in rows:
+        for row in rows[:observed.value]:
             char=None
             if row.kind==1 and row.event.key.down:
                 key=row.event.key
@@ -188,14 +187,22 @@ class _DedicatedConsole:
         return self._queue.poll()
 
 
-def _consent(pre,source,pin,console,prompt,*,clock=time.monotonic_ns,sleep=time.sleep):
+def _consent(pre,source,pin,console,prompt,*,clock=time.monotonic_ns,sleep=time.sleep,feedback=None):
     source._begin_consent()
     try:
         need(source.observe_source() is pin,"HOLD_SOURCE_OWNER_CHANGED")
         challenge="REHEARSE NATIVE OWNER "+secrets.token_hex(16)
         deadline=clock()+_LIFETIME_NS
         prompt(challenge)
-        line=pre._bounded_line(console.poll,deadline,clock=clock,sleep=sleep)
+        seen=False
+        def observe():
+            nonlocal seen
+            char=console.poll()
+            if not seen and type(char) is str and len(char)==1 and " "<=char<="~":
+                seen=True
+                if feedback is not None:feedback()
+            return char
+        line=pre._bounded_line(observe,deadline,clock=clock,sleep=sleep)
         need(hmac.compare_digest(line,challenge+"\n"),"HOLD_REHEARSAL_CONSENT")
         need(source.observe_source() is pin and clock()<deadline,"HOLD_SOURCE_OR_CONSENT_CHANGED")
         return deadline
@@ -266,7 +273,10 @@ def _rehearse(pre,source,pin,raw,source_root,manifest):
     print("DISPOSABLE OWNER ONLY | NO START | no echo; use a dedicated console")
     print(pin.commit,pin.tree,pin.manifest_sha256,flush=True)
     print("Proposed disposable root:",root_plan[0],flush=True)
-    deadline=_consent(pre,source,pin,console,lambda text:print(text,flush=True))
+    print("Tastati LINIA URMATOARE intreaga, apoi Enter. Tastarea este invizibila.",flush=True)
+    print("Aveti 60 secunde; nu asteptati un raspuns extern. Nu reluati daca HOLD.",flush=True)
+    deadline=_consent(pre,source,pin,console,lambda text:print(text,flush=True),
+                      feedback=lambda:print("Tasta detectata. Continuati; caracterele nu sunt afisate.",flush=True))
     need(source.observe_source() is pin and time.monotonic_ns()<deadline,"HOLD_SOURCE_OR_CONSENT_CHANGED")
     root_id=legacy.reserve(root_plan)
     proposal,owned=legacy.fresh_profile(root_plan,root_id)
@@ -344,6 +354,25 @@ def _deny_effects(event,args):
         raise PermissionError("disposable owner rehearsal only")
 
 
+# Fixed public diagnostic categories, never raw exception text, paths or input.
+_PUBLIC_HOLD_CODES=frozenset({
+    "HOLD_CONSOLE_QUEUE_CHANGED", "HOLD_CONSOLE_QUEUE_LIMIT", "HOLD_CONSOLE_INPUT",
+    "HOLD_CONSOLE_SNAPSHOT", "HOLD_CONSOLE_TIMEOUT", "HOLD_DEDICATED_WINDOWS_CONSOLE",
+    "HOLD_REHEARSAL_CONSENT", "HOLD_SOURCE_OR_CONSENT_CHANGED", "HOLD_SOURCE_OWNER_CHANGED",
+    "HOLD_SOURCE_OWNER_POISONED", "HOLD_CONSENT_SPENT", "HOLD_NON_ELEVATED_REQUIRED",
+    "HOLD_WINDOWS_NATIVE_REQUIRED", "HOLD_PREFLIGHT_PIN", "HOLD_SOURCE_DEPENDENCY_PIN",
+    "HOLD_MUTEX_COMPARE", "HOLD_RETAINED_OWNER_CHANGED", "HOLD_SELECTED_OWNER_CHANGED",
+    "HOLD_DIRECTORY_IDENTITY", "HOLD_DRIVE_CHANGED", "HOLD_CONSOLE_LAYOUT",
+})
+
+
+def _public_hold_reason(exc):
+    args=exc.args
+    if len(args)==1 and type(args[0]) is str and args[0] in _PUBLIC_HOLD_CODES:
+        return args[0]
+    return "HOLD_UNCLASSIFIED"
+
+
 def main(argv=None):
     global _ATTEMPTED
     parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
@@ -365,8 +394,9 @@ def main(argv=None):
         result=_rehearse(pre,source,pin,raw,Path(args.distribution),Path(args.manifest))
         print(*result,"NO_START; AUTHORITY_FALSE")
         return 3  # native observation only; overall cleanup HOLD
-    except (Exception,KeyboardInterrupt):
+    except (Exception,KeyboardInterrupt) as exc:
         print("HOLD_NATIVE_OWNER_REHEARSAL; NO_START; NO_RETRY; DISPOSABLE_CLEANUP_UNCONFIRMED_IF_CREATED")
+        print("REASON:",_public_hold_reason(exc),flush=True)
         return 3
 
 

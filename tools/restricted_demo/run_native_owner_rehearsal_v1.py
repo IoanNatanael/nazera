@@ -161,9 +161,10 @@ class _DedicatedConsole:
 
     def _snapshot(self):
         self._verify()
-        # A count/peek pair can disagree during normal input arrival. Use one
-        # bounded, non-consuming snapshot with a sentinel slot, not a sampled
-        # length. Existing stable-prefix and sole-console checks remain strict.
+        # Observe the current bounded prefix in one non-consuming snapshot.
+        # A prior sampled count could omit newly appended records; the sentinel
+        # slot detects overflow at sampling. Stable-prefix/sole-console checks
+        # remain strict. Input arrival alone is not proof of the earlier HOLD.
         rows=(self._Record*(_MAX_CONSOLE_RECORDS+1))();observed=self._D()
         need(self._peek(self._handles[0],rows,len(rows),self._c.byref(observed)),
              "HOLD_CONSOLE_SNAPSHOT")
@@ -187,23 +188,46 @@ class _DedicatedConsole:
         return self._queue.poll()
 
 
+def _bounded_nonce(poll,deadline_ns,*,clock=time.monotonic_ns,sleep=time.sleep,feedback=None):
+    """One editable, masked hex token; no acceptance before Enter, no raw echo."""
+    need(type(deadline_ns) is int and clock()<deadline_ns,"HOLD_CONSOLE_TIMEOUT")
+    chars=[]
+    def progress():
+        if feedback is not None:feedback(len(chars))
+        need(clock()<deadline_ns,"HOLD_CONSOLE_TIMEOUT")
+    progress()
+    while True:
+        now=clock()
+        need(now<deadline_ns,"HOLD_CONSOLE_TIMEOUT")
+        char=poll()
+        need(clock()<deadline_ns,"HOLD_CONSOLE_TIMEOUT")
+        if char is None:
+            sleep(min(.02,max(0,deadline_ns-clock())/1e9))
+            continue
+        need(type(char) is str and len(char)==1,"HOLD_CONSOLE_INPUT")
+        if char in ("\r","\n"):
+            return "".join(chars)
+        if char=="\b":
+            if chars:chars.pop()
+            progress()
+            continue
+        need(char in "0123456789abcdef" and len(chars)<32,"HOLD_CONSOLE_INPUT")
+        chars.append(char)
+        progress()
+
+
 def _consent(pre,source,pin,console,prompt,*,clock=time.monotonic_ns,sleep=time.sleep,feedback=None):
+    # The static intent label is displayed rather than retyped. The complete
+    # 128-bit nonce, explicit Enter, single attempt, pinned source recheck,
+    # dedicated console, and original absolute deadline remain mandatory.
     source._begin_consent()
     try:
         need(source.observe_source() is pin,"HOLD_SOURCE_OWNER_CHANGED")
-        challenge="REHEARSE NATIVE OWNER "+secrets.token_hex(16)
+        challenge=secrets.token_hex(16)
         deadline=clock()+_LIFETIME_NS
         prompt(challenge)
-        seen=False
-        def observe():
-            nonlocal seen
-            char=console.poll()
-            if not seen and type(char) is str and len(char)==1 and " "<=char<="~":
-                seen=True
-                if feedback is not None:feedback()
-            return char
-        line=pre._bounded_line(observe,deadline,clock=clock,sleep=sleep)
-        need(hmac.compare_digest(line,challenge+"\n"),"HOLD_REHEARSAL_CONSENT")
+        line=_bounded_nonce(console.poll,deadline,clock=clock,sleep=sleep,feedback=feedback)
+        need(hmac.compare_digest(line,challenge),"HOLD_REHEARSAL_CONSENT")
         need(source.observe_source() is pin and clock()<deadline,"HOLD_SOURCE_OR_CONSENT_CHANGED")
         return deadline
     except BaseException:
@@ -273,10 +297,14 @@ def _rehearse(pre,source,pin,raw,source_root,manifest):
     print("DISPOSABLE OWNER ONLY | NO START | no echo; use a dedicated console")
     print(pin.commit,pin.tree,pin.manifest_sha256,flush=True)
     print("Proposed disposable root:",root_plan[0],flush=True)
-    print("Tastati LINIA URMATOARE intreaga, apoi Enter. Tastarea este invizibila.",flush=True)
-    print("Aveti 60 secunde; nu asteptati un raspuns extern. Nu reluati daca HOLD.",flush=True)
-    deadline=_consent(pre,source,pin,console,lambda text:print(text,flush=True),
-                      feedback=lambda:print("Tasta detectata. Continuati; caracterele nu sunt afisate.",flush=True))
+    print("Confirmati EXCLUSIV proba owner offline. NU este START sau permisiune de lansare.",flush=True)
+    print("Tastati doar codul de 32 caractere mici afisat. Backspace corecteaza; Enter confirma.",flush=True)
+    print("Aveti 60 secunde. Se afiseaza doar numarul caracterelor tastate, nu caracterele.",flush=True)
+    try:
+        deadline=_consent(pre,source,pin,console,lambda text:print("COD:",text,flush=True),
+                          feedback=lambda count:print(f"\rIntroduse: {count:02d}/32",end="",flush=True))
+    finally:
+        print(flush=True)
     need(source.observe_source() is pin and time.monotonic_ns()<deadline,"HOLD_SOURCE_OR_CONSENT_CHANGED")
     root_id=legacy.reserve(root_plan)
     proposal,owned=legacy.fresh_profile(root_plan,root_id)

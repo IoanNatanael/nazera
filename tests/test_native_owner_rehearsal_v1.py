@@ -128,22 +128,69 @@ class RehearsalTests(unittest.TestCase):
         with self.assertRaisesRegex(pre.Hold,"HOLD_CONSENT_SPENT"):
             r._consent(pre,source,pin,Console(),lambda _:None)
 
-    def test_feedback_once_no_input_disclosure_and_exact_phrase_still_required(self):
+    def test_feedback_counts_no_input_disclosure_and_exact_nonce_still_required(self):
         pre,source,_=self.source();pin=source.observe_source();chars=[];feedback=[]
         def prompt(text):chars.extend(text+"\r")
         class Console:
             def poll(self):return chars.pop(0)
-        deadline=r._consent(pre,source,pin,Console(),prompt,feedback=lambda:feedback.append("seen"))
+        deadline=r._consent(pre,source,pin,Console(),prompt,feedback=feedback.append)
         self.assertIs(type(deadline),int)
-        self.assertEqual(feedback,["seen"])
+        self.assertEqual(feedback,list(range(33)))
         self.assertFalse(chars)
 
-    def test_source_change_after_rehearsal_phrase_never_accepted(self):
+    def test_editable_nonce_masks_counts_and_requires_enter(self):
+        chars=iter("ab\bc"+"0"*30+"\r")
+        feedback=[]
+        actual=r._bounded_nonce(lambda:next(chars),100,clock=lambda:0,feedback=feedback.append)
+        self.assertEqual(actual,"ac"+"0"*30)
+        self.assertEqual(feedback[:5],[0,1,2,1,2])
+        self.assertEqual(feedback[-1],32)
+        self.assertTrue(all(type(x) is int and 0<=x<=32 for x in feedback))
+
+    def test_nonce_rejects_nonhex_uppercase_and_overflow(self):
+        for raw in ("R", "A", " ", "0"*33):
+            chars=iter(raw)
+            with self.assertRaisesRegex(r.Hold,"HOLD_CONSOLE_INPUT"):
+                r._bounded_nonce(lambda:next(chars),100,clock=lambda:0)
+
+    def test_nonce_deadline_even_full_without_enter(self):
+        chars=list("0"*32);now=[0]
+        def poll():
+            if chars:return chars.pop(0)
+            return None
+        def sleep(_):now[0]+=10
+        with self.assertRaisesRegex(r.Hold,"HOLD_CONSOLE_TIMEOUT"):
+            r._bounded_nonce(poll,10,clock=lambda:now[0],sleep=sleep)
+
+    def test_nonce_deadline_after_feedback_or_char_observation(self):
+        now=[0]
+        def feedback(n):
+            if n==1:now[0]=10
+        with self.assertRaisesRegex(r.Hold,"HOLD_CONSOLE_TIMEOUT"):
+            r._bounded_nonce(lambda:"a",10,clock=lambda:now[0],feedback=feedback)
+        now[0]=0
+        def delayed_enter():now[0]=10;return "\r"
+        with self.assertRaisesRegex(r.Hold,"HOLD_CONSOLE_TIMEOUT"):
+            r._bounded_nonce(delayed_enter,10,clock=lambda:now[0])
+
+    def test_full_wrong_nonce_poisoned_no_second_attempt(self):
+        pre,source,_=self.source();pin=source.observe_source();chars=iter("0"*32+"\r")
+        class Console:
+            def poll(self):return next(chars)
+        with patch.object(r.secrets,"token_hex",return_value="f"*32) as nonce:
+            with self.assertRaisesRegex(r.Hold,"HOLD_REHEARSAL_CONSENT"):
+                r._consent(pre,source,pin,Console(),lambda _:None)
+            nonce.assert_called_once_with(16)
+        with self.assertRaisesRegex(pre.Hold,"HOLD_SOURCE_OWNER_POISONED"):
+            source.observe_source()
+        with self.assertRaisesRegex(pre.Hold,"HOLD_CONSENT_SPENT"):
+            r._consent(pre,source,pin,Console(),lambda _:None)
+
+    def test_source_change_after_rehearsal_nonce_never_accepted(self):
         pre,source,dir=self.source()
         pin=source.observe_source();chars=[]
         def prompt(text):
-            self.assertTrue(text.startswith("REHEARSE NATIVE OWNER "))
-            self.assertNotIn("START",text)
+            self.assertRegex(text,r"^[0-9a-f]{32}$")
             chars.extend(text+"\r")
         class Console:
             def poll(self):
@@ -170,7 +217,7 @@ class RehearsalTests(unittest.TestCase):
         class Console:
             def poll(self):return None
         def sleep(_):now[0]+=30_000_000_000
-        with self.assertRaisesRegex(pre.Hold,"HOLD_CONSOLE_TIMEOUT"):
+        with self.assertRaisesRegex(r.Hold,"HOLD_CONSOLE_TIMEOUT"):
             r._consent(pre,source,pin,Console(),lambda _:None,clock=lambda:now[0],sleep=sleep)
         with self.assertRaisesRegex(pre.Hold,"HOLD_SOURCE_OWNER_POISONED"):
             source.observe_source()

@@ -19,11 +19,14 @@ poate fi refuzat. Se folosește doar PeekConsoleInputW neconsumator cu max
 256 records și prefix stabil; un singur snapshot cu 257 sloturi (ultimul
 este control de supracapacitate) evită diferența count/peek la tastare.
 Nu ReadConsole/readline/getwch, fără thread ascuns. Tastele nu se afișează;
-în consolă apare un mesaj fix când se observă primul caracter imprimabil,
-fără a reproduce caracterele. Tastează imediat linia completă afișată
-REHEARSE NATIVE OWNER și codul, apoi Enter. Expiră în 60s; nu aștepta
-răspuns extern. HOLD arată un cod de motiv dintr-o listă fixă, fără date de
-intrare sau text arbitrar de excepție. Schimbarea consolei/sursei produce
+interfața arată exclusiv numărul de caractere introduse (0–32), fără a
+reproduce caracterele. Textul de intenție este afișat explicit: confirmi doar
+proba owner offline, nu START. Tastează doar codul aleatoriu canonic de 32
+caractere hex mici (128 biți, aceeași entropie), Backspace pentru corecție,
+apoi Enter. Codul exact și reobservarea aceleiași surse sunt obligatorii,
+fără acceptare automată. Expiră în aceleași 60s; nu aștepta răspuns extern.
+HOLD arată un cod de motiv dintr-o listă fixă, fără date de intrare sau text
+arbitrar de excepție. Schimbarea consolei/sursei produce
 HOLD fără retry.
 Liveness Windows și structurile consolei sunt încă NOT_RUN nativ.
 
